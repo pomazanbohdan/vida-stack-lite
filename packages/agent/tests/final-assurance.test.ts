@@ -93,25 +93,14 @@ test('settled session items preserve terminal history and require current items 
     inert: [currentInert],
   });
 
-  const matchingAction = terminalItem(settledRequest('5'.repeat(64)), 'reported_complete');
+  const observed = terminalItem(settledRequest('5'.repeat(64)), 'reported_complete');
 
-  const mismatchedAction: MastraLedgerItem = {
-    ...matchingAction,
-    observation: { ...matchingAction.observation!, action_id: '6'.repeat(64) },
-  };
+  const mismatch = (fields: Partial<SessionBridgeObservation>) => ({
+    ...observed,
+    observation: { ...observed.observation!, ...fields },
+  });
 
-  const unobservedIssued: MastraLedgerItem = {
-    request: settledRequest('7'.repeat(64)),
-    issue_id: '223e4567-e89b-42d3-a456-426614174000',
-    observation: null,
-  };
-
-  const matchingIssue = terminalItem(settledRequest('8'.repeat(64)), 'reported_complete');
-
-  const mismatchedIssue: MastraLedgerItem = {
-    ...matchingIssue,
-    observation: { ...matchingIssue.observation!, issue_id: '323e4567-e89b-42d3-a456-426614174000' },
-  };
+  const unobservedIssued = { ...inertItem('7'.repeat(64)), issue_id: '223e4567-e89b-42d3-a456-426614174000' };
 
   const pendingNormalization: NonNullable<MastraLedgerItem['research_normalization']> = {
     schema: 'ObservedResearchRecordPlan/v1',
@@ -143,18 +132,26 @@ test('settled session items preserve terminal history and require current items 
     digest: 'e'.repeat(64),
   };
 
-  const pendingMetadata: MastraLedgerItem = {
-    ...inertItem('9'.repeat(64)),
-    research_normalization: pendingNormalization,
-  };
-
-  for (const item of [mismatchedAction, mismatchedIssue, unobservedIssued, pendingMetadata]) {
+  for (const item of [
+    mismatch({ action_id: '6'.repeat(64) }),
+    mismatch({ issue_id: '323e4567-e89b-42d3-a456-426614174000' }),
+    unobservedIssued,
+    { ...inertItem('9'.repeat(64)), research_normalization: pendingNormalization },
+  ]) {
     const journal = settledJournal([item]);
     const before = structuredClone(journal);
     expect(() => settledSessionItems(journal)).toThrow('session journal has unfinished issued effects');
     expect(journal).toEqual(before);
   }
 });
+
+let baseline: AgentRuntimeConfig | undefined;
+
+function inspectionConfig() {
+  baseline ??= configuredTestContext().config;
+
+  return structuredClone(baseline);
+}
 
 const forbiddenTools = ['test.execute', 'runtime.write', 'source.write', 'delivery.write', 'unknown'];
 
@@ -199,20 +196,13 @@ function configure<T extends object>(target: T, fields: Partial<NoInfer<T>>) {
 
 test('settled validator inspection permits test.read without granting unknown or executable capabilities', () => {
   const request = {
-    schema: 'VidaSessionRequest/v1',
-    run_id: 'final-assurance-run',
+    ...settledRequest('a'.repeat(64)),
     workflow_id: 'task',
-    wave_index: 0,
-    action_id: 'a'.repeat(64),
     stage_id: 'validate_focused',
-    assignment_index: 0,
     role: 'correctness-validator',
-    config_digest: 'b'.repeat(64),
-    scope_digest: 'c'.repeat(64),
-    bindings_manifest_ref: 'd'.repeat(64),
   } satisfies SessionBridgeRequest;
 
-  const config = structuredClone(configuredTestContext().config);
+  const config = inspectionConfig();
   const { profiles, tool_policies, egress_policies } = config.agents;
   const workflow = structuredClone(config.workflows.task_execution!);
   configure(config.workflows, { task: workflow });
@@ -241,14 +231,8 @@ test('settled validator inspection permits test.read without granting unknown or
   });
 
   expect(configuredReadonlyAssignment(readonlyConfig, request)).toBe(true);
-  expect(
-    eligibleReadonlyRelinquishment(readonlyConfig, {
-      request,
-      issue_id: null,
-      observation: null,
-    }),
-  ).toBe(true);
   const unobservedUnknown = { request, issue_id: 'unknown', observation: null };
+  expect(eligibleReadonlyRelinquishment(readonlyConfig, { ...unobservedUnknown, issue_id: null })).toBe(true);
   expect(eligibleReadonlyRelinquishment(readonlyConfig, unobservedUnknown)).toBe(true);
 
   const withHost = (host: string) => {
@@ -275,65 +259,36 @@ test('settled validator inspection permits test.read without granting unknown or
 });
 
 test('completed readonly inspection admits only the exact security prewriter', () => {
-  const config = structuredClone(configuredTestContext().config);
-  const workflow = config.workflows.task_execution;
-  const stage = workflow?.stages.find((entry) => entry.id === 'review_source_prewrite');
-
-  if (!workflow || !stage) throw new Error('Configured prewriter fixture is missing');
-  const index = stage.assignments.findIndex((entry) => entry.role === 'security-prewriter');
-  const profileName = stage.assignments[index]?.profile;
-  const profile = profileName && config.agents.profiles[profileName];
-
-  if (!profileName || !profile) throw new Error('Configured security prewriter fixture is missing');
-
-  const request = {
-    ...settledRequest('e'.repeat(64)),
-    stage_id: stage.id,
-    assignment_index: index,
-    role: 'security-prewriter',
-  };
-
+  const config = inspectionConfig();
+  const workflow = config.workflows.task_execution!;
+  const stage = workflow.stages.find((entry) => entry.id === 'review_source_prewrite')!;
+  const role = 'security-prewriter';
+  const index = stage.assignments.findIndex((a) => a.role === role);
+  const profileName = stage.assignments[index]!.profile;
+  const profile = config.agents.profiles[profileName]!;
+  const request = { ...settledRequest('e'.repeat(64)), stage_id: stage.id, assignment_index: index, role };
   const before = structuredClone(config);
   expect(configuredReadonlyAssignment(config, request, 'completed-readonly')).toBe(true);
   expect(configuredReadonlyAssignment(config, request)).toBe(false);
   expect(eligibleReadonlyRelinquishment(config, { request, issue_id: 'unknown', observation: null })).toBe(false);
   expect(configuredReadonlyAssignment(config, request, 'settled-validation')).toBe(true);
-  const observedIssue = '223e4567-e89b-42d3-a456-426614174001';
-
-  const observedItem = (status: SessionBridgeObservation['status']) => terminalItem(request, status, observedIssue);
-
-  expect(eligibleReadonlyRelinquishment(config, observedItem('reported_complete'))).toBe(true);
-  expect(eligibleReadonlyRelinquishment(config, observedItem('reported_failed'))).toBe(true);
-  const mismatched = observedItem('reported_complete');
-  expect(
-    eligibleReadonlyRelinquishment(config, {
-      ...mismatched,
-      observation: { ...mismatched.observation!, issue_id: '323e4567-e89b-42d3-a456-426614174002' },
-    }),
-  ).toBe(false);
+  const eligible = (item: MastraLedgerItem) => eligibleReadonlyRelinquishment(config, item);
+  const complete = terminalItem(request, 'reported_complete');
+  expect(eligible(complete)).toBe(true);
+  expect(eligible(terminalItem(request, 'reported_failed'))).toBe(true);
+  const observation = { ...complete.observation!, issue_id: '323e4567-e89b-42d3-a456-426614174002' };
+  expect(eligible({ ...complete, observation })).toBe(false);
 
   const { refuses, stageOf } = inspectionDenials(config, request, 'completed-readonly', profileName);
 
   const otherStage = 'validate_prewrite_neighbor';
   expect(workflow.stages.some((entry) => entry.id === otherStage)).toBe(false);
-  refuses((candidate) => Object.defineProperty(stageOf(candidate), 'id', { value: otherStage }), {
-    stage_id: otherStage,
-  });
-
-  refuses(
-    (candidate) =>
-      Object.defineProperty(stageOf(candidate).assignments[index]!, 'role', {
-        value: 'security-data-validator',
-      }),
-    { role: 'security-data-validator' },
-  );
+  refuses((c) => Object.assign(stageOf(c), { id: otherStage }), { stage_id: otherStage });
+  const otherRole = 'security-data-validator';
+  refuses((c) => Object.assign(stageOf(c).assignments[index]!, { role: otherRole }), { role: otherRole });
 
   for (const host of ['', '*.example.org', '-edge.example', 'edge.example.1a']) {
-    refuses((candidate) =>
-      Object.defineProperty(candidate.agents.egress_policies[profile.egress_policy]!, 'allowed_hosts', {
-        value: [host],
-      }),
-    );
+    refuses((c) => configure(c.agents.egress_policies[profile.egress_policy]!, { allowed_hosts: [host] }));
   }
 
   for (const assignmentIndex of [-1, stage.assignments.length]) {
@@ -342,27 +297,22 @@ test('completed readonly inspection admits only the exact security prewriter', (
     ).toBe(false);
   }
 
-  let sharedValidator: SessionBridgeRequest | undefined;
+  function sharedValidator() {
+    for (const [workflow_id, candidate] of Object.entries(config.workflows)) {
+      const parallel = candidate.stages.find((s) => s.id === 'validate_parallel');
 
-  for (const [workflowId, candidate] of Object.entries(config.workflows)) {
-    const parallel = candidate.stages.find((entry) => entry.id === 'validate_parallel');
-    const validatorIndex = parallel?.assignments.findIndex((entry) => entry.role === 'security-data-validator');
+      const assignment_index = parallel?.assignments.findIndex((a) => a.role === otherRole) ?? -1;
 
-    if (parallel && validatorIndex !== undefined && validatorIndex >= 0) {
-      expect(parallel.assignments[validatorIndex]?.profile).toBe(profileName);
-      sharedValidator = {
-        ...request,
-        workflow_id: workflowId,
-        stage_id: parallel.id,
-        assignment_index: validatorIndex,
-        role: 'security-data-validator',
-      };
-      break;
+      if (!parallel || assignment_index < 0) continue;
+      expect(parallel.assignments[assignment_index]?.profile).toBe(profileName);
+
+      return { ...request, workflow_id, stage_id: parallel.id, assignment_index, role: otherRole };
     }
+
+    throw new Error('Shared security validator fixture is missing');
   }
 
-  if (!sharedValidator) throw new Error('Shared security validator fixture is missing');
-  expect(configuredReadonlyAssignment(config, sharedValidator, 'completed-readonly')).toBe(false);
+  expect(configuredReadonlyAssignment(config, sharedValidator(), 'completed-readonly')).toBe(false);
   expect(config).toEqual(before);
 });
 
@@ -414,11 +364,16 @@ function review(state: FinalAssuranceState, index: number) {
   };
 }
 
-function reviewed(): FinalAssuranceState {
-  let state = expectReturned(() => issueFinalAssuranceWave(expectReturned(() => createFinalAssuranceState(packet))));
+const initialState = () => expectReturned(() => createFinalAssuranceState(packet));
+const issue = (state = initialState()) => expectReturned(() => issueFinalAssuranceWave(state));
 
-  for (let index = 0; index < 3; index += 1)
-    state = expectReturned(() => reportFinalAssurance(state, review(state, index)));
+const submit = (state: FinalAssuranceState, index: number) =>
+  expectReturned(() => reportFinalAssurance(state, review(state, index)));
+
+function reviewed(count = 3) {
+  let state = issue();
+
+  for (let index = 0; index < count; index += 1) state = submit(state, index);
 
   return state;
 }
@@ -441,11 +396,11 @@ function reverse(state: FinalAssuranceState, index: number) {
 }
 
 test('progress admits only a complete issued wave and one report per commit', () => {
-  const initial = expectReturned(() => createFinalAssuranceState(packet));
+  const initial = initialState();
   expect(expectReturned(() => finalAssuranceStatus(initial))).toBe('ready');
   expectReturned(() => validateFinalAssuranceProgress(null, initial));
 
-  const issued = expectReturned(() => issueFinalAssuranceWave(initial));
+  const issued = issue(initial);
   expect(issued.actions.filter((action) => action.issue_id !== null)).toHaveLength(3);
   expect(issued.actions.filter((action) => action.kind === 'reverse' && action.issue_id !== null)).toHaveLength(0);
   expectReturned(() => validateFinalAssuranceProgress(initial, issued));
@@ -456,9 +411,9 @@ test('progress admits only a complete issued wave and one report per commit', ()
     'GAP-FINAL-ASSURANCE-001: issue must bind the complete ready wave',
   );
 
-  const oneReported = expectReturned(() => reportFinalAssurance(issued, review(issued, 0)));
+  const oneReported = submit(issued, 0);
   expectReturned(() => validateFinalAssuranceProgress(issued, oneReported));
-  const twoReported = expectReturned(() => reportFinalAssurance(oneReported, review(oneReported, 1)));
+  const twoReported = submit(oneReported, 1);
   expect(() => validateFinalAssuranceProgress(issued, twoReported)).toThrow(
     'GAP-FINAL-ASSURANCE-001: one report is committed at a time',
   );
@@ -466,13 +421,10 @@ test('progress admits only a complete issued wave and one report per commit', ()
 });
 
 test('two reviewers cannot advance; three pairs satisfy only the reviewed gate', () => {
-  let state = expectReturned(() => issueFinalAssuranceWave(expectReturned(() => createFinalAssuranceState(packet))));
-
-  for (let index = 0; index < 2; index += 1)
-    state = expectReturned(() => reportFinalAssurance(state, review(state, index)));
+  let state = reviewed(2);
   expect(expectReturned(() => finalAssuranceStatus(state))).toBe('issued_outcome_uncertain');
   expect(() => issueFinalAssuranceWave(state)).toThrow();
-  state = expectReturned(() => reportFinalAssurance(state, review(state, 2)));
+  state = submit(state, 2);
   const issued = expectReturned(() => issueFinalAssuranceWave(state));
   expectReturned(() => validateFinalAssuranceProgress(state, issued));
   state = issued;
@@ -487,8 +439,8 @@ test('two reviewers cannot advance; three pairs satisfy only the reviewed gate',
 });
 
 test('unissued foreign stale and self-review observations are denied', () => {
-  const blank = expectReturned(() => createFinalAssuranceState(packet));
-  const state = expectReturned(() => issueFinalAssuranceWave(blank));
+  const blank = initialState();
+  const state = issue(blank);
   const observation = review(state, 0);
   expect(() => reportFinalAssurance(blank, observation)).toThrow();
 
@@ -503,7 +455,7 @@ test('unissued foreign stale and self-review observations are denied', () => {
 });
 
 test('actor history and tool call uniqueness are enforced; exact report retry preserves identity', () => {
-  let state = expectReturned(() => issueFinalAssuranceWave(expectReturned(() => createFinalAssuranceState(packet))));
+  let state = issue();
   const first = review(state, 0);
   state = expectReturned(() => reportFinalAssurance(state, first));
   expect(expectReturned(() => reportFinalAssurance(state, first))).toBe(state);
@@ -519,7 +471,7 @@ test('actor history and tool call uniqueness are enforced; exact report retry pr
 });
 
 test('reverse must match its reviewer and review using a distinct tool call', () => {
-  const state = expectReturned(() => issueFinalAssuranceWave(reviewed()));
+  const state = issue(reviewed());
   const observation = reverse(state, 0);
 
   for (const changed of [
@@ -533,7 +485,7 @@ test('reverse must match its reviewer and review using a distinct tool call', ()
 });
 
 test('failed explicit checks cannot pass; accepted FAIL remains blocked', () => {
-  const state = expectReturned(() => issueFinalAssuranceWave(expectReturned(() => createFinalAssuranceState(packet))));
+  const state = issue();
   const observation = review(state, 0);
   expect(() =>
     reportFinalAssurance(state, { ...observation, checks: { ...checks, evidence_invalidation_binding: 'fail' } }),
@@ -552,29 +504,26 @@ test('persisted foreign proof and duplicate issue IDs are rejected on read', () 
   bad.actions[0]!.observation!.work_id = 'foreign';
   expect(() => validateFinalAssuranceState(bad)).toThrow();
 
-  const duplicated = structuredClone(
-    expectReturned(() => issueFinalAssuranceWave(expectReturned(() => createFinalAssuranceState(packet)))),
-  );
-
+  const duplicated = structuredClone(issue());
   duplicated.actions[1]!.issue_id = duplicated.actions[0]!.issue_id;
   expect(() => validateFinalAssuranceState(duplicated)).toThrow();
 });
 
 test('persisted observations cannot replay a tool call or reviewer history', () => {
   const valid = reviewed();
-  const replayedTool = structuredClone(valid);
-  replayedTool.actions[1]!.observation!.tool_call_ref = replayedTool.actions[0]!.observation!.tool_call_ref;
-  expect(() => validateFinalAssuranceState(replayedTool)).toThrow('GAP-FINAL-ASSURANCE-001: duplicate tool references');
 
-  const replayedHistory = structuredClone(valid);
-  replayedHistory.actions[1]!.observation!.history_id = replayedHistory.actions[0]!.observation!.history_id;
-  expect(() => validateFinalAssuranceState(replayedHistory)).toThrow(
-    'GAP-FINAL-ASSURANCE-001: duplicate reviewers or histories',
-  );
+  for (const [field, reason] of [
+    ['tool_call_ref', 'duplicate tool references'],
+    ['history_id', 'duplicate reviewers or histories'],
+  ] as const) {
+    const replayed = structuredClone(valid);
+    replayed.actions[1]!.observation![field] = replayed.actions[0]!.observation![field];
+    expect(() => validateFinalAssuranceState(replayed)).toThrow('GAP-FINAL-ASSURANCE-001: ' + reason);
+  }
 });
 
 test('progress rejects a no-op and replacement of the sealed packet', () => {
-  const initial = expectReturned(() => createFinalAssuranceState(packet));
+  const initial = initialState();
   expect(() => validateFinalAssuranceProgress(initial, initial)).toThrow(
     'GAP-FINAL-ASSURANCE-001: assurance CAS must make progress',
   );

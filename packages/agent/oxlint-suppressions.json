@@ -991,11 +991,6 @@
       "count": 1
     }
   },
-  "tests/bun-coverage-report-validator.synthetic.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/bun-sqlite-client.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1

@@ -30,11 +30,6 @@ export function recordArray(value: unknown, label: string): Array<Record<string,
   return value.map((entry) => record(entry, label));
 }
 
-// Producer: the same synthetic receipt arrays as recordArray above; members are structural canonical values.
-export function isRecordArray(value: unknown): value is Array<Record<string, CanonicalJsonValue>> {
-  return Array.isArray(value) && value.every((entry) => isFixtureRecord(entry));
-}
-
 export function unknownArray(value: unknown, label: string): unknown[] {
   if (!Array.isArray(value)) throw new Error(`Missing fixture array: ${label}`);
 

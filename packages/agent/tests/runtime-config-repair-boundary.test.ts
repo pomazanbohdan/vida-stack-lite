@@ -40,63 +40,16 @@ import {
   validateRuntimeConfigRepairTargetBytes,
 } from '../src/config/runtime-config.ts';
 
+import { captureCoverageConsumerBinding, assertCoverageConsumerBinding } from '../tooling/coverage-consumer-binding.ts';
+
 const repositoryRoot = process.env.AGENT_RUNTIME_TEST_CONTEXT_ROOT ?? configuredTestRepositoryRoot();
 const sourceBytes = readFileSync(path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'));
 
-test('configuration identity observation stays read-only and refreshes a warmed legacy cache', () => {
-  const fixture = createLegacyConfigFixture();
-  const original = expectReturned(() => parseRuntimeConfigYaml(sourceBytes.toString('utf8')));
-  const writes = spyOn(nodeFs, 'writeSync');
-  const syncs = spyOn(nodeFs, 'fsyncSync');
-  let passed = false;
+const yaml = sourceBytes.toString('utf8');
+const originalConfig = expectReturned(() => parseRuntimeConfigYaml(yaml));
 
-  try {
-    const identity = readRuntimeConfigIdentityForObservation(fixture.root);
-    expect(identity).toEqual({
-      repository_id: original.repository.repository_id,
-      project_ids: original.projects.map((project) => project.project_id),
-      bundle: original.runtime.bundle,
-    });
-    expect(Object.isFrozen(identity)).toBe(true);
-    expect(writes).not.toHaveBeenCalled();
-    expect(syncs).not.toHaveBeenCalled();
-    const loaded = loadRuntimeConfig(fixture.root);
-    const repositoryId = original.repository.repository_id + '-observed';
-    const changed = sourceBytes.toString('utf8').replace(/^(\s*repository_id:\s*).*$/mu, '$1' + repositoryId);
-    expect(expectReturned(() => parseRuntimeConfigYaml(changed)).repository.repository_id).toBe(repositoryId);
-    writeFileSync(fixture.configFile, changed);
-    writes.mockClear();
-    syncs.mockClear();
-    expect(readRuntimeConfigIdentityForObservation(fixture.root)).toEqual({ ...identity, repository_id: repositoryId });
-    expect(loaded.repository.repository_id).toBe(original.repository.repository_id);
-    expect(writes).not.toHaveBeenCalled();
-    expect(syncs).not.toHaveBeenCalled();
-    expect(() => readRuntimeConfigIdentityForObservation('.')).toThrow('repository root must be absolute');
-    expect(readFileSync(fixture.configFile, 'utf8')).toBe(changed);
-    expect(performance.now()).toBeLessThan(fixture.deadlineAt);
-    passed = true;
-  } finally {
-    writes.mockRestore();
-    syncs.mockRestore();
-    closeLegacyConfigFixture(fixture, passed);
-  }
-});
-
-import { captureCoverageConsumerBinding, assertCoverageConsumerBinding } from '../tooling/coverage-consumer-binding.ts';
-
-async function completeFreshUpgrade(
-  root: string,
-  operationId: string,
-  onPhase?: (phase: string) => void,
-): Promise<void> {
-  onPhase?.('upgrade module import');
-  onPhase?.('completed upgrade fixture');
-  await completeProjectUpgradeFixture(root, {
-    operationId,
-    actor: 'test-owner: activated runtime config reader',
-    instructionRef: 'tests/runtime-config-repair-boundary.test.ts',
-  });
-}
+const missingActivation =
+  'Project activation is missing while current .vida outputs remain; recover the existing upgrade before configuration access.';
 
 function finishActivatedConfigFixture(root: string, passed: boolean, deadlineAt: number): void {
   if (passed && performance.now() < deadlineAt) rmSync(root, { recursive: true, force: true });
@@ -106,9 +59,8 @@ function finishActivatedConfigFixture(root: string, passed: boolean, deadlineAt:
 function createLegacyConfigFixture() {
   const deadlineAt = performance.now() + 5000;
   const root = mkdtempSync(path.join(tmpdir(), 'config-repair-cache-'));
-  const config = expectReturned(() => parseRuntimeConfigYaml(sourceBytes.toString('utf8')));
 
-  for (const marker of config.repository.root_markers) {
+  for (const marker of originalConfig.repository.root_markers) {
     const target = path.join(root, marker);
     mkdirSync(path.dirname(target), { recursive: true });
 
@@ -116,7 +68,7 @@ function createLegacyConfigFixture() {
     else writeFileSync(target, 'fixture marker\n');
   }
 
-  for (const source of config.knowledge.sources.filter((item) => item.kind === 'local')) {
+  for (const source of originalConfig.knowledge.sources.filter((item) => item.kind === 'local')) {
     const target = path.join(root, source.location);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, 'fixture source\n');
@@ -146,6 +98,58 @@ function closeLegacyConfigFixture(
   }
 
   if (errors.length) throw new AggregateError(errors, 'Configuration fixture cleanup failed.');
+}
+
+function withLegacy(check: (fixture: ReturnType<typeof createLegacyConfigFixture>) => void) {
+  const fixture = createLegacyConfigFixture();
+  let passed = false;
+
+  try {
+    check(fixture);
+    passed = true;
+  } finally {
+    closeLegacyConfigFixture(fixture, passed);
+  }
+}
+
+function publishGate(root: string, bytes = Buffer.from('unvalidated gate fixture bytes\n')) {
+  const vida = path.join(root, '.vida');
+  const gate = path.join(vida, STORAGE_ADMISSION_GATE_FILE);
+  mkdirSync(vida, { recursive: true });
+  writeFileSync(gate, bytes);
+
+  return { vida, gate };
+}
+
+function observeGate(root: string, afterListing?: () => void) {
+  const seen = { checks: 0, listings: 0, guarded: false };
+  const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+
+  const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((requestedRoot) => {
+    const access = originalRequire(requestedRoot);
+
+    if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
+
+    return {
+      ...access,
+      observeFileExists(target: string, label: string) {
+        if (target === '.vida') seen.checks++;
+
+        if (target === '.vida/layout.v1.json' && label === 'project upgrade output evidence') seen.guarded = true;
+
+        return (access.observeFileExists ?? access.fileExists)(target, label);
+      },
+      listFiles(target: string, label: string) {
+        const entries = access.listFiles(target, label);
+
+        if (target === '.vida' && ++seen.listings === 1) afterListing?.();
+
+        return entries;
+      },
+    };
+  });
+
+  return { seen, [Symbol.dispose]: () => spy.mockRestore() };
 }
 
 type ObservedCasLock = { lock?: { name: string; bytes: Buffer<ArrayBuffer> } };
@@ -181,6 +185,61 @@ function observeLiveLayoutCasLock(root: string): { name: string; bytes: Buffer<A
   return observation.lock;
 }
 
+function assertLockCustody(kind: 'orphan-lock' | 'quarantine') {
+  const { root } = createLegacyConfigFixture();
+  const { vida } = publishGate(root);
+  const lock = observeLiveLayoutCasLock(root);
+  const orphan = kind === 'orphan-lock';
+  const name = orphan ? lock.name : '.' + lock.name + '.' + randomUUID() + '.reclaimed';
+  const bytes = orphan ? lock.bytes : Buffer.from('retained lock quarantine custody\n');
+  const file = path.join(vida, name);
+  writeFileSync(file, bytes, { flag: 'wx' });
+  const { dev, ino } = lstatSync(file, { bigint: true });
+
+  try {
+    const read = () => loadRuntimeConfig(root);
+
+    if (orphan) expect(read).toThrow(safeRepositoryAccess.SafeRepositoryLockContentionError);
+    else expect(read).toThrow(/quarantine .* pending|lock/i);
+    expect(readFileSync(file)).toEqual(bytes);
+    const after = lstatSync(file, { bigint: true });
+    expect(after.dev).toBe(dev);
+    expect(after.ino).toBe(ino);
+  } finally {
+    process.stderr.write(`Retained ${kind} configuration reader fixture: ${root}\n`);
+  }
+}
+
+test('configuration identity observation stays read-only and refreshes a warmed legacy cache', () => {
+  withLegacy((fixture) => {
+    using writes = spyOn(nodeFs, 'writeSync');
+    using syncs = spyOn(nodeFs, 'fsyncSync');
+    const identity = readRuntimeConfigIdentityForObservation(fixture.root);
+    expect(identity).toEqual({
+      repository_id: originalConfig.repository.repository_id,
+      project_ids: originalConfig.projects.map((project) => project.project_id),
+      bundle: originalConfig.runtime.bundle,
+    });
+    expect(Object.isFrozen(identity)).toBe(true);
+    expect(writes).not.toHaveBeenCalled();
+    expect(syncs).not.toHaveBeenCalled();
+    const loaded = loadRuntimeConfig(fixture.root);
+    const repositoryId = originalConfig.repository.repository_id + '-observed';
+    const changed = yaml.replace(/^(\s*repository_id:\s*).*$/mu, '$1' + repositoryId);
+    expect(expectReturned(() => parseRuntimeConfigYaml(changed)).repository.repository_id).toBe(repositoryId);
+    writeFileSync(fixture.configFile, changed);
+    writes.mockClear();
+    syncs.mockClear();
+    expect(readRuntimeConfigIdentityForObservation(fixture.root)).toEqual({ ...identity, repository_id: repositoryId });
+    expect(loaded.repository.repository_id).toBe(originalConfig.repository.repository_id);
+    expect(writes).not.toHaveBeenCalled();
+    expect(syncs).not.toHaveBeenCalled();
+    expect(() => readRuntimeConfigIdentityForObservation('.')).toThrow('repository root must be absolute');
+    expect(readFileSync(fixture.configFile, 'utf8')).toBe(changed);
+    expect(performance.now()).toBeLessThan(fixture.deadlineAt);
+  });
+});
+
 describe('current-v1 exact-byte config repair boundary', () => {
   test.each([
     ['prepared upgrade intent staging', '.vida/.upgrade-intent-reader-barrier.json'],
@@ -204,18 +263,13 @@ describe('current-v1 exact-byte config repair boundary', () => {
       const outputBytes = Buffer.from('retained reader barrier evidence\n');
       mkdirSync(path.dirname(outputPath), { recursive: true });
       writeFileSync(outputPath, outputBytes);
-      mkdirSync(path.join(root, '.vida'), { recursive: true });
-      writeFileSync(path.join(root, '.vida', STORAGE_ADMISSION_GATE_FILE), 'unvalidated gate fixture bytes\n');
+      publishGate(root);
       expect(existsSync(path.join(root, PROJECT_ACTIVATION_PATH))).toBe(false);
 
       if (performance.now() >= fixture.deadlineAt) throw new Error('Configuration reader fixture deadline expired.');
 
-      expect(() => loadRuntimeConfig(root)).toThrow(
-        'Project activation is missing while current .vida outputs remain; recover the existing upgrade before configuration access.',
-      );
-      expect(() => activeRuntimeConfigurationSource(access)).toThrow(
-        'Project activation is missing while current .vida outputs remain; recover the existing upgrade before configuration access.',
-      );
+      expect(() => loadRuntimeConfig(root)).toThrow(missingActivation);
+      expect(() => activeRuntimeConfigurationSource(access)).toThrow(missingActivation);
       expect(readFileSync(outputPath)).toEqual(outputBytes);
       expect(readFileSync(configFile)).toEqual(sourceBytes);
       expect(existsSync(path.join(root, PROJECT_ACTIVATION_PATH))).toBe(false);
@@ -227,98 +281,33 @@ describe('current-v1 exact-byte config repair boundary', () => {
   });
 
   test('uses legacy config with only the gate and keeps the root and both fresh barriers', () => {
-    const fixture = createLegacyConfigFixture();
-    const { root, configFile } = fixture;
-    const vida = path.join(root, '.vida');
-    const gate = path.join(vida, STORAGE_ADMISSION_GATE_FILE);
-    const gateBytes = Buffer.from('intentionally unvalidated gate bytes\n');
-    mkdirSync(vida);
-    writeFileSync(gate, gateBytes);
-    let vidaExistenceChecks = 0;
-    let vidaListings = 0;
-    const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
-
-    const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((requestedRoot) => {
-      const access = originalRequire(requestedRoot);
-
-      if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
-
-      return {
-        ...access,
-        observeFileExists(target: string, label: string): boolean {
-          if (target === '.vida') vidaExistenceChecks++;
-
-          return (access.observeFileExists ?? access.fileExists)(target, label);
-        },
-        listFiles(target: string, label: string): readonly string[] {
-          if (target === '.vida') vidaListings++;
-
-          return access.listFiles(target, label);
-        },
-      };
-    });
-
-    let retain = true;
-
-    try {
+    withLegacy(({ root, configFile }) => {
+      const gateBytes = Buffer.from('intentionally unvalidated gate bytes\n');
+      const { vida, gate } = publishGate(root, gateBytes);
+      using probe = observeGate(root);
       const loaded = loadRuntimeConfig(root);
       expect(capturedRuntimeConfigurationBinding(loaded).source).toBe('agent-runtime.config.v1.yaml');
       expect(readFileSync(configFile)).toEqual(sourceBytes);
       expect(readFileSync(gate)).toEqual(gateBytes);
       expect(readdirSync(vida)).toEqual([STORAGE_ADMISSION_GATE_FILE]);
-      expect(vidaExistenceChecks).toBeGreaterThanOrEqual(2);
-      expect(vidaListings).toBeGreaterThanOrEqual(2);
-      retain = false;
-    } finally {
-      accessSpy.mockRestore();
-      closeLegacyConfigFixture(fixture, !retain);
-    }
+      expect(probe.seen.checks).toBeGreaterThanOrEqual(2);
+      expect(probe.seen.listings).toBeGreaterThanOrEqual(2);
+    });
   });
 
   test('uses old guarded probes when the gate has any additional unknown entry', () => {
-    const fixture = createLegacyConfigFixture();
-    const { root, configFile } = fixture;
-    const vida = path.join(root, '.vida');
-    const extra = path.join(vida, 'owner-data.bin');
-    const extraBytes = Buffer.from('preserve unknown owner data\n');
-    mkdirSync(vida);
-    writeFileSync(path.join(vida, STORAGE_ADMISSION_GATE_FILE), 'unvalidated gate fixture bytes\n');
-    writeFileSync(extra, extraBytes);
-    let sawGuardedLayoutProbe = false;
-    let vidaExistenceChecks = 0;
-    const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
-
-    const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((requestedRoot) => {
-      const access = originalRequire(requestedRoot);
-
-      if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
-
-      return {
-        ...access,
-        observeFileExists(target: string, label: string): boolean {
-          if (target === '.vida') vidaExistenceChecks++;
-
-          if (target === '.vida/layout.v1.json' && label === 'project upgrade output evidence')
-            sawGuardedLayoutProbe = true;
-
-          return (access.observeFileExists ?? access.fileExists)(target, label);
-        },
-      };
-    });
-
-    let retain = true;
-
-    try {
+    withLegacy(({ root, configFile }) => {
+      const { vida } = publishGate(root);
+      const extra = path.join(vida, 'owner-data.bin');
+      const extraBytes = Buffer.from('preserve unknown owner data\n');
+      writeFileSync(extra, extraBytes);
+      using probe = observeGate(root);
       expect(capturedRuntimeConfigurationBinding(loadRuntimeConfig(root)).source).toBe('agent-runtime.config.v1.yaml');
-      expect(sawGuardedLayoutProbe).toBe(true);
-      expect(vidaExistenceChecks).toBeGreaterThanOrEqual(2);
+      expect(probe.seen.guarded).toBe(true);
+      expect(probe.seen.checks).toBeGreaterThanOrEqual(2);
       expect(readFileSync(configFile)).toEqual(sourceBytes);
       expect(readFileSync(extra)).toEqual(extraBytes);
-      retain = false;
-    } finally {
-      accessSpy.mockRestore();
-      closeLegacyConfigFixture(fixture, !retain);
-    }
+    });
   });
 
   test.each([
@@ -327,62 +316,36 @@ describe('current-v1 exact-byte config repair boundary', () => {
     ['activation', PROJECT_ACTIVATION_PATH],
     ['upgrade intent', PROJECT_UPGRADE_OPERATION_PATH],
   ])('final barrier catches %s published after initial listing', (_label, relativePath) => {
-    const fixture = createLegacyConfigFixture();
-    const { root } = fixture;
-    const vida = path.join(root, '.vida');
+    const { root } = createLegacyConfigFixture();
+    publishGate(root);
     const injected = path.join(root, relativePath);
     const injectedBytes = Buffer.from('reader barrier published between listings\n');
-    mkdirSync(vida, { recursive: true });
-    writeFileSync(path.join(vida, STORAGE_ADMISSION_GATE_FILE), 'unvalidated gate fixture bytes\n');
-    let vidaListings = 0;
-    const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
-
-    const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((requestedRoot) => {
-      const access = originalRequire(requestedRoot);
-
-      if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
-
-      return {
-        ...access,
-        listFiles(target: string, label: string): readonly string[] {
-          const entries = access.listFiles(target, label);
-
-          if (target === '.vida' && ++vidaListings === 1) {
-            mkdirSync(path.dirname(injected), { recursive: true });
-            writeFileSync(injected, injectedBytes);
-          }
-
-          return entries;
-        },
-      };
-    });
 
     try {
+      using probe = observeGate(root, () => {
+        mkdirSync(path.dirname(injected), { recursive: true });
+        writeFileSync(injected, injectedBytes);
+      });
+
       expect(() => loadRuntimeConfig(root)).toThrow('runtime configuration source changed during its read.');
 
-      if (relativePath === PROJECT_ACTIVATION_PATH) expect(vidaListings).toBe(1);
-      else expect(vidaListings).toBeGreaterThanOrEqual(2);
+      if (relativePath === PROJECT_ACTIVATION_PATH) expect(probe.seen.listings).toBe(1);
+      else expect(probe.seen.listings).toBeGreaterThanOrEqual(2);
       expect(readFileSync(injected)).toEqual(injectedBytes);
     } finally {
-      accessSpy.mockRestore();
       process.stderr.write(`Retained raced configuration reader fixture: ${root}\n`);
     }
   });
 
   test('blocks and preserves a persistent upgrade intent', () => {
-    const fixture = createLegacyConfigFixture();
-    const { root } = fixture;
-    mkdirSync(path.join(root, '.vida'), { recursive: true });
-    writeFileSync(path.join(root, '.vida', STORAGE_ADMISSION_GATE_FILE), 'unvalidated gate fixture bytes\n');
+    const { root } = createLegacyConfigFixture();
+    publishGate(root);
     const intent = path.join(root, '.vida/project-upgrade.v1.json');
     const intentBytes = Buffer.from('retained unresolved upgrade intent\n');
-    mkdirSync(path.dirname(intent), { recursive: true });
     writeFileSync(intent, intentBytes);
 
     try {
-      expect(() => loadRuntimeConfig(root)).toThrow(
-        'Project activation is missing while current .vida outputs remain; recover the existing upgrade before configuration access.',
-      );
+      expect(() => loadRuntimeConfig(root)).toThrow(missingActivation);
       expect(readFileSync(intent)).toEqual(intentBytes);
     } finally {
       process.stderr.write(`Retained unresolved upgrade-intent fixture: ${root}\n`);
@@ -391,54 +354,11 @@ describe('current-v1 exact-byte config repair boundary', () => {
 
   test.skipIf(process.platform !== 'linux')(
     'rejects and preserves an orphan own-PID layout CAS lock observed in .vida',
-    () => {
-      const fixture = createLegacyConfigFixture();
-      const { root } = fixture;
-      const vida = path.join(root, '.vida');
-      mkdirSync(vida, { recursive: true });
-      writeFileSync(path.join(vida, STORAGE_ADMISSION_GATE_FILE), 'unvalidated gate fixture bytes\n');
-      const { name: lockName, bytes: lockBytes } = observeLiveLayoutCasLock(root);
-      const lockPath = path.join(vida, lockName);
-      writeFileSync(lockPath, lockBytes, { flag: 'wx' });
-      const identity = lstatSync(lockPath, { bigint: true });
-
-      try {
-        expect(() => loadRuntimeConfig(root)).toThrow(safeRepositoryAccess.SafeRepositoryLockContentionError);
-        expect(readFileSync(lockPath)).toEqual(lockBytes);
-        const after = lstatSync(lockPath, { bigint: true });
-        expect(after.dev).toBe(identity.dev);
-        expect(after.ino).toBe(identity.ino);
-      } finally {
-        process.stderr.write(`Retained orphan-lock configuration reader fixture: ${root}\n`);
-      }
-    },
+    () => assertLockCustody('orphan-lock'),
   );
-
   test.skipIf(process.platform !== 'linux')(
     'rejects a UUID retained layout-lock quarantine without changing its custody',
-    () => {
-      const fixture = createLegacyConfigFixture();
-      const { root } = fixture;
-      const vida = path.join(root, '.vida');
-      mkdirSync(vida, { recursive: true });
-      writeFileSync(path.join(vida, STORAGE_ADMISSION_GATE_FILE), 'unvalidated gate fixture bytes\n');
-      const { name: lockName } = observeLiveLayoutCasLock(root);
-      const quarantineName = '.' + lockName + '.' + randomUUID() + '.reclaimed';
-      const quarantinePath = path.join(vida, quarantineName);
-      const quarantineBytes = Buffer.from('retained lock quarantine custody\n');
-      writeFileSync(quarantinePath, quarantineBytes, { flag: 'wx' });
-      const identity = lstatSync(quarantinePath, { bigint: true });
-
-      try {
-        expect(() => loadRuntimeConfig(root)).toThrow(/quarantine .* pending|lock/i);
-        expect(readFileSync(quarantinePath)).toEqual(quarantineBytes);
-        const after = lstatSync(quarantinePath, { bigint: true });
-        expect(after.dev).toBe(identity.dev);
-        expect(after.ino).toBe(identity.ino);
-      } finally {
-        process.stderr.write(`Retained quarantine configuration reader fixture: ${root}\n`);
-      }
-    },
+    () => assertLockCustody('quarantine'),
   );
 
   test('rejects the previous physical identity after replacing a consumer directory at the same path', async () => {
@@ -589,7 +509,7 @@ describe('current-v1 exact-byte config repair boundary', () => {
     expect(() => validateRuntimeConfigRepairTargetBytes(sourceBytes, '.')).toThrow(/absolute/);
     expect(() =>
       validateRuntimeConfigRepairTargetBytes(
-        Buffer.from(sourceBytes.toString('utf8').replace('AgentRuntimeConfig/v1', 'AgentRuntimeConfig/v2')),
+        Buffer.from(yaml.replace('AgentRuntimeConfig/v1', 'AgentRuntimeConfig/v2')),
         repositoryRoot,
       ),
     ).toThrow();
@@ -602,12 +522,7 @@ describe('current-v1 exact-byte config repair boundary', () => {
   }, 20_000);
 
   test('reloads changed root bytes and binds the new authorized object to that repository', () => {
-    const fixture = createLegacyConfigFixture();
-    const { root, configFile } = fixture;
-    const yaml = sourceBytes.toString('utf8');
-    let retain = true;
-
-    try {
+    withLegacy(({ root, configFile }) => {
       const first = loadRuntimeConfig(root);
 
       const changed = yaml.replace(
@@ -624,18 +539,11 @@ describe('current-v1 exact-byte config repair boundary', () => {
       expect(loadRuntimeConfig(root)).toBe(next);
       expect(Object.isFrozen(next)).toBe(true);
       expect(() => assertLoadedRuntimeConfig(next, root)).not.toThrow();
-      retain = false;
-    } finally {
-      closeLegacyConfigFixture(fixture, !retain);
-    }
+    });
   });
 
   test('captures an immutable origin binding from successful legacy loads', () => {
-    const fixture = createLegacyConfigFixture();
-    const { root } = fixture;
-    let retain = true;
-
-    try {
+    withLegacy(({ root }) => {
       const loaded = loadRuntimeConfig(root);
       const binding = capturedRuntimeConfigurationBinding(loaded);
       const sha256 = new Bun.CryptoHasher('sha256').update(sourceBytes).digest('hex');
@@ -645,36 +553,22 @@ describe('current-v1 exact-byte config repair boundary', () => {
         source_digest: `agent-runtime.config.v1.yaml:${sha256}`,
       });
       expect(Object.isFrozen(binding)).toBe(true);
-      retain = false;
-    } finally {
-      closeLegacyConfigFixture(fixture, !retain);
-    }
+    });
   });
 
   test('does not bind repair targets or forged config objects as loaded origins', () => {
-    const fixture = createLegacyConfigFixture();
-    const { root } = fixture;
-    let retain = true;
-
-    try {
+    withLegacy(({ root }) => {
       const loaded = loadRuntimeConfig(root);
       expect(capturedRuntimeConfigurationBinding(loaded).repository_root).toBe(root);
       const repairTarget = validateRuntimeConfigRepairTargetBytes(sourceBytes, root);
       const forged = { ...loaded };
       expect(() => capturedRuntimeConfigurationBinding(repairTarget)).toThrow(/successful loadRuntimeConfig/);
       expect(() => capturedRuntimeConfigurationBinding(forged)).toThrow(/successful loadRuntimeConfig/);
-      retain = false;
-    } finally {
-      closeLegacyConfigFixture(fixture, !retain);
-    }
+    });
   });
 
   test('captures comment-only source byte drift and keeps the previous binding immutable', () => {
-    const fixture = createLegacyConfigFixture();
-    const { root, configFile } = fixture;
-    let retain = true;
-
-    try {
+    withLegacy(({ root, configFile }) => {
       const first = loadRuntimeConfig(root);
       const firstBinding = capturedRuntimeConfigurationBinding(first);
       const changedBytes = Buffer.concat([sourceBytes, Buffer.from('# origin-only comment drift\n')]);
@@ -694,44 +588,62 @@ describe('current-v1 exact-byte config repair boundary', () => {
       expect(Object.isFrozen(firstBinding)).toBe(true);
       expect(Object.isFrozen(nextBinding)).toBe(true);
       expect(capturedRuntimeConfigurationBinding(first)).toBe(firstBinding);
-      retain = false;
-    } finally {
-      closeLegacyConfigFixture(fixture, !retain);
-    }
+    });
   });
 });
+
+function activatedDiagnostics() {
+  const diagnosticEnabled = process.env.VIDA_ACTIVATED_CONFIG_PHASE_DIAGNOSTIC === '1';
+  const diagnosticStartedAt = performance.now();
+  const phases: { phase: string; elapsed_ms: number }[] = [];
+  let currentPhase = 'fixture construction';
+  let phaseStartedAt = diagnosticStartedAt;
+  const diagnostic = 'activated-config-phase-v1';
+
+  function markPhase(nextPhase?: string) {
+    if (!diagnosticEnabled) return;
+    const entry = { phase: currentPhase, elapsed_ms: performance.now() - phaseStartedAt };
+    phases.push(entry);
+    process.stderr.write(JSON.stringify({ diagnostic, ...entry }) + '\n');
+    currentPhase = nextPhase ?? '';
+    phaseStartedAt = performance.now();
+  }
+
+  function report(passed: boolean) {
+    markPhase();
+
+    if (diagnosticEnabled)
+      process.stderr.write(
+        JSON.stringify({
+          diagnostic,
+          passed,
+          case_deadline_ms: 90_000,
+          elapsed_ms: performance.now() - diagnosticStartedAt,
+          phases,
+        }) + '\n',
+      );
+  }
+
+  return { markPhase, report };
+}
 
 describe('activated project config reader closure', () => {
   test('loads completed project config and rejects changed receipt identity after warming its cache', async () => {
     const deadlineAt = performance.now() + 90_000;
-    const diagnosticEnabled = process.env.VIDA_ACTIVATED_CONFIG_PHASE_DIAGNOSTIC === '1';
-    const diagnosticStartedAt = performance.now();
-    const phases: { phase: string; elapsed_ms: number }[] = [];
-    let currentPhase = 'fixture construction';
-    let phaseStartedAt = diagnosticStartedAt;
+    const { markPhase, report } = activatedDiagnostics();
     let cleanupRoot: string | undefined;
     let passed = false;
-
-    const markPhase = (nextPhase?: string): void => {
-      if (!diagnosticEnabled) return;
-      const now = performance.now();
-      const elapsed_ms = now - phaseStartedAt;
-      phases.push({ phase: currentPhase, elapsed_ms });
-      process.stderr.write(
-        `${JSON.stringify({
-          diagnostic: 'activated-config-phase-v1',
-          phase: currentPhase,
-          elapsed_ms,
-        })}\n`,
-      );
-      currentPhase = nextPhase ?? '';
-      phaseStartedAt = performance.now();
-    };
 
     try {
       const root = await makeFreshRepository('config-repair-activated-shared-', { includeLocalInstructions: false });
       cleanupRoot = root;
-      await completeFreshUpgrade(root, 'config-reader-activated-shared-001', markPhase);
+      markPhase('upgrade module import');
+      markPhase('completed upgrade fixture');
+      await completeProjectUpgradeFixture(root, {
+        operationId: 'config-reader-activated-shared-001',
+        actor: 'test-owner: activated runtime config reader',
+        instructionRef: 'tests/runtime-config-repair-boundary.test.ts',
+      });
       markPhase('activated config reader success');
       const loaded = expectReturned(() => loadRuntimeConfig(root));
       markPhase('active config capability probe');
@@ -790,19 +702,7 @@ describe('activated project config reader closure', () => {
 
         if (cleanupRoot !== undefined) finishActivatedConfigFixture(cleanupRoot, passed, deadlineAt);
       } finally {
-        markPhase();
-
-        if (diagnosticEnabled) {
-          process.stderr.write(
-            `${JSON.stringify({
-              diagnostic: 'activated-config-phase-v1',
-              passed,
-              case_deadline_ms: 90_000,
-              elapsed_ms: performance.now() - diagnosticStartedAt,
-              phases,
-            })}\n`,
-          );
-        }
+        report(passed);
       }
     }
   }, 90_000);
