@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
+
 // Inlined value guards: keeping these imports would close the src -> tooling -> src module cycle
 // (src/config/runtime-package-access.ts and src/orchestration/scoped-source-snapshot.ts import this inventory).
 // Bodies are byte-equivalent to the src contracts predicates they replace; the src copies stay canonical
@@ -266,20 +267,29 @@ function globRegExp(pattern: string): RegExp {
   return new RegExp(result + '$');
 }
 
-function isPackedFile(file: string, patterns: readonly RegExp[]): boolean {
-  return patterns.some((pattern) => pattern.test(file));
+function pathMatcher(patterns: readonly string[]) {
+  const exact = new Set<string>();
+  const globs: RegExp[] = [];
+
+  for (const pattern of patterns) {
+    if (pattern.includes('*')) globs.push(globRegExp(pattern));
+    else exact.add(pattern);
+  }
+
+  return (file: string) => exact.has(file) || globs.some((pattern) => pattern.test(file));
 }
 
-function includedByPackageFiles(file: string, included: readonly RegExp[], excluded: readonly RegExp[]): boolean {
-  return isPackedFile(file, included) && !isPackedFile(file, excluded);
+function packageFileSelection(patterns: readonly string[]) {
+  const included = pathMatcher(patterns.filter((pattern) => !pattern.startsWith('!')));
+
+  const excluded = pathMatcher(patterns.flatMap((pattern) => (pattern.startsWith('!') ? [pattern.slice(1)] : [])));
+
+  return { included, selected: (file: string) => included(file) && !excluded(file) };
 }
 
 /** One owner for package-files glob selection, including exclusions and recursive `**`. */
 export function selectMaintainedSourcePaths(files: readonly string[], patterns: readonly string[]): string[] {
-  const included = patterns.flatMap((pattern) => (pattern.startsWith('!') ? [] : [globRegExp(pattern)]));
-  const excluded = patterns.flatMap((pattern) => (pattern.startsWith('!') ? [globRegExp(pattern.slice(1))] : []));
-
-  return files.filter((file) => includedByPackageFiles(file, included, excluded)).sort(comparePaths);
+  return files.filter(packageFileSelection(patterns).selected).sort(comparePaths);
 }
 
 function isInventoryManifest(value: unknown): value is InventoryManifest {
@@ -314,20 +324,19 @@ export function maintainedSourceInventory(
   const packageJson = inventoryManifest(bytes);
 
   const packagePatterns = packageJson.files.map((entry) => String(entry).replaceAll('\\', '/'));
-  const packedPatterns = packagePatterns.map(globRegExp);
+  const { included, selected } = packageFileSelection(packagePatterns);
   const allTypescriptSources = sourceFiles(path.join(root, 'src'), '.ts', root, [], access).sort(comparePaths);
   const allBinSources = sourceFiles(path.join(root, 'bin'), ['.mjs', '.ts'], root, [], access).sort(comparePaths);
-  const typescriptSources = selectMaintainedSourcePaths(allTypescriptSources, packagePatterns);
-  const binSources = selectMaintainedSourcePaths(allBinSources, packagePatterns);
+  const typescriptSources = allTypescriptSources.filter(selected);
+  const binSources = allBinSources.filter(selected);
   const sourceFilesForMutation = [...typescriptSources, ...binSources].sort(comparePaths);
 
   const publicBinSources = Object.values(packageJson.bin ?? {})
     .map((entry) => String(entry).replaceAll('\\', '/').replace(/^\.\//u, ''))
     .sort(comparePaths);
 
-  const missingPublicBins = publicBinSources.filter(
-    (file) => !allBinSources.includes(file) || !isPackedFile(file, packedPatterns),
-  );
+  // An explicitly excluded public bin is reported separately in missingPackageSources.
+  const missingPublicBins = publicBinSources.filter((file) => !allBinSources.includes(file) || !included(file));
 
   const missingBunCoverageSources = bunCoverageSources.filter((file) => !typescriptSources.includes(file));
 

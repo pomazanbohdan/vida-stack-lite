@@ -14,7 +14,7 @@ import {
 
 test.serial('package selection compiles patterns once per call and observes changed inputs', () => {
   const files = Object.freeze(['src/nested/b.ts', 'src/a.ts', 'src/a.ts', 'src/private/no.ts', 'bin/main.ts']);
-  const patterns = ['src/**', 'bin/*.ts', '!src/private/**'];
+  const patterns = ['src/**', 'bin/*.ts', '!src/private/**', 'src/a.ts', '!bin/unlisted.ts'];
   const originalRegExp = globalThis.RegExp;
   const observations: { selected: string[]; constructions: number }[] = [];
   let constructions = 0;
@@ -47,7 +47,7 @@ test.serial('package selection compiles patterns once per call and observes chan
     ['src/a.ts', 'src/a.ts'],
   ]);
 
-  for (const observation of observations) expect(observation.constructions).toBe(patterns.length);
+  for (const observation of observations) expect(observation.constructions).toBe(3);
   expect(files).toEqual(['src/nested/b.ts', 'src/a.ts', 'src/a.ts', 'src/private/no.ts', 'bin/main.ts']);
 });
 
@@ -95,40 +95,46 @@ test('initialization resource copying preserves sources and excludes exact custo
   }
 });
 
+function fixtureWriter(root: string) {
+  return (relative: string, contents: string): void => {
+    const target = path.join(root, relative);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, contents);
+  };
+}
+
+function writeRuntimeInventoryFixture(write: ReturnType<typeof fixtureWriter>): void {
+  write('package.json', JSON.stringify({ files: ['src/**'], bin: {} }));
+  write('src/host.ts', 'export const host = true;\n');
+  write('tooling/maintained-source-inventory.ts', 'export {};\n');
+  write('schemas/.x.schema.json', '{"title":"real hidden schema"}\n');
+  write('schemas/.ordinary-hidden/kept.schema.json', '{"title":"ordinary hidden source"}\n');
+  write('schemas/.x.schema.json.cas.lock.reclaim.extra/owner.json', '{"title":"ordinary lookalike"}\n');
+  write('schemas/foo.schema.json', '{"title":"ordinary schema"}\n');
+  write('schemas/foo.schema.json.lock.reclaim.extra/owner.json', '{"title":"ordinary lock lookalike"}\n');
+  write('TESTING.md', 'testing input\n');
+  write('.bun-version', '1.4.2\n');
+  write('bun.lock', '{}\n');
+  write('bunfig.toml', '[install]\n');
+  write('tooling/build-standalone.ts', 'export {};\n');
+  write('tooling/standalone-dependency-capture.ts', 'export {};\n');
+  write('tooling/pack-sdk.ts', 'export {};\n');
+  write('tooling/owned-staging.ts', 'export {};\n');
+  write('tooling/owned-cleanup-completion.ts', 'export {};\n');
+  write('instructions/runtime.md', 'runtime instruction\n');
+  write('templates/agent.md', 'agent template\n');
+
+  for (const file of ['documentation/transition-proof.js', 'index.js', 'runtime.js', 'trusted-host.js'])
+    write(`dist/src/${file}`, 'export {};\n');
+  write('dist/schemas/runtime.schema.json', '{"title":"dist schema"}\n');
+}
+
 test('runtime executable inventory excludes lock reclaim metadata while retaining hidden schema sources', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-runtime-inventory-cas-'));
 
   try {
-    function write(relative: string, contents: string): void {
-      const target = path.join(root, relative);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, contents);
-    }
-
-    write('package.json', JSON.stringify({ files: ['src/**'], bin: {} }));
-    write('src/host.ts', 'export const host = true;\n');
-    write('tooling/maintained-source-inventory.ts', 'export {};\n');
-    write('schemas/.x.schema.json', '{"title":"real hidden schema"}\n');
-    write('schemas/.ordinary-hidden/kept.schema.json', '{"title":"ordinary hidden source"}\n');
-    write('schemas/.x.schema.json.cas.lock.reclaim.extra/owner.json', '{"title":"ordinary lookalike"}\n');
-    write('schemas/foo.schema.json', '{"title":"ordinary schema"}\n');
-    write('schemas/foo.schema.json.lock.reclaim.extra/owner.json', '{"title":"ordinary lock lookalike"}\n');
-    write('TESTING.md', 'testing input\n');
-    write('.bun-version', '1.4.2\n');
-    write('bun.lock', '{}\n');
-    write('bunfig.toml', '[install]\n');
-    write('tooling/build-standalone.ts', 'export {};\n');
-    write('tooling/standalone-dependency-capture.ts', 'export {};\n');
-    write('tooling/pack-sdk.ts', 'export {};\n');
-    write('tooling/owned-staging.ts', 'export {};\n');
-    write('tooling/owned-cleanup-completion.ts', 'export {};\n');
-    write('instructions/runtime.md', 'runtime instruction\n');
-    write('templates/agent.md', 'agent template\n');
-
-    for (const file of ['documentation/transition-proof.js', 'index.js', 'runtime.js', 'trusted-host.js'])
-      write(`dist/src/${file}`, 'export {};\n');
-    write('dist/schemas/runtime.schema.json', '{"title":"dist schema"}\n');
-
+    const write = fixtureWriter(root);
+    writeRuntimeInventoryFixture(write);
     const uuid = '01234567-89ab-cdef-0123-456789abcdef';
 
     const metadata = [
@@ -218,11 +224,7 @@ test('maintained bin inventory lists each directory once for MJS and TS sources'
   const root = mkdtempSync(path.join(tmpdir(), 'maintained-source-inventory-'));
 
   try {
-    function write(relative: string, contents: string): void {
-      const target = path.join(root, relative);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, contents);
-    }
+    const write = fixtureWriter(root);
 
     write('package.json', JSON.stringify({ files: ['bin/**', '!bin/excluded/**'], bin: { vida: './bin/z.ts' } }));
 
@@ -249,6 +251,17 @@ test('maintained bin inventory lists each directory once for MJS and TS sources'
       ['bin/nested', 1],
     ]);
     expect(inventory.repositoryOnlySources).toEqual(['bin/excluded/x.ts']);
+
+    const manifest = Buffer.from(
+      JSON.stringify({
+        files: ['bin/**', '!bin/z.ts'],
+        bin: { vida: './bin/z.ts' },
+      }),
+    );
+
+    const excluded = maintainedSourceInventory(root, access, manifest);
+    expect(excluded.binSources).not.toContain('bin/z.ts');
+    expect(excluded.missingPackageSources).toContain('bin/z.ts');
     expect(
       runtimeManifestExecutableInventory([{ path: 'bin/z.ts' }, { path: 'bin/a.mjs' }, { path: 'bin/readme.md' }]),
     ).toEqual(['bin/a.mjs', 'bin/z.ts']);

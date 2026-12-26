@@ -2546,9 +2546,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    },
-    "anti-slop/require-readable-spacing": {
-      "count": 1
     }
   },
   "tooling/mutation-assertion-context.ts": {
