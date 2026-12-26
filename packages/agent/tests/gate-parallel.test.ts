@@ -25,6 +25,7 @@ test('focused gates resolve SDK consumers before launch and keep broad selection
 
   expect(exact).toEqual([pure]);
   expect(selectedTestsRequireSdkArtifacts(exact ?? [])).toBe(false);
+  expect(selectedTestsRequireSdkArtifacts(['tests/runtime-package-access-reuse.test.ts'])).toBe(true);
 
   for (const file of ['./' + sdk, sdk.replaceAll('/', '\\'), path.resolve(import.meta.dirname, '..', sdk)]) {
     const mixed = selectedGateFiles([pure, file]);

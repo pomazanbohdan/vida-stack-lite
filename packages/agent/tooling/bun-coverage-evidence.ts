@@ -1145,6 +1145,7 @@ const sdkArtifactTestPaths = [
   'tests/run-entrypoint-prepared-work.test.ts',
   'tests/runtime-config-rebind.test.ts',
   'tests/runtime-config-rebind-source.test.ts',
+  'tests/runtime-package-access-reuse.test.ts',
   'tests/scoped-source-snapshot.test.ts',
   'tests/stopped-source-capture.test.ts',
   'tests/task-source-binding-operations.test.ts',
