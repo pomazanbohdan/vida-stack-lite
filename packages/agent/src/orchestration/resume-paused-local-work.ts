@@ -107,6 +107,12 @@ function resolvePausedLocalRelease(
     'no exact owner-attributed released ticket is available',
   );
   assertReleasedClaim(prior, oldClaim);
+  requireResume(
+    isStringValue(release.operation_id) &&
+      !release.operation_id.startsWith('stopped-source-release-') &&
+      !release.operation_id.startsWith('writer-admission-release-'),
+    'stopped release requires writer correction',
+  );
   assertOwnerRelease(prior, release);
   assertReleaseHistory(ledger, prior, release);
 

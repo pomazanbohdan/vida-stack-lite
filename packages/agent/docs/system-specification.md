@@ -3469,19 +3469,38 @@ Recovery requires the original recorded token, matching held fence and starting
 head. Pending state grants no authority. While pending, the workspace refuses
 fence release, consumer migration, maintenance reconciliation changes and
 completed-operation replay. After success a repeat by the same fence operation
-returns the stored receipt. Every suspended,
-unsuperseded, incomplete Work must keep an exact earlier locator or have exactly
-one released ticket with its release in the closing Ledger, with a matching
-Journal; several releases, no release, a retained stopped-source or terminal
-synthesis capture, or pending research bookkeeping refuse the rollover. An
+returns the stored receipt. Every suspended, unsuperseded, incomplete Work
+must retain an exact earlier locator or have a matching Journal and a proven
+release in the closing Ledger. Ordinary pauses need one released ticket.
+Missing or ambiguous releases, terminal synthesis captures and pending research
+bookkeeping refuse the rollover. An
 unanswered read-only request on a paused Work does not refuse it: the request has
 no write effect, and a refusal would prevent replacement after rollover.
+
+A single stopped writer capture on an uncorrected PLAN or EXECUTE Work uses
+`stopped_release` exclusively. Its `StoppedReleaseArchiveLocator/v1` binds
+the same pause point and archive as an ordinary locator, with the failed
+action ID and capture digest in place of the three release IDs. The receipt
+identifies the exact release operation, ticket and ordered claims. The earlier
+handoff to this writer can coexist only when its release matches the original
+Ledger. Neither release can authorize ordinary resume or read-only repair.
+Other stopped captures remain fenced.
+
+The original ticket and claim prefixes, FIFO sequence base and generation
+before contour freezes identify the capture segment. From that segment
+through the active Ledger, each rollover increments generation once,
+each frozen contour increments it once more, and every new ticket consumes
+one sequence number. Publication and both readers check that continuity.
+Capture retry refuses any later overlapping grant, including a released
+grant or a reused claim ID in another segment. Writer reacquisition checks
+competitors against the active Ledger and still requires the same config,
+current Work and Journal, CAS and an execution-only lease.
 
 A read-only replacement activation or report on the paused Work moves the
 locator's `journal_version` in the same transaction as the Journal write. Any
 other version change between pause and resume refuses. Draining active work,
-automatic triggering, the writer-correction and config-rebind archive
-readers, schema installation on a working store and activation remain open.
+automatic triggering, the config-rebind archive reader, schema installation on
+a working store and activation remain open.
 
 Risk filtering preserves each action's original configured assignment index.
 The configured DAG's declared terminal stages identify terminal synthesis

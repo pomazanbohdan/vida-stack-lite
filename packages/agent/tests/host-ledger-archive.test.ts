@@ -8,6 +8,11 @@ import { coordinationLedgerJson, type CoordinationLedger } from '../src/contract
 import { canonicalJson } from '../src/contracts/public-ingress.ts';
 import { HostStateStore } from '../src/host-state.ts';
 import {
+  assertStoppedReleaseContinuity,
+  insertWorkspaceLedgerArchive,
+  rolloverSuccessor,
+} from '../src/config/host-ledger-archive.ts';
+import {
   assertNoPausedLocalContenders,
   rolloverReleaseSelector,
   validatePausedLocalReleaseProvenance,
@@ -210,6 +215,50 @@ test('historical lookup binds the final closed head without changing the active 
     expect(database.serialize()).toEqual(before);
   }));
 
+test('capture retry inspects released claims even when a later archive reuses IDs', () =>
+  withArchiveDatabase((database) => {
+    const { receipt } = fixture(database);
+
+    const later = {
+      ...historical,
+      revision: 13,
+      open_generation: 2,
+      next_sequence: 3,
+      tickets: historical.tickets.map((ticket) => ({ ...ticket, generation: 2, sequence: 2 })),
+      claims: historical.claims.map((claim) => ({ ...claim, generation: 2 })),
+      operations: historical.operations.map((operation) => ({
+        ...operation,
+        from_ledger_revision: 12,
+        to_ledger_revision: 13,
+      })),
+    };
+
+    const live = rolloverSuccessor(later);
+    const head = { revision: later.revision, digest: digest(coordinationLedgerJson(later)) };
+
+    insertWorkspaceLedgerArchive(database, Buffer.from(coordinationLedgerJson(later)), {
+      ...receipt,
+      schema: 'LedgerRolloverReceipt/v2',
+      operation_id: 'later-rollover',
+      maintenance_generation: 2,
+      start_head: head,
+      archived_head: head,
+      new_head: { revision: live.revision, digest: digest(coordinationLedgerJson(live)) },
+    });
+    expect(() =>
+      assertStoppedReleaseContinuity(database, workspace_id, historical, live, ['file:disjoint']),
+    ).not.toThrow();
+    expect(() =>
+      assertStoppedReleaseContinuity(database, workspace_id, historical, rolloverSuccessor(historical)),
+    ).toThrow(/continuity/u);
+    expect(() => assertStoppedReleaseContinuity(database, workspace_id, historical, live, [resource])).toThrow(
+      /newer scope grant/u,
+    );
+    expect(() =>
+      assertStoppedReleaseContinuity(database, workspace_id, historical, { ...live, next_sequence: 4 }),
+    ).toThrow(/continuity/u);
+  }));
+
 test('archive release provenance validates independently from active contender eligibility', () =>
   withArchiveDatabase((database) => {
     const { store, key } = fixture(database);
@@ -230,6 +279,10 @@ test('archive release provenance validates independently from active contender e
     );
 
     expect(provenance).toEqual({ prior, oldClaim });
+    const stopped = { ...archived, operations: [{ ...release, operation_id: 'stopped-source-release-failed' }] };
+    expect(() =>
+      validatePausedLocalReleaseProvenance([resource], stopped, identity, owner.thread_id, 'source-1', owner.ticket_id),
+    ).toThrow(/requires writer correction/u);
     expect(() =>
       validatePausedLocalReleaseProvenance(
         [resource],

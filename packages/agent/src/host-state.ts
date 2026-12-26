@@ -12,11 +12,13 @@ import { rolloverReleaseSelector } from './orchestration/resume-paused-local-wor
 import {
   assertNoPendingRollover,
   assertRolloverPublication,
+  assertStoppedReleaseContinuity,
+  readStoppedReleaseLedger,
   bindPendingRollover,
   insertWorkspaceLedgerArchive,
   insertWorkspacePausedReleaseLocator,
   readPausedLocator,
-  readVerifiedLedgerArchive,
+  verifyRetainedArchives,
   readWorkspaceLedgerArchive,
   readWorkspaceLedgerRollover,
   readWorkspacePausedReleaseArchive,
@@ -25,7 +27,6 @@ import {
   type LedgerArchiveKey,
   type LedgerRolloverReceipt,
   type PausedReleasePoint,
-  type PausedReleaseLocator,
 } from './config/host-ledger-archive.js';
 import { assertLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
 import { isRecord as isObjectRecord } from './contracts/forward-controller-values.js';
@@ -462,7 +463,22 @@ function stoppedSourceRelease(
   ledger: CoordinationLedger,
   record: Readonly<ReturnType<typeof decodeStoppedSourceCaptureRetryRecord>>,
   actionId: string,
+  publishing = false,
 ) {
+  const original = validateCoordinationLedgerV1(record.original_ledger);
+  requireState(original.ok, 'stopped-source capture original release scope is invalid');
+  const before = original.ledger;
+  requireState(
+    before.workspace_id === ledger.workspace_id &&
+      validGateVersion(record.ledger_version) &&
+      record.ledger_version.revision === before.revision + 1 &&
+      record.ledger_version.revision <= ledger.revision &&
+      before.next_sequence - before.tickets.length === ledger.next_sequence - ledger.tickets.length &&
+      before.open_generation - before.contours.length === ledger.open_generation - ledger.contours.length &&
+      before.tickets.every((entry, i) => ledger.tickets[i]?.ticket_id === entry.ticket_id) &&
+      before.claims.every((entry, i) => ledger.claims[i]?.claim_id === entry.claim_id),
+    'stopped-source capture release segment differs',
+  );
   const operation = ledger.operations.find((entry) => entry.operation_id === 'stopped-source-release-' + actionId);
   const ticket = ledger.tickets.find((entry) => entry.ticket_id === operation?.ticket_id);
 
@@ -477,12 +493,29 @@ function stoppedSourceRelease(
   );
   const claims = ledger.claims.filter((entry) => entry.ticket_id === ticket.ticket_id);
 
+  if (publishing) {
+    requireState(
+      ledger.operations.every(
+        (entry, index) =>
+          entry.kind !== 'release' ||
+          entry.work_id !== ticket.work_id ||
+          entry === operation ||
+          (entry.operation_id === 'writer-admission-release-' + ticket.ticket_id &&
+            index < before.operations.length &&
+            sameJson(entry, before.operations[index], coordinationComponentJson)),
+      ) &&
+        ledger.operations.filter((entry) => entry.kind === 'release' && entry.ticket_id === ticket.ticket_id).length ===
+          1,
+      'Ledger rollover needs a unique stopped release',
+    );
+  }
+
   requireState(
     Array.isArray(record.released_claims) && sameJson(claims, record.released_claims, coordinationComponentJson),
     'stopped-source capture released lineage changed',
   );
 
-  return { ticket, claims };
+  return { ticket, claims, before };
 }
 
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
@@ -10634,22 +10667,36 @@ export class HostStateStore {
     ledger: CoordinationLedger,
     closing: { readonly operation_id: string; readonly archive: LedgerArchiveKey },
   ): readonly RolloverPause[] {
-    const retained: { locator: PausedReleaseLocator; work: WorkState }[] = [];
+    const retained: {
+      locator: RolloverPause['locator'];
+      work: WorkState;
+      capture?: StoppedSourceCaptureReceiptRecord;
+    }[] = [];
+
     let selectClosingRelease: ReturnType<typeof rolloverReleaseSelector> | undefined;
 
     const pauses = works.flatMap<RolloverPause>((work) => {
       if (work.lifecycle.phase === 'COMPLETE' || work.request_transition?.successor_work_id != null) return [];
       const workId = work.binding.lifecycle_work_id;
 
-      for (const table of ['agent_host_stopped_source_capture', 'agent_host_historical_terminal_synthesis_capture']) {
-        requireState(
-          !historyTableExists(this.#database, table) ||
+      const captures = historyTableExists(this.#database, 'agent_host_stopped_source_capture')
+        ? this.#database
+            .query<{ attempt: number; action_id: string }, [string, string]>(
+              'SELECT attempt,action_id FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=? LIMIT 2',
+            )
+            .all(this.#workspaceId, workId)
+        : [];
+
+      requireState(
+        (captures.length === 0 || (captures.length === 1 && work.execution.status === 'suspended')) &&
+          (!historyTableExists(this.#database, 'agent_host_historical_terminal_synthesis_capture') ||
             this.#database
-              .query(`SELECT 1 FROM ${table} WHERE workspace_id=? AND work_id=?`)
-              .get(this.#workspaceId, workId) === null,
-          'Ledger rollover has no archive locator for this retained capture',
-        );
-      }
+              .query(
+                'SELECT 1 FROM agent_host_historical_terminal_synthesis_capture WHERE workspace_id=? AND work_id=?',
+              )
+              .get(this.#workspaceId, workId) === null),
+        'Ledger rollover has no archive locator for this retained capture',
+      );
 
       if (work.execution.status !== 'suspended') return [];
 
@@ -10679,8 +10726,59 @@ export class HostStateStore {
       };
 
       const existing = readPausedLocator(this.#database, this.#workspaceId, point);
+      const capture = captures[0];
+
+      if (capture) {
+        const actionId = capture.action_id;
+        const { verified, record, digest } = this.#resolveWriterCapture(identity, journal.attempt, actionId, work);
+
+        const failed = settledSessionItems(journal.state).observed.filter(
+          (item) => item.observation?.status === 'reported_failed',
+        );
+
+        requireState(
+          capture.attempt === journal.attempt &&
+            failed.length === 1 &&
+            sameJson(failed[0]!.observation, verified.observation) &&
+            sameJson(point.work_version, record.work_version) &&
+            sameJson(point.journal_version, verified.capturedJournalVersion) &&
+            (work.lifecycle.phase === 'PLAN' || work.lifecycle.phase === 'EXECUTE') &&
+            work.lifecycle.assurance.correction_count === 0 &&
+            !journal.state.corrective_execution,
+          'Ledger rollover stopped capture binding differs',
+        );
+
+        if (existing) {
+          requireState(
+            existing.schema === 'StoppedReleaseArchiveLocator/v1' &&
+              existing.capture_digest === digest &&
+              existing.action_id === actionId,
+            'stopped release locator differs from its capture',
+          );
+          retained.push({ locator: existing, work, capture: record });
+
+          return [{ point, locator: existing, insert: false }];
+        }
+
+        stoppedSourceRelease(ledger, record, actionId, true);
+
+        return [
+          {
+            point,
+            insert: true,
+            locator: {
+              schema: 'StoppedReleaseArchiveLocator/v1',
+              ...point,
+              ...closing,
+              action_id: actionId,
+              capture_digest: digest,
+            },
+          },
+        ];
+      }
 
       if (existing) {
+        requireState(existing.schema === 'PausedReleaseArchiveLocator/v1', 'stopped release capture missing');
         retained.push({ locator: existing, work });
 
         return [{ point, locator: existing, insert: false }];
@@ -10705,26 +10803,37 @@ export class HostStateStore {
     });
 
     // Decode one historical segment at a time, once per phase regardless of its pause count.
-    for (const group of Map.groupBy(retained, ({ locator }) => canonicalJson(locator.archive)).values()) {
-      const archived = readVerifiedLedgerArchive(this.#database, this.#workspaceId, group[0]!.locator.archive);
-      const selectArchivedRelease = rolloverReleaseSelector(archived.ledger);
+    verifyRetainedArchives(this.#database, this.#workspaceId, ledger, retained, {
+      phase: 'preflight',
+      inspect: (group, archived) => {
+        const selectArchivedRelease = rolloverReleaseSelector(archived.ledger);
 
-      for (const { locator, work } of group) {
-        const release = selectArchivedRelease(
-          work.binding.allowed_resources,
-          locator.identity,
-          work.binding.work_source_revision,
-        );
+        for (const { locator, work, capture } of group) {
+          if (locator.schema === 'StoppedReleaseArchiveLocator/v1') {
+            requireState(
+              capture !== undefined && archived.receipt.operation_id === locator.operation_id,
+              'stopped release archive differs',
+            );
+            stoppedSourceRelease(archived.ledger, capture, locator.action_id, true);
+            continue;
+          }
 
-        requireState(
-          archived.receipt.operation_id === locator.operation_id &&
-            release.ticket_id === locator.ticket_id &&
-            release.claim_id === locator.claim_id &&
-            release.release_operation_id === locator.release_operation_id,
-          'paused release locator differs from its archived release',
-        );
-      }
-    }
+          const release = selectArchivedRelease(
+            work.binding.allowed_resources,
+            locator.identity,
+            work.binding.work_source_revision,
+          );
+
+          requireState(
+            archived.receipt.operation_id === locator.operation_id &&
+              release.ticket_id === locator.ticket_id &&
+              release.claim_id === locator.claim_id &&
+              release.release_operation_id === locator.release_operation_id,
+            'paused release locator differs from its archived release',
+          );
+        }
+      },
+    });
 
     return pauses;
   }
@@ -18583,7 +18692,7 @@ export class HostStateStore {
     if (!(verified && verified.actionId === actionId))
       throw new HostStateError('writer correction capture receipt is foreign or inconsistent');
 
-    return { verified, record: stored.record };
+    return { verified, record: stored.record, digest: stored.digest };
   }
 
   /**
@@ -18653,7 +18762,7 @@ export class HostStateStore {
         'writer correction reacquisition requires a failed develop action',
       );
 
-      const { verified, record } = this.#resolveWriterCapture(
+      const { verified, record, digest } = this.#resolveWriterCapture(
         input.identity,
         input.attempt,
         item.request.action_id,
@@ -18665,7 +18774,24 @@ export class HostStateStore {
           sameJson(verified.capturedJournalVersion, { revision: row!.revision, digest: row!.digest }),
         'writer correction capture receipt does not bind the current journal',
       );
-      const { ticket: priorTicket, claims } = stoppedSourceRelease(ledger!, record, verified.actionId);
+
+      const archived = readStoppedReleaseLedger(
+        this.#database,
+        this.#workspaceId,
+        {
+          identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
+          attempt: input.attempt,
+          run_id: journal.run_id,
+          work_version: host.workVersion!,
+          journal_version: verified.capturedJournalVersion,
+        },
+        verified.actionId,
+        digest,
+      );
+
+      const { ticket: priorTicket, claims } = stoppedSourceRelease(archived ?? ledger, record, verified.actionId);
+
+      if (archived) assertStoppedReleaseContinuity(this.#database, this.#workspaceId, archived, ledger);
       requireState(
         record.original_work.lease?.thread_id === input.nativeSessionHandle &&
           record.original_work.lease.ticket_id === priorTicket.ticket_id &&
@@ -18687,7 +18813,7 @@ export class HostStateStore {
       requireState(
         !ledger!.tickets.some(
           (ticket) =>
-            ticket.ticket_id !== priorTicket.ticket_id &&
+            (archived !== undefined || ticket.ticket_id !== priorTicket.ticket_id) &&
             ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
             ticket.sequence < ledger!.next_sequence &&
             ticket.exclusive_resources.some((resource) => reacquisitionResources.includes(resource)),
@@ -20311,20 +20437,36 @@ export class HostStateStore {
           throw new HostStateError('stopped-source capture retry follows journal change');
 
         requireState(current.ledger !== null, 'stopped-source capture retry missing ledger');
-        const { ticket: releasedTicket } = stoppedSourceRelease(current.ledger, record, observation.action_id);
-        const originalLedger = validateCoordinationLedgerV1(record.original_ledger);
 
-        if (!originalLedger.ok) throw new HostStateError('stopped-source capture original release scope is invalid');
+        const archived = readStoppedReleaseLedger(
+          this.#database,
+          this.#workspaceId,
+          {
+            identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
+            attempt: input.attempt,
+            run_id: current.work.execution.run_id!,
+            work_version: current.workVersion!,
+            journal_version: { revision: journal.revision, digest: journal.digest },
+          },
+          observation.action_id,
+          existing.digest,
+        );
+
+        const segment = archived ?? current.ledger;
+        const { ticket: releasedTicket, before } = stoppedSourceRelease(segment, record, observation.action_id);
         const resources = releasedTicket.exclusive_resources;
-        const oldClaims = new Set(originalLedger.ledger.claims.map((entry) => entry.claim_id));
+        const oldClaims = new Set(before.claims.map((entry) => entry.claim_id));
         requireState(
-          !current.ledger.claims.some(
+          !segment.claims.some(
             (entry) =>
               entry.resources.some((resource) => resources.includes(resource)) &&
               (entry.status === 'active' || !oldClaims.has(entry.claim_id)),
           ),
           'stopped-source capture retry follows newer scope grant',
         );
+
+        if (archived)
+          assertStoppedReleaseContinuity(this.#database, this.#workspaceId, archived, current.ledger, resources);
         // Other disjoint work may advance shared coordination without reviving this old invocation.
 
         return current;

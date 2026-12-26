@@ -82,9 +82,18 @@ const pausedReleaseLocatorSchema = z.strictObject({
   archive: archiveKeySchema,
 });
 
-export type PausedReleaseLocator = Readonly<z.infer<typeof pausedReleaseLocatorSchema>>;
+const stoppedReleaseLocatorSchema = pausedReleaseLocatorSchema
+  .omit({ ticket_id: true, claim_id: true, release_operation_id: true })
+  .extend({
+    schema: z.literal('StoppedReleaseArchiveLocator/v1'),
+    action_id: textSchema,
+    capture_digest: digestSchema,
+  });
+
+const releaseLocatorSchema = z.discriminatedUnion('schema', [pausedReleaseLocatorSchema, stoppedReleaseLocatorSchema]);
 
 const locatorProjection = z.strictObject({
+  kind: z.enum(['paused_release', 'stopped_release']),
   operation_id: textSchema,
   archived_revision: revisionSchema,
   archived_digest: digestSchema,
@@ -105,21 +114,24 @@ export type PausedReleasePoint = Readonly<
 export function readPausedLocator(database: Database, workspaceId: string, point: PausedReleasePoint) {
   const rows = queryWorkspaceRowsUnknown(
     database,
-    'SELECT operation_id,archived_revision,archived_digest,digest,' +
+    'SELECT kind,operation_id,archived_revision,archived_digest,digest,' +
       `CASE WHEN length(CAST(payload AS BLOB))<=${MAX_CANONICAL_BYTES} THEN payload END AS payload,` +
       `CASE WHEN length(CAST(payload AS BLOB))<=${MAX_CANONICAL_BYTES} THEN CAST(payload AS BLOB) END AS payload_bytes ` +
-      "FROM agent_host_ledger_archive_locator WHERE workspace_id=? AND kind='paused_release' " +
-      'AND work_id=? AND attempt=? AND run_id=? AND work_revision=?',
+      'FROM agent_host_ledger_archive_locator WHERE workspace_id=? ' +
+      'AND work_id=? AND attempt=? AND run_id=? AND work_revision=? LIMIT 2',
     [workspaceId, point.identity.work_id, point.attempt, point.run_id, point.work_version.revision],
   );
 
   if (rows.length === 0) return undefined;
+
+  if (rows.length !== 1) throw new Error('ambiguous release locator');
   const row = locatorProjection.parse(rows[0]);
   const decoded = decodeWorkspaceSqlPayload(row.payload, row.payload_bytes, 'paused release locator', database);
-  const locator = pausedReleaseLocatorSchema.parse(decoded.value);
+  const locator = releaseLocatorSchema.parse(decoded.value);
   const { identity, attempt, run_id, work_version, journal_version } = locator;
 
   if (
+    (row.kind === 'stopped_release') !== (locator.schema === 'StoppedReleaseArchiveLocator/v1') ||
     canonicalJson(locator) !== decoded.payload ||
     canonicalJsonDigest(locator) !== row.digest ||
     canonicalJsonDigest({ identity, attempt, run_id, work_version, journal_version }) !== canonicalJsonDigest(point) ||
@@ -137,6 +149,9 @@ export function readWorkspacePausedReleaseArchive(database: Database, workspaceI
   const locator = readPausedLocator(database, workspaceId, point);
 
   if (!locator) return undefined;
+
+  if (locator.schema !== 'PausedReleaseArchiveLocator/v1')
+    throw new Error('stopped release requires writer correction');
   const archived = readVerifiedLedgerArchive(database, workspaceId, locator.archive);
 
   if (archived.receipt.operation_id !== locator.operation_id)
@@ -145,13 +160,148 @@ export function readWorkspacePausedReleaseArchive(database: Database, workspaceI
   return { ledger: archived.ledger, locator };
 }
 
+export function readStoppedReleaseLedger(
+  database: Database,
+  workspaceId: string,
+  point: PausedReleasePoint,
+  actionId: string,
+  captureDigest: string,
+) {
+  if (!hasLedgerRolloverSchema(database)) return undefined;
+  const locator = readPausedLocator(database, workspaceId, point);
+
+  if (!locator) return undefined;
+
+  if (
+    locator.schema !== 'StoppedReleaseArchiveLocator/v1' ||
+    locator.action_id !== actionId ||
+    locator.capture_digest !== captureDigest
+  )
+    throw new Error('stopped release locator differs from its capture');
+  const archived = readVerifiedLedgerArchive(database, workspaceId, locator.archive);
+
+  if (archived.receipt.operation_id !== locator.operation_id)
+    throw new Error('stopped release locator differs from its archive rollover');
+
+  return archived.ledger;
+}
+
+/** A rollover clears tickets and contours. Each later admission consumes one sequence and each freeze one generation. */
+export function assertStoppedReleaseContinuity(
+  database: Database,
+  workspaceId: string,
+  first: CoordinationLedger,
+  live: CoordinationLedger,
+  retryResources?: readonly string[],
+  inspect?: (archive: ReturnType<typeof readVerifiedLedgerArchive>) => void,
+  publishedHead?: LedgerRolloverReceipt['archived_head'],
+) {
+  let prior = first;
+
+  function advance(next: CoordinationLedger) {
+    if (
+      next.revision <= prior.revision ||
+      next.next_sequence !== prior.next_sequence + next.tickets.length ||
+      next.tickets.some((ticket, index) => ticket.sequence !== prior.next_sequence + index) ||
+      next.open_generation !== prior.open_generation + 1 + next.contours.length ||
+      next.contours.some(
+        (contour, index) => contour.generation !== prior.open_generation + 1 + index || contour.frozen !== true,
+      )
+    )
+      throw new Error('stopped release archive continuity differs');
+
+    if (
+      retryResources &&
+      next.claims.some((claim) => claim.resources.some((resource) => retryResources.includes(resource)))
+    )
+      throw new Error('stopped-source capture retry follows newer scope grant');
+    prior = next;
+  }
+
+  const rows = database.query<{ archived_revision: number; archived_digest: string }, [string, number]>(
+    'SELECT archived_revision,archived_digest FROM main.agent_host_ledger_archive WHERE workspace_id=? AND archived_revision>? ORDER BY archived_revision',
+  );
+
+  for (const row of rows.iterate(workspaceId, first.revision)) {
+    // Only final readback has already verified the closing segment at this exact revision.
+    if (row.archived_revision === publishedHead?.revision && row.archived_digest === publishedHead.digest) continue;
+
+    if (row.archived_revision >= live.revision) throw new Error('stopped release archive continuity differs');
+
+    const archived = readVerifiedLedgerArchive(database, workspaceId, {
+      workspace_id: workspaceId,
+      revision: row.archived_revision,
+      digest: row.archived_digest,
+    });
+
+    advance(archived.ledger);
+    inspect?.(archived);
+  }
+
+  advance(live);
+}
+
 export type RolloverPause = {
   readonly point: PausedReleasePoint;
-  readonly locator: PausedReleaseLocator;
+  readonly locator: Readonly<z.infer<typeof releaseLocatorSchema>>;
   readonly insert: boolean;
 };
 
-/** Recheck all links after the last write. Share only verified receipts within this transaction. */
+/** Visit each referenced segment once. A retained capture also needs the entire suffix, even segments without links. */
+export function verifyRetainedArchives<T extends Pick<RolloverPause, 'locator'>>(
+  database: Database,
+  workspace: string,
+  live: CoordinationLedger,
+  links: readonly T[],
+  verification:
+    | { phase: 'readback'; plan: LedgerRolloverReceipt }
+    | {
+        phase: 'preflight';
+        inspect: (group: readonly T[], archived: ReturnType<typeof readVerifiedLedgerArchive>) => void;
+      },
+) {
+  const groups = Map.groupBy(links, ({ locator }) => canonicalJson(locator.archive));
+
+  const first = links
+    .filter(({ locator }) => locator.schema === 'StoppedReleaseArchiveLocator/v1')
+    .sort((a, b) => a.locator.archive.revision - b.locator.archive.revision)[0]?.locator.archive;
+
+  function visit(archived: ReturnType<typeof readVerifiedLedgerArchive>) {
+    const key = canonicalJson({ workspace_id: workspace, ...archived.receipt.archived_head });
+    const group = groups.get(key);
+
+    if (!group) return;
+
+    if (group.some(({ locator }) => locator.operation_id !== archived.receipt.operation_id))
+      throw new Error('paused release locator differs from its archive rollover');
+
+    if (verification.phase === 'preflight') verification.inspect(group, archived);
+    groups.delete(key);
+  }
+
+  if (first) {
+    const start = readVerifiedLedgerArchive(database, workspace, first);
+    visit(start);
+    assertStoppedReleaseContinuity(
+      database,
+      workspace,
+      start.ledger,
+      live,
+      undefined,
+      visit,
+      verification.phase === 'readback' ? verification.plan.archived_head : undefined,
+    );
+  }
+
+  for (const group of groups.values()) {
+    const key = group[0]!.locator.archive;
+
+    if (first && key.revision >= first.revision) throw new Error('stopped release archive continuity differs');
+    visit(readVerifiedLedgerArchive(database, workspace, key));
+  }
+}
+
+/** Recheck all links after the last write, independently of preflight. */
 export function assertRolloverPublication(
   database: Database,
   plan: LedgerRolloverReceipt,
@@ -160,26 +310,27 @@ export function assertRolloverPublication(
   if (!database.inTransaction) throw new Error('Ledger rollover readback requires its publication transaction');
   const workspace = plan.workspace_id;
   const key = { workspace_id: workspace, ...plan.archived_head };
-  const { receipt } = readVerifiedLedgerArchive(database, workspace, key);
+  const { receipt, ledger } = readVerifiedLedgerArchive(database, workspace, key);
 
   if (canonicalJson(receipt) !== canonicalJson(plan)) throw new Error('Ledger rollover receipt differs from plan');
-  const verified = new Map([[canonicalJson(key), receipt]]);
+  verifyRetainedArchives(
+    database,
+    workspace,
+    ledger,
+    pauses.filter((pause) => !pause.insert),
+    { phase: 'readback', plan },
+  );
 
-  for (const { point, locator } of pauses) {
+  for (const { point, locator, insert } of pauses) {
     const actual = readPausedLocator(database, workspace, point);
 
     if (!actual || canonicalJson(actual) !== canonicalJson(locator))
       throw new Error('paused release locator differs from rollover plan');
 
-    const id = canonicalJson(actual.archive);
-    let archived = verified.get(id);
-
-    if (!archived) {
-      archived = readVerifiedLedgerArchive(database, workspace, actual.archive).receipt;
-      verified.set(id, archived);
-    }
-
-    if (archived.operation_id !== actual.operation_id)
+    if (
+      insert &&
+      (canonicalJson(actual.archive) !== canonicalJson(key) || actual.operation_id !== receipt.operation_id)
+    )
       throw new Error('paused release locator differs from its archive rollover');
   }
 }
@@ -269,14 +420,14 @@ export function insertWorkspaceLedgerArchive(
     );
 }
 
-export function insertWorkspacePausedReleaseLocator(database: Database, locator: PausedReleaseLocator): void {
-  const checked = pausedReleaseLocatorSchema.parse(locator);
+export function insertWorkspacePausedReleaseLocator(database: Database, locator: RolloverPause['locator']): void {
+  const checked = releaseLocatorSchema.parse(locator);
 
   database
     .query('INSERT INTO agent_host_ledger_archive_locator VALUES (?,?,?,?,?,?,?,?,?,?,?)')
     .run(
       checked.archive.workspace_id,
-      'paused_release',
+      checked.schema === 'StoppedReleaseArchiveLocator/v1' ? 'stopped_release' : 'paused_release',
       checked.identity.work_id,
       checked.attempt,
       checked.run_id,
@@ -330,7 +481,7 @@ export function readWorkspaceLedgerArchive(database: Database, workspaceId: stri
   return readVerifiedLedgerArchive(database, workspaceId, locator).ledger;
 }
 
-export function readVerifiedLedgerArchive(database: Database, workspaceId: string, locator: LedgerArchiveKey) {
+function readVerifiedLedgerArchive(database: Database, workspaceId: string, locator: LedgerArchiveKey) {
   const key = archiveKeySchema.parse(locator);
 
   if (key.workspace_id !== workspaceId) throw new Error('historical Ledger key belongs to another workspace');

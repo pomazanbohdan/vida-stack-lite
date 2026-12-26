@@ -18,7 +18,7 @@ import {
   type WorkItemSelection,
 } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import { sourceCaptureRecord } from '../src/config/receipt-payload-boundary.ts';
+import { archiveCapturedWriter, checkCaptureDrift } from './helpers/stopped-release-archive.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import { HostStateStore, openHostStateDatabase, inspectHostWorkspaceDatabase } from '../src/host-state.ts';
@@ -622,7 +622,7 @@ async function buildFixture(
     closeWorkspaceDatabaseWithAdmission(initializationDatabase);
   }
 
-  const ledger = openConfiguredMastraSessionLedger(root),
+  let ledger = openConfiguredMastraSessionLedger(root),
     store = ledger.hostState;
 
   setupCloses.push(() => ledger.close());
@@ -1735,8 +1735,17 @@ async function buildFixture(
     root,
     config,
     workspace,
-    ledger,
-    store,
+    get ledger() {
+      return ledger;
+    },
+    get store() {
+      return store;
+    },
+    reopen() {
+      ledger.close();
+      ledger = openConfiguredMastraSessionLedger(root);
+      store = ledger.hostState;
+    },
     identity,
     input,
     source,
@@ -4146,6 +4155,14 @@ test(
       const c = f.captureInput({ containedReviews: false, recordedFailure: true });
       f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
 
+      await archiveCapturedWriter(
+        f,
+        () => f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent }),
+        () => a2bReacquire(f),
+      );
+
+      f.reopen();
+
       const reviewGeneration = completeHost(f.store.readHostStateSnapshot(f.identity)).work.lifecycle.assurance
         .review_generation;
 
@@ -4732,40 +4749,7 @@ test(
 
     try {
       captureRecordedWriterFailure(f);
-      const db = openHostStateDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.workspace);
-
-      try {
-        const row = required(
-          db
-            .query<{ payload: string; digest: string }, [string]>(
-              'SELECT payload,digest FROM agent_host_stopped_source_capture WHERE workspace_id=?',
-            )
-            .get(f.workspace),
-          'writer capture',
-        );
-
-        const record: unknown = JSON.parse(row.payload);
-
-        if (!isRecord(record) || !isRecord(record.release_operation)) throw new Error('Missing capture release');
-        const update = db.query('UPDATE agent_host_stopped_source_capture SET payload=?,digest=? WHERE workspace_id=?');
-
-        for (const change of [
-          { released_claims: [] },
-          { release_operation: { ...record.release_operation, decision_pointer: 'foreign' } },
-        ]) {
-          const altered = sourceCaptureRecord({ ...record, ...change });
-
-          expect(update.run(altered.payload, altered.digest, f.workspace).changes).toBe(1);
-          const suspended = f.inspect();
-
-          expect(() => a2bReacquire(f)).toThrow('released lineage changed');
-          expect(f.inspect()).toEqual(suspended);
-        }
-
-        expect(update.run(row.payload, row.digest, f.workspace).changes).toBe(1);
-      } finally {
-        closeWorkspaceDatabaseWithAdmission(db);
-      }
+      checkCaptureDrift(f, () => a2bReacquire(f));
 
       a2bReacquire(f);
       a2bAuthorize(f, ['AGENT.sidecar.md']);
