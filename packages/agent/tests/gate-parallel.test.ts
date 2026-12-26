@@ -26,6 +26,7 @@ test('focused gates resolve SDK consumers before launch and keep broad selection
   expect(exact).toEqual([pure]);
   expect(selectedTestsRequireSdkArtifacts(exact ?? [])).toBe(false);
   expect(selectedTestsRequireSdkArtifacts(['tests/runtime-package-access-reuse.test.ts'])).toBe(true);
+  expect(selectedTestsRequireSdkArtifacts(['tests/bun/host-state-correction-repair-normalize.test.ts'])).toBe(true);
 
   const continuation = discovered.filter((file) => file.startsWith('tests/initial-source-continuation-'));
   expect(continuation).toContain('tests/initial-source-continuation-recovery-none.test.ts');
