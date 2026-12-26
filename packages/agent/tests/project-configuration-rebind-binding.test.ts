@@ -218,9 +218,6 @@ function fixture(): Fixture {
     plan,
   };
 
-  resign(operation);
-  persist(root, operation);
-
   return {
     root,
     access,
@@ -252,11 +249,29 @@ test('initial activation accepts matching current config and exact input digests
   rmSync(root, { recursive: true, force: true });
 });
 
-test('completed project split rebind accepts exact operation, target inputs, and receipt beforeimage', () => {
+function withBinding(check: (value: Fixture, verify: (inputs?: ProjectConfigurationInputTexts) => () => void) => void) {
   const value = fixture();
-  let passed = false;
+
+  const verify = (current = value.inputs) => {
+    resign(value.operation);
+    persist(value.root, value.operation);
+
+    return () =>
+      assertCurrentProjectConfigurationBinding(value.access, value.config, value.inputDigest, value.receipt, current);
+  };
 
   try {
+    check(value, verify);
+  } catch (error) {
+    console.error('Retained project configuration rebind fixture at', value.root);
+    throw error;
+  }
+
+  rmSync(value.root, { recursive: true, force: true });
+}
+
+test('completed project split rebind accepts exact operation, target inputs, and receipt beforeimage', () => {
+  withBinding((value, verify) => {
     expect(value.receipt.configuration_rebind_id).toBe(operationId);
     const baselineReceipt: unknown = JSON.parse(value.operation.plan.baseline_receipt);
 
@@ -269,213 +284,68 @@ test('completed project split rebind accepts exact operation, target inputs, and
         configuration_rebind_id: null,
       }),
     );
-    expect(() =>
-      assertCurrentProjectConfigurationBinding(
-        value.access,
-        value.config,
-        value.inputDigest,
-        value.receipt,
-        value.inputs,
-      ),
-    ).not.toThrow();
-    passed = true;
-  } finally {
-    if (passed) rmSync(value.root, { recursive: true, force: true });
-    else console.error(`Retained project configuration rebind fixture at ${value.root}`);
-  }
+    expect(verify()).not.toThrow();
+  });
 });
 
 test('completed rebind rejects a plan whose operation identity differs from its receipt pointer', () => {
-  const value = fixture();
-  let passed = false;
-
-  try {
+  withBinding((value, verify) => {
     value.operation.plan.operation_id = 'different-operation';
-    resign(value.operation);
-    persist(value.root, value.operation);
-    expect(() =>
-      assertCurrentProjectConfigurationBinding(
-        value.access,
-        value.config,
-        value.inputDigest,
-        value.receipt,
-        value.inputs,
-      ),
-    ).toThrow('operation identity differs');
-    passed = true;
-  } finally {
-    if (passed) rmSync(value.root, { recursive: true, force: true });
-    else console.error(`Retained project configuration rebind fixture at ${value.root}`);
-  }
+    expect(verify()).toThrow('operation identity differs');
+  });
 });
 
 test('completed rebind rejects repository identity drift even when the plan is rehashed', () => {
-  const value = fixture();
-  let passed = false;
-
-  try {
+  withBinding((value, verify) => {
     value.operation.plan.repository_id = 'foreign-repository';
-    resign(value.operation);
-    persist(value.root, value.operation);
-    expect(() =>
-      assertCurrentProjectConfigurationBinding(
-        value.access,
-        value.config,
-        value.inputDigest,
-        value.receipt,
-        value.inputs,
-      ),
-    ).toThrow('repository differs');
-    passed = true;
-  } finally {
-    if (passed) rmSync(value.root, { recursive: true, force: true });
-    else console.error(`Retained project configuration rebind fixture at ${value.root}`);
-  }
+    expect(verify()).toThrow('repository differs');
+  });
 });
 
 test('completed rebind rejects target input bytes that no longer match their frozen hash', () => {
-  const value = fixture();
-  let passed = false;
-
-  try {
+  withBinding((value, verify) => {
     value.operation.plan.target_inputs.project.text += '# changed\n';
-    resign(value.operation);
-    persist(value.root, value.operation);
-    expect(() =>
-      assertCurrentProjectConfigurationBinding(
-        value.access,
-        value.config,
-        value.inputDigest,
-        value.receipt,
-        value.inputs,
-      ),
-    ).toThrow('input bytes differ');
-    passed = true;
-  } finally {
-    if (passed) rmSync(value.root, { recursive: true, force: true });
-    else console.error(`Retained project configuration rebind fixture at ${value.root}`);
-  }
+    expect(verify()).toThrow('input bytes differ');
+  });
 });
 
 test('completed rebind rejects a target input digest that does not bind its fixed text set', () => {
-  const value = fixture();
-  let passed = false;
-
-  try {
+  withBinding((value, verify) => {
     value.operation.plan.target_inputs.input_digest = sha256('different input set');
-    resign(value.operation);
-    persist(value.root, value.operation);
-    expect(() =>
-      assertCurrentProjectConfigurationBinding(
-        value.access,
-        value.config,
-        value.inputDigest,
-        value.receipt,
-        value.inputs,
-      ),
-    ).toThrow('Project configuration rebind input digest differs');
-    passed = true;
-  } finally {
-    if (passed) rmSync(value.root, { recursive: true, force: true });
-    else console.error(`Retained project configuration rebind fixture at ${value.root}`);
-  }
+    expect(verify()).toThrow('Project configuration rebind input digest differs');
+  });
 });
 
 test('completed rebind rejects current input text that differs from the frozen target set', () => {
-  const value = fixture();
-  let passed = false;
-
-  try {
+  withBinding((value, verify) => {
     const changedInputs = { ...value.inputs, flows: `${value.inputs.flows}# changed\n` };
-    expect(() =>
-      assertCurrentProjectConfigurationBinding(
-        value.access,
-        value.config,
-        value.inputDigest,
-        value.receipt,
-        changedInputs,
-      ),
-    ).toThrow('Project text inputs differ from rebind target');
-    passed = true;
-  } finally {
-    if (passed) rmSync(value.root, { recursive: true, force: true });
-    else console.error(`Retained project configuration rebind fixture at ${value.root}`);
-  }
+    expect(verify(changedInputs)).toThrow('Project text inputs differ from rebind target');
+  });
 });
 
 test('completed rebind requires the applied phase', () => {
-  const value = fixture();
-  let passed = false;
-
-  try {
+  withBinding((value, verify) => {
     value.operation.phase = 'fenced';
-    persist(value.root, value.operation);
-    expect(() =>
-      assertCurrentProjectConfigurationBinding(
-        value.access,
-        value.config,
-        value.inputDigest,
-        value.receipt,
-        value.inputs,
-      ),
-    ).toThrow('not applied');
-    passed = true;
-  } finally {
-    if (passed) rmSync(value.root, { recursive: true, force: true });
-    else console.error(`Retained project configuration rebind fixture at ${value.root}`);
-  }
+    expect(verify()).toThrow('not applied');
+  });
 });
 
 test('completed rebind requires maintenance to be released', () => {
-  const value = fixture();
-  let passed = false;
-
-  try {
+  withBinding((value, verify) => {
     value.operation.maintenance_released = false;
-    persist(value.root, value.operation);
-    expect(() =>
-      assertCurrentProjectConfigurationBinding(
-        value.access,
-        value.config,
-        value.inputDigest,
-        value.receipt,
-        value.inputs,
-      ),
-    ).toThrow('maintenance is not released');
-    passed = true;
-  } finally {
-    if (passed) rmSync(value.root, { recursive: true, force: true });
-    else console.error(`Retained project configuration rebind fixture at ${value.root}`);
-  }
+    expect(verify()).toThrow('maintenance is not released');
+  });
 });
 
 test('completed rebind rejects a receipt beforeimage whose operation pointer did not advance', () => {
-  const value = fixture();
-  let passed = false;
-
-  try {
+  withBinding((value, verify) => {
     const beforeReceipt: unknown = JSON.parse(value.operation.plan.baseline_receipt);
 
     if (!isPlainRecord(beforeReceipt)) throw new Error('Expected a receipt beforeimage object');
-    const before = beforeReceipt;
-    before.configuration_rebind_id = operationId;
-    value.operation.plan.baseline_receipt = JSON.stringify(before);
-    resign(value.operation);
-    persist(value.root, value.operation);
-    expect(() =>
-      assertCurrentProjectConfigurationBinding(
-        value.access,
-        value.config,
-        value.inputDigest,
-        value.receipt,
-        value.inputs,
-      ),
-    ).toThrow('operation pointer did not advance');
-    passed = true;
-  } finally {
-    if (passed) rmSync(value.root, { recursive: true, force: true });
-    else console.error(`Retained project configuration rebind fixture at ${value.root}`);
-  }
+    beforeReceipt.configuration_rebind_id = operationId;
+    value.operation.plan.baseline_receipt = JSON.stringify(beforeReceipt);
+    expect(verify()).toThrow('operation pointer did not advance');
+  });
 });
 
 test('the rebind operation stays under its fixed repository work path', () => {

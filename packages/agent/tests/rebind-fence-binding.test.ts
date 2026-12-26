@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { fenceBinding } from '../src/orchestration/rebind-fence-binding.ts';
 
 test('fenceBinding maps the validated plan fields to the exact MaintenanceFenceBinding shape', () => {
@@ -15,14 +14,15 @@ test('fenceBinding maps the validated plan fields to the exact MaintenanceFenceB
 
   const planDigest = 'f'.repeat(64);
 
-  expect(fenceBinding(plan, planDigest)).toEqual({
+  // Fixed SHA-256 vectors over sorted compact JSON keep the oracle independent of the production digest helper.
+  expect(fenceBinding(plan, planDigest)).toStrictEqual({
     schema: 'MaintenanceFenceBinding/v1',
     project_ids: ['project-a', 'project-b'],
     operation_id: 'rebind-operation-1',
     manifest_digest: planDigest,
     request_digest: planDigest,
-    bindings_digest: canonicalJsonDigest({ selector: plan.selector_digest, state: plan.state_digest }),
-    closure_digest: canonicalJsonDigest({ old_receipt: plan.baseline_receipt, target: plan.target_config_digest }),
+    bindings_digest: '84087df8d8ce820eea8c7c662f24811f436f824428071d2dee68fb7dc55aa53f',
+    closure_digest: '8a92e78dcf40b3cc1631c909eda3c3b05ef6ff3606a6558b51dc7208393c9d38',
     bundle_digest: plan.bundle_digest,
   });
 });

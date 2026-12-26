@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { expect, test } from 'bun:test';
-import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -14,7 +14,8 @@ const parsedSchema: unknown = JSON.parse(
 if (parsedSchema === null || !isObjectValue(parsedSchema) || Array.isArray(parsedSchema))
   throw new Error('Configuration rebind schema must be a JSON object.');
 
-const validateOperation = new Ajv2020({ strict: true, allErrors: false }).compile(parsedSchema);
+const ajv = new Ajv2020({ strict: true });
+const validateOperation = ajv.compile(parsedSchema);
 
 const parsedSourceCorrectionSchema: unknown = JSON.parse(
   readFileSync(path.resolve(here, '../schemas/runtime-config-source-correction-repair.v1.schema.json'), 'utf8'),
@@ -27,21 +28,14 @@ if (
 )
   throw new Error('Source correction schema must be a JSON object.');
 
-const validateSourceCorrection = new Ajv2020({ strict: true, allErrors: false }).compile(parsedSourceCorrectionSchema);
+const validateSourceCorrection = ajv.compile(parsedSourceCorrectionSchema);
 
-if (
-  !('$defs' in parsedSourceCorrectionSchema) ||
-  parsedSourceCorrectionSchema.$defs === null ||
-  !isObjectValue(parsedSourceCorrectionSchema.$defs) ||
-  Array.isArray(parsedSourceCorrectionSchema.$defs)
-)
-  throw new Error('Source correction definitions must be a JSON object.');
+if (!('$id' in parsedSourceCorrectionSchema) || !isStringValue(parsedSourceCorrectionSchema.$id))
+  throw new Error('Missing correction schema id');
 
-const validateSourceCorrectionCiResult = new Ajv2020({ strict: true, allErrors: false }).compile({
-  $schema: 'https://json-schema.org/draft/2020-12/schema',
-  $defs: parsedSourceCorrectionSchema.$defs,
-  $ref: '#/$defs/ciResult',
-});
+const validateSourceCorrectionCiResult = ajv.getSchema(parsedSourceCorrectionSchema.$id + '#/$defs/ciResult');
+
+if (!validateSourceCorrectionCiResult) throw new Error('Missing CI result schema');
 
 const hash = 'a'.repeat(64);
 
@@ -195,7 +189,8 @@ test('schema rejects mixed, incomplete, unknown, empty, malformed-digest, and ou
     ),
   ).toBe(false);
   expect(validateOperation(operation({ project_ids: [] }))).toBe(false);
-  expect(validateOperation(operation({ revision: 0 }))).toBe(false);
+  expect(validateOperation(operation({}, { revision: 0 }))).toBe(false);
+  expect(validateOperation.errors?.[0]).toMatchObject({ instancePath: '/revision', keyword: 'minimum' });
   expect(validateOperation(operation({ baseline_yaml: 'x'.repeat(4_194_305) }))).toBe(false);
 });
 
@@ -265,7 +260,13 @@ test('source correction CI result keeps v1 cache-free and requires a valid cache
       dependency_cache: { ...dependencyCache('1.4.3'), unknown: true },
     }),
   ).toBe(false);
-  expect(validateSourceCorrectionCiResult({ ...ciResult('VidaCIDeliveryResult/v2'), unknown: true })).toBe(false);
+  expect(
+    validateSourceCorrectionCiResult({
+      ...ciResult('VidaCIDeliveryResult/v2'),
+      dependency_cache: dependencyCache('1.4.3'),
+      unknown: true,
+    }),
+  ).toBe(false);
 });
 
 test('the complete source correction schema compiles under Ajv strict mode', () => {

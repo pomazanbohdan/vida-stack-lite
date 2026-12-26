@@ -6,6 +6,8 @@ import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-co
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import {
+  approveProfilePlan,
+  seedState,
   checkedCliObject,
   configureProfile,
   databaseState,
@@ -53,8 +55,13 @@ function interruptApply(projectRoot: string, approval: string, cutoff: string) {
 }
 
 test('delivered profile adopts only the authored receipt and preserves historical state', async () => {
-  const f = deliveryFixture();
+  const f = fixture({ sourceMode: true });
+  seedState(f, { native: true });
+  f.put('accepted-baseline.yaml', f.oldYaml);
+  f.put(configPath, f.target);
   const before = databaseState(f);
+  expect(before.agent_host_state.length).toBeGreaterThan(0);
+  expect(before.agent_host_mastra_session_ledger.length).toBeGreaterThan(0);
   const authored = path.join(f.root, configPath);
   const authoredIdentity = statSync(authored, { bigint: true });
   const originalReceipt = readFileSync(path.join(f.root, receiptPath));
@@ -112,43 +119,32 @@ test('delivered profile denies a substituted baseline and changed authored targe
   expect(readFileSync(path.join(f.root, deliveryOperation))).toEqual(operation);
 }, 30_000);
 
-test('delivered profile keeps the pre-receipt fence until resume presents the exact approval', async () => {
-  const f = deliveryFixture();
-  const before = databaseState(f);
-  const receipt = readFileSync(path.join(f.root, receiptPath));
-  const approval = await approveDelivery(f.root);
-  await expectRejection(interruptApply(f.root, approval, 'fenced'), 'injected profile apply interruption');
-  const fencedState = databaseState(f);
-  const operation = readFileSync(path.join(f.root, deliveryOperation));
-  const held = fence(f);
-  expect(held).toMatchObject({ status: 'held', binding: { operation_id: profileOperation } });
-
-  await expectRejection(
-    configureProfile(profileEffectArgs(f.root, 'resume', '0'.repeat(64))),
-    'profile operation plan digest differs from approval',
-  );
-  expect(fence(f)).toEqual(held);
-  expect(databaseState(f)).toEqual(fencedState);
-  expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.target);
-  expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
-  expect(readFileSync(path.join(f.root, deliveryOperation))).toEqual(operation);
-
-  const resumed = checkedCliObject(
-    await configureProfile(profileEffectArgs(f.root, 'resume', approval)),
-    'resumed profile delivery',
-  );
-
-  expect(resumed.status).toBe('applied');
-  expect(fence(f)).toMatchObject({ status: 'released', binding: held?.binding });
-  expect(databaseState(f).agent_host_state).toEqual(before.agent_host_state);
-}, 30_000);
-
 test.each(['fence_acquired', 'fenced', 'receipt_rebound', 'applied', 'released'])(
   'delivered profile resumes interrupted %s without duplicating receipt effects',
   async (cutoff) => {
     const f = deliveryFixture();
+    const before = databaseState(f);
+    const originalReceipt = readFileSync(path.join(f.root, receiptPath));
     const approval = await approveDelivery(f.root);
     await expectRejection(interruptApply(f.root, approval, cutoff), 'injected profile apply interruption');
+
+    const held = cutoff === 'fenced' ? fence(f) : null;
+
+    if (cutoff === 'fenced') {
+      const fencedState = databaseState(f);
+      const operation = readFileSync(path.join(f.root, deliveryOperation));
+      expect(held).toMatchObject({ status: 'held', binding: { operation_id: profileOperation } });
+
+      await expectRejection(
+        configureProfile(profileEffectArgs(f.root, 'resume', '0'.repeat(64))),
+        'profile operation plan digest differs from approval',
+      );
+      expect(fence(f)).toEqual(held);
+      expect(databaseState(f)).toEqual(fencedState);
+      expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.target);
+      expect(readFileSync(path.join(f.root, receiptPath))).toEqual(originalReceipt);
+      expect(readFileSync(path.join(f.root, deliveryOperation))).toEqual(operation);
+    }
 
     const resume = () => configureProfile(profileEffectArgs(f.root, 'resume', approval));
     const completed = checkedCliObject(await resume(), 'resumed profile delivery');
@@ -160,8 +156,16 @@ test.each(['fence_acquired', 'fenced', 'receipt_rebound', 'applied', 'released']
       config_digest: runtimeConfigDigest(loadRuntimeConfig(f.root)),
     });
     const after = databaseState(f);
+    expect(after.agent_host_state).toEqual(before.agent_host_state);
+    expect(fence(f)).toMatchObject({
+      status: 'released',
+      binding: held?.binding ?? { operation_id: profileOperation },
+    });
+    const receiptFile = path.join(f.root, receiptPath);
+    const { dev, ino, mtimeNs } = statSync(receiptFile, { bigint: true });
     expect(await resume()).toEqual(completed);
     expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+    expect(statSync(receiptFile, { bigint: true })).toMatchObject({ dev, ino, mtimeNs });
     expect(databaseState(f)).toEqual(after);
   },
   30_000,
@@ -170,12 +174,7 @@ test.each(['fence_acquired', 'fenced', 'receipt_rebound', 'applied', 'released']
 test('delivered profile rejects an ambiguous or retagged fenced standard operation', async () => {
   const f = fixture({ sourceMode: true });
 
-  const planned = checkedCliObject(
-    await configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
-    'planned standard profile',
-  );
-
-  const approval = requiredCliString(planned, 'plan_digest', 'standard profile approval');
+  const approval = await approveProfilePlan(f.root);
   await expectRejection(interruptApply(f.root, approval, 'fenced'), 'injected profile apply interruption');
   const ordinaryPath = path.join(f.root, standardOperation);
   const deliveredPath = path.join(f.root, deliveryOperation);

@@ -65,7 +65,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/configured-context.test.ts`
 - [ ] `tests/coverage-gate-cli.test.ts`
 - [ ] `tests/implementation-scope.test.ts`
-- [ ] `tests/project-configuration-rebind-binding.test.ts`
 - [ ] `tests/project-source-domain-contract.test.ts`
 - [ ] `tests/safe-repository-directory-custody.test.ts`
 - [ ] `tests/baseline-function-mapping.test.ts`
@@ -74,7 +73,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/campaign-coverage-replay.test.ts`
 - [ ] `tests/clean-cli.test.ts`
 - [ ] `tests/completed-source-report-recovery-cli.test.ts`
-- [ ] `tests/config-rebind-schema-contract.test.ts`
 - [ ] `tests/configure-cli.test.ts`
 - [ ] `tests/coverage-counters.test.ts`
 - [ ] `tests/coverage-math.test.ts`
@@ -165,7 +163,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/published-coverage-inputs.test.ts`
 - [ ] `tests/quality-final-prerequisite.test.ts`
 - [ ] `tests/quality-image-mounts.test.ts`
-- [ ] `tests/rebind-fence-binding.test.ts`
 - [ ] `tests/reclaim-guard-native.test.ts`
 - [ ] `tests/reclaim-guard-restoration.test.ts`
 - [ ] `tests/release-file-identity.test.ts`
@@ -180,7 +177,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/research-journal-write-plan-differential.test.ts`
 - [ ] `tests/research-source-catalog.test.ts`
 - [ ] `tests/run-cli-main.test.ts`
-- [ ] `tests/runtime-config-rebind-delivery.test.ts`
 - [ ] `tests/runtime-endpoint-comparison.test.ts`
 - [ ] `tests/runtime-timing-output.test.ts`
 - [ ] `tests/safe-repository-decision-core.test.ts`
