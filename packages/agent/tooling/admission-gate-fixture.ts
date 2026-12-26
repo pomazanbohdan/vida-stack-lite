@@ -51,9 +51,9 @@ export function nativeSandboxAvailable(tini = process.env.VIDA_QUALITY_TINI ?? B
   return process.platform === 'linux' && Boolean(Bun.which('bwrap')) && Boolean(tini);
 }
 
-/** True when the maintained package's generated build output is present. */
-export function fixturePackageBuilt(packageRoot: string): boolean {
-  return existsSync(path.join(packageRoot, 'dist')) && existsSync(path.resolve(packageRoot, '../..', '.git'));
+/** The initialized release fixture archives HEAD and builds its own package. */
+export function fixtureHasGitSource(packageRoot: string): boolean {
+  return existsSync(path.resolve(packageRoot, '../..', '.git'));
 }
 
 export function nativeProducerTarget(): 'bun-linux-x64' | 'bun-windows-x64' {

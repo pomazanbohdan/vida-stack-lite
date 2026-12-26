@@ -47,7 +47,7 @@ import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
 import * as releaseBoundary from '../src/config/local-release-artifacts-boundary.ts';
 import * as ownedStaging from '../tooling/owned-staging.ts';
 import {
-  fixturePackageBuilt,
+  fixtureHasGitSource,
   linkFixturePath,
   nativeProducerJob,
   nativeProducerPeerTarget,
@@ -654,14 +654,9 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
 
   const phase = (name: string) => {
     const now = performance.now();
-    console.error(
-      'FIXTURE_PHASE ' +
-        JSON.stringify({
-          name,
-          elapsed_ms: Math.round(now - previousPhase),
-          total_ms: Math.round(now - scenarioStarted),
-        }),
-    );
+    const elapsed_ms = Math.round(now - previousPhase);
+    const total_ms = Math.round(now - scenarioStarted);
+    console.error('FIXTURE_PHASE ' + JSON.stringify({ name, elapsed_ms, total_ms }));
     previousPhase = now;
   };
 
@@ -704,34 +699,26 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
     .map((entry) => entry.path)
     .filter((entry) => entry !== 'agent-runtime.config.v1.yaml' && entry !== 'AGENT.sidecar.md');
 
-  const captured = spawnSync(
-    'git',
-    ['archive', '--format=tar', '-o', archive, sourceCommit, '--', ...sourcePaths, 'install/install.sh'],
-    { cwd: sourceRoot, encoding: 'utf8', timeout: 15000, windowsHide: true },
-  );
+  function runFixture(command: string, args: string[], cwd: string, timeout: number, env = process.env) {
+    const child = spawnSync(command, args, { cwd, timeout, env, encoding: 'utf8', windowsHide: true });
 
-  if (isUnknownSynchronousChild(captured)) outcomeUnknown = true;
-  assert.equal(captured.status, 0, 'fixture archive: ' + captured.stderr);
+    if (isUnknownSynchronousChild(child)) outcomeUnknown = true;
+    assert.equal(child.status, 0, 'fixture ' + command + ': ' + (child.error?.message ?? child.stderr));
+  }
+
+  const archivePaths = [...sourcePaths, 'install/install.sh'];
+  runFixture('git', ['archive', '--format=tar', '-o', archive, sourceCommit, '--', ...archivePaths], sourceRoot, 15000);
   phase('capture');
-
-  const unpacked = spawnSync('tar', ['-xf', archive, '-C', root], {
-    encoding: 'utf8',
-    timeout: 20000,
-    windowsHide: true,
-  });
-
-  if (isUnknownSynchronousChild(unpacked)) outcomeUnknown = true;
-  assert.equal(unpacked.status, 0, 'fixture extraction: ' + unpacked.stderr);
+  runFixture('tar', ['-xf', archive, '-C', root], sourceRoot, 20000);
   phase('extract');
   rmSync(archive);
 
   for (const file of initializedFixtureOverlays) copyFileSync(path.join(sourceRoot, file), path.join(root, file));
 
-  if (withTestEvidence)
-    cpSync(path.join(sourceRoot, 'packages/agent/dist'), path.join(root, 'packages/agent/dist'), { recursive: true });
-  phase('overlay_and_generated');
+  phase('overlay');
+  const fixturePackage = path.join(root, 'packages/agent');
+
   {
-    const fixturePackage = path.join(root, 'packages/agent');
     const maintainedPackage = path.join(sourceRoot, 'packages/agent');
     assertFixtureLockMatches(
       readFileSync(path.join(fixturePackage, 'bun.lock')),
@@ -793,6 +780,7 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
   assert.ok(prepared);
 
   if (withTestEvidence) {
+    runFixture(process.execPath, ['--no-install', 'tooling/build-package.ts'], fixturePackage, 15000, env);
     const inputs = ['packages/agent/package.json'];
     const binding = testInputBinding(root, inputs);
 
@@ -965,17 +953,17 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
 }
 
 test('initialized parent and child claim fence missing local proof as UNKNOWN', async () => {
-  if (!fixturePackageBuilt(path.resolve(import.meta.dir, '..'))) return;
+  if (!fixtureHasGitSource(path.resolve(import.meta.dir, '..'))) return;
   await initializedParentWorkerFixture(false);
 }, 60000);
 
 test('initialized parent and child complete a fixture-qualified package worker', async () => {
-  if (!fixturePackageBuilt(path.resolve(import.meta.dir, '..'))) return;
+  if (!fixtureHasGitSource(path.resolve(import.meta.dir, '..'))) return;
   await initializedParentWorkerFixture(true);
 }, 60000);
 
 test('initialized terminal pack issues sealed native producer pair', async () => {
-  if (!fixturePackageBuilt(path.resolve(import.meta.dir, '..'))) return;
+  if (!fixtureHasGitSource(path.resolve(import.meta.dir, '..'))) return;
   const packed = await initializedParentWorkerFixture(true, true);
   assert.ok(packed);
   const journalPath = `.agent/work/agent-local-release/${packed.operation}/release.json`;
@@ -1039,7 +1027,7 @@ const initializedHandoffBudgetMs = process.platform === 'win32' ? 120_000 : 60_0
 test(
   'initialized terminal pack joins qualified publication and verifies handoff custody',
   async () => {
-    if (!fixturePackageBuilt(path.resolve(import.meta.dir, '..'))) return;
+    if (!fixtureHasGitSource(path.resolve(import.meta.dir, '..'))) return;
     const packed = await initializedParentWorkerFixture(true, true);
     assert.ok(packed);
     fixtureGit(packed.root, ['init', '-q', '-b', 'main']);
