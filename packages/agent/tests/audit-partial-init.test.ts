@@ -65,7 +65,7 @@ async function interrupt(root: string, target: string, selectedBundle = bundle):
     const actual=await import(${JSON.stringify(accessUrl)}), real=actual.requireSafeRepositoryAccess;
     mock.module(${JSON.stringify(accessUrl)},()=>({...actual,requireSafeRepositoryAccess(root){
       const access=real(root);if(root!==${JSON.stringify(root)})return access;
-      return {...access,moveNoReplaceAsync:async(...args)=>{if(${JSON.stringify(target)}==='archive')throw Error('fixture interruption');return access.moveNoReplaceAsync(...args);},prepareExclusiveCreation:async()=>{
+      return {...access,moveNoReplaceAsync:async(...args)=>{if(${JSON.stringify(target)}==='archive' && args[0]===${JSON.stringify(pending)})throw Error('fixture interruption');return access.moveNoReplaceAsync(...args);},prepareExclusiveCreation:async()=>{
         const creator=await access.prepareExclusiveCreation();return {...creator,writeExclusive:async(...args)=>{if(args[0]===${JSON.stringify(target)})throw Error('fixture interruption');return creator.writeExclusive(...args);}};
       }};
     }}));
@@ -94,20 +94,14 @@ async function readReceiptFile(root: string, name: string): Promise<RuntimeIniti
   return validateRuntimeInitializationReceipt(value, schema);
 }
 
-function isExpectedDirectoryReadError(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && (error.code === 'EISDIR' || error.code === 'EPERM');
-}
-
 async function snapshot(root: string): Promise<Record<string, string>> {
-  const names = (await readdir(root, { recursive: true })).map((name) => name.split(path.sep).join('/')).sort(),
-    bytes: Record<string, string> = {};
+  const bytes: Record<string, string> = {};
 
-  for (const name of names)
-    try {
-      bytes[name] = (await readFile(path.join(root, name))).toString('base64');
-    } catch (error) {
-      if (!isExpectedDirectoryReadError(error)) throw error;
-    }
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    bytes[path.relative(root, file).split(path.sep).join('/')] = (await readFile(file)).toString('base64');
+  }
 
   return bytes;
 }
@@ -161,6 +155,8 @@ for (const target of [
     await interrupt(root, target);
     const intent = await readReceiptFile(root, pending);
     const before = await snapshot(root);
+
+    if (target === 'archive') expect(before[receipt]).toBeDefined();
     await Promise.resolve(
       expect(initializeProjectFromBundle(input(root), bundle)).rejects.toThrow(/partial_not_ready/),
     );
@@ -172,9 +168,10 @@ for (const target of [
     expect(final.provenance).toBe('generated');
     expect(final.templates).toEqual(fixtureInitializationTemplates(root, bundle));
 
-    for (const [name, bytes] of Object.entries(before))
-      if (name !== pending) expect((await readFile(path.join(root, name))).toString('base64')).toBe(bytes);
     const after = await snapshot(root);
+    expect(after[pending]).toBeUndefined();
+
+    for (const [name, bytes] of Object.entries(before)) if (name !== pending) expect(after[name]).toBe(bytes);
     expect((await initializeProjectFromBundle({ ...input(root), reconcileExisting: true }, bundle)).status).toBe(
       'existing',
     );
@@ -232,17 +229,18 @@ test('pending recovery denies changed managed AGENTS, foreign repository/project
   const root = await consumer();
   await interrupt(root, 'AGENT.sidecar.md');
 
+  const interrupted = await snapshot(root);
+
   for (const request of [
     { ...input(root), repository: 'foreign' },
     { ...input(root), projectMappings: ['foreign'] },
   ]) {
-    const before = await snapshot(root);
     await Promise.resolve(
       expect(initializeProjectFromBundle({ ...request, reconcileExisting: true }, bundle)).rejects.toThrow(
         /intent differs/,
       ),
     );
-    expect(await snapshot(root)).toEqual(before);
+    expect(await snapshot(root)).toEqual(interrupted);
   }
 
   const other = await consumer();

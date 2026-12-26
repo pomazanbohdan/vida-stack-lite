@@ -962,7 +962,7 @@
   },
   "tests/audit-core-regressions.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 9
+      "count": 7
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
@@ -970,7 +970,7 @@
   },
   "tests/audit-partial-init.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/automatic-work-state-repair.test.ts": {

@@ -30,7 +30,6 @@ title: Ревізія тестів Agent у межах лімітів
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
 - [ ] `tests/bun/host-state-session-producer.test.ts`
-- [ ] `tests/audit-partial-init.test.ts`
 - [ ] `tests/runtime-config-rebind-source.test.ts`
 - [ ] `tests/completed-source-workflow-release.test.ts`
 - [ ] `tests/readonly-bookkeeping-archive.test.ts`
@@ -71,8 +70,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/project-configuration-rebind-binding.test.ts`
 - [ ] `tests/project-source-domain-contract.test.ts`
 - [ ] `tests/safe-repository-directory-custody.test.ts`
-- [ ] `tests/audit-package-context.test.ts`
-- [ ] `tests/audit-state-replay-regressions.test.ts`
 - [ ] `tests/baseline-function-mapping.test.ts`
 - [ ] `tests/bun-1.5-cli-exit-hardening.test.ts`
 - [ ] `tests/bun-sqlite-client.test.ts`
