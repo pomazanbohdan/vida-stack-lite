@@ -4301,18 +4301,28 @@ async function releaseTerminalOwner(args: string[]) {
   )
     throw Error('Terminal owner current accepted configuration differs');
 
-  if (
-    completedSource &&
-    (request.requestIntent !== 'next_work' ||
-      currentAuthority.format !== 'RuntimeInitialization/v1' ||
-      currentAuthority.binding.workspace_id !== workspaceId ||
+  if (completedSource) {
+    if (request.requestIntent !== 'next_work' || currentAuthority.format !== 'RuntimeInitialization/v1')
+      throw Error('Completed Source owner requires next_work and RuntimeInitialization/v1');
+
+    if (currentAuthority.binding.workspace_id !== workspaceId)
+      throw Error('Completed Source owner workspace identity differs from the initialization receipt');
+
+    if (
       currentAuthority.receipt.bundle !== originalConfig.runtime.bundle ||
       digestJson(currentAuthority.binding.project_ids) !==
         digestJson(originalConfig.projects.map((project) => project.project_id).sort()) ||
-      currentAuthority.binding.integrations_digest !== digestJson(originalConfig.integrations) ||
-      !completedSourceOwnerConfigMatches(originalConfig, currentConfig))
-  )
-    throw Error('Completed Source owner requires the accepted baseline and an executor-model-only configuration delta');
+      currentAuthority.binding.integrations_digest !== digestJson(originalConfig.integrations)
+    )
+      throw Error(
+        'Completed Source owner baseline bundle, projects or integrations differ from the initialization receipt',
+      );
+
+    if (!completedSourceOwnerConfigMatches(originalConfig, currentConfig))
+      throw Error(
+        'Completed Source owner requires the accepted baseline and an executor-model-only configuration delta',
+      );
+  }
 
   if (
     originalConfig.repository.repository_id !== identity.repository_id ||

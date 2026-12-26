@@ -1142,11 +1142,6 @@
       "count": 1
     }
   },
-  "tests/completed-source-workflow-release.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/config-rebind-schema-contract.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
