@@ -73,6 +73,10 @@ remain mandatory. Mutation requires authority. Existing failures remain visible.
 
 ### Final-state-only development
 
+The owner authorizes removal of legacy code, superseded schemas and backward
+compatibility layers. Migrate remaining callers and verify the current path.
+This permission excludes deletion of workspace data and retained evidence.
+
 One active schema and reader. Before changing persisted artifacts, a temporary
 bundle-owned atomic repair has an owner, exact beforeimage, recovery and removal
 condition. Activation retires the repair, old reader and fallback.
