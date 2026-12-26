@@ -1,3 +1,4 @@
+import { lazyValidator } from '../../src/contracts/schema-registry.ts';
 import { createAutomaticWorkAdmissionFixture as createFixture } from './automatic-work-admission-fixture.js';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import acceptanceSchema from '../../schemas/acceptance-manifest.v1.schema.json' with { type: 'json' };
@@ -52,11 +53,13 @@ import { isNumberValue, isStringValue } from '../../src/contracts/predicate-prim
 
 export const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-const validateWorkState = new Ajv2020({ strict: true }).compile<WorkState>(workStateSchema);
+const validateWorkState = lazyValidator(() => new Ajv2020({ strict: true }).compile<WorkState>(workStateSchema));
 
-const validateAcceptanceManifest = new Ajv2020({ strict: true }).compile(acceptanceSchema);
+const validateAcceptanceManifest = lazyValidator(() => new Ajv2020({ strict: true }).compile(acceptanceSchema));
 
-const validateAgentRuntimeConfig = new Ajv2020({ strict: true }).compile<AgentRuntimeConfig>(runtimeConfigSchema);
+const validateAgentRuntimeConfig = lazyValidator(() =>
+  new Ajv2020({ strict: true }).compile<AgentRuntimeConfig>(runtimeConfigSchema),
+);
 
 export function parseImplementationScopeJson(text: string): Record<string, unknown> {
   const value: unknown = JSON.parse(text);

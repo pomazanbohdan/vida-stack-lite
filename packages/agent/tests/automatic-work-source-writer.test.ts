@@ -1,5 +1,4 @@
-import { test, expect, afterEach } from 'bun:test';
-import { retainPendingAutomaticWorkAdmissionCase } from './helpers/automatic-work-admission-fixture.js';
+import { test, expect } from 'bun:test';
 import {
   requireHostWork,
   requireWorkLease,
@@ -12,8 +11,6 @@ import {
   successiveWritersReleaseRights,
   failedSourceReportStaysFenced,
 } from './helpers/automatic-work-source-writer-cases.ts';
-
-afterEach(retainPendingAutomaticWorkAdmissionCase);
 
 test('source writer promotion rejects predecessor expiry at the Host CAS boundary without changes', () => {
   const f = fixture(true);

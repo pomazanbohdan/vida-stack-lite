@@ -111,9 +111,11 @@ const correctiveCliCustody = createPublicCliFixtureCustody();
 
 // Success includes two complete workflows, cold CLI starts, and expiry/rebind controls.
 
-export const correctiveCaseTimeoutMs = (scenario: string) => (scenario === 'success' ? 360_000 : 180_000);
+type CorrectionScenario = 'validate' | 'test' | 'runtime-rebind' | 'success' | 'readonly' | 'test-write';
 
-export async function publicSameWorkCorrection(scenario: string) {
+export const correctiveCaseTimeoutMs = (scenario: CorrectionScenario) => (scenario === 'success' ? 360_000 : 180_000);
+
+export async function publicSameWorkCorrection(scenario: CorrectionScenario) {
   using fixtureCustody = correctiveCliCustody.enter();
   const deadline = performance.now() + correctiveCaseTimeoutMs(scenario);
   const writesTests = scenario === 'test-write';
@@ -169,24 +171,8 @@ export async function publicSameWorkCorrection(scenario: string) {
     return parseJsonRecord(JSON.stringify(result));
   };
 
-  // R1 stage 1 (bz129 §5): the test-write success-path spawns consolidate to in-process run();
-  // the deny, cached-authorize and blocked-plan spawns stay real to attest the process boundary.
-  // R1 stage 2 (bz129 §5): validate and test consolidate their remaining success-path spawns to
-  // in-process run() as well. Retained real children per design §6: validate keeps the deny spawn
-  // and its authorize retrieval (anchor 2); test keeps the cached authorize and the blocked-plan
-  // spawn as its failure-stream anchor (anchor 3); parity-test children stay real (anchor 4).
-  // R1 stage 3 (bz129 §5): success consolidates its blocked-plan and corrective issue-wave spawns
-  // to in-process run() as well. Retained real children per design §6: success keeps the deny
-  // spawn (anchor 1) and the authorize retrieval (anchor 2).
-  const absorbedCorrectiveOps = writesTests || scenario === 'validate' || scenario === 'test' || scenario === 'success';
-
-  const runRecoverySetup = absorbedCorrectiveOps || scenario === 'success' ? runFixture : publicRun;
-  const runCorrectiveOp = absorbedCorrectiveOps ? runFixture : publicRun;
-  // The authorize retrieval and the blocked-plan spawn split per scenario: validate retains the
-  // retrieval as its success-stream anchor and converts the blocked spawn; test retains the
-  // blocked spawn as its failure anchor and converts the retrieval. test-write keeps both real
-  // (stage 1); success keeps the retrieval real as its stage 3 anchor and converts the blocked spawn.
-  const runAuthorizeRetrieval = writesTests || scenario === 'test' ? runFixture : publicRun;
+  // Keep real authorization retrieval for validate/success and real blocked-plan output for scoped writers.
+  const runAuthorizeRetrieval = scopedWriter ? runFixture : publicRun;
   const runBlockedPlan = scenario === 'validate' || scenario === 'success' ? runFixture : publicRun;
 
   try {
@@ -857,8 +843,9 @@ export async function publicSameWorkCorrection(scenario: string) {
           expect(journal.resume_status).toBe('ready_to_resume');
           const accepted = journal;
           await recover();
-          expect(sync().state).toEqual(accepted.state);
-          expect(sync().version).toEqual({
+          const recovered = sync();
+          expect(recovered.state).toEqual(accepted.state);
+          expect(recovered.version).toEqual({
             revision: accepted.version.revision + 1,
             digest: accepted.version.digest,
           });
@@ -1382,7 +1369,7 @@ export async function publicSameWorkCorrection(scenario: string) {
           .readHostStateSnapshot(identity)
           .work?.lifecycle.references.find((ref) => ref.kind === 'correction_authorization')?.disposition,
       ).toBe('retired');
-      const resumed = await runRecoverySetup(args);
+      const resumed = await runFixture(args);
       const resumedRunId = resumed.mastra_run_id;
 
       if (!isStringValue(resumedRunId)) throw new Error('corrective resume omitted Mastra run id');
@@ -1447,7 +1434,7 @@ export async function publicSameWorkCorrection(scenario: string) {
 
       markPhase('public_issue_wave');
 
-      const issued = await runCorrectiveOp([
+      const issued = await runFixture([
         ...args,
         '--issue-wave',
         'true',
@@ -1590,13 +1577,13 @@ export async function publicSameWorkCorrection(scenario: string) {
         }
 
         writeFileSync(correctionReport, JSON.stringify(corrected));
-        await runRecoverySetup(reportArgs);
+        await runFixture(reportArgs);
         journal = requireSessionJournal(ledger.resume(id, 1));
         expect(journal.state.items.map((item) => item.request.stage_id)).toEqual([
           'validate_focused',
           'validate_focused',
         ]);
-        await runRecoverySetup([
+        await runFixture([
           ...args,
           '--issue-wave',
           'true',
@@ -1638,7 +1625,7 @@ export async function publicSameWorkCorrection(scenario: string) {
             })),
           );
           expect(journal.state.items.map(({ request }) => request.stage_id)).toEqual([followupValidationStage]);
-          await runRecoverySetup([
+          await runFixture([
             ...args,
             '--issue-wave',
             'true',
@@ -1782,8 +1769,7 @@ export async function publicSameWorkCorrection(scenario: string) {
         }
 
         expect(journal.state.items.map((item) => item.request.stage_id)).toEqual(['test_task']);
-        const issueTester = reboundPackage ? runFixture : runCorrectiveOp;
-        await issueTester([
+        await runFixture([
           ...args,
           '--issue-wave',
           'true',

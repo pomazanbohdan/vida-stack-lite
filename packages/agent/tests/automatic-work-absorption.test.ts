@@ -1,5 +1,4 @@
-import { test, expect, afterEach } from 'bun:test';
-import { retainPendingAutomaticWorkAdmissionCase } from './helpers/automatic-work-admission-fixture.js';
+import { test, expect } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
@@ -18,35 +17,6 @@ import {
 } from './helpers/automatic-work-absorption-support.ts';
 import { expiredExecutionAdmissionRebinds } from './helpers/automatic-work-absorption-cases.ts';
 
-afterEach(retainPendingAutomaticWorkAdmissionCase);
-
-test('public admission preserves same-request parallel contours and atomically absorbs old same-session requests', () => {
-  const f = fixture();
-
-  try {
-    const first = f.prepare('first', 'user:one'),
-      parallel = f.prepare('parallel', 'user:one');
-
-    f.admit(first);
-    f.admit(parallel);
-    const before = f.store.readWorkspaceSnapshot();
-    const beforeRows = requireWorkspaceRows(before);
-    expect(beforeRows.every((entry) => entry.work.execution.status === 'active')).toBe(true);
-    const successor = f.prepare('next', 'user:two');
-    const admitted = admitLocalSessionWork(successor);
-    expect(requireRequestTransition(admitted.host.work).predecessor_work_ids).toEqual(['first', 'parallel']);
-    const after = f.store.readWorkspaceSnapshot();
-    assertCompleteWorkspaceSnapshot(after);
-    expect(requireWorkspaceRows(after).filter((entry) => entry.work.execution.status === 'suspended')).toHaveLength(2);
-    expect(after.ledger.claims.filter((claim) => claim.status === 'active')).toHaveLength(1);
-    expect(admitLocalSessionWork(successor).host).toEqual(admitted.host);
-    successor.workItem = { ...successor.workItem, title: 'Changed retry' };
-    expect(() => admitLocalSessionWork(successor)).toThrow(/retry differs/);
-  } finally {
-    f.close();
-  }
-});
-
 test('expired real execution-only admission rebinds only its owned execution resource', () =>
   expiredExecutionAdmissionRebinds());
 
@@ -58,11 +28,11 @@ test('public admission rejects drifted predecessor attribution without any effec
     f.admit(foreign);
     const old = f.prepare('old', 'user:old');
     f.admit(old);
-    const foreignBeforeRows = requireWorkspaceRows(f.store.readWorkspaceSnapshot());
+    const previous = f.store.readWorkspaceSnapshot();
+    const foreignBeforeRows = requireWorkspaceRows(previous);
     const foreignBefore = foreignBeforeRows.find((entry) => entry.work.binding.lifecycle_work_id === 'foreign')?.work;
 
     if (!foreignBefore) throw new Error('foreign Work fixture is missing');
-    const previous = f.store.readWorkspaceSnapshot();
     const bytes = readFileSync(path.join(f.root, old.scopePath));
     writeFileSync(path.join(f.root, old.scopePath), Buffer.concat([bytes, Buffer.from('\n')]));
     const next = f.prepare('next', 'user:next');
@@ -226,7 +196,7 @@ test('admission accepts an exact out-of-root shared path under the selected proj
   }
 });
 
-test('second predecessor verification failure leaves every canonical row and raw journal unchanged', () => {
+test('failed predecessor verification preserves rows and only one competing successor commits', () => {
   const f = fixture();
 
   try {
@@ -280,29 +250,19 @@ test('second predecessor verification failure leaves every canonical row and raw
         journals,
       );
     }
-  } finally {
-    f.close();
-  }
-});
-
-test('competing successor requests prepared against identical versions permit only one commit', () => {
-  const f = fixture();
-
-  try {
-    f.admit(f.prepare('one', 'user:old'));
-    f.admit(f.prepare('two', 'user:old'));
-    const admit = f.store.admitSuccessorWork.bind(f.store);
-
-    type SuccessorAdmissionInput = Parameters<HostStateStore['admitSuccessorWork']>[0];
 
     const proposals: SuccessorAdmissionInput[] = [];
-    f.store.admitSuccessorWork = (input: SuccessorAdmissionInput) => {
+    f.store.admitSuccessorWork = (input) => {
       proposals.push(input);
       throw new Error('freeze proposal before transaction');
     };
 
-    expect(() => admitLocalSessionWork(f.prepare('winner', 'user:new-one'))).toThrow(/freeze proposal/);
-    expect(() => admitLocalSessionWork(f.prepare('loser', 'user:new-two'))).toThrow(/freeze proposal/);
+    try {
+      expect(() => admitLocalSessionWork(f.prepare('winner', 'user:new-one'))).toThrow(/freeze proposal/);
+      expect(() => admitLocalSessionWork(f.prepare('loser', 'user:new-two'))).toThrow(/freeze proposal/);
+    } finally {
+      f.store.admitSuccessorWork = admit;
+    }
 
     const firstProposal = proposals[0],
       secondProposal = proposals[1];
@@ -321,13 +281,17 @@ test('competing successor requests prepared against identical versions permit on
   }
 });
 
-test('two-predecessor SQL commit fault rolls back all work and coordination rows and preserves raw journals', () => {
+test('public admission rolls back a two-predecessor SQL fault, then absorbs both and enforces exact retry', () => {
   const f = fixture();
 
   try {
     f.admit(f.prepare('one', 'user:first'));
     f.admit(f.prepare('two', 'user:first'));
     const before = f.store.readWorkspaceSnapshot();
+
+    const beforeRows = requireWorkspaceRows(before);
+    expect(beforeRows).toHaveLength(2);
+    expect(beforeRows.every((entry) => entry.work.execution.status === 'active')).toBe(true);
 
     const journalBytes = f.database
       .query('SELECT payload FROM agent_host_mastra_session_ledger ORDER BY work_id')
@@ -349,6 +313,13 @@ test('two-predecessor SQL commit fault rolls back all work and coordination rows
     const admitted = admitLocalSessionWork(next);
     expect(readFileSync(retainedPath)).toEqual(preparedBytes);
     expect(requireRequestTransition(admitted.host.work).predecessor_work_ids).toEqual(['one', 'two']);
+    const after = f.store.readWorkspaceSnapshot();
+    assertCompleteWorkspaceSnapshot(after);
+    expect(requireWorkspaceRows(after).filter((entry) => entry.work.execution.status === 'suspended')).toHaveLength(2);
+    expect(after.ledger.claims.filter((claim) => claim.status === 'active')).toHaveLength(1);
+    expect(admitLocalSessionWork(next).host).toEqual(admitted.host);
+    next.workItem = { ...next.workItem, title: 'Changed retry' };
+    expect(() => admitLocalSessionWork(next)).toThrow(/retry differs/);
   } finally {
     f.close();
   }

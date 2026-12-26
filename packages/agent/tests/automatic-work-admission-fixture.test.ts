@@ -11,11 +11,7 @@ afterEach(retainPendingAutomaticWorkAdmissionCase);
 
 test('admission fixture case teardown retains a pending body and prevents overlap', async () => {
   let root = '';
-  let settle: (() => void) | undefined;
-
-  const release = new Promise<void>((resolve) => {
-    settle = resolve;
-  });
+  const { promise: release, resolve: settle } = Promise.withResolvers<void>();
 
   const running = withAutomaticWorkAdmissionCase(async ({ createFixture }) => {
     root = createFixture().root;
@@ -29,7 +25,7 @@ test('admission fixture case teardown retains a pending body and prevents overla
     retainPendingAutomaticWorkAdmissionCase();
     expect(existsSync(root)).toBe(true);
   } finally {
-    settle!();
+    settle();
     await running;
   }
 
@@ -86,21 +82,21 @@ test('admission fixture case retains failed state and both undefined body and cl
 
 test('admission fixture case retains a late settled body and rejects invalid deadlines before allocation', async () => {
   let root = '';
-  let settle: (() => void) | undefined;
-
-  const release = new Promise<void>((resolve) => {
-    settle = resolve;
-  });
+  const { promise: release, resolve: settle } = Promise.withResolvers<void>();
 
   const running = withAutomaticWorkAdmissionCase(async ({ createFixture }) => {
     root = createFixture().root;
     await release;
   }, 1);
 
-  expect(existsSync(root)).toBe(true);
-  await Bun.sleep(5);
-  settle!();
-  await running;
+  try {
+    expect(existsSync(root)).toBe(true);
+    await Bun.sleep(5);
+  } finally {
+    settle();
+    await running;
+  }
+
   expect(existsSync(root)).toBe(true);
   let called = false;
 

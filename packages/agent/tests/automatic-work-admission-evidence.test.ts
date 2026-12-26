@@ -30,19 +30,20 @@ test('admission retains complete original entries and exact retry rejects a diff
   const f = fixture();
 
   try {
-    const input = f.prepare('retained', 'user:retained');
     const source = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), ['missing.ts', 'AGENT.sidecar.md']);
+
+    const input = f.prepare(
+      'retained',
+      'user:retained',
+      'session',
+      ['AGENT.sidecar.md'],
+      source.entries.map((entry) => entry.path),
+    );
+
     const scope = parseImplementationScopeJson(readFileSync(path.join(f.root, input.scopePath), 'utf8'));
     const acceptance = parseAcceptanceManifestJson(readFileSync(path.join(f.root, input.acceptancePath), 'utf8'));
-    writeFileSync(
-      path.join(f.root, input.scopePath),
-      JSON.stringify({ ...scope, allowed_paths: source.entries.map((e) => e.path), source_revision: source.digest }),
-    );
-    writeFileSync(
-      path.join(f.root, input.acceptancePath),
-      JSON.stringify({ ...acceptance, source_revision: source.digest }),
-    );
-    input.context = { ...input.context, scope_digest: source.digest };
+    expect(scope.source_revision).toBe(source.digest);
+    expect(acceptance.source_revision).toBe(source.digest);
     const admitted = admitLocalSessionWork(input);
     const reference = requireWorkArtifact(admitted.host.work, 'admission-source-snapshot');
     expect(reference.schema).toBe('ScopedSourceSnapshot/v1');
@@ -91,7 +92,10 @@ for (const mode of ['missing', 'changed'] as const) {
       if (mode === 'missing') unlinkSync(target);
       else writeFileSync(target, '{}');
       const before = f.store.readWorkspaceSnapshot();
-      expect(() => admitLocalSessionWork(input)).toThrow();
+      const retry = () => admitLocalSessionWork(input);
+
+      if (mode === 'changed') expect(retry).toThrow('retained admission source snapshot differs');
+      else expect(retry).toThrow();
       expect(f.store.readWorkspaceSnapshot()).toEqual(before);
 
       if (mode === 'missing') expect(existsSync(target)).toBe(false);

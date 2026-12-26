@@ -166,32 +166,26 @@ test('data-only admitted context rejects expired tickets, expired claims and abs
 test('effective artifact producers reject risk omission and unsupported tester or delivery cardinality', () => {
   const f = fixture(),
     file = path.join(f.root, 'agent-runtime.config.v1.yaml'),
-    original = readFileSync(file, 'utf8');
+    config = parseAgentRuntimeConfigYaml(readFileSync(file, 'utf8'));
 
   try {
+    const workflow = config.workflows.implementation_change;
+
+    if (!workflow) throw new Error('fixture config has no implementation-change workflow');
+
     for (const scenario of ['filtered-tester', 'multiple-testers', 'multiple-deliveries'] as const) {
-      const config = parseAgentRuntimeConfigYaml(original),
-        workflow = config.workflows.implementation_change;
-
-      if (!workflow) throw new Error('fixture config has no implementation-change workflow');
-
       const targetKind = scenario === 'multiple-deliveries' ? 'deliver' : 'test',
         targetStage = workflow.stages.find((stage) => stage.kind === targetKind);
 
       if (!targetStage) throw new Error(`fixture workflow has no ${targetKind} stage`);
       const assignments = [...targetStage.assignments];
 
-      if (scenario === 'filtered-tester') {
-        const firstAssignment = assignments[0];
+      const firstAssignment = assignments[0];
 
-        if (!firstAssignment) throw new Error('fixture stage has no assignment');
-        assignments[0] = { ...firstAssignment, risk_flags: ['security'] };
-      } else {
-        const firstAssignment = assignments[0];
+      if (!firstAssignment) throw new Error('fixture stage has no assignment');
 
-        if (!firstAssignment) throw new Error('fixture stage has no assignment');
-        assignments.push({ ...firstAssignment });
-      }
+      if (scenario === 'filtered-tester') assignments[0] = { ...firstAssignment, risk_flags: ['security'] };
+      else assignments.push({ ...firstAssignment });
 
       const changedConfig: AgentRuntimeConfig = {
         ...config,
@@ -210,10 +204,6 @@ test('effective artifact producers reject risk omission and unsupported tester o
       ).toThrow();
     }
 
-    const config = parseAgentRuntimeConfigYaml(original),
-      workflow = config.workflows.implementation_change;
-
-    if (!workflow) throw new Error('fixture config has no implementation-change workflow');
     const research = workflow.stages[0];
 
     if (!research) throw new Error('fixture workflow has no research stage');

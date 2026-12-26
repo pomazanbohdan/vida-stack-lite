@@ -1,11 +1,11 @@
-import { test, expect, spyOn, afterEach } from 'bun:test';
+import { test, expect, spyOn } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { retainPendingAutomaticWorkAdmissionCase } from './helpers/automatic-work-admission-fixture.js';
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
 import * as runtimeConfig from '../src/config/runtime-config.js';
 import { retryPendingWorkspaceDatabaseCloses } from '../src/config/workspace-database-raw.ts';
 import { HostStateStore, inspectHostWorkspaceDatabase } from '../src/host-state.ts';
@@ -13,8 +13,6 @@ import { runWorkStateRepair, main as repairMain } from '../bin/repair-work-state
 import { nativeDatabaseSnapshotReader } from './helpers/native-database-snapshot.ts';
 import { fixture, member } from './helpers/automatic-work-absorption-support.ts';
 import { explicitCorrectionGenerationRepair } from './helpers/automatic-work-correction-repair-cases.ts';
-
-afterEach(retainPendingAutomaticWorkAdmissionCase);
 
 test('work-state repair direct entry blocks invalid selectors while imports remain inert', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'repair-direct-entry-'));
@@ -196,9 +194,12 @@ test('work-state inspection CLI refuses missing canonical SQLite without creatin
   const f = fixture();
 
   try {
+    const databasePath = sessionHandoffDatabasePath(f.root, f.config);
+    expect(existsSync(databasePath)).toBe(false);
     expect(() => runWorkStateRepair(['--kind', 'work-state', '--mode', 'inspect', '--project-root', f.root])).toThrow(
       /unavailable/,
     );
+    expect(existsSync(databasePath)).toBe(false);
   } finally {
     f.close();
   }
@@ -213,38 +214,41 @@ for (const { bodyFails, closeFails } of [
   test(`work-state repair preserves operation and admitted-close outcomes (body=${bodyFails},close=${closeFails})`, () => {
     const f = fixture(false, true);
 
-    const bodyError = new Error('repair operation failed'),
-      closeError = new Error('repair database close failed');
-
-    const originalRepair = member(HostStateStore.prototype, 'repairCorrectionGeneration');
-    const originalClose = member(Database.prototype, 'close');
-
-    let closeFaultInjected = false;
-    let repairStarted = false;
-
-    const repairSpy = spyOn(HostStateStore.prototype, 'repairCorrectionGeneration').mockImplementation(function (
-      this: HostStateStore,
-      input,
-    ) {
-      repairStarted = true;
-
-      if (bodyFails) throw bodyError;
-
-      return originalRepair.call(this, input);
-    });
-
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force) {
-      if (closeFails && repairStarted && !closeFaultInjected && this.filename === f.database.filename) {
-        closeFaultInjected = true;
-        throw closeError;
-      }
-
-      return originalClose.call(this, force);
-    });
-
-    let caught: unknown;
-
     try {
+      const snapshot = nativeDatabaseSnapshotReader(f.database);
+      const before = snapshot();
+
+      const bodyError = new Error('repair operation failed'),
+        closeError = new Error('repair database close failed');
+
+      const originalRepair = member(HostStateStore.prototype, 'repairCorrectionGeneration');
+      const originalClose = member(Database.prototype, 'close');
+
+      let closeFaultInjected = false;
+      let repairStarted = false;
+
+      using repairSpy = spyOn(HostStateStore.prototype, 'repairCorrectionGeneration').mockImplementation(function (
+        this: HostStateStore,
+        input,
+      ) {
+        repairStarted = true;
+
+        if (bodyFails) throw bodyError;
+
+        return originalRepair.call(this, input);
+      });
+
+      using closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force) {
+        if (closeFails && repairStarted && !closeFaultInjected && this.filename === f.database.filename) {
+          closeFaultInjected = true;
+          throw closeError;
+        }
+
+        return originalClose.call(this, force);
+      });
+
+      let caught: unknown;
+
       try {
         const result = runWorkStateRepair([
           '--kind',
@@ -266,7 +270,9 @@ for (const { bodyFails, closeFails } of [
       }
 
       expect(repairSpy).toHaveBeenCalledTimes(1);
+      expect(closeSpy).toHaveBeenCalled();
       expect(closeFaultInjected).toBe(closeFails);
+      expect(snapshot()).toEqual(before);
 
       if (!bodyFails && !closeFails) expect(caught).toBeUndefined();
 
@@ -276,6 +282,7 @@ for (const { bodyFails, closeFails } of [
         expect(caught).toBeInstanceOf(AggregateError);
 
         if (!(caught instanceof AggregateError)) throw new Error('Expected admitted close failure');
+        expect(caught.errors).toHaveLength(1);
         expect(caught.errors[0]).toBe(closeError);
       }
 
@@ -283,18 +290,21 @@ for (const { bodyFails, closeFails } of [
         expect(caught).toBeInstanceOf(AggregateError);
 
         if (!(caught instanceof AggregateError)) throw new Error('Expected repair and admitted close failures');
+        expect(caught.errors).toHaveLength(2);
         expect(caught.errors[0]).toBe(bodyError);
         expect(caught.errors[1]).toBeInstanceOf(AggregateError);
         const admittedCloseError: unknown = caught.errors[1];
 
         if (!(admittedCloseError instanceof AggregateError)) throw new Error('Expected retained admitted close owner');
+        expect(admittedCloseError.errors).toHaveLength(1);
         expect(admittedCloseError.errors[0]).toBe(closeError);
       }
     } finally {
-      repairSpy.mockRestore();
-      closeSpy.mockRestore();
-      retryPendingWorkspaceDatabaseCloses();
-      f.close();
+      try {
+        retryPendingWorkspaceDatabaseCloses();
+      } finally {
+        f.close();
+      }
     }
   });
 

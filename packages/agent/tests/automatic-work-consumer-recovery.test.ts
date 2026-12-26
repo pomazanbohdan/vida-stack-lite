@@ -1,11 +1,8 @@
-import { test, afterEach } from 'bun:test';
-import { retainPendingAutomaticWorkAdmissionCase } from './helpers/automatic-work-admission-fixture.js';
+import { test } from 'bun:test';
 import {
   consumerWrapperRecoversFencedOperation,
   readonlyResearchSurvivesAbsorption,
 } from './helpers/automatic-work-consumer-recovery-cases.ts';
-
-afterEach(retainPendingAutomaticWorkAdmissionCase);
 
 test('public consumer wrapper checks the separate Mastra store and recovers the same fenced operation', () =>
   consumerWrapperRecoversFencedOperation());

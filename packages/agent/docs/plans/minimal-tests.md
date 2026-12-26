@@ -29,7 +29,6 @@ title: Ревізія тестів Agent у межах лімітів
 [оцінки часу](../../tooling/gate-shards.json). Суміжні сценарії зі спільною
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
-- [ ] `tests/automatic-work-correction.test.ts`
 - [ ] `tests/bun/host-state-session-producer.test.ts`
 - [ ] `tests/consumer-relocation-effects.test.ts`
 - [ ] `tests/consumer-configuration-archive-recovery.test.ts`
@@ -37,31 +36,25 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/runtime-config-rebind-source.test.ts`
 - [ ] `tests/completed-source-workflow-release.test.ts`
 - [ ] `tests/readonly-bookkeeping-archive.test.ts`
-- [ ] `tests/automatic-work-admission-context.test.ts`
 - [ ] `tests/runtime-config-rebind-limits.test.ts`
 - [ ] `tests/consumer-project-relocation.test.ts`
 - [ ] `tests/crap-gate-cli.test.ts`
 - [ ] `tests/run-entrypoint-fast-checks.test.ts`
 - [ ] `tests/local-work-item-hardening.test.ts`
-- [ ] `tests/automatic-work-absorption.test.ts`
 - [ ] `tests/run-entrypoint-mutation-frontier.test.ts`
 - [ ] `tests/writer-postimage-rollover.test.ts`
-- [ ] `tests/automatic-work-source-writer.test.ts`
 - [ ] `tests/bun/terminal-assurance-atomic.test.ts`
 - [ ] `tests/completed-readonly-capture.test.ts`
 - [ ] `tests/safe-repository-large-file-custody.test.ts`
 - [ ] `tests/run-entrypoint-ordinary.test.ts`
-- [ ] `tests/automatic-work-admission-evidence.test.ts`
 - [ ] `tests/coverage-runner-lock-custody.test.ts`
 - [ ] `tests/windows-exclusive-create.test.ts`
-- [ ] `tests/automatic-work-source-report.test.ts`
 - [ ] `tests/smoke.test.ts`
 - [ ] `tests/fuzz-install-toolchain.test.ts`
 - [ ] `tests/admitted-runtime-canonical-intake.test.ts`
 - [ ] `tests/bounded-subprocess.test.ts`
 - [ ] `tests/coverage-runner-lock-focused.test.ts`
 - [ ] `tests/quality-execution-image.test.ts`
-- [ ] `tests/automatic-work-state-repair.test.ts`
 - [ ] `tests/bun/paused-replacement-rollover.test.ts`
 - [ ] `tests/clean-initialization-fence.test.ts`
 - [ ] `tests/consumer-configuration-frozen-relocation.test.ts`
@@ -76,7 +69,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/project-configuration-contract.test.ts`
 - [ ] `tests/retarget-handoff-verifier.test.ts`
 - [ ] `tests/windows-owned-process.test.ts`
-- [ ] `tests/automatic-work-consumer-recovery.test.ts`
 - [ ] `tests/bun/source-preflight-operations.model.test.ts`
 - [ ] `tests/product-config-adoption-v2.test.ts`
 - [ ] `tests/release-source-assurance.test.ts`
@@ -95,7 +87,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/safe-repository-directory-custody.test.ts`
 - [ ] `tests/audit-package-context.test.ts`
 - [ ] `tests/audit-state-replay-regressions.test.ts`
-- [ ] `tests/automatic-work-admission-fixture.test.ts`
 - [ ] `tests/baseline-function-mapping.test.ts`
 - [ ] `tests/bun-1.5-cli-exit-hardening.test.ts`
 - [ ] `tests/bun-sqlite-client.test.ts`
