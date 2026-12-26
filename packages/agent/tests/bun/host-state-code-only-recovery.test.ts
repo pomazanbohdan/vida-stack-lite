@@ -12,7 +12,6 @@ import {
   runCodeOnlySuccessorPlan,
 } from '../helpers/code-only-continuation-stages.ts';
 import { identity, registerHostStateFixtureHooks, root, workspace } from '../helpers/host-state-test-shared.ts';
-import type { OwnerRecoveryContext } from '../helpers/owner-recovery-fixture.ts';
 
 let database!: Database;
 let store!: HostStateStore;
@@ -33,66 +32,10 @@ registerHostStateFixtureHooks({
   },
 });
 
-const ownerRecoveryContext: OwnerRecoveryContext = {
-  get store() {
-    return store;
-  },
-  get identity() {
-    return identity;
-  },
-  get root() {
-    return root;
-  },
-  get database() {
-    return database;
-  },
-  get workspace() {
-    return workspace;
-  },
-};
-
-test('native code-only continuation refreshes its owned prepared plan and rolls back a controlled refresh failure without adoption', async () => {
-  const deadline = performance.now() + 5_000;
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const stage = await prepareCodeOnlyContinuation(ownerRecoveryContext);
-  const request = codeOnlyRequest(stage);
-
-  await runCodeOnlyPlanRefresh(stage, request);
-
-  if (performance.now() >= deadline) throw new Error('Native code-only continuation exhausted its case deadline');
-  preserveHostFixtureRoot = false;
-});
-
-test('native code-only continuation fences stale CAS, foreign handles and malformed endpoint proofs before adoption', async () => {
-  const deadline = performance.now() + 5_000;
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const stage = await prepareCodeOnlyContinuation(ownerRecoveryContext);
-  const request = codeOnlyRequest(stage);
-
-  await runCodeOnlyPlanRefresh(stage, request);
-  runCodeOnlyAdoptionDenials(stage, request);
-
-  if (performance.now() >= deadline) throw new Error('Native code-only continuation exhausted its case deadline');
-  preserveHostFixtureRoot = false;
-});
-
-test('native code-only continuation rolls back Source races and controlled write failures before adoption', async () => {
-  const deadline = performance.now() + 5_000;
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const stage = await prepareCodeOnlyContinuation(ownerRecoveryContext);
-  const request = codeOnlyRequest(stage);
-
-  await runCodeOnlyPlanRefresh(stage, request);
-  runCodeOnlySourceAndWriteFailures(stage, request);
-
-  if (performance.now() >= deadline) throw new Error('Native code-only continuation exhausted its case deadline');
-  preserveHostFixtureRoot = false;
-});
-
 test('native code-only continuation fences stale proofs and rolls back before exact history-bound retries', async () => {
   const deadline = performance.now() + 5_000;
   preserveHostFixtureRoot = 'case failed or timed out';
-  const stage = await prepareCodeOnlyContinuation(ownerRecoveryContext);
+  const stage = await prepareCodeOnlyContinuation({ store, identity, root, database, workspace });
   const request = codeOnlyRequest(stage);
 
   await runCodeOnlyPlanRefresh(stage, request);

@@ -70,8 +70,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/host-prepared-start.test.ts`
 - [ ] `tests/property.test.ts`
 - [ ] `tests/run-entrypoint-mutation-intake.test.ts`
-- [ ] `tests/bun/host-state-consumer-migration-restore.test.ts`
-- [ ] `tests/bun/host-state-consumer-migration-wrapper.test.ts`
 - [ ] `tests/bun/host-state-database-inode-projection.test.ts`
 - [ ] `tests/bun/host-state-maintenance-mutation.test.ts`
 - [ ] `tests/bun/ledger-schema-presence.test.ts`
@@ -91,7 +89,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/sdk-package-compatibility.test.ts`
 - [ ] `../../tests/agent/cloud-bootstrap.test.ts`
 - [ ] `tests/bun-pack-metadata.test.ts`
-- [ ] `tests/bun/host-state-code-only-recovery.test.ts`
 - [ ] `tests/bun/host-state-expired-recovery.test.ts`
 - [ ] `tests/bun/host-state-governance-persistence.test.ts`
 - [ ] `tests/bun/host-state-lazy-ownership.test.ts`
@@ -100,7 +97,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/bun/host-state-owner-recovery-preview.test.ts`
 - [ ] `tests/bun/host-state-readonly-release.test.ts`
 - [ ] `tests/bun/host-state-reconciliation-gate.test.ts`
-- [ ] `tests/bun/host-state-workstate-schema-admission.test.ts`
 - [ ] `tests/bun/host-state-writer-heartbeat.test.ts`
 - [ ] `tests/clean-publication-locks.test.ts`
 - [ ] `tests/configured-context.test.ts`
@@ -116,7 +112,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/baseline-function-mapping.test.ts`
 - [ ] `tests/bun-1.5-cli-exit-hardening.test.ts`
 - [ ] `tests/bun-sqlite-client.test.ts`
-- [ ] `tests/bun/host-state-recovery-reservation.test.ts`
 - [ ] `tests/campaign-coverage-replay.test.ts`
 - [ ] `tests/clean-cli.test.ts`
 - [ ] `tests/completed-source-report-recovery-cli.test.ts`

@@ -19,11 +19,7 @@ import { quiesceImportedState, registerHostStateFixtureHooks } from '../helpers/
 import { requiredValue, root, type GovernanceSqlRow, type ScalarCountRow } from '../helpers/host-state-test-shared.ts';
 import { type SessionLedgerSqlRow, withFixtureCleanup, workspace } from '../helpers/host-state-test-shared.ts';
 import { failedFinalHostCaseTimeoutMs, writerFixture } from '../helpers/host-state-test-shared.ts';
-import {
-  completedRecoveryJournal,
-  issuedCurrentWorkflowJournal,
-  type OwnerRecoveryContext,
-} from '../helpers/owner-recovery-fixture.ts';
+import { completedRecoveryJournal, issuedCurrentWorkflowJournal } from '../helpers/owner-recovery-fixture.ts';
 import { governanceCount, hostStateRows, hostStateRowsByWorkspace } from '../helpers/session-ledger-readers.ts';
 
 let database!: Database;
@@ -39,24 +35,6 @@ registerHostStateFixtureHooks({
   setPreserveHostFixtureRoot: (value) => (preserveHostFixtureRoot = value),
 });
 
-const ownerRecoveryContext: OwnerRecoveryContext = {
-  get store() {
-    return store;
-  },
-  get identity() {
-    return identity;
-  },
-  get root() {
-    return root;
-  },
-  get database() {
-    return database;
-  },
-  get workspace() {
-    return workspace;
-  },
-};
-
 const consumerMigrationRestoreStage = async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   const deadline = performance.now() + 5_000;
@@ -71,7 +49,7 @@ const consumerMigrationRestoreStage = async () => {
   commitHostState(second);
 
   const journal = completedRecoveryJournal(
-    ownerRecoveryContext,
+    { store, identity, root, database, workspace },
     identity.work_id,
     requiredValue(initial.nextWork.execution.run_id, 'migration retained run id'),
     prepared.source,
@@ -159,24 +137,6 @@ const consumerMigrationRestoreStage = async () => {
   };
 };
 
-test('consumer migration baseline clears canonical rows while preserving retained journal history', async () => {
-  const stage = await consumerMigrationRestoreStage();
-  const { baseline, before, journal } = stage;
-  expect(journal.state.completed).toHaveLength(1);
-  expect(firstOf(firstOf(journal.state.completed, 'retained wave').items, 'retained item').observation?.status).toBe(
-    'reported_complete',
-  );
-  expect(before.work).toHaveLength(2);
-  expect(stage.counts.ledgerReads).toBe(1);
-  expect(baseline.status).toBe('baseline');
-  expect(stage.migration.readWorkspaceSnapshot().work).toHaveLength(0);
-  expect(stage.migration.readWorkspaceSnapshot().ledger).toBeNull();
-  expect(stage.journalRows.all()).toEqual([]);
-
-  if (performance.now() >= stage.deadline) throw new Error('Host migration history fixture exceeded its case deadline');
-  preserveHostFixtureRoot = false;
-});
-
 test('consumer migration restore rolls back corrupted beforeimages and interrupted file publication', async () => {
   const stage = await consumerMigrationRestoreStage();
   const { competing, consumerFile, fence, journalRows, migration, originalBytes, plan, planRow } = stage;
@@ -237,10 +197,29 @@ test('consumer migration restore rolls back corrupted beforeimages and interrupt
     }),
   ).toThrow(/interrupted restore/);
   expect(readFileSync(consumerFile)).toEqual(originalBytes);
+  expect(database.inTransaction).toBe(false);
+  expect(journalRows.all()).toEqual([]);
   expect(migration.readWorkspaceSnapshot().work).toHaveLength(0);
   expect(() => competing.recordAdmissionAttempt('interrupted-fence', 1, { valid: 'fixture' })).toThrow(
     /maintenance fence/,
   );
+
+  const interrupted = requiredValue(
+    consumerMigrationRow(database, workspace, fence.fence.binding.operation_id),
+    'interrupted migration',
+  );
+
+  expect(parseJsonRecord(interrupted.payload).status).toBe('restoring');
+
+  const retry = migration.consumerMigrationState(fence, 'restore', () => {
+    expect(readFileSync(consumerFile)).toEqual(originalBytes);
+
+    return 'files already restored';
+  });
+
+  expect(retry).toMatchObject({ status: 'restored', result: 'files already restored' });
+  expect(journalRows.all()).toEqual(stage.retainedJournal);
+  await migration.releaseMaintenanceFence(fence);
 
   if (performance.now() >= stage.deadline) throw new Error('Host migration history fixture exceeded its case deadline');
   preserveHostFixtureRoot = false;
@@ -248,7 +227,21 @@ test('consumer migration restore rolls back corrupted beforeimages and interrupt
 
 test('consumer migration keeps canonical SQLite in place, clears active rows and restores exact state under its held fence', async () => {
   const stage = await consumerMigrationRestoreStage();
-  const { before, consumerFile, fence, journalRows, migration, originalBytes, retainedJournal } = stage;
+
+  const { baseline, before, consumerFile, fence, journal, journalRows, migration, originalBytes, retainedJournal } =
+    stage;
+
+  expect(journal.state.completed).toHaveLength(1);
+  expect(firstOf(firstOf(journal.state.completed, 'retained wave').items, 'retained item').observation?.status).toBe(
+    'reported_complete',
+  );
+  expect(before.work).toHaveLength(2);
+  expect(stage.counts.ledgerReads).toBe(1);
+  expect(baseline.status).toBe('baseline');
+  const cleared = migration.readWorkspaceSnapshot();
+  expect(cleared.work).toHaveLength(0);
+  expect(cleared.ledger).toBeNull();
+  expect(journalRows.all()).toEqual([]);
 
   let restoreStateSnapshots = 0;
   const nativeQuery = database.query.bind(database);
@@ -442,7 +435,7 @@ test('consumer migration rejects issued unknown journals before baseline filesys
   commitHostState(initial);
 
   const journal = issuedCurrentWorkflowJournal(
-    ownerRecoveryContext,
+    { store, identity, root, database, workspace },
     identity.work_id,
     requiredValue(initial.nextWork.execution.run_id, 'migration run id'),
   ).journal;

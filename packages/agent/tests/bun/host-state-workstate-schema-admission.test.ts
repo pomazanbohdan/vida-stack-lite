@@ -118,22 +118,6 @@ test('Host and readonly inspection share a lazy WorkState schema without caching
   }
 });
 
-test('successor admission rejects active predecessor custody and stale journal CAS without mutating predecessor or successor state', () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  runSuccessorAdmissionBaseline(store, database);
-  preserveHostFixtureRoot = false;
-});
-
-test('successor admission rolls back a controlled ledger failure and atomically releases predecessor rights', () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const stage = runSuccessorAdmissionBaseline(store, database);
-
-  admitSuccessorWithControlledLedgerFailure(store, database, stage, () => {
-    preserveHostFixtureRoot = true;
-  });
-  preserveHostFixtureRoot = false;
-});
-
 test('successor admission atomically releases predecessor rights and rejects changed retry or stale CAS', () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   const stage = runSuccessorAdmissionBaseline(store, database);
@@ -144,12 +128,6 @@ test('successor admission atomically releases predecessor rights and rejects cha
 
   verifySuccessorRetryAndJournal(store, database, stage, admitted);
   preserveHostFixtureRoot = false;
-});
-
-test('bundled work-state repair plans cancel and reject corrupted restore beforeimages without evidence loss', async () => {
-  const stage = await prepareBundledRepairPlan(store, database);
-
-  runCancelledRepairRestoreProbe(store, database, stage);
 });
 
 test('bundled work-state repair plans atomically, resumes exact postimages and restores without evidence loss', async () => {

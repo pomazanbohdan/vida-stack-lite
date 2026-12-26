@@ -360,34 +360,6 @@ test('recovery namespace denies generic issuance, settlement and copied handles'
   expect(database.query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance').all()).toEqual([]);
 });
 
-test('native recovery review fixture fences stale CAS and foreign caller bindings before reserving its operation', async () => {
-  const deadline = performance.now() + 5_000;
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const stage = recoveryReviewPrefix();
-  const binding = recoveryReviewBinding(stage);
-  const harness = recoveryReviewHarness();
-
-  runRecoveryOpenDenials(stage, binding, harness);
-
-  if (performance.now() >= deadline) throw new Error('Native recovery review exhausted its case deadline');
-  preserveHostFixtureRoot = false;
-});
-
-test('native recovery review resumes its reservation and begins only after rechecked context', async () => {
-  const deadline = performance.now() + 5_000;
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const stage = recoveryReviewPrefix();
-  const binding = recoveryReviewBinding(stage);
-  const harness = recoveryReviewHarness();
-  const { handle, resumed } = openRecoveryReviewHandle(stage, binding, harness);
-  const observation = recoveryObservation(handle, binding);
-
-  await runRecoveryBeginPrechecks(stage, harness, handle, resumed, observation);
-
-  if (performance.now() >= deadline) throw new Error('Native recovery review exhausted its case deadline');
-  preserveHostFixtureRoot = false;
-});
-
 test('native recovery review rechecks context and preserves its exact reservation through observed completion', async () => {
   const deadline = performance.now() + 5_000;
   preserveHostFixtureRoot = 'case failed or timed out';
