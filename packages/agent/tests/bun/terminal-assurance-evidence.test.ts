@@ -4,8 +4,64 @@ import path from 'node:path';
 import { expect, spyOn, test } from 'bun:test';
 import { sessionBridgeDatabaseRelativePath } from '../../src/config/project-paths.js';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
-import { createFailedFinalCorrectionFixture } from '../helpers/failed-final-correction-fixture.ts';
+import {
+  createFailedFinalCorrectionFixture,
+  type FailedFinalCorrectionFixture,
+} from '../helpers/failed-final-correction-fixture.ts';
 import { nativeDatabaseSnapshotReader } from '../helpers/native-database-snapshot.ts';
+
+function inspection(f: FailedFinalCorrectionFixture) {
+  const { host, journal } = f.store.readWorkSessionSnapshot(f.identity, 1);
+  assert.ok(host.work?.lease && host.workVersion && host.ledgerVersion && journal);
+  const lease = host.work.lease;
+  const ticket = host.ledger?.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
+  assert.ok(ticket?.expires_at);
+  const readRows = nativeDatabaseSnapshotReader(f.database);
+  const rows = readRows();
+
+  const request = {
+    identity: f.identity,
+    attempt: 1,
+    nativeSessionHandle: lease.thread_id,
+    generation: lease.generation,
+    expectedWork: host.workVersion,
+    expectedLedger: host.ledgerVersion,
+    expectedJournal: journal.version,
+    expectedMaintenanceGeneration: host.maintenanceGeneration,
+  };
+
+  const read = () => f.store.inspectExpiredTerminalAssurance(request);
+
+  return { journal, request, read, expiresAt: ticket.expires_at, unchanged: () => expect(readRows()).toEqual(rows) };
+}
+
+function expectEvidenceDrift(
+  f: FailedFinalCorrectionFixture,
+  read: ReturnType<typeof inspection>['read'],
+  unchanged: () => void,
+) {
+  const enginePath = path.join(f.root, sessionBridgeDatabaseRelativePath(f.config));
+  const heldEnginePath = enginePath + '.held-for-refusal';
+  renameSync(enginePath, heldEnginePath);
+
+  try {
+    expect(read).toThrow('Terminal assurance evidence: persisted engine and Journal do not prove the same success');
+    unchanged();
+  } finally {
+    renameSync(heldEnginePath, enginePath);
+  }
+
+  const sourcePath = path.join(f.root, 'AGENT.sidecar.md');
+  const source = readFileSync(sourcePath);
+
+  try {
+    writeFileSync(sourcePath, Buffer.concat([source, Buffer.from('\nchanged scoped Source\n')]));
+    expect(read).toThrow('Terminal assurance evidence: scoped Source differs');
+    unchanged();
+  } finally {
+    writeFileSync(sourcePath, source);
+  }
+}
 
 test.each(['expired terminal', 'unreported delivery'] as const)(
   'reads accepted terminal assurance evidence: %s',
@@ -16,33 +72,14 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
     let failure: { error: unknown } | undefined;
 
     try {
-      const { host, journal } = f.store.readWorkSessionSnapshot(f.identity, 1);
-      assert.ok(host.work?.lease && host.workVersion && host.ledgerVersion && journal);
-      const lease = host.work.lease;
-      const ticket = host.ledger?.tickets.find((entry) => entry.ticket_id === host.work?.lease?.ticket_id);
-      assert.ok(ticket?.expires_at);
-      const readRows = nativeDatabaseSnapshotReader(f.database);
-      const rows = readRows();
-
-      const request = {
-        identity: f.identity,
-        attempt: 1,
-        nativeSessionHandle: lease.thread_id,
-        generation: lease.generation,
-        expectedWork: host.workVersion,
-        expectedLedger: host.ledgerVersion,
-        expectedJournal: journal.version,
-        expectedMaintenanceGeneration: host.maintenanceGeneration,
-      };
-
-      const read = () => f.store.inspectExpiredTerminalAssurance(request);
+      const { journal, request, read, expiresAt, unchanged } = inspection(f);
 
       if (terminal) {
         expect(read).toThrow('terminal assurance expired execution owner differs');
-        expect(readRows()).toEqual(rows);
+        unchanged();
       }
 
-      const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(ticket.expires_at) + 1);
+      const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(expiresAt) + 1);
 
       try {
         if (terminal) {
@@ -67,7 +104,7 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
             queries.mockRestore();
           }
 
-          expect(readRows()).toEqual(rows);
+          unchanged();
           expect(() =>
             f.store.inspectExpiredTerminalAssurance({
               ...request,
@@ -77,39 +114,17 @@ test.each(['expired terminal', 'unreported delivery'] as const)(
           expect(() =>
             f.store.inspectExpiredTerminalAssurance({
               ...request,
-              nativeSessionHandle: lease.thread_id + ':foreign',
+              nativeSessionHandle: request.nativeSessionHandle + ':foreign',
             }),
           ).toThrow('terminal assurance expired execution owner differs');
-          expect(readRows()).toEqual(rows);
-          const enginePath = path.join(f.root, sessionBridgeDatabaseRelativePath(f.config));
-          const heldEnginePath = enginePath + '.held-for-refusal';
-          renameSync(enginePath, heldEnginePath);
-
-          try {
-            expect(read).toThrow(
-              'Terminal assurance evidence: persisted engine and Journal do not prove the same success',
-            );
-            expect(readRows()).toEqual(rows);
-          } finally {
-            renameSync(heldEnginePath, enginePath);
-          }
-
-          const sourcePath = path.join(f.root, 'AGENT.sidecar.md');
-          const source = readFileSync(sourcePath);
-
-          try {
-            writeFileSync(sourcePath, Buffer.concat([source, Buffer.from('\nchanged scoped Source\n')]));
-            expect(read).toThrow('Terminal assurance evidence: scoped Source differs');
-            expect(readRows()).toEqual(rows);
-          } finally {
-            writeFileSync(sourcePath, source);
-          }
+          unchanged();
+          expectEvidenceDrift(f, read, unchanged);
         } else {
           expect(journal.state.items.some((item) => item.issue_id !== null && item.observation === null)).toBe(true);
           expect(read).toThrow('Terminal assurance evidence: Journal is not terminal');
         }
 
-        expect(readRows()).toEqual(rows);
+        unchanged();
         expect(f.store.readFinalAssurance(f.identity, 1)).toBeNull();
       } finally {
         clock.mockRestore();

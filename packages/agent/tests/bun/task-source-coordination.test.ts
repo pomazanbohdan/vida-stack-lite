@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import type { HostStateStore } from '../../src/host-state.ts';
 import { suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
 import {
   createTaskSourceHostFixture as createFixture,
@@ -10,16 +9,33 @@ import {
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
-function deferred<T>() {
-  let resolve: (value: T) => void = () => {
-    throw new Error('deferred promise has not been initialized');
-  };
+type Fixture = ReturnType<typeof createFixture>;
 
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
+async function withFixture(options: Parameters<typeof createFixture>[0], run: (fixture: Fixture) => Promise<void>) {
+  const fixture = createFixture(options);
+  const failures: unknown[] = [];
 
-  return { promise, resolve };
+  try {
+    await run(fixture);
+  } catch (error) {
+    failures.push(error);
+  }
+
+  try {
+    fixture.close(failures.length === 0);
+  } catch (error) {
+    failures.push(error);
+  }
+
+  if (failures.length > 1)
+    throw new AggregateError(failures, 'TaskSource fixture cleanup failed', { cause: failures[0] });
+
+  if (failures.length) throw failures[0];
+}
+
+function expectNoBindingTables({ database }: Fixture) {
+  for (const name of ['agent_host_task_source_binding_claim', 'agent_host_task_source_binding_action'])
+    expect(database.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name)).toBeNull();
 }
 
 function requireActionResult(value: Readonly<Record<string, unknown>>): asserts value is Readonly<
@@ -43,201 +59,125 @@ function isStringMatrix(value: unknown): value is readonly (readonly string[])[]
 }
 
 test('TaskSource uses a canonical FIFO reservation, then promotes the same ticket after a supported peer release', async () => {
-  const fixture = createFixture({
-    expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-    policyVerifier: async ({ request }) => allowedPolicyDecision(request),
-  });
+  await withFixture(
+    {
+      policyVerifier: async ({ request }) => allowedPolicyDecision(request),
+    },
+    async (fixture) => {
+      const peer = fixture.seedPeerReservation();
+      fixture.prepare();
+      const queued = await fixture.store.issueTaskSourceBindingOperation({ request: fixture.request, identity });
+      requireActionResult(queued);
+      expect(queued.status).toBe('queued');
+      expect(queued.action).toBeNull();
+      expect(queued.command_argv).toBeNull();
+      let target = fixture.store.readHostStateSnapshot(identity);
+      requireHostState(target);
+      const ownTicketId = `task-source-ticket:${fixture.request.work_id}:${fixture.request.attempt}:${fixture.request.operation_id}`;
+      let ticket = target.ledger.tickets.find((entry) => entry.ticket_id === ownTicketId);
+      expect(ticket?.status).toBe('queued');
+      expect(ticket?.claim_ids).toEqual([]);
+      expect(ticket?.blocked_resources).toContain(`branch:${fixture.request.branch_ref}`);
+      expect(target.work.lease?.ticket_id).toBe('ticket-task-source-expiry');
+      expectNoBindingTables(fixture);
 
-  let completed = false;
-  let hasPrimaryError = false;
-  let primaryError: unknown;
-  let hasCleanupError = false;
-  let cleanupError: unknown;
+      const peerBeforeRelease = fixture.store.readHostStateSnapshot(peer.identity);
+      requireHostState(peerBeforeRelease);
 
-  try {
-    const peer = fixture.seedPeerReservation();
-    fixture.prepare();
-    const queued = await fixture.store.issueTaskSourceBindingOperation({ request: fixture.request, identity });
-    requireActionResult(queued);
-    expect(queued.status).toBe('queued');
-    expect(queued.action).toBeNull();
-    expect(queued.command_argv).toBeNull();
-    let target = fixture.store.readHostStateSnapshot(identity);
-    requireHostState(target);
-    const ownTicketId = `task-source-ticket:${fixture.request.work_id}:${fixture.request.attempt}:${fixture.request.operation_id}`;
-    let ticket = target.ledger.tickets.find((entry) => entry.ticket_id === ownTicketId);
-    expect(ticket?.status).toBe('queued');
-    expect(ticket?.claim_ids).toEqual([]);
-    expect(ticket?.blocked_resources).toContain(`branch:${fixture.request.branch_ref}`);
-    expect(target.work.lease?.ticket_id).toBe('ticket-task-source-expiry');
-    expect(
-      fixture.database
-        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_claim'")
-        .get(),
-    ).toBeNull();
-    expect(
-      fixture.database
-        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_action'")
-        .get(),
-    ).toBeNull();
+      const released = suspendLocalWork({
+        store: fixture.store,
+        identity: peer.identity,
+        journal: peer.journal,
+        expectedWork: peerBeforeRelease.workVersion,
+        expectedLedger: peerBeforeRelease.ledgerVersion,
+        expectedMaintenanceGeneration: peerBeforeRelease.maintenanceGeneration,
+        nativeSessionHandle: peer.thread_id,
+        userRequestPointer: 'user:release-task-source-peer',
+        requestIntent: 'next_work',
+        documentationContext: {
+          repository_root: fixture.root,
+          repository_id: peer.identity.repository_id,
+          project_id: 'agent',
+          work_id: peer.identity.work_id,
+        },
+      });
 
-    const peerBeforeRelease = fixture.store.readHostStateSnapshot(peer.identity);
-    requireHostState(peerBeforeRelease);
+      requireHostState(released);
+      expect(released.work.execution.status).toBe('suspended');
+      expect(released.ledger.tickets.find((entry) => entry.ticket_id === 'ticket-task-source-peer')?.status).toBe(
+        'released',
+      );
 
-    const released = suspendLocalWork({
-      store: fixture.store,
-      identity: peer.identity,
-      journal: peer.journal,
-      expectedWork: peerBeforeRelease.workVersion,
-      expectedLedger: peerBeforeRelease.ledgerVersion,
-      expectedMaintenanceGeneration: peerBeforeRelease.maintenanceGeneration,
-      nativeSessionHandle: peer.thread_id,
-      userRequestPointer: 'user:release-task-source-peer',
-      requestIntent: 'next_work',
-      documentationContext: {
-        repository_root: fixture.root,
-        repository_id: peer.identity.repository_id,
-        project_id: 'agent',
-        work_id: peer.identity.work_id,
-      },
-    });
-
-    requireHostState(released);
-    expect(released.work.execution.status).toBe('suspended');
-    expect(released.ledger.tickets.find((entry) => entry.ticket_id === 'ticket-task-source-peer')?.status).toBe(
-      'released',
-    );
-
-    const issued = await fixture.store.issueTaskSourceBindingOperation({ request: fixture.request, identity });
-    requireActionResult(issued);
-    expect(issued.status).toBe('issued');
-    expect(issued.action?.status).toBe('issued');
-    expect(Array.isArray(issued.command_argv)).toBe(true);
-    target = fixture.store.readHostStateSnapshot(identity);
-    requireHostState(target);
-    ticket = target.ledger.tickets.find((entry) => entry.ticket_id === ownTicketId);
-    expect(ticket?.status).toBe('active');
-    expect(ticket?.sequence).toBe(3);
-    expect(target.work.lease?.ticket_id).toBe(ownTicketId);
-    expect(
-      target.ledger.claims.filter((claim) => claim.ticket_id === ownTicketId && claim.status === 'active'),
-    ).toHaveLength(1);
-    expect(target.ledger.tickets.find((entry) => entry.ticket_id === 'ticket-task-source-expiry')?.status).toBe(
-      'released',
-    );
-    completed = true;
-  } catch (error: unknown) {
-    hasPrimaryError = true;
-    primaryError = error;
-  } finally {
-    try {
-      fixture.close(completed);
-    } catch (error: unknown) {
-      hasCleanupError = true;
-      cleanupError = error;
-    }
-  }
-
-  if (hasPrimaryError && hasCleanupError) {
-    throw new AggregateError([primaryError, cleanupError], 'TaskSource fixture cleanup failed', {
-      cause: primaryError,
-    });
-  }
-
-  if (hasPrimaryError) throw primaryError;
-
-  if (hasCleanupError) throw cleanupError;
+      const issued = await fixture.store.issueTaskSourceBindingOperation({ request: fixture.request, identity });
+      requireActionResult(issued);
+      expect(issued.status).toBe('issued');
+      expect(issued.action?.status).toBe('issued');
+      expect(Array.isArray(issued.command_argv)).toBe(true);
+      target = fixture.store.readHostStateSnapshot(identity);
+      requireHostState(target);
+      ticket = target.ledger.tickets.find((entry) => entry.ticket_id === ownTicketId);
+      expect(ticket?.status).toBe('active');
+      expect(ticket?.sequence).toBe(3);
+      expect(target.work.lease?.ticket_id).toBe(ownTicketId);
+      expect(
+        target.ledger.claims.filter((claim) => claim.ticket_id === ownTicketId && claim.status === 'active'),
+      ).toHaveLength(1);
+      expect(target.ledger.tickets.find((entry) => entry.ticket_id === 'ticket-task-source-expiry')?.status).toBe(
+        'released',
+      );
+    },
+  );
 });
 
 test('issue rechecks canonical owner expiry after async policy before writing action or exposing argv', async () => {
   const expiresAt = new Date(Date.now() + 500).toISOString();
+  const policyEntered = Promise.withResolvers<void>();
+  const resumePolicy = Promise.withResolvers<void>();
 
-  const policyEntered = deferred<void>(),
-    resumePolicy = deferred<void>();
+  await withFixture(
+    {
+      expiresAt,
+      policyVerifier: async ({ request }) => {
+        policyEntered.resolve(undefined);
+        await resumePolicy.promise;
 
-  const fixture = createFixture({
-    expiresAt,
-    policyVerifier: async ({ request }) => {
-      policyEntered.resolve(undefined);
-      await resumePolicy.promise;
-
-      return allowedPolicyDecision(request);
+        return allowedPolicyDecision(request);
+      },
     },
-  });
+    async (fixture) => {
+      fixture.prepare();
+      const before = fixture.store.readHostStateSnapshot(identity);
+      const issue = fixture.store.issueTaskSourceBindingOperation({ request: fixture.request, identity });
 
-  let completed = false;
-  let hasPrimaryError = false;
-  let primaryError: unknown;
-  let hasCleanupError = false;
-  let cleanupError: unknown;
-  let issue: ReturnType<HostStateStore['issueTaskSourceBindingOperation']> | undefined;
+      try {
+        const policyWait = await Promise.race([
+          policyEntered.promise.then(() => 'entered'),
+          issue.then(() => 'returned'),
+        ]);
 
-  try {
-    fixture.prepare();
-    const before = fixture.store.readHostStateSnapshot(identity);
-    issue = fixture.store.issueTaskSourceBindingOperation({ request: fixture.request, identity });
+        expect(policyWait).toBe('entered');
+        const remaining = Date.parse(expiresAt) - Date.now();
 
-    const policyWait = await Promise.race([
-      policyEntered.promise.then(() => 'entered'),
-      issue.then<'returned'>(
-        () => 'returned',
-        (error: unknown) => {
-          throw error;
-        },
-      ),
-    ]);
+        if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining + 10));
+        expect(Date.now()).toBeGreaterThanOrEqual(Date.parse(expiresAt));
+        resumePolicy.resolve(undefined);
 
-    expect(policyWait).toBe('entered');
-    const remaining = Date.parse(expiresAt) - Date.now();
+        await Promise.resolve(expect(issue).rejects.toThrow(/expiry|expired|stale/i));
 
-    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining + 10));
-    resumePolicy.resolve(undefined);
-
-    await Promise.resolve(expect(issue).rejects.toThrow(/expiry|expired|stale/i));
-
-    const after = fixture.store.readHostStateSnapshot(identity);
-    expect(after.workVersion).toEqual(before.workVersion);
-    expect(after.ledgerVersion).toEqual(before.ledgerVersion);
-    expect(fixture.store.readWorkSessionJournal(identity)?.version).toEqual(
-      fixture.request.expected_host.journal.version,
-    );
-    expect(
-      fixture.database
-        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_action'")
-        .get(),
-    ).toBeNull();
-    expect(
-      fixture.database
-        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_claim'")
-        .get(),
-    ).toBeNull();
-    completed = true;
-  } catch (error: unknown) {
-    hasPrimaryError = true;
-    primaryError = error;
-  } finally {
-    resumePolicy.resolve(undefined);
-
-    if (issue)
-      await issue.catch(() => {
-        /* primary error already recorded above; draining only prevents an unhandled rejection during fixture close */ return undefined;
-      });
-
-    try {
-      fixture.close(completed);
-    } catch (error: unknown) {
-      hasCleanupError = true;
-      cleanupError = error;
-    }
-  }
-
-  if (hasPrimaryError && hasCleanupError) {
-    throw new AggregateError([primaryError, cleanupError], 'TaskSource fixture cleanup failed', {
-      cause: primaryError,
-    });
-  }
-
-  if (hasPrimaryError) throw primaryError;
-
-  if (hasCleanupError) throw cleanupError;
+        const after = fixture.store.readHostStateSnapshot(identity);
+        expect(after.workVersion).toEqual(before.workVersion);
+        expect(after.ledgerVersion).toEqual(before.ledgerVersion);
+        expect(fixture.store.readWorkSessionJournal(identity)?.version).toEqual(
+          fixture.request.expected_host.journal.version,
+        );
+        expectNoBindingTables(fixture);
+      } finally {
+        resumePolicy.resolve(undefined);
+        await issue.catch(() => {
+          // The assertion or race already reports rejection. Drain before closing the database.
+          return undefined;
+        });
+      }
+    },
+  );
 });
