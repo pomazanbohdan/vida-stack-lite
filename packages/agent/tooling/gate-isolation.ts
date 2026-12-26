@@ -7,7 +7,7 @@
 // (polluter first, delivery second) runs in its own bunfig-free process as the
 // detector that fires if the class ever reproduces. Coverage is identical:
 // every file a gate script lists runs exactly once, in exactly one group.
-import { mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isNumberValue } from '../src/contracts/predicate-primitives.js';
@@ -38,6 +38,41 @@ export type IsolationGroup = {
 };
 
 const gateFilePattern = /^(?:\.\.\/\.\.\/)?tests\/\S+[._](?:test|spec)\.[cm]?[jt]sx?$/u;
+
+/** Bun also accepts directories and substring filters. Only exact paths can rule out SDK consumers. */
+export function selectedGateFiles(args: readonly string[]): string[] | undefined {
+  const files: string[] = [];
+
+  let optionValue = false;
+
+  for (const arg of args) {
+    if (optionValue) {
+      optionValue = false;
+      continue;
+    }
+
+    if (['-t', '--test-name-pattern', '--timeout', '--seed'].includes(arg)) {
+      optionValue = true;
+      continue;
+    }
+
+    if (/^--(?:timeout|seed|test-name-pattern)=/u.test(arg) || arg === '--randomize') continue;
+
+    if (/[*?{}[\]]/u.test(arg)) return undefined;
+    const file = path.relative(packageRoot, path.resolve(packageRoot, arg.replaceAll('\\', '/'))).replaceAll('\\', '/');
+
+    if (!gateFilePattern.test(file) || !lstatSync(path.join(packageRoot, file), { throwIfNoEntry: false })?.isFile())
+      return undefined;
+    files.push(process.platform === 'win32' ? file.toLowerCase() : file);
+  }
+
+  return files.length ? files : undefined;
+}
+
+export async function prepareGateInputs(files: readonly string[] | undefined): Promise<void> {
+  const { ensureSdkCoverageInputsForTests } = await import('../../../tooling/agent/sdk-coverage-readiness.ts');
+  await ensureSdkCoverageInputsForTests({ root: packageRoot, ...(files && { tests: files }) });
+}
 
 /** Literal test-file tokens of one gate script, in script order. */
 export function phaseTestFiles(script: string): string[] {
@@ -129,14 +164,30 @@ async function runGroup(gate: string, group: IsolationGroup, index: number, tota
 async function main(): Promise<void> {
   const [gate, ...files] = process.argv.slice(2);
 
+  if (gate === 'targeted') {
+    if (files[0] !== '--help' && files[0] !== '-h') await prepareGateInputs(selectedGateFiles(files));
+
+    const child = Bun.spawn([process.execPath, 'test', ...files], {
+      cwd: packageRoot,
+      stdout: 'inherit',
+      stderr: 'inherit',
+      stdin: 'inherit',
+    });
+
+    process.exitCode = await child.exited;
+
+    return;
+  }
+
   if ((gate !== 'repair' && gate !== 'pinned') || files.length === 0) {
-    console.error('usage: gate-isolation.ts <repair|pinned> <test-files...>');
+    console.error('usage: gate-isolation.ts <repair|pinned|targeted> <test-files...>');
     process.exitCode = 2;
 
     return;
   }
 
   const plan = isolationPlan(files);
+  await prepareGateInputs(files);
   let failed = false;
 
   for (const [index, group] of plan.entries()) {

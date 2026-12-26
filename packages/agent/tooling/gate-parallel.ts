@@ -16,7 +16,7 @@ import { availableParallelism, freemem } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { interferenceCanaryPair, isolationPlan, phaseTestFiles } from './gate-isolation.js';
+import { interferenceCanaryPair, isolationPlan, phaseTestFiles, prepareGateInputs } from './gate-isolation.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '..', '..');
@@ -271,6 +271,7 @@ async function main(): Promise<void> {
     throw new Error(`gate-parallel: gate-shards.json names unscheduled files: ${unknown.join(', ')}`);
 
   const jobs = jobCount(freemem(), availableParallelism(), process.env.VIDA_TEST_JOBS);
+  await prepareGateInputs(files);
   const alone = units.flatMap((unit, index) => (unit.exclusive ? [index] : []));
   const pooled = units.flatMap((unit, index) => (unit.exclusive ? [] : [index]));
   const logs = path.join(packageRoot, '.tmp', 'gate-parallel');

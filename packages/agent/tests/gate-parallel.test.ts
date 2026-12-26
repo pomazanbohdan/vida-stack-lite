@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { interferenceCanaryPair } from '../tooling/gate-isolation.js';
+import { interferenceCanaryPair, selectedGateFiles } from '../tooling/gate-isolation.js';
+import { selectedTestsRequireSdkArtifacts } from '../tooling/bun-coverage-evidence.ts';
 import {
   discoverTestFiles,
   gateFiles,
@@ -16,6 +17,32 @@ const manifest = readFileSync(path.resolve(import.meta.dirname, '../package.json
 const discovered = discoverTestFiles();
 
 const { excluded } = readShardPlan();
+
+test('focused gates resolve SDK consumers before launch and keep broad selections conservative', () => {
+  const sdk = 'tests/scoped-source-snapshot.test.ts';
+  const pure = 'tests/gate-parallel.test.ts';
+  const exact = selectedGateFiles(['--timeout', '5000', './' + pure, '-t', 'one case']);
+
+  expect(exact).toEqual([pure]);
+  expect(selectedTestsRequireSdkArtifacts(exact ?? [])).toBe(false);
+
+  for (const file of ['./' + sdk, sdk.replaceAll('/', '\\'), path.resolve(import.meta.dirname, '..', sdk)]) {
+    const mixed = selectedGateFiles([pure, file]);
+
+    expect(mixed).toEqual([pure, sdk]);
+    expect(selectedTestsRequireSdkArtifacts(mixed ?? [])).toBe(true);
+  }
+
+  for (const selection of [
+    [],
+    ['./tests'],
+    ['scoped-source'],
+    [pure, 'tests/bun/'],
+    ['./tests/*.test.ts'],
+    [sdk, '--', '--help'],
+  ])
+    expect(selectedGateFiles(selection)).toBeUndefined();
+});
 
 test('every test file on disk is scheduled unless it is excluded with a reason', () => {
   const files = gateFiles(manifest, discovered, excluded);

@@ -75,10 +75,12 @@ do not block a task; adding a disabled case still does.
 
 ## Full test run
 
-From `packages/agent`, run `bun run build` before `bun run test` on a clean
-checkout or after build inputs change. Contained-controller tests require current
-public exports in `dist`. For focused work, use `bun run test:targeted` with an
-explicit `./tests/...` path and check that the intended cases actually ran.
+From `packages/agent`, use `bun run test` or `bun run test:targeted ./tests/...`.
+The parent gate verifies SDK inputs before launching workers and reuses a current
+`dist`. Missing, incomplete or stale SDK outputs are rebuilt under the SDK lock.
+Explicit test paths skip preparation when no selected suite uses the SDK.
+Broad filters prepare the SDK conservatively. Raw `bun test` bypasses the gate.
+Check that the intended cases actually ran.
 
 `test` runs the current typecheck and then the [runner](tooling/gate-parallel.ts).
 It discovers every test file under `tests` and the repository's `tests/agent`, so
