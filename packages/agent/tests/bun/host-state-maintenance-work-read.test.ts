@@ -1,4 +1,8 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
+import { coordinationLedgerJson } from '../../src/contracts/envelopes.ts';
+import { acquireRolloverFence, rolloverStore, withRolloverReadBudget } from '../helpers/ledger-rollover-fixture.ts';
 import type { Database } from 'bun:sqlite';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import type { HostStateStore } from '../../src/host-state.ts';
@@ -29,12 +33,16 @@ type Fault = 'foreign project' | 'corrupt digest' | 'foreign key';
 const workId = (index: number) => 'work-' + String(index).padStart(3, '0');
 
 /** Persisted quiescent Works, written directly so each case can place one bad row anywhere. */
-function persistWorks(count: number, faults: Readonly<Record<number, Fault>> = {}): void {
+function persistWorks(
+  count: number,
+  faults: Readonly<Record<number, Fault>> = {},
+  status: 'active' | 'suspended' = 'suspended',
+): void {
   for (let index = 0; index < count; index += 1) {
     const work = fixture(workId(index)).nextWork;
     const fault = faults[index];
     work.lease = null;
-    work.execution.status = 'suspended';
+    work.execution.status = status;
 
     // Keys sort by repository id before project ids, so this keeps the rows in index order.
     work.binding.repository_id = 'repository-' + workId(index);
@@ -74,6 +82,32 @@ describe('maintenance fence Work read', () => {
         query.mockRestore();
       }
     });
+
+  test('rollover checks capture tables once per phase for 100 unleased Works and observes schema changes', () => {
+    persistWorks(100, {}, 'active');
+    const { nextLedger } = fixture();
+    nextLedger.tickets = [];
+    nextLedger.claims = [];
+    const payload = coordinationLedgerJson(nextLedger);
+    const head = { revision: nextLedger.revision, digest: sha256Hex(payload) };
+    database
+      .query("INSERT INTO agent_host_state VALUES(?,'ledger','shared',?,?,?)")
+      .run(workspace, head.revision, payload, head.digest);
+    installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
+    store = rolloverStore(database, ['project']);
+    const fence = acquireRolloverFence(store, 'catalog-read', ['project']);
+    const commit = () => store.commitLedgerRollover(fence, head);
+
+    database.exec('CREATE TABLE agent_host_historical_terminal_synthesis_capture (workspace_id TEXT,work_id TEXT)');
+    database
+      .query('INSERT INTO agent_host_historical_terminal_synthesis_capture VALUES(?,?)')
+      .run(workspace, workId(99));
+    const before = sha256Hex(database.serialize());
+    expect(commit).toThrow(/no archive locator/);
+    expect(sha256Hex(database.serialize())).toBe(before);
+    database.exec('DROP TABLE agent_host_historical_terminal_synthesis_capture');
+    expect(withRolloverReadBudget(database, commit).archived_head).toEqual(head);
+  });
 
   const denials: Readonly<Record<Fault, RegExp>> = {
     'foreign project': /maintenance scope excludes persisted project/,

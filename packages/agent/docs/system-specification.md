@@ -3465,6 +3465,11 @@ locator against its exact preflight value for this transaction. Preparation
 and publication independently reselect each retained release from the named
 archive and match its ticket, claim, release operation and rollover operation.
 Each phase indexes tickets by Work and all claims and operations by ticket.
+Within a phase, pause linking uses the Work revisions and digests from the
+validated maintenance scan and the Ledger head checked for quiescence.
+It reads the catalog of capture, Journal and corrective history tables once
+when needed. Publication and retries repeat these reads in their own
+transactions. The successor still requires a separate readback.
 Each phase and the final readback verify the full archive once per workspace,
 revision and digest. Historical
 reads derive the expected successor digest from the archived Ledger itself,

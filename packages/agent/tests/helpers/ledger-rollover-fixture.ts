@@ -1,10 +1,42 @@
+import { expect, spyOn } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { coordinationLedgerJson, type CoordinationLedger } from '../../src/contracts/envelopes.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { randomUUID } from 'node:crypto';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
-import { HostStateStore } from '../../src/host-state.ts';
+import { HostStateStore, type StateVersion as Version } from '../../src/host-state.ts';
 import type { MaintenanceFenceReceipt } from '../../src/orchestration/maintenance-fence.ts';
+
+export function assertLocator(
+  value: unknown,
+): asserts value is { readonly work_version: Version; readonly journal_version: Version } {
+  expect(value).toMatchObject({ schema: 'PausedReleaseArchiveLocator/v1' });
+}
+
+/** Track reads in the two rollover phases, excluding acquisition and later inspections. */
+export function withRolloverReadBudget<T>(database: Database, commit: () => T): T {
+  const query = spyOn(database, 'query');
+
+  try {
+    const result = commit();
+    const sql = query.mock.calls.map(([statement]) => String(statement));
+
+    const catalog = sql.filter(
+      (s) =>
+        s.startsWith('SELECT name FROM sqlite_master ') &&
+        (s.endsWith('name=?') || s.includes('agent_host_mastra_session_ledger')),
+    );
+
+    const keyed = sql.filter((s) => s.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?'));
+
+    // Only Ledger checks may use a keyed state read. Work comes from the validated scan.
+    expect({ catalog: catalog.length, keyed: keyed.length }).toEqual({ catalog: 2, keyed: 3 });
+
+    return result;
+  } finally {
+    query.mockRestore();
+  }
+}
 
 /** Maintenance authority over one disposable fixture database. */
 export function rolloverStore(database: Database, projectIds: readonly string[], root?: string): HostStateStore {

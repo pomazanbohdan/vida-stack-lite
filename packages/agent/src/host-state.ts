@@ -7060,7 +7060,7 @@ export class HostStateStore {
         .all(this.#workspaceId);
 
     const checkSettled = (works: readonly WorkState[], observedRows?: MigrationRows) => {
-      const validatedLedger = this.#assertMaintenanceQuiescent(works);
+      const { ledger: validatedLedger } = this.#assertMaintenanceQuiescent(works);
       const rows = observedRows ?? readRows();
 
       for (const row of rows.agent_host_mastra_session_ledger) {
@@ -9254,21 +9254,20 @@ export class HostStateStore {
       'maintenance generation is stale or missing',
     );
   }
-  #assertMaintenanceQuiescent(works: readonly WorkState[]): CoordinationLedger | null {
+  #assertMaintenanceQuiescent(works: readonly WorkState[]) {
     this.#assertGovernanceQuiescent(works);
 
     for (const work of works) requireState(work.lease === null, 'active work lease blocks maintenance');
-    const loadedLedger = this.#load('ledger', 'shared');
-    const ledger = loadedLedger?.schema === 'CoordinationLedger/v1' ? loadedLedger : null;
+    const { ledger, version } = this.#readLedgerState();
     requireState(
       !ledger?.claims.some((claim) => claim.status === 'active') &&
         !ledger?.tickets.some((ticket) => ticket.status === 'active' || ticket.status === 'queued'),
       'queued/active coordination ownership blocks maintenance',
     );
 
-    return ledger;
+    return { ledger, version };
   }
-  #assertMaintenanceProjects(binding: MaintenanceFenceBinding): WorkState[] {
+  #assertMaintenanceProjects(binding: MaintenanceFenceBinding, versions?: Map<WorkState, StateVersion>): WorkState[] {
     requireState(
       this.#maintenanceProjectIds !== undefined &&
         canonicalJsonDigest(binding.project_ids) === canonicalJsonDigest(this.#maintenanceProjectIds),
@@ -9294,6 +9293,7 @@ export class HostStateStore {
             deriveWorkspaceId(work.binding.repository_id, this.#repositoryRoot) === this.#workspaceId,
           'maintenance repository and physical root differ from persisted workspace',
         );
+        versions?.set(work, { revision: row.revision, digest: row.digest });
         works.push(work);
       }
 
@@ -9304,6 +9304,7 @@ export class HostStateStore {
     receipt: MaintenanceFenceReceipt,
     observed?: MaintenanceFence | null,
     purpose: 'general' | 'rollover' | 'release' = 'general',
+    versions?: Map<WorkState, StateVersion>,
   ) {
     requireState(
       receipt !== null && isObjectValue(receipt) && Object.keys(receipt).length === 2,
@@ -9321,7 +9322,7 @@ export class HostStateStore {
       'maintenance fence receipt stale or forged',
     );
 
-    return { fence: current, works: this.#assertMaintenanceProjects(current.binding) };
+    return { fence: current, works: this.#assertMaintenanceProjects(current.binding, versions) };
   }
   #assertMaintenanceControl(receipt?: MaintenanceFenceReceipt): number {
     const current = this.#readMaintenanceFence();
@@ -10758,9 +10759,10 @@ export class HostStateStore {
         return snapshot(committed);
       }
 
-      const { fence, works } = this.#assertMaintenanceReceipt(input, undefined, 'rollover');
-      this.#assertMaintenanceQuiescent(works);
-      const { ledger, version } = this.#readLedgerState();
+      // Prepare and publish each validate their own rows. No version crosses the transaction boundary.
+      const versions = new Map<WorkState, StateVersion>();
+      const { fence, works } = this.#assertMaintenanceReceipt(input, undefined, 'rollover', versions);
+      const { ledger, version } = this.#assertMaintenanceQuiescent(works);
       requireState(ledger !== null, 'Ledger rollover requires a shared Ledger');
       matchesExpected(version, expectedLedger);
       requireState(
@@ -10784,7 +10786,13 @@ export class HostStateStore {
         maintenance_generation: fence.generation,
       };
 
-      const points = this.#linkPausedWorksForRollover(works, ledger, { operation_id: operationId, archive }, terminals);
+      const points = this.#linkPausedWorksForRollover(
+        versions,
+        ledger,
+        { operation_id: operationId, archive },
+        terminals,
+      );
+
       bindPendingRollover(this.#database, rollover, canonicalJsonDigest(fence), phase);
 
       if (phase === 'prepare') return null;
@@ -10820,7 +10828,7 @@ export class HostStateStore {
 
   /** Every suspended Work keeps an exact archived release, or the rollover is refused. */
   #linkPausedWorksForRollover(
-    works: readonly WorkState[],
+    versions: ReadonlyMap<WorkState, StateVersion>,
     ledger: CoordinationLedger,
     closing: { readonly operation_id: string; readonly archive: LedgerArchiveKey },
     terminals: ReturnType<typeof terminalRolloverRequests>,
@@ -10837,11 +10845,22 @@ export class HostStateStore {
     let sourceAccess: ReturnType<typeof requireSafeRepositoryAccess> | undefined;
     let workRoot: string | undefined;
 
-    const pauses = works.flatMap<RolloverPause>((work) => {
+    let tables: ReadonlySet<string> | undefined;
+
+    const pauses = [...versions].flatMap<RolloverPause>(([work, workVersion]) => {
       if (work.lifecycle.phase === 'COMPLETE' || work.request_transition?.successor_work_id != null) return [];
       const workId = work.binding.lifecycle_work_id;
 
-      const captures = historyTableExists(this.#database, 'agent_host_stopped_source_capture')
+      tables ??= new Set(
+        this.#database
+          .query<{ name: string }, []>(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_stopped_source_capture','agent_host_historical_terminal_synthesis_capture','agent_host_mastra_session_ledger','agent_host_historical_corrective_successor')",
+          )
+          .all()
+          .map((row) => row.name),
+      );
+
+      const captures = tables.has('agent_host_stopped_source_capture')
         ? this.#database
             .query<{ attempt: number; action_id: string }, [string, string]>(
               'SELECT attempt,action_id FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=? LIMIT 2',
@@ -10851,7 +10870,7 @@ export class HostStateStore {
 
       requireState(
         (captures.length === 0 || (captures.length === 1 && work.execution.status === 'suspended')) &&
-          (!historyTableExists(this.#database, 'agent_host_historical_terminal_synthesis_capture') ||
+          (!tables.has('agent_host_historical_terminal_synthesis_capture') ||
             this.#database
               .query(
                 'SELECT 1 FROM agent_host_historical_terminal_synthesis_capture WHERE workspace_id=? AND work_id=?',
@@ -10869,9 +10888,8 @@ export class HostStateStore {
         work_id: workId,
       };
 
-      const workRow = readWorkspaceStateSqlRow(this.#database, this.#workspaceId, 'work', identityKey(identity));
-      const journal = this.#readWorkSessionJournal(identity, work);
-      requireState(workRow !== null && journal !== null, 'paused work has no Journal to link at rollover');
+      const journal = this.#readWorkSessionJournal(identity, work, undefined, tables);
+      requireState(journal !== null, 'paused work has no Journal to link at rollover');
       const pending = journal.state.items.filter((item) => item.issue_id !== null && item.observation === null);
       const research = pending.find((item) => item.research_activation);
       const binding = research?.research_activation?.plan.binding;
@@ -10899,7 +10917,7 @@ export class HostStateStore {
         identity,
         attempt: journal.attempt,
         run_id: work.execution.run_id!,
-        work_version: { revision: workRow.revision, digest: workRow.digest },
+        work_version: workVersion,
         journal_version: journal.version,
       };
 
@@ -10908,7 +10926,14 @@ export class HostStateStore {
 
       if (capture) {
         const actionId = capture.action_id;
-        const { verified, record, digest } = this.#resolveWriterCapture(identity, journal.attempt, actionId, work);
+
+        const { verified, record, digest } = this.#resolveWriterCapture(
+          identity,
+          journal.attempt,
+          actionId,
+          work,
+          tables,
+        );
 
         const failed = settledSessionItems(journal.state).observed.filter(
           (item) => item.observation?.status === 'reported_failed',
@@ -10978,7 +11003,7 @@ export class HostStateStore {
             sameJson(request.base.identity, identity) &&
             request.base.attempt === journal.attempt &&
             sameJson(request.inspection.expectedJournal, journal.version) &&
-            request.inspection.expectedWork.revision + 1 === workRow.revision,
+            request.inspection.expectedWork.revision + 1 === workVersion.revision,
           'terminal owner inspection differs',
         );
         proofs.delete(workId);
@@ -11738,16 +11763,13 @@ export class HostStateStore {
     identity: WorkIdentity,
     work: WorkState | null,
     attempt?: number,
+    tables?: ReadonlySet<string>,
   ): WorkSessionJournalSnapshot | null {
     requireState(this.#database.inTransaction, 'journal snapshot requires its original transaction');
 
     if (!work) throw new HostStateError('journal work is unavailable');
 
-    if (
-      !this.#database
-        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_mastra_session_ledger'")
-        .get()
-    ) {
+    if (!historyTableExists(this.#database, 'agent_host_mastra_session_ledger', tables)) {
       requireState(work.execution.assignment_attempts.length === 0, 'journal missing for retained host effects');
 
       return null;
@@ -11762,7 +11784,12 @@ export class HostStateStore {
     }
 
     const state = parseMastraSessionLedgerState(row.value);
-    validateWorkSessionBinding(work, state, this.#repositoryRoot, this.#historicalCorrectiveLineage(work, attempt));
+    validateWorkSessionBinding(
+      work,
+      state,
+      this.#repositoryRoot,
+      this.#historicalCorrectiveLineage(work, attempt, tables),
+    );
     requireState(
       state.schema === 'MastraSessionLedger/v1' &&
         state.workspace_id === this.#workspaceId &&
@@ -18966,8 +18993,9 @@ export class HostStateStore {
     identity: WorkIdentity,
     attempt: number,
     actionId: string,
+    tables?: ReadonlySet<string>,
   ): { readonly record: StoppedSourceCaptureReceiptRecord; readonly digest: string } | null {
-    if (!historyTableExists(this.#database, 'agent_host_stopped_source_capture')) return null;
+    if (!historyTableExists(this.#database, 'agent_host_stopped_source_capture', tables)) return null;
 
     const row = this.#database
       .query<{ payload: string; digest: string }, [string, string, number, string]>(
@@ -19005,8 +19033,14 @@ export class HostStateStore {
     );
   }
 
-  #resolveWriterCapture(identity: WorkIdentity, attempt: number, actionId: string, work: WorkState) {
-    const stored = this.#readStoppedSourceCaptureRecord(identity, attempt, actionId);
+  #resolveWriterCapture(
+    identity: WorkIdentity,
+    attempt: number,
+    actionId: string,
+    work: WorkState,
+    tables?: ReadonlySet<string>,
+  ) {
+    const stored = this.#readStoppedSourceCaptureRecord(identity, attempt, actionId, tables);
 
     if (!stored)
       throw new HostStateError('writer correction requires the stopped-source capture receipt for the exact action');
@@ -19216,7 +19250,11 @@ export class HostStateStore {
     }).immediate();
   }
 
-  #historicalCorrectiveLineage(work: WorkState, attempt?: number): CorrectiveAuthorityLineage | undefined {
+  #historicalCorrectiveLineage(
+    work: WorkState,
+    attempt?: number,
+    tables?: ReadonlySet<string>,
+  ): CorrectiveAuthorityLineage | undefined {
     // Table-presence check reuses the fenced transaction's cached table set
     // (the IN-list history load) when available; every history writer drops
     // cache.availableTables after DDL, so the cached answer stays current.
@@ -19224,7 +19262,7 @@ export class HostStateStore {
       !historyTableExists(
         this.#database,
         'agent_host_historical_corrective_successor',
-        this.#storedWorkHistoryReadCache?.availableTables,
+        tables ?? this.#storedWorkHistoryReadCache?.availableTables,
       )
     )
       return undefined;

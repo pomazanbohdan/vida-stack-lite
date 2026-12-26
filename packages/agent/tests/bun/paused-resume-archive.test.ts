@@ -4,7 +4,7 @@ import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import type { CoordinationLedger } from '../../src/contracts/envelopes.ts';
 import { canonicalJson } from '../../src/contracts/public-ingress.ts';
-import { openHostStateDatabase, type HostStateStore, type StateVersion as Version } from '../../src/host-state.ts';
+import { openHostStateDatabase, type HostStateStore } from '../../src/host-state.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
 import { suspendPresent } from '../helpers/continuation-fixture.ts';
@@ -26,7 +26,9 @@ import {
 } from '../helpers/owner-recovery-fixture.ts';
 import {
   acquireRolloverFence,
+  assertLocator,
   rolloverStore,
+  withRolloverReadBudget,
   withWriterHandoffs,
   writeFixtureLedger,
 } from '../helpers/ledger-rollover-fixture.ts';
@@ -99,12 +101,6 @@ type Paused = Awaited<ReturnType<typeof pausedWork>>;
 
 const writeActiveLedger = (ledger: CoordinationLedger) => writeFixtureLedger(database, ledger);
 
-function assertLocator(
-  value: unknown,
-): asserts value is { readonly work_version: Version; readonly journal_version: Version } {
-  expect(value).toMatchObject({ schema: 'PausedReleaseArchiveLocator/v1' });
-}
-
 function installSchema() {
   installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
 }
@@ -113,7 +109,11 @@ function installSchema() {
 function rollOver({ paused }: Paused, operationId = 'rollover-fixture') {
   const maintenance = rolloverStore(database, identity.project_ids);
   const receipt = acquireRolloverFence(maintenance, operationId, identity.project_ids);
-  const rollover = maintenance.commitLedgerRollover(receipt, paused.ledgerVersion);
+
+  const rollover = withRolloverReadBudget(database, () =>
+    maintenance.commitLedgerRollover(receipt, paused.ledgerVersion),
+  );
+
   const row = database.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_archive_locator').get();
 
   const locator: unknown = JSON.parse(row!.payload);
