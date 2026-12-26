@@ -4,7 +4,8 @@ import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { coordinationLedgerJson, type CoordinationLedger } from '../../src/contracts/envelopes.ts';
 import { canonicalJson } from '../../src/contracts/public-ingress.ts';
-import type { HostStateStore } from '../../src/host-state.ts';
+import { openHostStateDatabase, type HostStateStore } from '../../src/host-state.ts';
+import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
 import { suspendPresent } from '../helpers/continuation-fixture.ts';
 import {
@@ -281,18 +282,64 @@ test('rollover commits archive, locator and empty successor, and repeats without
 test('rollover rolls every row back when a write inside the commit fails', async () => {
   const paused = await pausedWork();
   installSchema();
+  const maintenance = rolloverStore(database, identity.project_ids);
+  const receipt = acquireRolloverFence(maintenance, 'interrupted', identity.project_ids);
+  const head = paused.paused.ledgerVersion;
+  const pending = () => database.query('SELECT * FROM agent_host_ledger_rollover_pending').all();
+  const before = rolloverRows();
+  const racingRelease = maintenance.releaseMaintenanceFence(receipt);
 
   for (const [name, event] of [
     ['fault_locator', 'BEFORE INSERT ON agent_host_ledger_archive_locator'],
     ['fault_ledger', 'BEFORE UPDATE ON agent_host_state'],
+    ['fault_pending', 'BEFORE DELETE ON agent_host_ledger_rollover_pending'],
   ] as const) {
-    const before = rolloverRows();
     database.exec(`CREATE TEMP TRIGGER ${name} ${event} BEGIN SELECT RAISE(ABORT, '${name}'); END`);
 
-    expect(() => rollOver(paused, name)).toThrow(name);
+    expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(name);
     expect(rolloverRows()).toEqual(before);
     database.exec(`DROP TRIGGER temp.${name}`);
-    database.exec('DELETE FROM agent_host_maintenance');
+    expect(pending()).toHaveLength(1);
+  }
+
+  const intent = pending();
+  await expect(racingRelease).rejects.toThrow(/rollover pending/i);
+  expect(JSON.stringify(intent)).not.toContain(receipt.token);
+  await expect(maintenance.releaseMaintenanceFence(receipt)).rejects.toThrow(/rollover pending/i);
+  expect(() => maintenance.consumerMigrationState(receipt, 'baseline', () => {})).toThrow(/rollover pending/i);
+  expect(() => maintenance.commitLedgerRollover({ ...receipt, token: crypto.randomUUID() }, head)).toThrow(/forged/);
+  const row = database.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_rollover_pending').get()!;
+  const changed = row.payload.replace('interrupted', 'different');
+  expect(changed).not.toBe(row.payload);
+  const replace = database.query('UPDATE agent_host_ledger_rollover_pending SET payload=?, digest=?');
+  replace.run(changed, sha256Hex(changed));
+  const mismatched = pending();
+  expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(/rollover pending record/i);
+  expect(pending()).toEqual(mismatched);
+  expect(rolloverRows()).toEqual(before);
+  replace.run(row.payload, sha256Hex(row.payload));
+  expect(pending()).toEqual(intent);
+  expect(rolloverRows()).toEqual(before);
+
+  const reopened = openHostStateDatabase(root, 'authority.db', workspace);
+
+  try {
+    const recovery = rolloverStore(reopened, identity.project_ids);
+    const { binding } = receipt.fence;
+    const prior = recovery.preflightLedgerRolloverFence(binding);
+    const resumed = recovery.acquireLedgerRolloverFence(binding, receipt.token, prior);
+    const result = recovery.commitLedgerRollover(resumed, head);
+    expect(pending()).toEqual([]);
+    expect(rolloverRows().archive).toHaveLength(1);
+    expect(rolloverRows().locator).toHaveLength(1);
+    await recovery.releaseMaintenanceFence(resumed);
+    expect(maintenance.commitLedgerRollover(receipt, head)).toEqual(result);
+    database
+      .query('INSERT INTO agent_host_ledger_rollover_pending VALUES (?,?,?,?)')
+      .run(workspace, head.revision, row.payload, sha256Hex(row.payload));
+    expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(/rollover pending/i);
+  } finally {
+    closeWorkspaceDatabaseWithAdmission(reopened);
   }
 });
 
@@ -311,6 +358,7 @@ test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinke
 
     expect(() => maintenance.commitLedgerRollover(receipt, version)).toThrow(message);
     expect(rolloverRows()).toEqual(before);
+    expect(database.query('SELECT * FROM agent_host_ledger_rollover_pending').all()).toEqual([]);
   };
 
   refuse(/compare-and-swap/u, { ...paused.paused.ledgerVersion, digest: 'd'.repeat(64) });

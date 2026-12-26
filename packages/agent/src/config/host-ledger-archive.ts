@@ -116,6 +116,51 @@ export function readWorkspacePausedReleaseArchive(database: Database, workspaceI
   return { ledger: archived.ledger, locator };
 }
 
+function hasPending(database: Database, workspaceId: string): boolean {
+  return (
+    database.query('SELECT 1 FROM main.agent_host_ledger_rollover_pending WHERE workspace_id=?').get(workspaceId) !==
+    null
+  );
+}
+
+export function assertNoPendingRollover(database: Database, workspaceId: string): void {
+  if (hasLedgerRolloverSchema(database) && hasPending(database, workspaceId))
+    throw new Error('Ledger rollover pending under maintenance fence');
+}
+
+/** Compare with the freshly verified plan. Stored bytes alone never authorize a rollover. */
+export function bindPendingRollover(
+  database: Database,
+  receipt: LedgerRolloverReceipt,
+  fenceDigest: string,
+  phase: 'prepare' | 'publish',
+): void {
+  const plan = receiptSchema.parse(receipt);
+
+  const payload = canonicalJson({
+    schema: 'LedgerRolloverPending/v1',
+    fence_digest: digestSchema.parse(fenceDigest),
+    plan,
+  });
+
+  const values = [plan.workspace_id, plan.start_head.revision, payload, sha256Hex(payload)] as const;
+
+  if (phase === 'prepare' && !hasPending(database, plan.workspace_id))
+    database.query('INSERT INTO main.agent_host_ledger_rollover_pending VALUES (?,?,?,?)').run(...values);
+
+  const match = ' WHERE workspace_id=? AND revision=? AND payload=? AND digest=?';
+
+  if (!database.query('SELECT 1 FROM main.agent_host_ledger_rollover_pending' + match).get(...values))
+    throw new Error('Ledger rollover pending record missing or changed');
+
+  if (phase === 'publish') {
+    const removed = database.query('DELETE FROM main.agent_host_ledger_rollover_pending' + match).run(...values);
+
+    if (removed.changes !== 1 || hasPending(database, plan.workspace_id))
+      throw new Error('Ledger rollover pending compare-and-swap conflict');
+  }
+}
+
 /** The committed receipt of this rollover operation, verified against its archive row. */
 export function readWorkspaceLedgerRollover(database: Database, workspaceId: string, operationId: string) {
   if (!hasLedgerRolloverSchema(database)) return undefined;

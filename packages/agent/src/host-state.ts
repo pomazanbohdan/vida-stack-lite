@@ -10,6 +10,8 @@ import {
 import { validateWorkState } from './contracts/work-state-schema.js';
 import { selectRolloverPausedRelease } from './orchestration/resume-paused-local-work.js';
 import {
+  assertNoPendingRollover,
+  bindPendingRollover,
   insertWorkspaceLedgerArchive,
   insertWorkspacePausedReleaseLocator,
   readWorkspaceLedgerArchive,
@@ -7001,6 +7003,7 @@ export class HostStateStore {
 
     this.#transactionWithProducerFence(() => {
       const { works } = this.#assertMaintenanceReceipt(receipt);
+      assertNoPendingRollover(this.#database, this.#workspaceId);
       this.#database.exec(
         'CREATE TABLE IF NOT EXISTS agent_host_consumer_migration (workspace_id TEXT NOT NULL,operation_id TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,operation_id))',
       );
@@ -7040,6 +7043,7 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const { works } = this.#assertMaintenanceReceipt(receipt);
+      assertNoPendingRollover(this.#database, this.#workspaceId);
 
       const prior = this.#database
         .query<{ payload: string; digest: string }, [string, string]>(
@@ -9217,7 +9221,10 @@ export class HostStateStore {
     const hasReceipt = receipt !== undefined && receipt !== null;
     requireState((current?.status === 'held') === hasReceipt, 'maintenance receipt required only for a held fence');
 
-    if (hasReceipt) this.#assertMaintenanceReceipt(receipt, current);
+    if (hasReceipt) {
+      this.#assertMaintenanceReceipt(receipt, current);
+      assertNoPendingRollover(this.#database, this.#workspaceId);
+    }
 
     return current?.generation ?? 0;
   }
@@ -9725,6 +9732,7 @@ export class HostStateStore {
     if (!this.#verifyMaintenanceRelease) throw new HostStateError('trusted maintenance release verifier required');
     const input = snapshot(receipt);
     const observed = this.assertMaintenanceFence(input);
+    assertNoPendingRollover(this.#database, this.#workspaceId);
     const authorization = await this.#verifyMaintenanceRelease(observed);
     requireState(
       authorization?.schema === 'MaintenanceReleaseAuthorization/v1' &&
@@ -9738,6 +9746,7 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const { fence: current, works } = this.#assertMaintenanceReceipt(input);
+      assertNoPendingRollover(this.#database, this.#workspaceId);
       this.#assertMaintenanceQuiescent(works);
       const next = checkedMaintenanceFence({ ...current, revision: current.revision + 1, status: 'released' });
       this.#writeMaintenanceFence(next, current);
@@ -10409,14 +10418,30 @@ export class HostStateStore {
    */
   commitLedgerRollover(receipt: MaintenanceFenceReceipt, expectedLedger: StateVersion): LedgerRolloverReceipt {
     const input = snapshot(receipt);
+    const head = snapshot(expectedLedger);
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
+    const committed = this.#rolloverPhase(input, head, 'prepare');
+
+    if (committed) return committed;
+    const published = this.#rolloverPhase(input, head, 'publish');
+    requireState(published !== null, 'Ledger rollover receipt missing');
+
+    return published;
+  }
+
+  #rolloverPhase(
+    input: MaintenanceFenceReceipt,
+    expectedLedger: StateVersion,
+    phase: 'prepare' | 'publish',
+  ): LedgerRolloverReceipt | null {
     return this.#transactionWithProducerFence(() => {
       assertLedgerRolloverSchema(this.#database);
       const operationId = input.fence.binding.operation_id;
       const committed = readWorkspaceLedgerRollover(this.#database, this.#workspaceId, operationId);
 
       if (committed) {
+        assertNoPendingRollover(this.#database, this.#workspaceId);
         requireState(
           canonicalJsonDigest(committed.archived_head) === canonicalJsonDigest(expectedLedger),
           'Ledger rollover operation archived another Ledger version',
@@ -10464,6 +10489,10 @@ export class HostStateStore {
       };
 
       const points = this.#linkPausedWorksForRollover(works, ledger, { operation_id: operationId, archive });
+      bindPendingRollover(this.#database, rollover, canonicalJsonDigest(fence), phase);
+
+      if (phase === 'prepare') return null;
+
       insertWorkspaceLedgerArchive(this.#database, Buffer.from(coordinationLedgerJson(ledger)), rollover);
 
       for (const { locator } of points) {
@@ -10485,6 +10514,7 @@ export class HostStateStore {
 
       requireState(changed.changes === 1, 'Ledger rollover compare-and-swap conflict');
       // Readback before commit: a row the readers would refuse rolls the whole rollover back.
+      assertNoPendingRollover(this.#database, this.#workspaceId);
       readWorkspaceLedgerArchive(this.#database, this.#workspaceId, archive);
 
       for (const { point } of points) {

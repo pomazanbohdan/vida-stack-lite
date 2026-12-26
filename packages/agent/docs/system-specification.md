@@ -3421,10 +3421,21 @@ stay on the active state.
 
 `commitLedgerRollover` is the only publisher. It runs once per explicit call under
 the caller's held maintenance fence; no threshold, CLI command or Runtime path
-calls it. One transaction writes the archive, its receipt, every new locator and
-the empty successor with the next revision and open generation and an unchanged
-`next_sequence`; any refusal or failed write leaves all of them absent. A repeat
-by the same fence operation returns the stored receipt. Every suspended,
+calls it. After eligibility checks, the first immediate transaction records
+`LedgerRolloverPending/v1` for the workspace. Its canonical payload binds the
+held fence digest and proposed receipt, including operation, generation and
+both Ledger heads. The row revision is the starting Ledger revision. A refusal
+before preparation leaves no new intent.
+
+The second immediate transaction repeats the checks, consumes that exact row
+by compare-and-swap and writes the archive, receipt, every new locator and the
+empty successor with the next revision and open generation and an unchanged
+`next_sequence`. A failed publication leaves the intent and none of those effects.
+Recovery requires the original recorded token, matching held fence and starting
+head. Pending state grants no authority. While pending, the workspace refuses
+fence release, consumer migration, maintenance reconciliation changes and
+completed-operation replay. After success a repeat by the same fence operation
+returns the stored receipt. Every suspended,
 unsuperseded, incomplete Work must keep an exact earlier locator or have exactly
 one released ticket with its release in the closing Ledger, with a matching
 Journal; several releases, no release, a retained stopped-source or terminal
@@ -3434,8 +3445,8 @@ no write effect, and a refusal would prevent replacement after rollover.
 
 A read-only replacement activation or report on the paused Work moves the
 locator's `journal_version` in the same transaction as the Journal write. Any
-other version change between pause and resume refuses. The drain and pending
-record, automatic triggering, the writer-correction and config-rebind archive
+other version change between pause and resume refuses. Draining active work,
+automatic triggering, the writer-correction and config-rebind archive
 readers, schema installation on a working store and activation remain open.
 
 Risk filtering preserves each action's original configured assignment index.
