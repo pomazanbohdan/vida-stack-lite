@@ -1989,10 +1989,10 @@
       "count": 3
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 10
+      "count": 7
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 3
+      "count": 2
     }
   },
   "tests/release-preparation.test.ts": {

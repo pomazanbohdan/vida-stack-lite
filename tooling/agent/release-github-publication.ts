@@ -55,7 +55,7 @@ const sha64 = /^[a-f0-9]{64}$/;
 const safeOperation = /^[a-z0-9][a-z0-9-]{0,95}$/;
 const safeFile = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const maxAssetBytes = 256 * 1024 * 1024;
-const draftListingRetryDelaysMs = [1_000, 3_000, 8_000, 16_000, 32_000];
+const visibilityRetryDelaysMs = [1_000, 3_000, 8_000, 16_000, 32_000];
 type PublicationFailureReason =
   | 'release_list_invalid'
   | 'release_list_ambiguous'
@@ -607,6 +607,7 @@ export async function publishGitHubRelease(args: {
   api: PublicationAPI;
   identity: PublicationIdentity;
   tagger_date: string;
+  waitForTagRef?: (delayMs: number) => Promise<void>;
   waitForDraftListing?: (delayMs: number) => Promise<void>;
   formAssets: (existing: PublicationClaim | null) => Promise<{
     producers: PublicationProducer[];
@@ -678,7 +679,16 @@ export async function publishGitHubRelease(args: {
     });
     const ref = record(refValue);
     if (ref.ref !== `refs/tags/${tag}` || record(ref.object).sha !== tagSha) fail('created tag ref differs');
-    tagSha = await requireTag(api, identity.version, identity.source_commit, claimMessage);
+    // A successful ref creation may precede visibility on the read endpoint.
+    const observe = () => readTag(api, identity.version, identity.source_commit, claimMessage);
+    let observed = await observe();
+    for (const delayMs of visibilityRetryDelaysMs) {
+      if (observed !== null) break;
+      await (args.waitForTagRef ?? sleep)(delayMs);
+      observed = await observe();
+    }
+    if (observed === null) fail('release tag missing');
+    if (observed !== tagSha) fail('created tag ref differs');
   }
   const initiallyListed = await findListedRelease(api, tag);
   let release = initiallyListed;
@@ -702,7 +712,7 @@ export async function publishGitHubRelease(args: {
       if (exact.id !== created.id) fail('created draft id differs', 'created_draft_id_mismatch');
       assertRelease(exact, identity, body, true);
       release = await findListedRelease(api, tag);
-      for (const delayMs of draftListingRetryDelaysMs) {
+      for (const delayMs of visibilityRetryDelaysMs) {
         if (release !== null) break;
         await (args.waitForDraftListing ?? sleep)(delayMs);
         release = await findListedRelease(api, tag);

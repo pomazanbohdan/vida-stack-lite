@@ -1557,10 +1557,10 @@
       "count": 3
     },
     "tests/release-github-publication.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 10
+      "count": 7
     },
     "tests/release-github-publication.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 3
+      "count": 2
     },
     "tests/release-preparation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
