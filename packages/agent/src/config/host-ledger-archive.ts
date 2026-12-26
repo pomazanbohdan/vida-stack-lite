@@ -100,7 +100,8 @@ export type PausedReleasePoint = Readonly<
   >
 >;
 
-function readPausedLocator(database: Database, workspaceId: string, point: PausedReleasePoint) {
+/** Verifies only the locator row. Rollover must also check the referenced archive before reuse. */
+export function readPausedLocator(database: Database, workspaceId: string, point: PausedReleasePoint) {
   const rows = queryWorkspaceRowsUnknown(
     database,
     'SELECT operation_id,archived_revision,archived_digest,digest,' +
@@ -135,7 +136,7 @@ export function readWorkspacePausedReleaseArchive(database: Database, workspaceI
   const locator = readPausedLocator(database, workspaceId, point);
 
   if (!locator) return undefined;
-  const archived = readArchive(database, workspaceId, locator.archive);
+  const archived = readVerifiedLedgerArchive(database, workspaceId, locator.archive);
 
   if (archived.receipt.operation_id !== locator.operation_id)
     throw new Error('paused release locator differs from its archive rollover');
@@ -158,7 +159,7 @@ export function assertRolloverPublication(
   if (!database.inTransaction) throw new Error('Ledger rollover readback requires its publication transaction');
   const workspace = plan.workspace_id;
   const key = { workspace_id: workspace, ...plan.archived_head };
-  const { receipt } = readArchive(database, workspace, key);
+  const { receipt } = readVerifiedLedgerArchive(database, workspace, key);
 
   if (canonicalJson(receipt) !== canonicalJson(plan)) throw new Error('Ledger rollover receipt differs from plan');
   const verified = new Map([[canonicalJson(key), receipt]]);
@@ -173,7 +174,7 @@ export function assertRolloverPublication(
     let archived = verified.get(id);
 
     if (!archived) {
-      archived = readArchive(database, workspace, actual.archive).receipt;
+      archived = readVerifiedLedgerArchive(database, workspace, actual.archive).receipt;
       verified.set(id, archived);
     }
 
@@ -238,7 +239,7 @@ export function readWorkspaceLedgerRollover(database: Database, workspaceId: str
     .get(workspaceId, operationId);
 
   return row
-    ? readArchive(database, workspaceId, {
+    ? readVerifiedLedgerArchive(database, workspaceId, {
         workspace_id: workspaceId,
         revision: row.archived_revision,
         digest: row.archived_digest,
@@ -325,10 +326,10 @@ export function transferWorkspacePausedReleaseLocator(
 }
 
 export function readWorkspaceLedgerArchive(database: Database, workspaceId: string, locator: LedgerArchiveKey) {
-  return readArchive(database, workspaceId, locator).ledger;
+  return readVerifiedLedgerArchive(database, workspaceId, locator).ledger;
 }
 
-function readArchive(database: Database, workspaceId: string, locator: LedgerArchiveKey) {
+export function readVerifiedLedgerArchive(database: Database, workspaceId: string, locator: LedgerArchiveKey) {
   const key = archiveKeySchema.parse(locator);
 
   if (key.workspace_id !== workspaceId) throw new Error('historical Ledger key belongs to another workspace');

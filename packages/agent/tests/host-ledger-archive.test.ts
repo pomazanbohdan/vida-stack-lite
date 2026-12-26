@@ -9,6 +9,7 @@ import { canonicalJson } from '../src/contracts/public-ingress.ts';
 import { HostStateStore } from '../src/host-state.ts';
 import {
   assertNoPausedLocalContenders,
+  rolloverReleaseSelector,
   validatePausedLocalReleaseProvenance,
 } from '../src/orchestration/resume-paused-local-work.ts';
 
@@ -98,6 +99,47 @@ const historical: CoordinationLedger = {
     },
   ],
 };
+
+test('rollover separates pauses but keeps conflicting history for the same ticket', () => {
+  const other = { work_id: 'other', ticket_id: 'other-ticket', thread_id: 'other-owner' };
+  const resources = ['execution:other'];
+  const release = historical.operations[0]!;
+  const claim = historical.claims[0]!;
+
+  const ledger = {
+    ...historical,
+    tickets: [
+      { ...historical.tickets[0]!, ...other, sequence: 2, exclusive_resources: resources, claim_ids: ['other-claim'] },
+      ...historical.tickets,
+    ],
+    claims: [claim, { ...claim, ...other, resources, claim_id: 'other-claim' }],
+    operations: [{ ...release, ...other, resources, operation_id: 'other-release' }, release],
+  };
+
+  const select = rolloverReleaseSelector(ledger);
+
+  expect(select([resource], identity, 'source-1')).toEqual({
+    ticket_id: owner.ticket_id,
+    claim_id: claim.claim_id,
+    release_operation_id: 'pause-release',
+  });
+  expect(select(resources, { ...identity, work_id: other.work_id }, 'source-1')).toEqual({
+    ticket_id: other.ticket_id,
+    claim_id: 'other-claim',
+    release_operation_id: 'other-release',
+  });
+
+  const later = { ...release, kind: 'renew', work_id: other.work_id, operation_id: 'later', to_ledger_revision: 7 };
+
+  for (const drift of [
+    { claims: [...ledger.claims, { ...claim, work_id: other.work_id, claim_id: 'unexpected' }] },
+    { operations: [...ledger.operations, later] },
+  ]) {
+    const invalid = rolloverReleaseSelector({ ...ledger, ...drift });
+
+    expect(() => invalid([resource], identity, 'source-1')).toThrow(/retained history differs/u);
+  }
+});
 
 function digest(text: string) {
   return createHash('sha256').update(text).digest('hex');

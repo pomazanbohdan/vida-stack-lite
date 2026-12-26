@@ -3436,8 +3436,12 @@ by compare-and-swap and writes the archive, receipt, every new locator and the
 empty successor with the next revision and open generation and an unchanged
 `next_sequence`. Before commit, the Host checks the stored successor against
 the planned version, the receipt against the plan, and each new or retained
-locator against its exact preflight value for this transaction. This readback
-verifies the full archive once per workspace, revision and digest. Historical
+locator against its exact preflight value for this transaction. Preparation
+and publication independently reselect each retained release from the named
+archive and match its ticket, claim, release operation and rollover operation.
+Each phase indexes tickets by Work and all claims and operations by ticket.
+Each phase and the final readback verify the full archive once per workspace,
+revision and digest. Historical
 reads derive the expected successor digest from the archived Ledger itself,
 so later advances of the active head do not invalidate an archive.
 A failed publication leaves the intent and none of those effects.

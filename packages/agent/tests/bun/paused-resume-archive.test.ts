@@ -391,6 +391,21 @@ test('a later rollover keeps the exact earlier locator of a still paused Work', 
     .query<{ revision: number; digest: string }, []>("SELECT revision,digest FROM agent_host_state WHERE kind='ledger'")
     .get()!;
 
+  const write = database.query('UPDATE agent_host_ledger_archive_locator SET payload=?, digest=?');
+
+  for (const field of ['ticket_id', 'claim_id', 'release_operation_id']) {
+    const changed = canonicalJson({ ...locator, [field]: 'substituted' });
+
+    write.run(changed, sha256Hex(changed));
+    const altered = rolloverRows();
+
+    expect(() => maintenance.commitLedgerRollover(receipt, current)).toThrow(/locator differs/u);
+    expect(database.query('SELECT * FROM agent_host_ledger_rollover_pending').all()).toEqual([]);
+    expect(rolloverRows()).toEqual(altered);
+  }
+
+  const original = canonicalJson(locator);
+  write.run(original, sha256Hex(original));
   const wrong = canonicalJson({ ...locator, claim_id: 'substituted-claim' });
   database.exec('CREATE TEMP TABLE replacement (payload TEXT, digest TEXT)');
   database.query('INSERT INTO replacement VALUES (?,?)').run(wrong, sha256Hex(wrong));

@@ -8,13 +8,15 @@ import {
   type CanonicalJsonValue,
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
-import { selectRolloverPausedRelease } from './orchestration/resume-paused-local-work.js';
+import { rolloverReleaseSelector } from './orchestration/resume-paused-local-work.js';
 import {
   assertNoPendingRollover,
   assertRolloverPublication,
   bindPendingRollover,
   insertWorkspaceLedgerArchive,
   insertWorkspacePausedReleaseLocator,
+  readPausedLocator,
+  readVerifiedLedgerArchive,
   readWorkspaceLedgerArchive,
   readWorkspaceLedgerRollover,
   readWorkspacePausedReleaseArchive,
@@ -23,6 +25,7 @@ import {
   type LedgerArchiveKey,
   type LedgerRolloverReceipt,
   type PausedReleasePoint,
+  type PausedReleaseLocator,
 } from './config/host-ledger-archive.js';
 import { assertLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
 import { isRecord as isObjectRecord } from './contracts/forward-controller-values.js';
@@ -10544,7 +10547,10 @@ export class HostStateStore {
     ledger: CoordinationLedger,
     closing: { readonly operation_id: string; readonly archive: LedgerArchiveKey },
   ): readonly RolloverPause[] {
-    return works.flatMap<RolloverPause>((work) => {
+    const retained: { locator: PausedReleaseLocator; work: WorkState }[] = [];
+    let selectClosingRelease: ReturnType<typeof rolloverReleaseSelector> | undefined;
+
+    const pauses = works.flatMap<RolloverPause>((work) => {
       if (work.lifecycle.phase === 'COMPLETE' || work.request_transition?.successor_work_id != null) return [];
       const workId = work.binding.lifecycle_work_id;
 
@@ -10585,10 +10591,13 @@ export class HostStateStore {
         journal_version: journal.version,
       };
 
-      // An exact locator of an earlier rollover stays valid.
-      const existing = readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point);
+      const existing = readPausedLocator(this.#database, this.#workspaceId, point);
 
-      if (existing) return [{ point, locator: existing.locator, insert: false }];
+      if (existing) {
+        retained.push({ locator: existing, work });
+
+        return [{ point, locator: existing, insert: false }];
+      }
 
       requireState(
         work.execution.run_id === journal.state.run_id &&
@@ -10596,12 +10605,8 @@ export class HostStateStore {
         'paused work Journal differs from its Work',
       );
 
-      const release = selectRolloverPausedRelease(
-        work.binding.allowed_resources,
-        ledger,
-        identity,
-        work.binding.work_source_revision,
-      );
+      selectClosingRelease ??= rolloverReleaseSelector(ledger);
+      const release = selectClosingRelease(work.binding.allowed_resources, identity, work.binding.work_source_revision);
 
       return [
         {
@@ -10611,6 +10616,30 @@ export class HostStateStore {
         },
       ];
     });
+
+    // Decode one historical segment at a time, once per phase regardless of its pause count.
+    for (const group of Map.groupBy(retained, ({ locator }) => canonicalJson(locator.archive)).values()) {
+      const archived = readVerifiedLedgerArchive(this.#database, this.#workspaceId, group[0]!.locator.archive);
+      const selectArchivedRelease = rolloverReleaseSelector(archived.ledger);
+
+      for (const { locator, work } of group) {
+        const release = selectArchivedRelease(
+          work.binding.allowed_resources,
+          locator.identity,
+          work.binding.work_source_revision,
+        );
+
+        requireState(
+          archived.receipt.operation_id === locator.operation_id &&
+            release.ticket_id === locator.ticket_id &&
+            release.claim_id === locator.claim_id &&
+            release.release_operation_id === locator.release_operation_id,
+          'paused release locator differs from its archived release',
+        );
+      }
+    }
+
+    return pauses;
   }
 
   /** Inspect closed ownership against an exact captured fence; no working capability escapes this read. */

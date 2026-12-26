@@ -39,7 +39,9 @@ function assertOwnerRelease(ticket: ReleasedTicket, release: ReleaseOperation): 
   );
 }
 
-function assertReleaseHistory(ledger: CoordinationLedger, ticket: ReleasedTicket, release: ReleaseOperation): void {
+type ReleaseHistory = Pick<CoordinationLedger, 'revision' | 'tickets' | 'claims' | 'operations'>;
+
+function assertReleaseHistory(ledger: ReleaseHistory, ticket: ReleasedTicket, release: ReleaseOperation): void {
   const from = release.from_ledger_revision,
     to = release.to_ledger_revision;
 
@@ -68,7 +70,7 @@ function assertReleaseHistory(ledger: CoordinationLedger, ticket: ReleasedTicket
 
 function resolvePausedLocalRelease(
   allowedResources: readonly string[],
-  ledger: CoordinationLedger,
+  ledger: ReleaseHistory,
   identity: WorkIdentity,
   nativeSessionHandle: string,
   sourceDigest: string,
@@ -113,7 +115,7 @@ function resolvePausedLocalRelease(
 
 export function validatePausedLocalReleaseProvenance(
   allowedResources: readonly string[],
-  ledger: CoordinationLedger,
+  ledger: ReleaseHistory,
   identity: WorkIdentity,
   nativeSessionHandle: string,
   sourceDigest: string,
@@ -155,40 +157,43 @@ function selectPausedLocalOwner(
   return owner;
 }
 
-/** Rollover links a pause only when the closing Ledger holds one possible release for the Work. */
-export function selectRolloverPausedRelease(
-  allowedResources: readonly string[],
-  ledger: CoordinationLedger,
-  identity: WorkIdentity,
-  sourceDigest: string,
-) {
-  const candidates = ledger.tickets.filter(
-    (ticket) =>
-      ticket.work_id === identity.work_id &&
-      ticket.status === 'released' &&
-      ledger.operations.some((operation) => operation.ticket_id === ticket.ticket_id && operation.kind === 'release'),
-  );
+/** Index one closed segment. Keep every operation and claim for the selected ticket in Ledger order. */
+export function rolloverReleaseSelector(ledger: CoordinationLedger) {
+  const tickets = Map.groupBy(ledger.tickets, (ticket) => ticket.work_id);
+  const operations = Map.groupBy(ledger.operations, (operation) => operation.ticket_id);
+  const claims = Map.groupBy(ledger.claims, (claim) => claim.ticket_id);
 
-  requireResume(candidates.length === 1, 'rollover needs exactly one released ticket for this pause');
-  const ticket = candidates[0]!;
+  return (allowedResources: readonly string[], identity: WorkIdentity, sourceDigest: string) => {
+    const candidates = (tickets.get(identity.work_id) ?? []).filter(
+      (ticket) =>
+        ticket.status === 'released' &&
+        operations.get(ticket.ticket_id)?.some((operation) => operation.kind === 'release'),
+    );
 
-  const { oldClaim } = validatePausedLocalReleaseProvenance(
-    allowedResources,
-    ledger,
-    identity,
-    ticket.thread_id,
-    sourceDigest,
-    ticket.ticket_id,
-  );
+    requireResume(candidates.length === 1, 'rollover needs exactly one released ticket for this pause');
+    const ticket = candidates[0]!;
 
-  const release = ledger.operations.find(
-    (operation) => operation.ticket_id === ticket.ticket_id && operation.kind === 'release',
-  )!;
+    const history = {
+      revision: ledger.revision,
+      tickets: candidates,
+      claims: claims.get(ticket.ticket_id) ?? [],
+      operations: operations.get(ticket.ticket_id)!,
+    };
 
-  const releaseOperationId = release.operation_id;
-  requireResume(isStringValue(releaseOperationId), 'released owner operation identity is missing');
+    const { oldClaim } = validatePausedLocalReleaseProvenance(
+      allowedResources,
+      history,
+      identity,
+      ticket.thread_id,
+      sourceDigest,
+      ticket.ticket_id,
+    );
 
-  return { ticket_id: ticket.ticket_id, claim_id: oldClaim.claim_id, release_operation_id: releaseOperationId };
+    const releaseOperationId = history.operations.find((operation) => operation.kind === 'release')?.operation_id;
+    requireResume(isStringValue(releaseOperationId), 'released owner operation identity is missing');
+
+    return { ticket_id: ticket.ticket_id, claim_id: oldClaim.claim_id, release_operation_id: releaseOperationId };
+  };
 }
 
 type ArchivedPausedRelease = NonNullable<ReturnType<HostStateStore['readPausedReleaseArchive']>>;
