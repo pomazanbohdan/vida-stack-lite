@@ -9,59 +9,140 @@ import {
   type CIDeliveryRequest,
   type ProducerDownloadEvent,
 } from '../../../tooling/agent/release-ci-evidence.ts';
-import { releaseDigest, releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
+import {
+  profileFixture,
+  requestFixture,
+  transportBytes,
+  linuxSteps,
+  withStubbedFetch,
+  type ProviderChanges,
+  type StubbedFetchState,
+} from './helpers/release-ci-producer-provider.ts';
 
-const sourceCommit = 'a'.repeat(40);
-const workflowBytes = Buffer.from('workflow definition fixture');
-const transportBytes = Buffer.from('opaque selected artifact ZIP bytes');
-const storageURL = 'https://productionresults1.blob.core.windows.net/selected.zip';
+const formationHosts = ['productionresults1.blob.core.windows.net'];
+const jobIdentity = /quality\/native job identity differs/;
+const nativeStep = /required native step failed\/skipped or missing\/malformed/;
+const qualityStep = /source-quality step failed\/skipped/;
+const artifactInterval = /artifact differs from selected Source\/run attempt interval/;
+const malformedJob = /selected provider job malformed/;
+
+type DownloadOptions = Parameters<typeof downloadGitHubCIProducerArtifact>[0];
+
+interface ProfileChanges {
+  artifactHosts?: string[];
+  workflowDigest?: string;
+}
+
+type Denial = [
+  name: string,
+  changes: ProviderChanges,
+  error: RegExp,
+  options?: ProfileChanges & { retained?: boolean },
+];
+
+function downloadOptions(root: string, request: CIDeliveryRequest, changes: ProfileChanges = {}): DownloadOptions {
+  const profile = profileFixture(request, changes.artifactHosts);
+
+  if (changes.workflowDigest) profile.github.workflow_sha256 = changes.workflowDigest;
+
+  return { root, request, profile, token: 'explicit-api-token', run_id: 123, run_attempt: 1, artifact_id: 456 };
+}
+
+function archive(root: string, request: CIDeliveryRequest) {
+  return path.join(root, '.tmp/ci-delivery', request.request_id, '123-1-456.zip');
+}
+
+async function withRoot(prefix: string, run: (root: string) => Promise<void>) {
+  const root = mkdtempSync(path.join(tmpdir(), prefix));
+
+  try {
+    await run(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function expectDownload(
+  options: DownloadOptions,
+  state: StubbedFetchState,
+  download = downloadGitHubCIProducerArtifact,
+) {
+  const result = await download(options);
+  assert.equal(result.run_id, '123');
+  assert.equal(result.run_attempt, 1);
+  assert.equal(result.artifact_id, '456');
+  assert.deepEqual(readFileSync(path.join(options.root, result.transport_path)), transportBytes);
+  assert.equal(state.zipCalls, 1);
+  assert.equal(state.storageCalls, 1);
+  assert.equal(state.storageAuthorization, null);
+}
+
+async function expectSuccess(request: CIDeliveryRequest, prefix: string, changes: ProviderChanges = {}) {
+  await withRoot(prefix, (root) =>
+    withStubbedFetch(request, changes, (state) => expectDownload(downloadOptions(root, request), state)),
+  );
+}
+
+async function expectDenials(request: CIDeliveryRequest, denials: Denial[]) {
+  const linux = request.target === 'bun-linux-x64';
+
+  for (const [name, changes, error, options] of denials) {
+    await withRoot(linux ? 'vida-ci-linux-quality-denial-' : 'vida-ci-producer-negative-', (root) =>
+      withStubbedFetch(request, changes, async (state) => {
+        const input = downloadOptions(root, request, options);
+        await assert.rejects(downloadGitHubCIProducerArtifact(input), error, name);
+        const retained = archive(root, request);
+
+        if (options?.retained) assert.deepEqual(readFileSync(retained), transportBytes, name);
+        else assert.equal(existsSync(retained), false, name);
+        assert.equal(state.storageCalls, options?.retained ? 1 : 0, name);
+        assert.equal(state.zipCalls, options?.retained || changes.redirect ? 1 : 0, name);
+        assert.equal(state.storageAuthorization, null, name);
+      }),
+    );
+  }
+}
 
 test('producer observer records 403 without URL or credentials before rejection', async () => {
   const request = requestFixture();
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-observer-403-'));
-  const previous = globalThis.fetch;
   const events: ProducerDownloadEvent[] = [];
-  let calls = 0;
-  globalThis.fetch = Object.assign(
-    async () => {
-      calls++;
+  await withRoot('vida-observer-403-', async (root) => {
+    const previous = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = Object.assign(
+      async () => {
+        calls++;
 
-      return new Response('private body', { status: 403, headers: { 'x-private': 'secret-header' } });
-    },
-    { preconnect: previous.preconnect },
-  );
-
-  try {
-    await assert.rejects(
-      downloadGitHubCIProducerArtifact({
-        root,
-        token: 'secret-token',
-        request,
-        profile: profileFixture(request),
-        run_id: 123,
-        run_attempt: 1,
-        artifact_id: 456,
-        observer: (event) => {
-          events.push(event);
-        },
-      }),
-      /provider response unavailable/,
+        return new Response('private body', { status: 403, headers: { 'x-private': 'secret-header' } });
+      },
+      { preconnect: previous.preconnect },
     );
-    assert.equal(calls, 1);
-    assert.deepEqual(events, [
-      { phase: 'request', route: 'producer-run', method: 'GET' },
-      { phase: 'response', route: 'producer-run', method: 'GET', status: 403 },
-    ]);
-    assert.doesNotMatch(JSON.stringify(events), /secret|https|private/);
-  } finally {
-    globalThis.fetch = previous;
-    rmSync(root, { recursive: true, force: true });
-  }
+
+    try {
+      await assert.rejects(
+        downloadGitHubCIProducerArtifact({
+          ...downloadOptions(root, request),
+          token: 'secret-token',
+          observer: (event) => {
+            events.push(event);
+          },
+        }),
+        /provider response unavailable/,
+      );
+      assert.equal(calls, 1);
+      assert.deepEqual(events, [
+        { phase: 'request', route: 'producer-run', method: 'GET' },
+        { phase: 'response', route: 'producer-run', method: 'GET', status: 403 },
+      ]);
+      assert.doesNotMatch(JSON.stringify(events), /secret|https|private/);
+    } finally {
+      globalThis.fetch = previous;
+    }
+  });
 });
 
 test('throwing and mutating observer cannot change download or validation', async () => {
   const request = requestFixture();
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-observer-isolation-'));
 
   const observer = (event: ProducerDownloadEvent): void => {
     if (event.phase === 'response') event.status = 200;
@@ -76,694 +157,177 @@ test('throwing and mutating observer cannot change download or validation', asyn
     throw new Error('observer failure');
   };
 
-  try {
-    await withStubbedFetch(providerFixture(request, { run: { head_sha: 'f'.repeat(40) } }), async (state) => {
+  await withRoot('vida-observer-isolation-', async (root) => {
+    await withStubbedFetch(request, { run: { head_sha: 'f'.repeat(40) } }, async (state) => {
       await assert.rejects(
-        downloadGitHubCIProducerArtifact({
-          root,
-          token: 'explicit-api-token',
-          request,
-          profile: profileFixture(request),
-          run_id: 123,
-          run_attempt: 1,
-          artifact_id: 456,
-          observer,
-        }),
+        downloadGitHubCIProducerArtifact({ ...downloadOptions(root, request), observer }),
         /selected download run differs/,
       );
       assert.equal(state.calls.length, 1);
+      assert.equal(state.storageCalls, 0);
+      assert.equal(existsSync(archive(root, request)), false);
     });
-    await withStubbedFetch(providerFixture(request), async (state) => {
-      const result = await downloadGitHubCIProducerArtifact({
-        root,
-        token: 'explicit-api-token',
-        request,
-        profile: profileFixture(request),
-        run_id: 123,
-        run_attempt: 1,
-        artifact_id: 456,
-        observer,
-      });
-
-      assert.deepEqual(readFileSync(path.join(root, result.transport_path)), transportBytes);
-      assert.equal(state.storageAuthorization, null);
-      assert.equal(state.zipCalls, 1);
-    });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    await withStubbedFetch(request, {}, (state) =>
+      expectDownload({ ...downloadOptions(root, request), observer }, state),
+    );
+  });
 });
-
-function requestFixture(target: 'bun-windows-x64' | 'bun-linux-x64' = 'bun-windows-x64'): CIDeliveryRequest {
-  const body: Omit<CIDeliveryRequest, 'request_id'> = {
-    schema: 'VidaCIDeliveryRequest/v1',
-    operation_id: 'ci-producer-download-test',
-    version: '1.2.3',
-    repository_id: 'vida-agent',
-    project_ids: ['agent'],
-    target,
-    source_binding: 'b'.repeat(64),
-  };
-
-  return { ...body, request_id: releaseDigest(releaseJSON(body)) };
-}
-
-function profileFixture(request: ReturnType<typeof requestFixture>, artifactHosts?: string[]) {
-  const github = {
-    repository: 'pomazanbohdan/vida-stack-lite',
-    repository_id: 1340911900,
-    workflow_id: 374583166,
-    source_commit: sourceCommit,
-    workflow_path: '.github/workflows/agent-native-delivery.yml',
-    workflow_sha256: releaseDigest(workflowBytes),
-    job: request.target === 'bun-linux-x64' ? 'native-linux-x64' : 'native-windows-x64',
-    steps: [{ id: 'native-build', name: 'native-build' }],
-  };
-
-  if (artifactHosts !== undefined) Object.assign(github, { artifact_hosts: artifactHosts });
-
-  return {
-    issuer: 'github-actions',
-    repository_id: request.repository_id,
-    project_ids: request.project_ids,
-    target: request.target,
-    required_checks: ['native-build'],
-    github,
-  };
-}
-
-function providerFixture(
-  request: ReturnType<typeof requestFixture>,
-  changes: {
-    run?: Record<string, unknown>;
-    job?: Record<string, unknown>;
-    artifact?: Record<string, unknown>;
-    qualityJob?: Record<string, unknown>;
-    qualityJobs?: Record<string, unknown>[];
-    redirect?: string;
-    transport?: Buffer;
-  } = {},
-) {
-  const run = {
-    id: 123,
-    run_attempt: 1,
-    head_sha: sourceCommit,
-    workflow_id: 374583166,
-    path: '.github/workflows/agent-native-delivery.yml',
-    event: 'workflow_dispatch',
-    status: 'in_progress',
-    conclusion: null,
-    repository: { id: 1340911900, full_name: 'pomazanbohdan/vida-stack-lite' },
-    head_repository: { id: 1340911900 },
-    ...changes.run,
-  };
-
-  const job = {
-    id: 1234,
-    name: request.target === 'bun-linux-x64' ? 'native-linux-x64' : 'native-windows-x64',
-    run_id: 123,
-    run_attempt: 1,
-    status: 'completed',
-    conclusion: 'success',
-    started_at: request.target === 'bun-linux-x64' ? '2026-10-30T09:00:11Z' : '2026-10-30T09:00:00Z',
-    completed_at: '2026-10-30T09:01:00Z',
-    steps:
-      request.target === 'bun-linux-x64'
-        ? [linuxSteps().native]
-        : [
-            {
-              name: 'native-build',
-              status: 'completed',
-              conclusion: 'success',
-              number: 9,
-              started_at: '2026-10-30T09:00:11Z',
-              completed_at: '2026-10-30T09:00:25Z',
-            },
-          ],
-    ...changes.job,
-  };
-
-  const qualityJob = { ...linuxSteps().qualityJob, ...changes.qualityJob };
-  const qualityJobs = changes.qualityJobs ?? [qualityJob];
-  const bytes = changes.transport ?? transportBytes;
-
-  const artifact = {
-    id: 456,
-    name: `build-${request.request_id}-123-1`,
-    expired: false,
-    digest: `sha256:${releaseDigest(bytes)}`,
-    created_at: '2026-10-30T09:00:30Z',
-    workflow_run: {
-      id: 123,
-      repository_id: 1340911900,
-      head_repository_id: 1340911900,
-      head_sha: sourceCommit,
-    },
-    ...changes.artifact,
-  };
-
-  return {
-    run,
-    job,
-    jobs: [job, ...(request.target === 'bun-linux-x64' ? qualityJobs : [])],
-    artifact,
-    bytes,
-    redirect: changes.redirect ?? storageURL,
-  };
-}
-
-type StubbedFetchState = {
-  calls: string[];
-  zipCalls: number;
-  storageCalls: number;
-  storageAuthorization: string | null;
-};
-
-async function withStubbedFetch<T>(
-  fixture: ReturnType<typeof providerFixture>,
-  action: (state: StubbedFetchState) => Promise<T>,
-): Promise<T> {
-  const previousFetch = globalThis.fetch;
-
-  const state: StubbedFetchState = {
-    calls: [],
-    zipCalls: 0,
-    storageCalls: 0,
-    storageAuthorization: null,
-  };
-
-  globalThis.fetch = Object.assign(
-    async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-      const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input);
-      state.calls.push(url.href);
-
-      if (url.hostname === 'api.github.com') {
-        if (url.pathname.endsWith('/actions/runs/123/attempts/1')) return Response.json(fixture.run);
-
-        if (
-          url.pathname === '/repos/pomazanbohdan/vida-stack-lite/contents/.github/workflows/agent-native-delivery.yml'
-        )
-          return Response.json({ encoding: 'base64', content: workflowBytes.toString('base64') });
-
-        if (url.pathname.endsWith('/actions/runs/123/attempts/1/jobs'))
-          return Response.json({ jobs: fixture.jobs, total_count: fixture.jobs.length });
-
-        if (url.pathname === '/repos/pomazanbohdan/vida-stack-lite/actions/artifacts/456')
-          return Response.json(fixture.artifact);
-
-        if (url.pathname === '/repos/pomazanbohdan/vida-stack-lite/actions/artifacts/456/zip') {
-          state.zipCalls += 1;
-
-          return new Response(null, { status: 302, headers: { location: fixture.redirect } });
-        }
-
-        throw new Error(`unexpected API request: ${url.href}`);
-      }
-
-      state.storageCalls += 1;
-      state.storageAuthorization = new Headers(init?.headers).get('authorization');
-
-      return new Response(fixture.bytes, { status: 200 });
-    },
-    {
-      preconnect: () => {
-        throw new Error('unexpected preconnect');
-      },
-    },
-  );
-
-  try {
-    return await action(state);
-  } finally {
-    globalThis.fetch = previousFetch;
-  }
-}
 
 test('producer downloader accepts the completed native producer during an in-progress workflow', async () => {
   const request = requestFixture();
-  const profile = profileFixture(request);
-  const successRoot = mkdtempSync(path.join(tmpdir(), 'vida-ci-producer-success-'));
-  const successFixture = providerFixture(request);
-  await withStubbedFetch(successFixture, async (state) => {
-    const result = await downloadGitHubCIProducerArtifact({
-      root: successRoot,
-      token: 'explicit-api-token',
-      request,
-      profile,
-      run_id: 123,
-      run_attempt: 1,
-      artifact_id: 456,
-    });
-
-    const downloaded = path.join(successRoot, result.transport_path);
-    assert.equal(result.run_id, '123');
-    assert.equal(result.artifact_id, '456');
-    assert.deepEqual(readFileSync(downloaded), transportBytes);
-    assert.equal(state.storageCalls, 1);
-    assert.equal(state.storageAuthorization, null);
-    rmSync(successRoot, { recursive: true, force: true });
-  });
-
-  const emptyWindowsRoot = mkdtempSync(path.join(tmpdir(), 'vida-ci-windows-empty-steps-'));
-  await withStubbedFetch(providerFixture(request, { job: { steps: [] } }), async (state) => {
-    const result = await downloadGitHubCIProducerArtifact({
-      root: emptyWindowsRoot,
-      token: 'explicit-api-token',
-      request,
-      profile,
-      run_id: 123,
-      run_attempt: 1,
-      artifact_id: 456,
-    });
-
-    assert.deepEqual(readFileSync(path.join(emptyWindowsRoot, result.transport_path)), transportBytes);
-    assert.equal(state.zipCalls, 1);
-    assert.equal(state.storageAuthorization, null);
-  });
-  rmSync(emptyWindowsRoot, { recursive: true, force: true });
-
-  const oldRoot = mkdtempSync(path.join(tmpdir(), 'vida-ci-producer-old-api-'));
-  const oldFixture = providerFixture(request);
-  await withStubbedFetch(oldFixture, async (state) => {
-    await assert.rejects(
-      downloadGitHubCIDelivery({
-        root: oldRoot,
-        token: 'explicit-api-token',
-        request,
-        profile: profileFixture(request, ['productionresults1.blob.core.windows.net']),
-        run_id: 123,
-        run_attempt: 1,
-        artifact_id: 456,
-      }),
-      /selected download run differs/,
-    );
-    assert.equal(state.calls.length, 1);
-    assert.equal(state.storageCalls, 0);
-    assert.equal(existsSync(path.join(oldRoot, '.tmp/ci-delivery', request.request_id, '123-1-456.zip')), false);
-    rmSync(oldRoot, { recursive: true, force: true });
-  });
-
-  const negatives: Array<{
-    name: string;
-    error: RegExp;
-    changes: Parameters<typeof providerFixture>[1];
-    retained?: boolean;
-  }> = [
-    {
-      name: 'formation artifact cannot substitute for a native build',
-      error: /artifact differs from selected Source\/run attempt interval/,
-      changes: { artifact: { name: `${request.request_id}-1` } },
-    },
-    {
-      name: 'wrong source SHA',
-      error: /selected download run differs/,
-      changes: { run: { head_sha: 'c'.repeat(40) } },
-    },
-    { name: 'failed job', error: /selected download job differs/, changes: { job: { conclusion: 'failure' } } },
-    {
-      name: 'skipped required step',
-      error: /required native step failed\/skipped/,
-      changes: { job: { steps: [{ name: 'native-build', status: 'completed', conclusion: 'skipped' }] } },
-    },
-    {
-      name: 'wrong artifact attempt name',
-      error: /artifact differs from selected Source\/run attempt interval/,
-      changes: { artifact: { name: `build-${request.request_id}-123-2` } },
-    },
-    {
-      name: 'expired artifact',
-      error: /artifact differs from selected Source\/run attempt interval/,
-      changes: { artifact: { expired: true } },
-    },
-    {
-      name: 'wrong redirect origin',
-      error: /producer artifact host rejected/,
-      changes: { redirect: 'https://unapproved.invalid/selected.zip' },
-    },
-    {
-      name: 'artifact digest mismatch',
-      error: /download digest differs; retain custody/,
-      changes: { artifact: { digest: `sha256:${'0'.repeat(64)}` } },
-      retained: true,
-    },
-  ];
-
-  for (const negative of negatives) {
-    const root = mkdtempSync(path.join(tmpdir(), 'vida-ci-producer-negative-'));
-    const fixture = providerFixture(request, negative.changes);
-    await withStubbedFetch(fixture, async (state) => {
+  await expectSuccess(request, 'vida-ci-producer-success-');
+  await expectSuccess(request, 'vida-ci-windows-empty-steps-', { job: { steps: [] } });
+  await withRoot('vida-ci-producer-old-api-', (root) =>
+    withStubbedFetch(request, {}, async (state) => {
       await assert.rejects(
-        downloadGitHubCIProducerArtifact({
-          root,
-          token: 'explicit-api-token',
-          request,
-          profile,
-          run_id: 123,
-          run_attempt: 1,
-          artifact_id: 456,
-        }),
-        negative.error,
-        negative.name,
+        downloadGitHubCIDelivery(downloadOptions(root, request, { artifactHosts: formationHosts })),
+        /selected download run differs/,
       );
-      const retained = path.join(root, '.tmp/ci-delivery', request.request_id, '123-1-456.zip');
+      assert.equal(state.calls.length, 1);
+      assert.equal(state.storageCalls, 0);
+      assert.equal(existsSync(archive(root, request)), false);
+    }),
+  );
 
-      if (negative.retained) {
-        assert.deepEqual(readFileSync(retained), transportBytes);
-        assert.equal(state.storageCalls, 1);
-      } else {
-        assert.equal(existsSync(retained), false);
-        assert.equal(state.storageCalls, 0);
-        rmSync(root, { recursive: true, force: true });
-      }
-    });
-  }
+  await expectDenials(request, [
+    [
+      'formation artifact cannot substitute for a native build',
+      { artifact: { name: `${request.request_id}-1` } },
+      artifactInterval,
+    ],
+    ['wrong source SHA', { run: { head_sha: 'c'.repeat(40) } }, /selected download run differs/],
+    ['failed job', { job: { conclusion: 'failure' } }, /selected download job differs/],
+    [
+      'skipped required step',
+      { job: { steps: [{ name: 'native-build', status: 'completed', conclusion: 'skipped' }] } },
+      /required native step failed\/skipped/,
+    ],
+    ['wrong artifact attempt name', { artifact: { name: `build-${request.request_id}-123-2` } }, artifactInterval],
+    ['expired artifact', { artifact: { expired: true } }, artifactInterval],
+    [
+      'wrong redirect origin',
+      { redirect: 'https://unapproved.invalid/selected.zip' },
+      /producer artifact host rejected/,
+    ],
+    [
+      'artifact digest mismatch',
+      { artifact: { digest: `sha256:${'0'.repeat(64)}` } },
+      /download digest differs; retain custody/,
+      { retained: true },
+    ],
+  ]);
 });
 
-function linuxSteps() {
-  const quality = {
-    name: 'release-assurance',
-    status: 'completed',
-    conclusion: 'success',
-    number: 8,
-    started_at: '2026-10-30T09:00:01Z',
-    completed_at: '2026-10-30T09:00:10Z',
-  };
+function linuxDenials(request: CIDeliveryRequest): Denial[] {
+  const { quality, native } = linuxSteps();
 
-  return {
-    qualityJob: {
-      id: 789,
-      name: 'release-assurance',
-      run_id: 123,
-      run_attempt: 1,
-      status: 'completed',
-      conclusion: 'success',
-      started_at: '2026-10-30T09:00:00Z',
-      completed_at: '2026-10-30T09:00:10Z',
-      steps: [quality],
-    },
-    native: {
-      name: 'native-build',
-      status: 'completed',
-      conclusion: 'success',
-      number: 9,
-      started_at: '2026-10-30T09:00:11Z',
-      completed_at: '2026-10-30T09:00:25Z',
-    },
-    quality,
-  };
+  return [
+    ['missing quality job', { qualityJobs: [] }, /unique release-assurance provider job/],
+    ['failed quality job', { qualityJob: { conclusion: 'failure' } }, jobIdentity],
+    ['skipped quality job', { qualityJob: { conclusion: 'skipped' } }, jobIdentity],
+    ['unfinished quality job', { qualityJob: { status: 'in_progress' } }, jobIdentity],
+    [
+      'duplicate quality jobs',
+      { qualityJobs: [linuxSteps().qualityJob, linuxSteps().qualityJob] },
+      /unique release-assurance provider job/,
+    ],
+    [
+      'quality job id duplicates native job',
+      { qualityJob: { id: 1234 } },
+      /native provider job ID is invalid or not unique/,
+    ],
+    ['missing quality job ID', { qualityJob: { id: undefined } }, jobIdentity],
+    ['invalid quality job ID', { qualityJob: { id: 0 } }, jobIdentity],
+    ['missing native job ID', { job: { id: undefined } }, /native provider job ID is invalid/],
+    ['unsafe native job ID', { job: { id: Number.MAX_SAFE_INTEGER + 1 } }, /native provider job ID is invalid/],
+    ['skipped quality', { qualityJob: { steps: [{ ...quality, conclusion: 'skipped' }] } }, qualityStep],
+    ['failed quality', { qualityJob: { steps: [{ ...quality, conclusion: 'failure' }] } }, qualityStep],
+    [
+      'duplicate source-quality steps',
+      { qualityJob: { steps: [quality, quality] } },
+      /exactly one release-assurance step required/,
+    ],
+    ['unfinished quality', { qualityJob: { steps: [{ ...quality, status: 'in_progress' }] } }, qualityStep],
+    [
+      'missing source-quality step in nonempty quality job',
+      { qualityJob: { steps: [{ name: 'upload', status: 'completed', conclusion: 'success' }] } },
+      /exactly one release-assurance step required/,
+    ],
+    ['malformed quality steps', { qualityJob: { steps: null } }, malformedJob],
+    ['undefined quality steps', { qualityJob: { steps: undefined } }, malformedJob],
+    [
+      'quality after build',
+      { qualityJob: { completed_at: '2026-10-30T09:00:26Z' } },
+      /quality job must precede native job/,
+    ],
+    [
+      'quality timestamp malformed',
+      { qualityJob: { steps: [{ ...quality, started_at: 'invalid' }] } },
+      /step interval differs/,
+    ],
+    ['quality job interval malformed', { qualityJob: { started_at: 'invalid' } }, /provider job interval malformed/],
+    [
+      'quality job interval reversed',
+      { qualityJob: { started_at: '2026-10-30T09:00:11Z' } },
+      /provider job interval malformed/,
+    ],
+    ['artifact predates build and quality', { artifact: { created_at: '2026-10-30T09:00:05Z' } }, artifactInterval],
+    [
+      'artifact predates native build step completion',
+      { artifact: { created_at: '2026-10-30T09:00:20Z' } },
+      nativeStep,
+    ],
+    ['foreign quality attempt', { qualityJob: { run_attempt: 2 } }, jobIdentity],
+    ['foreign quality run', { qualityJob: { run_id: 124 } }, jobIdentity],
+    ['foreign Source', { run: { head_sha: 'c'.repeat(40) } }, /selected download run differs/],
+    ['foreign workflow', { run: { workflow_id: 1 } }, /selected download run differs/],
+    ['old artifact attempt', { artifact: { name: `build-${request.request_id}-123-2` } }, artifactInterval],
+    ['changed workflow definition', {}, /workflow definition differs/, { workflowDigest: 'c'.repeat(64) }],
+    [
+      'missing native step in nonempty list',
+      { job: { steps: [{ name: 'upload', status: 'completed', conclusion: 'success' }] } },
+      nativeStep,
+    ],
+    ['failed native step', { job: { steps: [{ ...native, conclusion: 'failure' }] } }, nativeStep],
+    [
+      'malformed required native step',
+      { job: { steps: [{ name: 'native-build', status: 'completed', conclusion: 'success' }] } },
+      nativeStep,
+    ],
+    ['malformed native steps', { job: { steps: null } }, malformedJob],
+    ['undefined native steps', { job: { steps: undefined } }, malformedJob],
+    [
+      'producer profile cannot override artifact host policy',
+      {},
+      /approved native producer profile required/,
+      { artifactHosts: ['unapproved.invalid'] },
+    ],
+  ];
 }
 
 test('Linux publication requires its exact successful Source quality job before native formation', async () => {
   const request = requestFixture('bun-linux-x64');
-  const successfulRoot = mkdtempSync(path.join(tmpdir(), 'vida-ci-linux-quality-success-'));
-  await withStubbedFetch(providerFixture(request), async (state) => {
-    const result = await downloadGitHubCIProducerArtifact({
-      root: successfulRoot,
-      request,
-      profile: profileFixture(request),
-      token: 'explicit-api-token',
-      run_id: 123,
-      run_attempt: 1,
-      artifact_id: 456,
-    });
-
-    assert.deepEqual(readFileSync(path.join(successfulRoot, result.transport_path)), transportBytes);
-    assert.equal(state.zipCalls, 1);
-    assert.equal(state.storageCalls, 1);
-    assert.equal(state.storageAuthorization, null);
-  });
-  rmSync(successfulRoot, { recursive: true, force: true });
-  const { quality } = linuxSteps();
-  const emptyStepsRoot = mkdtempSync(path.join(tmpdir(), 'vida-ci-linux-empty-steps-'));
-  await withStubbedFetch(providerFixture(request, { job: { steps: [] } }), async (state) => {
-    const result = await downloadGitHubCIProducerArtifact({
-      root: emptyStepsRoot,
-      request,
-      profile: profileFixture(request),
-      token: 'explicit-api-token',
-      run_id: 123,
-      run_attempt: 1,
-      artifact_id: 456,
-    });
-
-    assert.deepEqual(readFileSync(path.join(emptyStepsRoot, result.transport_path)), transportBytes);
-    assert.equal(state.zipCalls, 1);
-    assert.equal(state.storageCalls, 1);
-    assert.equal(state.storageAuthorization, null);
-  });
-  rmSync(emptyStepsRoot, { recursive: true, force: true });
-  const emptyQualityStepsRoot = mkdtempSync(path.join(tmpdir(), 'vida-ci-linux-empty-quality-steps-'));
-  await withStubbedFetch(providerFixture(request, { qualityJob: { steps: [] } }), async (state) => {
-    const result = await downloadGitHubCIProducerArtifact({
-      root: emptyQualityStepsRoot,
-      request,
-      profile: profileFixture(request),
-      token: 'explicit-api-token',
-      run_id: 123,
-      run_attempt: 1,
-      artifact_id: 456,
-    });
-
-    assert.deepEqual(readFileSync(path.join(emptyQualityStepsRoot, result.transport_path)), transportBytes);
-    assert.equal(state.zipCalls, 1);
-    assert.equal(state.storageCalls, 1);
-    assert.equal(state.storageAuthorization, null);
-  });
-  rmSync(emptyQualityStepsRoot, { recursive: true, force: true });
-
-  const negatives: Array<{
-    name: string;
-    changes: Parameters<typeof providerFixture>[1];
-    error: RegExp;
-    workflowDigest?: string;
-    artifactHosts?: string[];
-  }> = [
-    { name: 'missing quality job', changes: { qualityJobs: [] }, error: /unique release-assurance provider job/ },
-    {
-      name: 'failed quality job',
-      changes: { qualityJob: { conclusion: 'failure' } },
-      error: /quality\/native job identity differs/,
-    },
-    {
-      name: 'skipped quality job',
-      changes: { qualityJob: { conclusion: 'skipped' } },
-      error: /quality\/native job identity differs/,
-    },
-    {
-      name: 'unfinished quality job',
-      changes: { qualityJob: { status: 'in_progress' } },
-      error: /quality\/native job identity differs/,
-    },
-    {
-      name: 'duplicate quality jobs',
-      changes: { qualityJobs: [linuxSteps().qualityJob, linuxSteps().qualityJob] },
-      error: /unique release-assurance provider job/,
-    },
-    {
-      name: 'quality job id duplicates native job',
-      changes: { qualityJob: { id: 1234 } },
-      error: /native provider job ID is invalid or not unique/,
-    },
-    {
-      name: 'missing quality job ID',
-      changes: { qualityJob: { id: undefined } },
-      error: /quality\/native job identity differs/,
-    },
-    {
-      name: 'invalid quality job ID',
-      changes: { qualityJob: { id: 0 } },
-      error: /quality\/native job identity differs/,
-    },
-    { name: 'missing native job ID', changes: { job: { id: undefined } }, error: /native provider job ID is invalid/ },
-    {
-      name: 'unsafe native job ID',
-      changes: { job: { id: Number.MAX_SAFE_INTEGER + 1 } },
-      error: /native provider job ID is invalid/,
-    },
-    {
-      name: 'skipped quality',
-      changes: { qualityJob: { steps: [{ ...quality, conclusion: 'skipped' }] } },
-      error: /source-quality step failed\/skipped/,
-    },
-    {
-      name: 'failed quality',
-      changes: { qualityJob: { steps: [{ ...quality, conclusion: 'failure' }] } },
-      error: /source-quality step failed\/skipped/,
-    },
-    {
-      name: 'duplicate source-quality steps',
-      changes: { qualityJob: { steps: [quality, quality] } },
-      error: /exactly one release-assurance step required/,
-    },
-    {
-      name: 'unfinished quality',
-      changes: { qualityJob: { steps: [{ ...quality, status: 'in_progress' }] } },
-      error: /source-quality step failed\/skipped/,
-    },
-    {
-      name: 'missing source-quality step in nonempty quality job',
-      changes: { qualityJob: { steps: [{ name: 'upload', status: 'completed', conclusion: 'success' }] } },
-      error: /exactly one release-assurance step required/,
-    },
-    {
-      name: 'malformed quality steps',
-      changes: { qualityJob: { steps: null } },
-      error: /selected provider job malformed/,
-    },
-    {
-      name: 'undefined quality steps',
-      changes: { qualityJob: { steps: undefined } },
-      error: /selected provider job malformed/,
-    },
-    {
-      name: 'quality after build',
-      changes: { qualityJob: { completed_at: '2026-10-30T09:00:26Z' } },
-      error: /quality job must precede native job/,
-    },
-    {
-      name: 'quality timestamp malformed',
-      changes: { qualityJob: { steps: [{ ...quality, started_at: 'invalid' }] } },
-      error: /step interval differs/,
-    },
-    {
-      name: 'quality job interval malformed',
-      changes: { qualityJob: { started_at: 'invalid' } },
-      error: /provider job interval malformed/,
-    },
-    {
-      name: 'quality job interval reversed',
-      changes: { qualityJob: { started_at: '2026-10-30T09:00:11Z' } },
-      error: /provider job interval malformed/,
-    },
-    {
-      name: 'artifact predates build and quality',
-      changes: { artifact: { created_at: '2026-10-30T09:00:05Z' } },
-      error: /artifact differs from selected Source\/run attempt interval/,
-    },
-    {
-      name: 'artifact predates native build step completion',
-      changes: { artifact: { created_at: '2026-10-30T09:00:20Z' } },
-      error: /required native step failed\/skipped or missing\/malformed/,
-    },
-    {
-      name: 'foreign quality attempt',
-      changes: { qualityJob: { run_attempt: 2 } },
-      error: /quality\/native job identity differs/,
-    },
-    {
-      name: 'foreign quality run',
-      changes: { qualityJob: { run_id: 124 } },
-      error: /quality\/native job identity differs/,
-    },
-    { name: 'foreign Source', changes: { run: { head_sha: 'c'.repeat(40) } }, error: /selected download run differs/ },
-    { name: 'foreign workflow', changes: { run: { workflow_id: 1 } }, error: /selected download run differs/ },
-    {
-      name: 'old artifact attempt',
-      changes: { artifact: { name: `build-${request.request_id}-123-2` } },
-      error: /artifact differs from selected Source\/run attempt interval/,
-    },
-    {
-      name: 'changed workflow definition',
-      changes: {},
-      workflowDigest: 'c'.repeat(64),
-      error: /workflow definition differs/,
-    },
-    {
-      name: 'missing native step in nonempty list',
-      changes: { job: { steps: [{ name: 'upload', status: 'completed', conclusion: 'success' }] } },
-      error: /required native step failed\/skipped or missing\/malformed/,
-    },
-    {
-      name: 'failed native step',
-      changes: {
-        job: {
-          steps: [
-            {
-              name: 'native-build',
-              status: 'completed',
-              conclusion: 'failure',
-              number: 9,
-              started_at: '2026-10-30T09:00:11Z',
-              completed_at: '2026-10-30T09:00:25Z',
-            },
-          ],
-        },
-      },
-      error: /required native step failed\/skipped or missing\/malformed/,
-    },
-    {
-      name: 'malformed required native step',
-      changes: { job: { steps: [{ name: 'native-build', status: 'completed', conclusion: 'success' }] } },
-      error: /required native step failed\/skipped or missing\/malformed/,
-    },
-    {
-      name: 'malformed native steps',
-      changes: { job: { steps: null } },
-      error: /selected provider job malformed/,
-    },
-    {
-      name: 'undefined native steps',
-      changes: { job: { steps: undefined } },
-      error: /selected provider job malformed/,
-    },
-    {
-      name: 'producer profile cannot override artifact host policy',
-      changes: {},
-      artifactHosts: ['unapproved.invalid'],
-      error: /approved native producer profile required/,
-    },
-  ];
-
-  for (const negative of negatives) {
-    const root = mkdtempSync(path.join(tmpdir(), 'vida-ci-linux-quality-denial-'));
-    const profile = profileFixture(request, negative.artifactHosts);
-
-    if (negative.workflowDigest) profile.github.workflow_sha256 = negative.workflowDigest;
-    await withStubbedFetch(providerFixture(request, negative.changes), async (state) => {
-      await assert.rejects(
-        downloadGitHubCIProducerArtifact({
-          root,
-          request,
-          profile,
-          token: 'explicit-api-token',
-          run_id: 123,
-          run_attempt: 1,
-          artifact_id: 456,
-        }),
-        negative.error,
-        negative.name,
-      );
-      assert.equal(state.zipCalls, 0, negative.name);
-      assert.equal(state.storageCalls, 0);
-      assert.equal(existsSync(path.join(root, '.tmp/ci-delivery', request.request_id, '123-1-456.zip')), false);
-    });
-    rmSync(root, { recursive: true, force: true });
-  }
+  await expectSuccess(request, 'vida-ci-linux-quality-success-');
+  await expectSuccess(request, 'vida-ci-linux-empty-steps-', { job: { steps: [] } });
+  await expectSuccess(request, 'vida-ci-linux-empty-quality-steps-', { qualityJob: { steps: [] } });
+  await expectDenials(request, linuxDenials(request));
 });
 
 test('completed-workflow downloader retains its formation artifact contract', async () => {
   const request = requestFixture();
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-ci-completed-formation-'));
 
-  const fixture = providerFixture(request, {
+  const completed = {
     run: { status: 'completed', conclusion: 'success' },
-    artifact: { name: `${request.request_id}-1` },
-  });
+    artifact: { name: request.request_id + '-1' },
+  };
 
-  await withStubbedFetch(fixture, async (state) => {
-    const result = await downloadGitHubCIDelivery({
-      root,
-      request,
-      profile: profileFixture(request, ['productionresults1.blob.core.windows.net']),
-      token: 'explicit-api-token',
-      run_id: 123,
-      run_attempt: 1,
-      artifact_id: 456,
-    });
-
-    assert.deepEqual(readFileSync(path.join(root, result.transport_path)), transportBytes);
-    assert.equal(state.storageCalls, 1);
-    assert.equal(state.storageAuthorization, null);
-  });
-  rmSync(root, { recursive: true, force: true });
+  await withRoot('vida-ci-completed-formation-', (root) =>
+    withStubbedFetch(request, completed, (state) =>
+      expectDownload(
+        downloadOptions(root, request, { artifactHosts: formationHosts }),
+        state,
+        downloadGitHubCIDelivery,
+      ),
+    ),
+  );
 });

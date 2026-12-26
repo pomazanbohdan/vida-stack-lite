@@ -33,14 +33,19 @@ afterEach(() => {
 
 test('candidate preflight accepts a root without obsolete files', () => {
   expect(() => assertCandidatePreflight(fixtureRoot())).not.toThrow();
+  expect(() => assertCandidatePreflight('.')).toThrow(/absolute Source package root/);
 });
 
 test('candidate preflight rejects each obsolete path', () => {
+  const root = fixtureRoot();
+
   for (const obsoletePath of forbiddenPaths) {
-    const root = fixtureRoot();
     const file = path.join(root, obsoletePath);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, 'obsolete');
-    expect(() => assertCandidatePreflight(root)).toThrow(obsoletePath);
+    expect(() => assertCandidatePreflight(root)).toThrow(
+      new Error('candidate preflight found obsolete files:\n' + obsoletePath),
+    );
+    rmSync(file);
   }
 });

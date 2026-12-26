@@ -1,6 +1,8 @@
 /* oxlint-disable anti-slop/no-runtime-typeof -- differential oracle: inline typeof expressions are the reference implementations under test */
 import { describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
+import { assertProperty } from './helpers/assert-property.ts';
+import { parameters } from './helpers/fuzz-boundary.ts';
 import {
   isBigIntValue,
   isBooleanValue,
@@ -14,6 +16,8 @@ import {
   joinedKeysMatch,
 } from '../src/contracts/predicate-primitives.ts';
 
+const runs = { ...parameters, numRuns: Number(process.env.FAST_CHECK_NUM_RUNS ?? 100) };
+
 const payloadArb = fc.oneof(
   fc.jsonValue(),
   fc.double(),
@@ -23,34 +27,60 @@ const payloadArb = fc.oneof(
   fc.constant(Symbol('spike')),
   fc.constant(() => 1),
   fc.constant({ nested: [1, 'a', null] }),
+  fc.boolean(),
+  fc.string(),
 );
 
 describe('predicate primitives differential equivalence', () => {
   test('isStringValue === inline typeof string', () => {
-    fc.assert(fc.property(payloadArb, (x) => isStringValue(x) === (typeof x === 'string')));
+    assertProperty(
+      fc.property(payloadArb, (x) => isStringValue(x) === (typeof x === 'string')),
+      runs,
+    );
   });
   test('isBooleanValue === inline typeof boolean', () => {
-    fc.assert(fc.property(payloadArb, (x) => isBooleanValue(x) === (typeof x === 'boolean')));
+    assertProperty(
+      fc.property(payloadArb, (x) => isBooleanValue(x) === (typeof x === 'boolean')),
+      runs,
+    );
   });
   test('isUndefinedValue === inline typeof undefined', () => {
-    fc.assert(fc.property(payloadArb, (x) => isUndefinedValue(x) === (typeof x === 'undefined')));
+    assertProperty(
+      fc.property(payloadArb, (x) => isUndefinedValue(x) === (typeof x === 'undefined')),
+      runs,
+    );
   });
   test('isNumberValue === inline typeof number (NaN/Infinity pass)', () => {
-    fc.assert(fc.property(payloadArb, (x) => isNumberValue(x) === (typeof x === 'number')));
+    assertProperty(
+      fc.property(payloadArb, (x) => isNumberValue(x) === (typeof x === 'number')),
+      runs,
+    );
     expect(isNumberValue(Number.NaN)).toBe(true);
     expect(isNumberValue(Number.POSITIVE_INFINITY)).toBe(true);
   });
   test('isFunctionValue === inline typeof function', () => {
-    fc.assert(fc.property(payloadArb, (x) => isFunctionValue(x) === (typeof x === 'function')));
+    assertProperty(
+      fc.property(payloadArb, (x) => isFunctionValue(x) === (typeof x === 'function')),
+      runs,
+    );
   });
   test('isBigIntValue === inline typeof bigint', () => {
-    fc.assert(fc.property(payloadArb, (x) => isBigIntValue(x) === (typeof x === 'bigint')));
+    assertProperty(
+      fc.property(payloadArb, (x) => isBigIntValue(x) === (typeof x === 'bigint')),
+      runs,
+    );
   });
   test('isSymbolValue === inline typeof symbol', () => {
-    fc.assert(fc.property(payloadArb, (x) => isSymbolValue(x) === (typeof x === 'symbol')));
+    assertProperty(
+      fc.property(payloadArb, (x) => isSymbolValue(x) === (typeof x === 'symbol')),
+      runs,
+    );
   });
   test('isObjectValue === inline typeof object (null/arrays pass)', () => {
-    fc.assert(fc.property(payloadArb, (x) => isObjectValue(x) === (typeof x === 'object')));
+    assertProperty(
+      fc.property(payloadArb, (x) => isObjectValue(x) === (typeof x === 'object')),
+      runs,
+    );
     expect(isObjectValue(null)).toBe(true);
     expect(isObjectValue([])).toBe(true);
   });

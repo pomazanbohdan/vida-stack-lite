@@ -23,9 +23,7 @@ describe('canonical work item catalog', () => {
   });
 
   test('does not normalize casing or accept unknown values', () => {
-    expect(getWorkItemType('Pbi')).toBeUndefined();
-    expect(getWorkItemType('task')).toBe(WORK_ITEM_TYPES[5]);
-    expect(getWorkItemType('CUSTOM')).toBeUndefined();
-    expect(getWorkItemType('')).toBeUndefined();
+    for (const invalid of ['Pbi', 'CUSTOM', '', ' task', 'TASK ', 'constructor', '__proto__'])
+      expect(getWorkItemType(invalid)).toBeUndefined();
   });
 });

@@ -1037,11 +1037,6 @@
       "count": 3
     }
   },
-  "tests/bun/host-state-expired-issued-source-report-recovery.test.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 5
-    }
-  },
   "tests/bun/host-state-workstate-schema-admission.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 2
@@ -1117,14 +1112,6 @@
   },
   "tests/controller-durable-write.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
-  "tests/coordination-writer-entrypoint.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 9
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
@@ -1258,11 +1245,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    }
-  },
-  "tests/fuzz-envelopes.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
     }
   },
   "tests/governance-completeness.test.ts": {
@@ -1837,11 +1819,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
-    }
-  },
-  "tests/release-ci-producer.test.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 5
     }
   },
   "tests/release-github-publication.test.ts": {

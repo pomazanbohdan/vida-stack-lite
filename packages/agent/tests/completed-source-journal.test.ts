@@ -30,7 +30,7 @@ function fixture() {
       host_reservation: {
         receipt: {
           identity: { repository_id: 'repo', project_ids: ['agent'], integrations_digest: 'i', work_id: 'work' },
-          attempt: { attempt_id: 'attempt-1', lease, request_digest: 'request' },
+          attempt: { attempt_id: 'attempt-1', lease: { ...lease }, request_digest: 'request' },
         },
       },
       observation: { ...result },
@@ -48,7 +48,13 @@ test('ordinary and expired-lease reports match the retained Host result', () => 
   const marked = fixture();
   Object.assign(marked.item.observation, { recovery_reason: 'expired_lease_completed_report' });
 
-  expect([matches(fixture()), matches(marked)]).toEqual([true, true]);
+  const ordinary = fixture();
+  expect([matches(ordinary), matches(marked)]).toEqual([true, true]);
+  expect(marked.item.observation).toHaveProperty('recovery_reason', 'expired_lease_completed_report');
+  marked.item.observation.summary = 'forged';
+  ordinary.work.execution.assignment_attempts[0]!.result_digest = '0'.repeat(64);
+  expect(matches(marked)).toBe(false);
+  expect(matches(ordinary)).toBe(false);
 });
 
 test.each<[string, (value: Fixture) => void]>([

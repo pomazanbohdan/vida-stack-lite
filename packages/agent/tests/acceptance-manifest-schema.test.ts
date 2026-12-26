@@ -52,14 +52,18 @@ const acceptanceRequiredFieldsReference = z.custom<z.infer<typeof acceptanceRequ
   (value) => acceptanceRequiredFields.safeParse(value).success,
 );
 
-test('acceptance schema compilation is lazy, shared, and validates each value', async () => {
-  const compilation = observeAjvCompiles((schema) => {
+function observeAcceptance() {
+  return observeAjvCompiles((schema) => {
     const identifiedSchema = acceptanceSchemaIdentifier.safeParse(schema);
 
     if (!identifiedSchema.success) return false;
 
     return identifiedSchema.data.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
   });
+}
+
+test('acceptance schema compilation is lazy, shared, and validates each value', async () => {
+  const compilation = observeAcceptance();
 
   try {
     const query = randomUUID();
@@ -82,12 +86,11 @@ test('acceptance schema compilation is lazy, shared, and validates each value', 
     expect(validatorModule.validateAcceptanceManifestSchema(valid)).toBe(true);
     expect(compilation.schemas).toHaveLength(1);
 
-    const mutated = valid;
-    delete mutated.scope;
-    expect(validatorModule.validateAcceptanceManifestSchema(mutated)).toBe(false);
+    delete valid.scope;
+    expect(validatorModule.validateAcceptanceManifestSchema(valid)).toBe(false);
     expect(compilation.schemas).toHaveLength(1);
-    mutated.scope = 'scope-1';
-    expect(validatorModule.validateAcceptanceManifestSchema(mutated)).toBe(true);
+    valid.scope = 'scope-1';
+    expect(validatorModule.validateAcceptanceManifestSchema(valid)).toBe(true);
     expect(compilation.schemas).toHaveLength(1);
   } finally {
     compilation.restore();
@@ -102,19 +105,14 @@ test('acceptance schema predicate captures its schema before callers can mutate 
   const schema = acceptanceRequiredFieldsReference.parse(schemaModule.default);
   const originalRequired = schema.required;
 
-  const compilation = observeAjvCompiles((candidate) => {
-    const identifiedSchema = acceptanceSchemaIdentifier.safeParse(candidate);
-
-    if (!identifiedSchema.success) return false;
-
-    return identifiedSchema.data.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
-  });
+  const compilation = observeAcceptance();
 
   try {
     const validatorModule = acceptanceValidatorModule.parse(
       await import(`../src/contracts/acceptance-manifest-schema.ts?capture=${randomUUID()}`),
     );
 
+    expect(originalRequired).toContain('scope');
     schema.required = [];
 
     const missingScope = acceptance();

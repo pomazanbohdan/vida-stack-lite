@@ -28,9 +28,28 @@ describe('deterministic public-ingress fuzz boundaries', () => {
     };
 
     assert.deepEqual(structuredClone(expectReturned(() => validateAuthorizationRequest(request))), request);
+
+    for (const key of Object.keys(request)) {
+      const missing = { ...request };
+      Reflect.deleteProperty(missing, key);
+
+      if (key === 'operationHash') assert.deepEqual(structuredClone(validateAuthorizationRequest(missing)), missing);
+      else expect(() => validateAuthorizationRequest(missing)).toThrow(/authorization request rejected/);
+    }
+
     assertProperty(
       fc.property(
-        fc.constantFrom('principal', 'role', 'action', 'tenant', 'project', 'registryHash', 'operationHash'),
+        fc.constantFrom(
+          'principal',
+          'role',
+          'action',
+          'tenant',
+          'project',
+          'resourceTenant',
+          'resourceProject',
+          'registryHash',
+          'operationHash',
+        ),
         fc.constantFrom(null, undefined, 0, false, [], {}),
         (field, value) => {
           assert.throws(() => validateAuthorizationRequest({ ...request, [field]: value }), Error);
@@ -39,6 +58,18 @@ describe('deterministic public-ingress fuzz boundaries', () => {
       parameters,
     );
   });
+
+  function checkWire(value: fc.JsonValue) {
+    const expected: unknown = JSON.parse(JSON.stringify(value));
+    assertCanonicalJsonValue(value);
+    const serialized = expectReturned(() => canonicalJson(value));
+    expect(serialized).toBeTypeOf('string');
+    const actual: unknown = JSON.parse(serialized);
+    expect(actual).toEqual(expected);
+
+    return serialized;
+  }
+
   test('canonical JSON accepts bounded JSON values with equivalent native wire data', () => {
     const scalar = fc.oneof(
       fc.constant(null),
@@ -64,12 +95,7 @@ describe('deterministic public-ingress fuzz boundaries', () => {
 
     assertProperty(
       fc.property(valid, (value) => {
-        expect(() => assertCanonicalJsonValue(value)).not.toThrow();
-        const expected: unknown = JSON.parse(JSON.stringify(value));
-        const serialized = expectReturned(() => canonicalJson(value));
-        expect(serialized).toBeTypeOf('string');
-        const actual: unknown = JSON.parse(serialized);
-        expect(actual).toEqual(expected);
+        checkWire(value);
       }),
       parameters,
     );
@@ -88,13 +114,8 @@ describe('deterministic public-ingress fuzz boundaries', () => {
   test('canonical JSON preserves the wire value of legal shared references', () => {
     const shared = { nested: [null, 'ї', 7, false] };
     const value = { right: shared, left: shared };
-    expect(value.left).toBe(value.right);
-    expect(() => assertCanonicalJsonValue(value)).not.toThrow();
-    const expected: unknown = JSON.parse(JSON.stringify(value));
-    const serialized = expectReturned(() => canonicalJson(value));
-    expect(serialized).toBeTypeOf('string');
-    const actual: unknown = JSON.parse(serialized);
-    expect(actual).toEqual(expected);
+    const serialized = checkWire(value);
+    expect(serialized).toBe(canonicalJson({ left: shared, right: shared }));
     expect(value.left).toBe(value.right);
   });
 

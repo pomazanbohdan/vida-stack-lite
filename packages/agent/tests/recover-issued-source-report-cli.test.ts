@@ -9,14 +9,28 @@ import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { recoverFailedPrewriterOwner } from '../bin/recover-failed-prewriter-owner.ts';
 import { recoverIssuedSourceReport } from '../bin/recover-issued-source-report.ts';
 
-test('issued Source recovery CLI refuses switched and malformed envelopes before effects', async () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-issued-recovery-refusal-'));
-  let complete = false;
+const identity = {
+  repository_id: 'repo',
+  project_ids: ['agent'],
+  integrations_digest: 'a'.repeat(64),
+  work_id: 'work',
+};
 
-  try {
-    const base = {
+const version = { revision: 1, digest: 'b'.repeat(64) };
+
+const applyVersions = {
+  expectedWork: version,
+  expectedLedger: version,
+  expectedJournal: version,
+  expectedMaintenanceGeneration: 0,
+};
+
+const commands = [
+  {
+    recover: recoverIssuedSourceReport,
+    base: {
       schema: 'IssuedSourceReportRecoveryRequest/v1',
-      identity: { repository_id: 'repo', project_ids: ['agent'], integrations_digest: 'a'.repeat(64), work_id: 'work' },
+      identity,
       attempt: 1,
       actionId: 'action',
       issueId: 'issue',
@@ -25,26 +39,35 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
       leaseGeneration: 1,
       reportPath: 'report.json',
       decisionPointer: 'decision',
-    };
+    },
+  },
+  {
+    recover: recoverFailedPrewriterOwner,
+    base: { schema: 'FailedPrewriterOwnerRecoveryRequest/v1', identity, attempt: 1, nativeSessionHandle: 'session' },
+  },
+];
 
-    const version = { revision: 1, digest: 'b'.repeat(64) };
+test('issued Source recovery CLI refuses switched and malformed envelopes before effects', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-issued-recovery-refusal-'));
+  let complete = false;
 
-    const apply = {
-      ...base,
-      expectedWork: version,
-      expectedLedger: version,
-      expectedJournal: version,
-      expectedMaintenanceGeneration: 1,
-    };
+  try {
+    const base = commands[0]!.base;
+    const apply = { ...base, ...applyVersions, expectedMaintenanceGeneration: 1 };
+    const invalidOwner = 'request shape or owner invalid';
 
     const cases = [
-      { mode: 'inspect', request: apply },
-      { mode: 'apply', request: base },
-      { mode: 'inspect', request: { ...base, reportPath: '../outside' } },
-      { mode: 'apply', request: { ...apply, expectedJournal: { revision: 1, digest: 'bad' } } },
+      { mode: 'inspect', request: apply, reason: invalidOwner },
+      { mode: 'apply', request: base, reason: invalidOwner },
+      { mode: 'inspect', request: { ...base, reportPath: '../outside' }, reason: invalidOwner },
+      {
+        mode: 'apply',
+        request: { ...apply, expectedJournal: { revision: 1, digest: 'bad' } },
+        reason: 'expected Host and Journal versions invalid',
+      },
     ];
 
-    for (const { mode, request } of cases) {
+    for (const { mode, request, reason } of cases) {
       const bytes = JSON.stringify(request);
       writeFileSync(path.join(root, 'request.json'), bytes);
       const before = readdirSync(root).sort();
@@ -93,9 +116,7 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
         status: 'blocked',
         code: 'GAP-VIDA-CLI-001',
       });
-      expect(diagnostic.message).toMatch(
-        /^issued Source report recovery: (request shape or owner invalid|expected Host and Journal versions invalid)$/,
-      );
+      expect(diagnostic.message).toBe('issued Source report recovery: ' + reason);
       expect(readdirSync(root).sort()).toEqual(before);
       expect(readFileSync(path.join(root, 'request.json'), 'utf8')).toBe(bytes);
     }
@@ -106,44 +127,6 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
     else console.error(`Retained failed recovery fixture: ${root}`);
   }
 });
-
-const identity = {
-  repository_id: 'repo',
-  project_ids: ['agent'],
-  integrations_digest: 'a'.repeat(64),
-  work_id: 'work',
-};
-
-const version = { revision: 1, digest: 'b'.repeat(64) };
-
-const applyVersions = {
-  expectedWork: version,
-  expectedLedger: version,
-  expectedJournal: version,
-  expectedMaintenanceGeneration: 0,
-};
-
-const commands = [
-  {
-    recover: recoverIssuedSourceReport,
-    base: {
-      schema: 'IssuedSourceReportRecoveryRequest/v1',
-      identity,
-      attempt: 1,
-      actionId: 'action',
-      issueId: 'issue',
-      hostAttemptId: 'host',
-      nativeSessionHandle: 'session',
-      leaseGeneration: 1,
-      reportPath: 'report.json',
-      decisionPointer: 'decision',
-    },
-  },
-  {
-    recover: recoverFailedPrewriterOwner,
-    base: { schema: 'FailedPrewriterOwnerRecoveryRequest/v1', identity, attempt: 1, nativeSessionHandle: 'session' },
-  },
-];
 
 const refused = [
   { extra: 1 },
@@ -164,11 +147,14 @@ test('both recovery commands refuse the same malformed identity and version fiel
   try {
     for (const { recover, base } of commands) {
       for (const change of refused) {
-        writeFileSync(path.join(root, 'request.json'), JSON.stringify({ ...base, ...applyVersions, ...change }));
+        const bytes = JSON.stringify({ ...base, ...applyVersions, ...change });
+        const file = path.join(root, 'request.json');
+        writeFileSync(file, bytes);
 
         expect(() => recover(args)).toThrow(
           /request shape or owner invalid|expected Host and Journal versions invalid/,
         );
+        expect(readFileSync(file, 'utf8')).toBe(bytes);
         expect(readdirSync(root)).toEqual(['request.json']);
       }
     }

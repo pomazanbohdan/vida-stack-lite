@@ -72,17 +72,26 @@ test('Host prepares one Journal and repeats the original request without new eff
     expect(prepared.journal.version).toEqual({ revision: 1, digest: canonicalJsonDigest(prepared.journal.state) });
     expect(f.store.prepareUnpreparedWork(request)).toEqual(prepared);
 
+    function expectUnchanged() {
+      expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
+      expect(f.store.readHostStateSnapshot(identity)).toEqual(host);
+      expect(readFileSync(engineFile)).toEqual(engine);
+    }
+
+    expectUnchanged();
+
     for (const [invalid, message] of [
       [{ operatorHandle: 'foreign-owner' }, /original unstarted same-owner intake/u],
       [{ expectedWork: { ...request.expectedWork, revision: 99 } }, /version|compare-and-swap/u],
+      [{ expectedLedger: { ...request.expectedLedger, revision: 99 } }, /version|compare-and-swap/u],
       [{ expectedMaintenanceGeneration: 99 }, /maintenance/u],
-    ] as const)
+    ] as const) {
       expect(() => f.store.prepareUnpreparedWork({ ...request, ...invalid })).toThrow(message);
+      expectUnchanged();
+    }
 
     writeFileSync(inputFile, JSON.stringify({ ...intake, risk: 'high' }));
     expect(() => f.store.prepareUnpreparedWork(request)).toThrow(/requested intake differs/u);
-    expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
-    expect(f.store.readHostStateSnapshot(identity)).toEqual(host);
-    expect(readFileSync(engineFile)).toEqual(engine);
+    expectUnchanged();
   });
 });

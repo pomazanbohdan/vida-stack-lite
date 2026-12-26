@@ -17,7 +17,7 @@ import { consumerCleanInitializationProtectedPaths } from '../bin/consumer-clean
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 const repositoryRoot = join(packageRoot, '..', '..');
 
-function inputs() {
+function loadInputs() {
   const template = parseRuntimeConfigYaml(readFileSync(join(repositoryRoot, 'agent-runtime.config.v1.yaml'), 'utf8'));
 
   const proposed: unknown = parse(
@@ -37,10 +37,18 @@ function inputs() {
 }
 
 describe('AgentRuntimeConfig/v1 product model', () => {
+  const source = loadInputs();
+
+  function configured() {
+    const { template, model } = structuredClone(source);
+
+    return { model, emitted: applyProductModelToRuntimeConfig(template, model) };
+  }
+
   it('protects every declared product path during clean initialization capture', () => {
-    const { template, model } = inputs();
-    const config = applyProductModelToRuntimeConfig(template, model);
+    const { emitted: config, model } = configured();
     const protectedPaths = consumerCleanInitializationProtectedPaths(config);
+    expect(new Set(protectedPaths).size).toBe(protectedPaths.length);
 
     for (const project of model.projects) {
       for (const value of [
@@ -58,19 +66,18 @@ describe('AgentRuntimeConfig/v1 product model', () => {
   });
 
   it('keeps the public v1 value serializable after parsing and revalidation', () => {
-    const { template, model } = inputs();
-    const emitted = applyProductModelToRuntimeConfig(template, model);
+    const { emitted, model } = configured();
     const parsed = parseRuntimeConfigYaml(stringify(emitted));
     expect(parsed.schema).toBe('AgentRuntimeConfig/v1');
-    expect(parsed).toEqual(emitted);
+    expect(parsed).toStrictEqual(emitted);
     const serialized: unknown = JSON.parse(JSON.stringify(parsed));
     const restored = validateRuntimeConfig(serialized);
-    expect(restored).toEqual(emitted);
+    expect(restored).toStrictEqual(emitted);
     expect(productModelForRuntimeConfig(restored)).toEqual(model);
   });
 
   it('requires a complete explicit project map when template ids differ and preserves provider metadata', () => {
-    const { template, model } = inputs();
+    const { template, model } = structuredClone(source);
     const renameProjectReference = (projectId: string): string => (projectId === 'codex' ? 'plugin' : projectId);
 
     const renamedTemplate = {
@@ -115,16 +122,12 @@ describe('AgentRuntimeConfig/v1 product model', () => {
       'codex',
       'powers',
     ]);
-    const pluginProvider = template.integrations.providers.find(({ project_id }) => project_id === 'codex');
-
-    if (pluginProvider === undefined) throw new Error('Template codex provider is missing');
-    expect(config.integrations.providers.find(({ project_id }) => project_id === 'codex')).toEqual({
-      ...pluginProvider,
-      project_id: 'codex',
-    });
+    expect(config.integrations.providers).toStrictEqual(template.integrations.providers);
+    expect(config.teams).toStrictEqual(template.teams);
+    expect(config.workflow_bindings).toStrictEqual(template.workflow_bindings);
 
     const expectedProjects = model.projects.map((project) => {
-      const legacyId = project.project_id === 'codex' ? 'plugin' : project.project_id;
+      const legacyId = renameProjectReference(project.project_id);
       const previous = renamedTemplate.projects.find(({ project_id }) => project_id === legacyId);
 
       if (previous === undefined) throw new Error('Template project is missing: ' + legacyId);
@@ -144,15 +147,13 @@ describe('AgentRuntimeConfig/v1 product model', () => {
   });
 
   it('applies the model without a map when template and model project ids already match', () => {
-    const { template, model } = inputs();
-    const config = applyProductModelToRuntimeConfig(template, model);
+    const { emitted: config, model } = configured();
     expect(config.projects.map(({ project_id }) => project_id).sort()).toEqual(['agent', 'codex', 'powers']);
     expect(productModelForRuntimeConfig(config)).toEqual(model);
   });
 
   it('round-trips through strict v1 validation while retaining the complete model binding', () => {
-    const { template, model } = inputs();
-    const emitted = applyProductModelToRuntimeConfig(template, model);
+    const { emitted, model } = configured();
     const parsed = parseRuntimeConfigYaml(stringify(emitted));
     expect(productModelForRuntimeConfig(parsed)).toEqual(model);
     expect(
@@ -163,15 +164,14 @@ describe('AgentRuntimeConfig/v1 product model', () => {
   });
 
   it('rederives the full model after a serializable configuration clone', () => {
-    const { template, model } = inputs();
-    const emitted = applyProductModelToRuntimeConfig(template, model);
+    const { emitted, model } = configured();
     const reloaded = validateRuntimeConfig(JSON.parse(JSON.stringify(emitted)));
+    expect(reloaded).toStrictEqual(emitted);
     expect(productModelForRuntimeConfig(reloaded)).toEqual(model);
   });
 
   it('splits and recomposes strict v1 project components without changing the product model', () => {
-    const { template, model } = inputs();
-    const emitted = applyProductModelToRuntimeConfig(template, model);
+    const { emitted, model } = configured();
     const components = splitRuntimeConfig(emitted);
     expect(components.project.schema).toBe('VidaProjectConfig/v1');
 
@@ -181,18 +181,18 @@ describe('AgentRuntimeConfig/v1 product model', () => {
       flows: stringify(components.flows),
     });
 
+    expect(composed.config).toStrictEqual(emitted);
     expect(productModelForRuntimeConfig(composed.config)).toEqual(model);
   });
 
   it('rejects malformed project fields and unknown versions', () => {
-    const { template, model } = inputs();
-    const emitted = applyProductModelToRuntimeConfig(template, model);
-    expect(() => validateRuntimeConfig({ ...emitted, version: 2 })).toThrow();
+    const { emitted } = configured();
+    expect(() => validateRuntimeConfig({ ...emitted, version: 2 })).toThrow('/version must be equal to constant');
     expect(() =>
       validateRuntimeConfig({
         ...emitted,
         projects: emitted.projects.map((project, index) => (index === 0 ? { ...project, extra: true } : project)),
       }),
-    ).toThrow();
+    ).toThrow('/projects/0 must NOT have additional properties');
   });
 });

@@ -29,31 +29,23 @@ title: Ревізія тестів Agent у межах лімітів
 [оцінки часу](../../tooling/gate-shards.json). Суміжні сценарії зі спільною
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
-- [ ] `tests/host-unprepared-journal.test.ts`
 - [ ] `tests/no-comments-plugin.test.ts`
 - [ ] `tests/observed-testing.test.ts`
 - [ ] `tests/portable-instructions.test.ts`
-- [ ] `tests/product-runtime-config.test.ts`
-- [ ] `tests/recover-issued-source-report-cli.test.ts`
 - [ ] `tests/runtime-package-layout.test.ts`
 - [ ] `tests/safe-repository-async-fd-primitives.test.ts`
 - [ ] `tests/safe-repository-file-identity.test.ts`
 - [ ] `tests/zombies.test.ts`
-- [ ] `tests/acceptance-manifest-schema.test.ts`
 - [ ] `tests/ancestor-read-efficiency.test.ts`
 - [ ] `tests/bun/lifecycle-intake.model.test.ts`
 - [ ] `tests/bun/service-operation-launch-predicates.test.ts`
 - [ ] `tests/bun/task-source-binding.test.ts`
 - [ ] `tests/campaign-evidence.test.ts`
-- [ ] `tests/candidate-preflight.test.ts`
-- [ ] `tests/completed-source-journal.test.ts`
 - [ ] `tests/contour-measurements.test.ts`
 - [ ] `tests/cross-file-interference-canary.test.ts`
 - [ ] `tests/deferred-attestation.test.ts`
 - [ ] `tests/final-crap-evidence.test.ts`
 - [ ] `tests/fs-safe-archive-entry.test.ts`
-- [ ] `tests/fuzz-envelopes.test.ts`
-- [ ] `tests/fuzz-public-ingress.test.ts`
 - [ ] `tests/initial-source-phase-timing.test.ts`
 - [ ] `tests/linux-release-install.test.ts`
 - [ ] `tests/local-work-item-fixture-custody.test.ts`
@@ -65,13 +57,9 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/owned-process-group.test.ts`
 - [ ] `tests/owned-staging.test.ts`
 - [ ] `tests/payload-source-provenance.test.ts`
-- [ ] `tests/predicate-primitives-differential.test.ts`
-- [ ] `tests/product-config-context-v2.test.ts`
 - [ ] `tests/public-cli-fixture-timing.test.ts`
 - [ ] `tests/reclaim-guard-native.test.ts`
 - [ ] `tests/research-source-catalog.test.ts`
 - [ ] `tests/safe-repository-decision-core.test.ts`
 - [ ] `tests/safe-repository-linux-simulation.test.ts`
-- [ ] `tests/schema-registry.test.ts`
 - [ ] `tests/target-critical-section.test.ts`
-- [ ] `tests/work-item-catalog.test.ts`

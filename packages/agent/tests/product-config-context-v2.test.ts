@@ -29,23 +29,41 @@ describe('product context path membership', () => {
       project_root: null,
       specificity: 2,
     });
-    expect(
-      resolveProjectPathMembership(projects, 'packages/agent/docs/requirements/runtime/system/test.md').project_ids,
-    ).toEqual(['agent']);
-    expect(resolveProjectPathMembership(projects, 'packages/codex/src/client.ts').project_ids).toEqual(['codex']);
-    expect(resolveProjectPathMembership(projects, 'packages/other/docs/index.md').project_ids).toEqual([]);
+
+    for (const [repositoryPath, id, specificity] of [
+      ['packages/agent/docs/requirements/runtime/system/test.md', 'agent', 6],
+      ['packages/codex/src/client.ts', 'codex', 4],
+      ['packages/agent/backlogs/item.md', 'agent', 3],
+    ] as const) {
+      expect(resolveProjectPathMembership(projects, repositoryPath)).toEqual({
+        project_ids: [id],
+        project_root: 'packages/' + id,
+        specificity,
+      });
+    }
+
+    expect(resolveProjectPathMembership(projects, 'packages/other/docs/index.md')).toEqual({
+      project_ids: [],
+      project_root: null,
+      specificity: -1,
+    });
   });
 
   it('keeps cwd out of path identity and requires explicit selection for overlapping products', () => {
-    const first = resolveProjectPathMembership(projects, 'shared/docs/guide.md', { platform: 'posix' });
-    const second = resolveProjectPathMembership(projects, 'shared/docs/guide.md', { platform: 'posix' });
-    expect(first).toEqual(second);
-    expect(() => resolveSelectedProjectForRepositoryPath(projects, 'shared/docs/guide.md', ['agent', 'codex'])).toThrow(
+    const path = 'shared/docs/guide.md';
+    const mixedCase = 'Shared/Docs/guide.md';
+    const shared = resolveProjectPathMembership(projects, path, { platform: 'posix' });
+    expect(shared.project_ids).toEqual(['agent', 'codex']);
+    expect(resolveProjectPathMembership(projects, mixedCase, { platform: 'win32' })).toEqual(shared);
+    expect(resolveProjectPathMembership(projects, mixedCase, { platform: 'posix' }).project_ids).toEqual([]);
+    expect(() => resolveSelectedProjectForRepositoryPath(projects, path, ['agent', 'codex'])).toThrow(
       /ambiguous selected project membership/,
     );
-    expect(resolveSelectedProjectForRepositoryPath(projects, 'shared/docs/guide.md', ['codex']).project_id).toBe(
-      'codex',
-    );
+    expect(resolveSelectedProjectForRepositoryPath(projects, path, ['codex'])).toEqual({
+      project_id: 'codex',
+      project_root: 'packages/codex',
+      specificity: 2,
+    });
   });
 
   it('matches star within one path segment and double-star across segments', () => {
@@ -54,13 +72,14 @@ describe('product context path membership', () => {
       { project_id: 'two', project_root: 'workspace/two', product_paths: ['packages/two/src/**/index.ts'] },
     ] as const;
 
-    expect(resolveProjectPathMembership(selectors, 'packages/one/src/file.ts').project_ids).toEqual(['one']);
-    expect(resolveProjectPathMembership(selectors, 'packages/one/src/nested/file.ts').project_ids).toEqual([]);
-    expect(resolveProjectPathMembership(selectors, 'packages/one/srcX/file.ts').project_ids).toEqual([]);
-    expect(resolveProjectPathMembership(selectors, 'packages/two/src/index.ts').project_ids).toEqual(['two']);
-    expect(resolveProjectPathMembership(selectors, 'packages/two/src/nested/deep/index.ts').project_ids).toEqual([
-      'two',
-    ]);
-    expect(resolveProjectPathMembership(selectors, 'packages/two/src/index.tsx').project_ids).toEqual([]);
+    for (const [repositoryPath, ids] of [
+      ['packages/one/src/file.ts', ['one']],
+      ['packages/one/src/nested/file.ts', []],
+      ['packages/one/srcX/file.ts', []],
+      ['packages/two/src/index.ts', ['two']],
+      ['packages/two/src/nested/deep/index.ts', ['two']],
+      ['packages/two/src/index.tsx', []],
+    ] as const)
+      expect(resolveProjectPathMembership(selectors, repositoryPath).project_ids).toEqual(ids);
   });
 });
