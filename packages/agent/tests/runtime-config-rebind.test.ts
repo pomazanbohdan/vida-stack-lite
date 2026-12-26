@@ -3,6 +3,7 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
+  appendFileSync,
   mkdtempSync,
   readFileSync,
   existsSync,
@@ -79,6 +80,7 @@ import {
   firstConfiguredContext,
   firstJournalItem,
   firstOriginalContext,
+  defaultProfileConfig,
   fixture,
   fixtureCall,
   fixtureContextPath,
@@ -156,8 +158,7 @@ import { rebindPlanSubstitutions } from './helpers/rebind-plan-substitutions.ts'
 registerRuntimeConfigFixtureCleanup();
 
 test('profile rebind delta permits architect reasoning and the three profile models and reasoning', () => {
-  const f = fixture();
-  const baseline = withAgentProfileChange(parseRuntimeConfigYaml(f.oldYaml), 'architect', { reasoning: 'max' });
+  const baseline = withAgentProfileChange(defaultProfileConfig(), 'architect', { reasoning: 'max' });
   const architect = withAgentProfileChange(baseline, 'architect', { reasoning: 'xhigh' });
   const executor = withAgentProfileChange(baseline, 'executor', { reasoning: 'low' });
   const validator = withAgentProfileChange(executor, 'reviewer-correctness', { reasoning: 'low' });
@@ -201,7 +202,7 @@ test('profile rebind delta permits architect reasoning and the three profile mod
 });
 
 test('profile rebind preserves optional architect profile presence', () => {
-  const original = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(fixture().oldYaml));
+  const original = withoutPrewriterTemplateDelta(defaultProfileConfig());
   const profiles = Object.fromEntries(Object.entries(original.agents.profiles).filter(([id]) => id !== 'architect'));
   const baseline = parseRuntimeConfigYaml(json({ ...original, agents: { ...original.agents, profiles } }));
   const executor = parseRuntimeConfigYaml(json(withAgentProfileChange(baseline, 'executor', { reasoning: 'low' })));
@@ -340,10 +341,11 @@ test(
           readFileSync(path.join(f.root, '.agent/runtime-initialization.v1.json'), 'utf8'),
         ).config_digest,
       ).toBe(runtimeConfigDigest(target));
-      expect(databaseState(f).agent_host_state).toEqual(before.agent_host_state);
-      expect(databaseState(f).agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
-      expect(databaseState(f).agent_host_governance).toEqual(before.agent_host_governance);
       const appliedState = databaseState(f);
+      expect(appliedState.agent_host_state).toEqual(before.agent_host_state);
+      expect(appliedState.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
+      expect(appliedState.agent_host_governance).toEqual(before.agent_host_governance);
+
       const appliedReceipt = readFileSync(receiptPath);
       expect(await configureProfile(args)).toEqual(result);
       expect(databaseState(f)).toEqual(appliedState);
@@ -479,8 +481,9 @@ test(
       const config = loadRuntimeConfig(f.root);
       expect(readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(f.target);
       expect(result.target_config_digest).toBe(runtimeConfigDigest(config));
-      expect(databaseState(f).agent_host_state).toEqual(before.agent_host_state);
-      expect(databaseState(f).agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
+      const appliedState = databaseState(f);
+      expect(appliedState.agent_host_state).toEqual(before.agent_host_state);
+      expect(appliedState.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
     }, profileIntegrationTimeout);
   },
   profileIntegrationTimeout,
@@ -689,11 +692,12 @@ test(
         unlinkSync(linkedAsset);
       }
 
-      f.put(assetPath, Buffer.from([1, 2, 3]));
+      truncateSync(absoluteAsset, assetBytes.length - 1);
       await expectRejection(read(), /source asset.*(unsafe|changed)/);
       truncateSync(absoluteAsset, assetBytes.length);
       await expectRejection(read(), /installed receipt, command PATH or native executable differs/);
-      f.put(assetPath, assetBytes);
+      truncateSync(absoluteAsset, assetBytes.length - 1);
+      appendFileSync(absoluteAsset, assetBytes.subarray(-1));
 
       const outside = mkdtempSync(path.join(tmpdir(), 'vida-source-custody-outside-'));
       const localParent = path.dirname(path.join(f.root, custodyPath));
@@ -3513,6 +3517,38 @@ test.each(['completed_readonly', 'unknown_readonly', 'unissued_prepared'])(
   30000,
 );
 
+function captureHistoricalFiles(root: string, state: FixtureJournal, ...extras: string[]) {
+  const engine = path.join(root, '.agent/work/mastra-workflows.v1.sqlite');
+  const engineBefore = readFileSync(engine);
+
+  const paths = new Set([
+    'agent-runtime.config.v1.yaml',
+    'baseline.yaml',
+    '.agent/runtime-initialization.v1.json',
+    'AGENT.sidecar.md',
+    fixtureContextPath,
+    '.codex/skills/historical-review/SKILL.md',
+    ...extras,
+    ...requiredSourceScope(state).entries.map((entry) => entry.path),
+  ]);
+
+  const snapshots = [...paths].map((relative) => {
+    const file = path.join(root, relative);
+
+    return { file, bytes: existsSync(file) ? readFileSync(file) : null };
+  });
+
+  return () => {
+    expect(readFileSync(engine).equals(engineBefore)).toBe(true);
+
+    for (const { file, bytes } of snapshots) {
+      expect(existsSync(file), file).toBe(bytes !== null);
+
+      if (bytes !== null) expect(readFileSync(file).equals(bytes), file).toBe(true);
+    }
+  };
+}
+
 test('public historical inspect rebuilds populated local source and repository skill context read-only', async () => {
   const { f, args, state, configuredContexts } = historicalFixture('completed_readonly', { configuredContext: true });
   expect(configuredContexts).toHaveLength(1);
@@ -3523,37 +3559,14 @@ test('public historical inspect rebuilds populated local source and repository s
     configuredContext.entries.every((entry) => isStringValue(entry.content) && entry.content.trim().length > 0),
   ).toBe(true);
 
-  const before = databaseState(f),
-    enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
-    engineBefore = readFileSync(enginePath),
-    protectedPaths = [
-      'agent-runtime.config.v1.yaml',
-      'baseline.yaml',
-      '.agent/runtime-initialization.v1.json',
-      'AGENT.sidecar.md',
-      fixtureContextPath,
-      '.codex/skills/historical-review/SKILL.md',
-      ...requiredSourceScope(state).entries.map((entry) => entry.path),
-    ],
-    fileSnapshots = new Map(
-      [...new Set(protectedPaths)].map((relative) => [
-        relative,
-        existsSync(path.join(f.root, relative)) ? readFileSync(path.join(f.root, relative)) : null,
-      ]),
-    );
+  const before = databaseState(f);
+  const assertFilesUnchanged = captureHistoricalFiles(f.root, state);
 
   const result = await run(args('inspect'));
   expect(result.status).toBe('historical_owner_release_inspected');
   expect(result.caller_identity_authenticated).toBe(false);
   expect(databaseState(f)).toEqual(before);
-  expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
-
-  for (const [relative, bytes] of fileSnapshots) {
-    const currentPath = path.join(f.root, relative);
-    expect(existsSync(currentPath)).toBe(bytes !== null);
-
-    if (bytes !== null) expect(readFileSync(currentPath).equals(bytes)).toBe(true);
-  }
+  assertFilesUnchanged();
 });
 
 test('public recovery-review prepare reserves only review for populated historical context', async () => {
@@ -3566,24 +3579,8 @@ test('public recovery-review prepare reserves only review for populated historic
     configuredContext.entries.every((entry) => isStringValue(entry.content) && entry.content.trim().length > 0),
   ).toBe(true);
 
-  const before = databaseState(f),
-    enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
-    engineBefore = readFileSync(enginePath),
-    protectedPaths = [
-      'agent-runtime.config.v1.yaml',
-      'baseline.yaml',
-      '.agent/runtime-initialization.v1.json',
-      'AGENT.sidecar.md',
-      fixtureContextPath,
-      '.codex/skills/historical-review/SKILL.md',
-      ...requiredSourceScope(state).entries.map((entry) => entry.path),
-    ],
-    fileSnapshots = new Map(
-      [...new Set(protectedPaths)].map((relative) => [
-        relative,
-        existsSync(path.join(f.root, relative)) ? readFileSync(path.join(f.root, relative)) : null,
-      ]),
-    );
+  const before = databaseState(f);
+  const assertFilesUnchanged = captureHistoricalFiles(f.root, state);
 
   const prepared = await call('prepare');
   expect(prepared.status).toBe('reserved');
@@ -3610,14 +3607,7 @@ test('public recovery-review prepare reserves only review for populated historic
     status: 'reserved',
     operation_key: prepared.operation.operation_key,
   });
-  expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
-
-  for (const [relative, bytes] of fileSnapshots) {
-    const currentPath = path.join(f.root, relative);
-    expect(existsSync(currentPath)).toBe(bytes !== null);
-
-    if (bytes !== null) expect(readFileSync(currentPath).equals(bytes)).toBe(true);
-  }
+  assertFilesUnchanged();
 });
 
 test('public recovery review keeps original configured context in caller history and rechecks current Source', async () => {
@@ -3970,24 +3960,8 @@ test.each([
       f.put(relative, readFileSync(absolute, 'utf8') + '\nChanged after original request construction.\n');
     else rmSync(absolute);
 
-    const before = databaseState(f),
-      enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
-      engineBefore = readFileSync(enginePath),
-      protectedPaths = [
-        'agent-runtime.config.v1.yaml',
-        'baseline.yaml',
-        '.agent/runtime-initialization.v1.json',
-        'AGENT.sidecar.md',
-        fixtureContextPath,
-        '.codex/skills/historical-review/SKILL.md',
-        ...requiredSourceScope(state).entries.map((entry) => entry.path),
-      ],
-      fileSnapshots = new Map(
-        [...new Set(protectedPaths)].map((sourcePath) => [
-          sourcePath,
-          existsSync(path.join(f.root, sourcePath)) ? readFileSync(path.join(f.root, sourcePath)) : null,
-        ]),
-      );
+    const before = databaseState(f);
+    const assertFilesUnchanged = captureHistoricalFiles(f.root, state);
 
     const invoke = () => invokeConfiguredContextFixture(historical);
 
@@ -4011,14 +3985,7 @@ test.each([
     }
 
     expect(databaseState(f)).toEqual(before);
-    expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
-
-    for (const [sourcePath, bytes] of fileSnapshots) {
-      const currentPath = path.join(f.root, sourcePath);
-      expect(existsSync(currentPath)).toBe(bytes !== null);
-
-      if (bytes !== null) expect(readFileSync(currentPath).equals(bytes)).toBe(true);
-    }
+    assertFilesUnchanged();
   },
   30000,
 );
@@ -4063,30 +4030,17 @@ test.each([
     else expect(requiredRuntimeAgentProfile(current, 'executor').execution_mode).toBe('fast');
 
     const intakePath = `.agent/work/${state.work_id}/intake.json`,
-      enginePath = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'),
-      engineBefore = readFileSync(enginePath),
       before = databaseState(f),
       reviewReservations = (snapshot: FixtureDatabaseState) =>
         snapshot.agent_host_governance.filter(
           (row) => row.store_id === 'vida-recovery-reviews' && row.kind === 'operation',
         ),
-      protectedPaths = [
-        'agent-runtime.config.v1.yaml',
-        'baseline.yaml',
-        '.agent/runtime-initialization.v1.json',
-        'AGENT.sidecar.md',
-        fixtureContextPath,
-        '.codex/skills/historical-review/SKILL.md',
+      assertFilesUnchanged = captureHistoricalFiles(
+        f.root,
+        state,
         'release.json',
         intakePath,
         ...(route === 'review prepare' ? ['.tmp/recovery-input.json'] : []),
-        ...requiredSourceScope(state).entries.map((entry) => entry.path),
-      ],
-      fileSnapshots = new Map(
-        [...new Set(protectedPaths)].map((relative) => [
-          relative,
-          existsSync(path.join(f.root, relative)) ? readFileSync(path.join(f.root, relative)) : null,
-        ]),
       );
 
     expect(reviewReservations(before)).toHaveLength(0);
@@ -4099,14 +4053,7 @@ test.each([
     const after = databaseState(f);
     expect(after).toEqual(before);
     expect(reviewReservations(after)).toHaveLength(0);
-    expect(readFileSync(enginePath).equals(engineBefore)).toBe(true);
-
-    for (const [relative, bytes] of fileSnapshots) {
-      const currentPath = path.join(f.root, relative);
-      expect(existsSync(currentPath)).toBe(bytes !== null);
-
-      if (bytes !== null) expect(readFileSync(currentPath).equals(bytes)).toBe(true);
-    }
+    assertFilesUnchanged();
   },
   30000,
 );

@@ -1536,6 +1536,27 @@ export function resignFixtureContext(context: MutableConfiguredContext): Mutable
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
+function renderTemplate(name: string, projectId: string, bundle: string): string {
+  return readFileSync(path.join(source, 'templates', name), 'utf8')
+    .replaceAll('{{REPOSITORY}}', 'fixture-repository')
+    .replaceAll('{{REPOSITORY_PREFIX}}', 'FIXTUREREPOSITORY')
+    .replaceAll('{{PRODUCT_PREFIX}}', projectId === 'agent' ? 'AGENT' : 'FIXTUREPROJECT')
+    .replaceAll('{{PROJECTS}}', projectId)
+    .replaceAll('{{PROJECT}}', projectId)
+    .replaceAll('{{BUNDLE}}', bundle)
+    .replaceAll('{{CREATED_AT}}', '2026-09-30T00:00:00.000Z');
+}
+
+function normalizeExecutor(yaml: string) {
+  return yaml.replace(/(    executor:\r?\n      model: )[^\r\n]+(\r?\n      reasoning: )[^\r\n]+/, '$1gpt-6-sol$2high');
+}
+
+export function defaultProfileConfig() {
+  return parseRuntimeConfigYaml(
+    normalizeExecutor(renderTemplate('agent-runtime.config.template.v1.yaml', 'fixture-project', 'vida-agent')),
+  );
+}
+
 export function fixture({
   sourceMode = false,
   extraProject = false,
@@ -1559,29 +1580,18 @@ export function fixture({
   const bundle = sourceMode ? 'packages/agent' : 'vida-agent';
   const projectId = sourceMode ? 'agent' : 'fixture-project';
 
-  const template = (name: string): string =>
-    readFileSync(path.join(source, 'templates', name), 'utf8')
-      .replaceAll('{{REPOSITORY}}', 'fixture-repository')
-      .replaceAll('{{REPOSITORY_PREFIX}}', 'FIXTUREREPOSITORY')
-      .replaceAll('{{PRODUCT_PREFIX}}', projectId === 'agent' ? 'AGENT' : 'FIXTUREPROJECT')
-      .replaceAll('{{PROJECTS}}', projectId)
-      .replaceAll('{{PROJECT}}', projectId)
-      .replaceAll('{{BUNDLE}}', bundle)
-      .replaceAll('{{CREATED_AT}}', '2026-09-30T00:00:00.000Z');
-
+  const template = (name: string) => renderTemplate(name, projectId, bundle);
   put('AGENTS.md', template('AGENTS.template.md'));
   put('AGENT.sidecar.md', template('AGENT.sidecar.template.md'));
-  put('agent-runtime.config.v1.yaml', template('agent-runtime.config.template.v1.yaml'));
+  let yaml = template('agent-runtime.config.template.v1.yaml');
   put('docs/agent-instructions/documentation-policy.v1.json', template('documentation-policy.template.v1.json'));
 
-  for (const file of ['package.json', 'TESTING.md']) put(bundle + '/' + file, readFileSync(path.join(source, file)));
+  put(bundle + '/TESTING.md', readFileSync(path.join(source, 'TESTING.md')));
 
   if (sourceMode) {
     put('package.json', json({ private: true, workspaces: [bundle] }));
 
-    const values = parseRuntimeConfigYaml(
-      readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8').replaceAll('src/**', 'packages/agent/**'),
-    );
+    const values = parseRuntimeConfigYaml(yaml.replaceAll('src/**', 'packages/agent/**'));
 
     if (values.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
 
@@ -1595,24 +1605,31 @@ export function fixture({
       ),
     };
 
-    put('agent-runtime.config.v1.yaml', stringifyYaml(sourceConfig));
+    yaml = stringifyYaml(sourceConfig);
 
-    for (const file of runtimeExecutableInventory(source))
-      put(bundle + '/' + file, readFileSync(path.join(source, file)));
+    const directories = new Set<string>();
+
+    for (const file of runtimeExecutableInventory(source)) {
+      const target = path.join(root, bundle, file);
+      const parent = path.dirname(target);
+
+      if (!directories.has(parent)) {
+        mkdirSync(parent, { recursive: true });
+        directories.add(parent);
+      }
+
+      writeFileSync(target, readFileSync(path.join(source, file)));
+    }
+  } else {
+    put(bundle + '/package.json', readFileSync(path.join(source, 'package.json')));
   }
 
-  put(
-    'agent-runtime.config.v1.yaml',
-    readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8').replace(
-      /(    executor:\r?\n      model: )[^\r\n]+(\r?\n      reasoning: )[^\r\n]+/,
-      '$1gpt-6-sol$2high',
-    ),
-  );
+  yaml = normalizeExecutor(yaml);
 
   if (!sourceMode) cpSync(path.join(source, 'schemas'), path.join(root, bundle, 'schemas'), { recursive: true });
 
   if (extraProject) {
-    const values = parseRuntimeConfigYaml(readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
+    const values = parseRuntimeConfigYaml(yaml);
 
     if (values.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
 
@@ -1664,8 +1681,10 @@ export function fixture({
     };
 
     put('packages/plugin/.keep', 'fixture project');
-    put('agent-runtime.config.v1.yaml', stringifyYaml(expanded, { aliasDuplicateObjects: false }));
+    yaml = stringifyYaml(expanded, { aliasDuplicateObjects: false });
   }
+
+  put('agent-runtime.config.v1.yaml', yaml);
 
   const config = loadRuntimeConfig(root),
     workspace = deriveWorkspaceId(config.repository.repository_id, root);
@@ -2729,7 +2748,7 @@ export function seedState(
     expect(snapshot.ledger).toEqual(ledger);
   });
 
-  return { work, identity };
+  return { work, identity, config };
 }
 
 function fixtureAssignmentRequest(
@@ -2987,8 +3006,7 @@ export function seedReadonlyUnknown(
     hostReservation?: boolean;
   } = {},
 ) {
-  const { identity } = seedState(f, { lease: hostReservation });
-  const config = loadRuntimeConfig(f.root);
+  const { identity, config } = seedState(f, { lease: hostReservation });
   const scope = snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), ['vida-agent/TESTING.md']);
   const context: SessionHandoffContext = { work_id: identity.work_id, attempt: 1, scope_digest: scope.digest };
 
@@ -3378,8 +3396,7 @@ export function historicalFixture(
 
   f.put('baseline.yaml', f.oldYaml);
 
-  const config = loadRuntimeConfig(f.root),
-    { identity } = seedState(f, { lease: true });
+  const { config, identity } = seedState(f, { lease: true });
 
   const paths = [
     '.githooks/pre-commit',
