@@ -1,9 +1,7 @@
 import { expect, test } from 'bun:test';
-import type { Database } from 'bun:sqlite';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
-import type { HostStateStore } from '../../src/host-state.ts';
 import { suspendCompletedReadOnlyWork, suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
 import { suspendPresent } from '../helpers/continuation-fixture.ts';
 import {
@@ -20,81 +18,29 @@ import {
   includeExistingLedger,
   invokeUnknownFunction,
   readPresentSnapshot,
-  registerHostStateFixtureHooks,
   requiredRuntimeWorkflow,
   root,
   setFixtureField,
   sourceLeaseConfig,
   type TestJournal,
-  workspace,
 } from '../helpers/host-state-test-shared.ts';
-import {
-  ownerRecoveryPreviewExpired,
-  ownerRecoveryPreviewJournal,
-  ownerRecoveryPreviewRequest,
-  type OwnerRecoveryContext,
-  persistJournalFixture,
-} from '../helpers/owner-recovery-fixture.ts';
-import { type ReadonlyReleaseContext, unknownReadonlyFixture } from '../helpers/readonly-release-fixture.ts';
+import { ownerRecoveryPreviewExpired } from '../helpers/owner-recovery-fixture.ts';
+import { readonlyReleaseContext, unknownReadonlyFixture } from '../helpers/readonly-release-fixture.ts';
+import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import { sessionLedgerRow } from '../helpers/session-ledger-readers.ts';
 
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
-
-const ownerRecoveryContext: OwnerRecoveryContext = {
-  get store() {
-    return store;
-  },
-  get identity() {
-    return identity;
-  },
-  get root() {
-    return root;
-  },
-  get database() {
-    return database;
-  },
-  get workspace() {
-    return workspace;
-  },
-};
+const suite = registerHostStateFixture();
 
 test.each(['reported_complete', 'reported_failed'])(
   'journal-backed suspension refuses concurrently changed %s evidence before releasing ownership',
   async (status) => {
-    const ctx: ReadonlyReleaseContext = {
-      store,
-      identity,
-      root,
-      sourceLeaseConfig,
-      ownerRecovery: {
-        previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
-        previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
-        persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
-      },
-    };
+    const ctx = readonlyReleaseContext(suite);
 
     const { initial, journal, request } = await unknownReadonlyFixture(ctx);
     journal.resume_status = 'complete';
     setFixtureField(firstJournalItem(journal), 'observation', { status });
     journal.version = { revision: 2, digest: canonicalJsonDigest(journal.state) };
-    database
+    suite.database
       .query<never, [number, string, string]>(
         'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=?',
       )
@@ -104,38 +50,28 @@ test.each(['reported_complete', 'reported_failed'])(
 
     if (!observed) throw new Error('terminal observation fixture is missing');
     observed.summary = 'Concurrent terminal evidence';
-    database
+    suite.database
       .query<never, [number, string, string]>(
         'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=?',
       )
       .run(3, canonicalJson(journal.state), canonicalJsonDigest(journal.state));
-    const beforeRow = sessionLedgerRow(database);
+    const beforeRow = sessionLedgerRow(suite.database);
     const suspendRequest = { ...request, journal: stale };
     Reflect.deleteProperty(suspendRequest, 'config');
 
     if (status === 'reported_complete')
       expect(() => suspendCompletedReadOnlyWork(suspendRequest)).toThrow('session journal CAS changed');
     else expect(() => suspendLocalWork(suspendRequest)).toThrow('session journal CAS changed');
-    expect(store.readHostStateSnapshot(identity)).toEqual(initial);
-    expect(sessionLedgerRow(database)).toEqual(beforeRow);
+    expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
+    expect(sessionLedgerRow(suite.database)).toEqual(beforeRow);
   },
 );
 
 test('issued readonly release: expired exact owner retires claims and preserves unknown journal bytes', async () => {
-  const ctx: ReadonlyReleaseContext = {
-    store,
-    identity,
-    root,
-    sourceLeaseConfig,
-    ownerRecovery: {
-      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
-      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
-      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
-    },
-  };
+  const ctx = readonlyReleaseContext(suite);
 
   const { initial, journal, request } = await unknownReadonlyFixture(ctx);
-  const row = sessionLedgerRow(database);
+  const row = sessionLedgerRow(suite.database);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -146,23 +82,13 @@ test('issued readonly release: expired exact owner retires claims and preserves 
     expect(firstClaim(released.ledger).status).toBe('released');
     expect(firstJournalItem(journal).issue_id).toBe('old-issued-unknown');
     expect(firstJournalItem(journal).observation).toBeNull();
-    expect(sessionLedgerRow(database)).toEqual(row);
+    expect(sessionLedgerRow(suite.database)).toEqual(row);
     expect(suspendLocalWork(request).workVersion).toEqual(released.workVersion);
   });
 });
 
 test('issued readonly release: execution-only owner releases without file ownership', async () => {
-  const ctx: ReadonlyReleaseContext = {
-    store,
-    identity,
-    root,
-    sourceLeaseConfig,
-    ownerRecovery: {
-      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
-      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
-      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
-    },
-  };
+  const ctx = readonlyReleaseContext(suite);
 
   const { request } = await unknownReadonlyFixture(ctx, true);
   const released = suspendPresent(request);
@@ -172,17 +98,7 @@ test('issued readonly release: execution-only owner releases without file owners
 });
 
 test('issued readonly release: stale journal CAS, reservation, second unknown and foreign thread deny without writes', async () => {
-  const ctx: ReadonlyReleaseContext = {
-    store,
-    identity,
-    root,
-    sourceLeaseConfig,
-    ownerRecovery: {
-      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
-      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
-      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
-    },
-  };
+  const ctx = readonlyReleaseContext(suite);
 
   const { initial, journal, request } = await unknownReadonlyFixture(ctx);
 
@@ -210,22 +126,12 @@ test('issued readonly release: stale journal CAS, reservation, second unknown an
     const candidate = { ...request, journal: clone(journal) };
     modify(candidate);
     ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork(candidate)).toThrow());
-    expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
+    expect(readPresentSnapshot(suite.store, identity).workVersion).toEqual(initial.workVersion);
   }
 });
 
 test('issued readonly release: configured source-writing or egress rights remain blocked', async () => {
-  const ctx: ReadonlyReleaseContext = {
-    store,
-    identity,
-    root,
-    sourceLeaseConfig,
-    ownerRecovery: {
-      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
-      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
-      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
-    },
-  };
+  const ctx = readonlyReleaseContext(suite);
 
   const { initial, journal, request } = await unknownReadonlyFixture(ctx);
   const writingJournal = clone(journal);
@@ -243,21 +149,11 @@ test('issued readonly release: configured source-writing or egress rights remain
   ownerRecoveryPreviewExpired(() =>
     expect(() => suspendLocalWork({ ...request, config: wrongConfig })).toThrow('uncertain'),
   );
-  expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
+  expect(readPresentSnapshot(suite.store, identity).workVersion).toEqual(initial.workVersion);
 });
 
 test('issued readonly release: source drift does not block relinquishment or accept stale evidence', async () => {
-  const ctx: ReadonlyReleaseContext = {
-    store,
-    identity,
-    root,
-    sourceLeaseConfig,
-    ownerRecovery: {
-      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
-      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
-      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
-    },
-  };
+  const ctx = readonlyReleaseContext(suite);
 
   const { initial, request } = await unknownReadonlyFixture(ctx);
   await writeFile(path.join(root, 'src/task.ts'), 'changed accepted source');
@@ -272,17 +168,7 @@ test('issued readonly release: source drift does not block relinquishment or acc
 });
 
 test('issued readonly release: later queued waiter survives owner relinquishment', async () => {
-  const ctx: ReadonlyReleaseContext = {
-    store,
-    identity,
-    root,
-    sourceLeaseConfig,
-    ownerRecovery: {
-      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
-      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
-      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
-    },
-  };
+  const ctx = readonlyReleaseContext(suite);
 
   const { initial, request } = await unknownReadonlyFixture(ctx);
   const seed = fixture('later');
@@ -297,7 +183,7 @@ test('issued readonly release: later queued waiter survives owner relinquishment
   includeExistingLedger(seed, initial.ledger);
   seed.expectedLedger = initial.ledgerVersion;
   const queued = commitHostState(seed);
-  const before = readPresentSnapshot(store, identity);
+  const before = readPresentSnapshot(suite.store, identity);
 
   const released = suspendPresent({
     ...request,
@@ -312,17 +198,7 @@ test('issued readonly release: later queued waiter survives owner relinquishment
 });
 
 test('issued readonly release: completed official-docs predecessor does not block pending no-egress owner', async () => {
-  const ctx: ReadonlyReleaseContext = {
-    store,
-    identity,
-    root,
-    sourceLeaseConfig,
-    ownerRecovery: {
-      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
-      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
-      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
-    },
-  };
+  const ctx = readonlyReleaseContext(suite);
 
   const config = cloneRuntimeConfig(sourceLeaseConfig);
   const webProfile = config.agents.profiles['web-researcher'];
@@ -355,10 +231,10 @@ test('issued readonly release: completed official-docs predecessor does not bloc
   };
   journal.state.completed.push({ step_id: 'completed-docs', items: [prior] });
   journal.version = { revision: 2, digest: canonicalJsonDigest(journal.state) };
-  database
+  suite.database
     .query<never, [number, string, string]>('UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=?')
     .run(2, canonicalJson(journal.state), journal.version.digest);
-  const beforeRow = sessionLedgerRow(database);
+  const beforeRow = sessionLedgerRow(suite.database);
   const failed = clone(journal);
   const completedStep = atIndex(failed.state.completed, 0, 'completed docs step');
   const completedItem = atIndex(completedStep.items, 0, 'completed docs item');
@@ -367,7 +243,7 @@ test('issued readonly release: completed official-docs predecessor does not bloc
   setFixtureField(completedItem.observation, 'status', 'reported_failed');
   setFixtureField(failed.version, 'digest', canonicalJsonDigest(failed.state));
   expect(() => suspendLocalWork({ ...request, journal: failed })).toThrow('uncertain');
-  expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
+  expect(readPresentSnapshot(suite.store, identity).workVersion).toEqual(initial.workVersion);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent({ ...request, journal });
     expect(released.work.lease).toBeNull();
@@ -375,6 +251,6 @@ test('issued readonly release: completed official-docs predecessor does not bloc
     expect(atIndex(atIndex(journal.state.completed, 0, 'completed docs step').items, 0, 'completed docs item')).toEqual(
       prior,
     );
-    expect(sessionLedgerRow(database)).toEqual(beforeRow);
+    expect(sessionLedgerRow(suite.database)).toEqual(beforeRow);
   });
 });

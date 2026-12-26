@@ -1,6 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import type { Database } from 'bun:sqlite';
-import type { HostStateStore } from '../../src/host-state.ts';
 import { suspendCompletedReadOnlyWork, suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
 import { suspendPresent } from '../helpers/continuation-fixture.ts';
 import {
@@ -17,59 +15,23 @@ import {
   invokeMalformedTrustedHostInput,
   presentSnapshot,
   readPresentSnapshot,
-  registerHostStateFixtureHooks,
   requiredValue,
   root,
-  workspace,
   writerFixture,
 } from '../helpers/host-state-test-shared.ts';
 import {
   completedCurrentWorkflowJournal,
+  ownerRecoveryPreviewExpired,
   quiescentJournal,
-  type OwnerRecoveryContext,
 } from '../helpers/owner-recovery-fixture.ts';
+import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import {
   clearContextFor,
   completedReadOnlyRequest,
   markFixtureDelivered,
 } from '../helpers/readonly-release-fixture.ts';
 
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
-
-const ownerRecoveryContext: OwnerRecoveryContext = {
-  get store() {
-    return store;
-  },
-  get identity() {
-    return identity;
-  },
-  get root() {
-    return root;
-  },
-  get database() {
-    return database;
-  },
-  get workspace() {
-    return workspace;
-  },
-};
+const suite = registerHostStateFixture();
 
 describe('host SQLite governance persistence', () => {
   const trustedHostAuthentication = () => ({
@@ -93,7 +55,7 @@ describe('host SQLite governance persistence', () => {
   test('trusted host rejects malformed attempt persistence before issuing a launcher capability', () => {
     const authentication = trustedHostAuthentication();
 
-    const services = { governanceCapability: store.governanceCapability, ...baseHostServices() };
+    const services = { governanceCapability: suite.store.governanceCapability, ...baseHostServices() };
 
     for (const workflowAttempts of [null, 1, 'attempts']) {
       expect(() =>
@@ -105,7 +67,7 @@ describe('host SQLite governance persistence', () => {
     }
 
     const methods = {
-      governanceCapability: store.governanceCapability,
+      governanceCapability: suite.store.governanceCapability,
       claimWorkflowAssignment: () => {},
       completeWorkflowAttempt: () => {},
       markWorkflowAttemptUncertain: () => {},
@@ -171,11 +133,11 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
 
   for (let index = 1; index <= 10; index++) {
     const currentIdentity = { ...identity, work_id: currentId };
-    const prior = readPresentSnapshot(store, currentIdentity);
-    const journal = quiescentJournal(ownerRecoveryContext, currentId, `run-${currentId}`);
+    const prior = readPresentSnapshot(suite.store, currentIdentity);
+    const journal = quiescentJournal(suite, currentId, `run-${currentId}`);
 
     const request: Parameters<typeof suspendLocalWork>[0] = {
-      store,
+      store: suite.store,
       identity: currentIdentity,
       journal,
       expectedWork: prior.workVersion,
@@ -205,7 +167,7 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
     currentId = nextId;
   }
 
-  const latest = readPresentSnapshot(store, { ...identity, work_id: currentId });
+  const latest = readPresentSnapshot(suite.store, { ...identity, work_id: currentId });
   expect(latest.ledger.operations.filter((entry) => entry.kind === 'release')).toHaveLength(10);
   expect(latest.ledger.claims.filter((entry) => entry.status === 'active')).toHaveLength(1);
   expect(latest.ledger.tickets.filter((entry) => entry.status === 'active')).toHaveLength(1);
@@ -215,39 +177,41 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
 test('completed readonly owner release closes an expired exact lease without phase or rights change', async () => {
   const prepared = await writerFixture();
   const seed = prepared.seed;
-  const expiry = new Date(Date.now() + 150).toISOString();
-  firstTicket(seed.nextLedger).expires_at = expiry;
-  firstClaim(seed.nextLedger).lease_expires_at = expiry;
   const initial = commitHostState(seed);
-  await Bun.sleep(180);
-  const journal = completedCurrentWorkflowJournal(ownerRecoveryContext, prepared.source);
+  const journal = completedCurrentWorkflowJournal(suite, prepared.source);
 
-  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly', { store, identity, root });
+  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly', {
+    store: suite.store,
+    identity,
+    root,
+  });
 
-  expect(() => suspendLocalWork(request)).toThrow('expired');
-  const released = presentSnapshot(suspendCompletedReadOnlyWork(request));
-  expect(released.work.lease).toBeNull();
-  expect(released.work.execution.status).toBe('suspended');
-  expect(released.work.execution.phase).toBe(initial.work.execution.phase);
-  expect(released.work.lifecycle.phase).toBe(initial.work.lifecycle.phase);
-  expect(released.work.binding).toEqual(initial.work.binding);
-  expect(released.work.artifacts).toEqual(initial.work.artifacts);
-  expect(firstTicket(released.ledger).generation).toBe(firstTicket(initial.ledger).generation);
-  expect(firstClaim(released.ledger).generation).toBe(firstClaim(initial.ledger).generation);
-  expect(released.ledger.operations).toHaveLength(1);
-  expect(firstOf(released.ledger.operations, 'completed readonly release operation').operation_id).toMatch(
-    /^completed-readonly-release-/,
-  );
-  expect(suspendCompletedReadOnlyWork(request).workVersion).toEqual(released.workVersion);
+  ownerRecoveryPreviewExpired(() => {
+    expect(() => suspendLocalWork(request)).toThrow('expired');
+    const released = presentSnapshot(suspendCompletedReadOnlyWork(request));
+    expect(released.work.lease).toBeNull();
+    expect(released.work.execution.status).toBe('suspended');
+    expect(released.work.execution.phase).toBe(initial.work.execution.phase);
+    expect(released.work.lifecycle.phase).toBe(initial.work.lifecycle.phase);
+    expect(released.work.binding).toEqual(initial.work.binding);
+    expect(released.work.artifacts).toEqual(initial.work.artifacts);
+    expect(firstTicket(released.ledger).generation).toBe(firstTicket(initial.ledger).generation);
+    expect(firstClaim(released.ledger).generation).toBe(firstClaim(initial.ledger).generation);
+    expect(released.ledger.operations).toHaveLength(1);
+    expect(firstOf(released.ledger.operations, 'completed readonly release operation').operation_id).toMatch(
+      /^completed-readonly-release-/,
+    );
+    expect(suspendCompletedReadOnlyWork(request).workVersion).toEqual(released.workVersion);
+  });
 });
 
 test('completed readonly owner release denies missing, reserved, failed and foreign completion', async () => {
   const prepared = await writerFixture();
   const initial = commitHostState(prepared.seed);
-  const journal = completedCurrentWorkflowJournal(ownerRecoveryContext, prepared.source);
+  const journal = completedCurrentWorkflowJournal(suite, prepared.source);
 
   const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-negative', {
-    store,
+    store: suite.store,
     identity,
     root,
   });
@@ -262,13 +226,13 @@ test('completed readonly owner release denies missing, reserved, failed and fore
     expect(() => suspendCompletedReadOnlyWork({ ...request, journal: altered })).toThrow(
       'unobserved, failed or reserved',
     );
-    expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
+    expect(readPresentSnapshot(suite.store, identity).workVersion).toEqual(initial.workVersion);
   }
 
   expect(() => suspendCompletedReadOnlyWork({ ...request, nativeSessionHandle: 'foreign-thread' })).toThrow(
     'same-thread lease',
   );
-  expect(readPresentSnapshot(store, identity).ledgerVersion).toEqual(initial.ledgerVersion);
+  expect(readPresentSnapshot(suite.store, identity).ledgerVersion).toEqual(initial.ledgerVersion);
 });
 
 test('completed readonly owner release denies stale CAS and a newer queued conflicting contour', async () => {
@@ -277,14 +241,18 @@ test('completed readonly owner release denies stale CAS and a newer queued confl
   firstTicket(prepared.seed.nextLedger).active_resources = ['file:src/task.ts'];
   firstClaim(prepared.seed.nextLedger).resources = ['file:src/task.ts'];
   const initial = commitHostState(prepared.seed);
-  const journal = clone(completedCurrentWorkflowJournal(ownerRecoveryContext, prepared.source));
+  const journal = clone(completedCurrentWorkflowJournal(suite, prepared.source));
 
-  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-fifo', { store, identity, root });
+  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-fifo', {
+    store: suite.store,
+    identity,
+    root,
+  });
 
   expect(() =>
     suspendCompletedReadOnlyWork({ ...request, expectedWork: { ...initial.workVersion, revision: 0 } }),
   ).toThrow('compare-and-swap');
-  expect(store.readHostStateSnapshot(identity)).toEqual(initial);
+  expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
   const queued = fixture('other');
   queued.nextWork.lease = null;
   Object.assign(firstTicket(queued.nextLedger), {
@@ -297,7 +265,7 @@ test('completed readonly owner release denies stale CAS and a newer queued confl
   queued.expectedLedger = initial.ledgerVersion;
   includeExistingLedger(queued, initial.ledger);
   commitHostState(queued);
-  const before = readPresentSnapshot(store, identity);
+  const before = readPresentSnapshot(suite.store, identity);
   expect(() =>
     suspendCompletedReadOnlyWork({
       ...request,
@@ -305,7 +273,7 @@ test('completed readonly owner release denies stale CAS and a newer queued confl
       expectedLedger: before.ledgerVersion,
     }),
   ).toThrow('same-thread lease');
-  expect(store.readHostStateSnapshot(identity)).toEqual(before);
+  expect(suite.store.readHostStateSnapshot(identity)).toEqual(before);
   expect(atIndex(before.ledger.tickets, 1, 'queued successor ticket').sequence).toBeGreaterThan(
     firstTicket(before.ledger).sequence,
   );

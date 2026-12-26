@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { Database } from 'bun:sqlite';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
-import type { HostStateStore, WorkState } from '../../src/host-state.ts';
+import type { WorkState } from '../../src/host-state.ts';
 import { suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
 import { suspendPresent } from '../helpers/continuation-fixture.ts';
 import {
@@ -17,61 +16,34 @@ import {
   includeExistingLedger,
   next,
   readPresentSnapshot,
-  registerHostStateFixtureHooks,
-  root,
   setFixtureField,
   type TestJournal,
-  workspace,
 } from '../helpers/host-state-test-shared.ts';
+import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import {
   ownerRecoveryPreviewExpired,
   ownerRecoveryPreviewJournal,
   ownerRecoveryPreviewRequest,
-  type OwnerRecoveryContext,
   persistJournalFixture,
   previewHostStateStore,
 } from '../helpers/owner-recovery-fixture.ts';
 
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
-
-const ownerRecoveryContext: OwnerRecoveryContext = {
-  get store() {
-    return store;
-  },
-  get identity() {
-    return identity;
-  },
-  get root() {
-    return root;
-  },
-  get database() {
-    return database;
-  },
-  get workspace() {
-    return workspace;
-  },
-};
+const suite = registerHostStateFixture();
 
 test('owner recovery preview: expired unissued owner releases once and admits a distinct fresh successor', () => {
   const initial = commitHostState(fixture());
-  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, initial);
+  const request = ownerRecoveryPreviewRequest(suite, initial);
+
+  for (const changes of [
+    { nativeSessionHandle: 'foreign' },
+    { expectedWork: { ...initial.workVersion, revision: 0 } },
+    { expectedLedger: { ...initial.ledgerVersion, revision: 0 } },
+    { identity: { ...identity, project_ids: ['other'] } },
+  ]) {
+    ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork({ ...request, ...changes })).toThrow());
+    expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
+  }
+
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -92,7 +64,7 @@ test('owner recovery preview: expired unissued owner releases once and admits a 
     const admitted = commitHostState(successor);
     expect(admitted.work.binding.lifecycle_work_id).toBe('fresh-successor');
     expect(admitted.work.execution.run_id).toBe('run-fresh-successor');
-    expect(readPresentSnapshot(store, identity).work.execution.status).toBe('suspended');
+    expect(readPresentSnapshot(suite.store, identity).work.execution.status).toBe('suspended');
     expect(admitted.ledger.claims.filter((claim) => claim.status === 'active')).toHaveLength(1);
   });
 });
@@ -143,46 +115,29 @@ test('owner recovery preview: expired issued, observed, reserved, activation and
   ];
 
   for (const mutate of mutations) {
-    const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
+    const journal = ownerRecoveryPreviewJournal(suite);
     mutate(journal);
     ownerRecoveryPreviewExpired(() =>
-      expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal))).toThrow(),
+      expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(suite, initial, journal))).toThrow(),
     );
-    expect(store.readHostStateSnapshot(identity)).toEqual(initial);
+    expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
   }
 });
 
 test('owner recovery preview: current terminal actor does not turn original readonly UNKNOWN into completion', () => {
   const initial = commitHostState(fixture());
-  const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
+  const journal = ownerRecoveryPreviewJournal(suite);
   journal.resume_status = 'issued_outcome_uncertain';
   firstJournalItem(journal).issue_id = 'original-unknown-readonly';
   journal.version.digest = canonicalJsonDigest(journal.state);
   // SuspensionInput has no configured-rights/terminal-actor verifier. A role name cannot authorize release.
   const original = clone(journal);
   ownerRecoveryPreviewExpired(() =>
-    expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal))).toThrow(
-      'uncertain',
-    ),
+    expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(suite, initial, journal))).toThrow('uncertain'),
   );
   expect(journal).toEqual(original);
   expect(firstJournalItem(journal).observation).toBeNull();
-  expect(store.readHostStateSnapshot(identity)).toEqual(initial);
-});
-
-test('owner recovery preview: expired owner rejects foreign identity and stale versions', () => {
-  const initial = commitHostState(fixture());
-  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, initial);
-
-  for (const changes of [
-    { nativeSessionHandle: 'foreign' },
-    { expectedWork: { ...initial.workVersion, revision: 0 } },
-    { expectedLedger: { ...initial.ledgerVersion, revision: 0 } },
-    { identity: { ...identity, project_ids: ['other'] } },
-  ]) {
-    ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork({ ...request, ...changes })).toThrow());
-    expect(store.readHostStateSnapshot(identity)).toEqual(initial);
-  }
+  expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
 });
 
 test('owner recovery preview: release preserves a newer queued waiter and is idempotent', () => {
@@ -199,8 +154,8 @@ test('owner recovery preview: release preserves a newer queued waiter and is ide
   queued.expectedLedger = initial.ledgerVersion;
   includeExistingLedger(queued, initial.ledger);
   commitHostState(queued);
-  const before = readPresentSnapshot(store, identity);
-  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, before);
+  const before = readPresentSnapshot(suite.store, identity);
+  const request = ownerRecoveryPreviewRequest(suite, before);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -241,12 +196,12 @@ test('owner recovery preview: earlier FIFO blocker and foreign active claim stil
     host.ledger.claims.push(firstClaim(contender.nextLedger));
 
     const request: Parameters<typeof suspendLocalWork>[0] = {
-      ...ownerRecoveryPreviewRequest(ownerRecoveryContext, initial),
-      store: previewHostStateStore(ownerRecoveryContext, host),
+      ...ownerRecoveryPreviewRequest(suite, initial),
+      store: previewHostStateStore(suite, host),
     };
 
     ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork(request)).toThrow('same-thread lease'));
-    expect(store.readHostStateSnapshot(identity)).toEqual(initial);
+    expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
   }
 });
 
@@ -277,18 +232,18 @@ test('owner recovery preview: sealed, completed-phase or host-assigned owner is 
     alter(host.work);
 
     const request: Parameters<typeof suspendLocalWork>[0] = {
-      ...ownerRecoveryPreviewRequest(ownerRecoveryContext, initial),
-      store: previewHostStateStore(ownerRecoveryContext, host),
+      ...ownerRecoveryPreviewRequest(suite, initial),
+      store: previewHostStateStore(suite, host),
     };
 
     ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork(request)).toThrow('expired'));
-    expect(store.readHostStateSnapshot(identity)).toEqual(initial);
+    expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
   }
 });
 
 test('owner recovery preview: expired writer ticket releases behind settled completed waves', () => {
   const initial = commitHostState(fixture());
-  const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
+  const journal = ownerRecoveryPreviewJournal(suite);
   const settled = clone(firstJournalItem(journal));
   settled.issue_id = 'settled-prewrite-issue';
   settled.request.action_id = 'settled-prewrite-action';
@@ -306,8 +261,8 @@ test('owner recovery preview: expired writer ticket releases behind settled comp
   };
   journal.state.completed = [{ step_id: 'wave-1', items: [settled] }];
   journal.version = { revision: 2, digest: '0'.repeat(64) };
-  persistJournalFixture(ownerRecoveryContext, journal);
-  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal);
+  persistJournalFixture(suite, journal);
+  const request = ownerRecoveryPreviewRequest(suite, initial, journal);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -350,14 +305,14 @@ test('owner recovery preview: expired writer ticket stays fenced by unsettled co
   ];
 
   for (const mutate of mutations) {
-    const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
+    const journal = ownerRecoveryPreviewJournal(suite);
     mutate(journal);
     journal.version = { revision: 2, digest: '0'.repeat(64) };
-    persistJournalFixture(ownerRecoveryContext, journal);
+    persistJournalFixture(suite, journal);
     ownerRecoveryPreviewExpired(() =>
-      expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal))).toThrow(),
+      expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(suite, initial, journal))).toThrow(),
     );
-    expect(store.readHostStateSnapshot(identity)).toEqual(initial);
+    expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
   }
 });
 
@@ -365,7 +320,7 @@ test('owner recovery preview: expired post-INTAKE owner releases its own queued 
   const seed = fixture();
   seed.nextWork.lifecycle.phase = 'TRACE';
   const initial = commitHostState(seed);
-  const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
+  const journal = ownerRecoveryPreviewJournal(suite);
   const settled = clone(firstJournalItem(journal));
   settled.issue_id = 'settled-prewrite-issue';
   settled.request.action_id = 'settled-prewrite-action';
@@ -383,7 +338,7 @@ test('owner recovery preview: expired post-INTAKE owner releases its own queued 
   };
   journal.state.completed = [{ step_id: 'wave-1', items: [settled] }];
   journal.version = { revision: 2, digest: '0'.repeat(64) };
-  persistJournalFixture(ownerRecoveryContext, journal);
+  persistJournalFixture(suite, journal);
   const withQueued = next(initial);
 
   const queuedTicket = {
@@ -400,7 +355,7 @@ test('owner recovery preview: expired post-INTAKE owner releases its own queued 
   withQueued.nextLedger.tickets.push(queuedTicket);
   withQueued.nextLedger.next_sequence += 1;
   const queuedState = commitHostState(withQueued);
-  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, queuedState, journal);
+  const request = ownerRecoveryPreviewRequest(suite, queuedState, journal);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -438,14 +393,14 @@ test('owner recovery preview: expired post-INTAKE owner stays fenced by issued-u
   withQueued.nextLedger.tickets.push(queuedTicket);
   withQueued.nextLedger.next_sequence += 1;
   const queuedState = commitHostState(withQueued);
-  const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
-  const issued = ownerRecoveryPreviewRequest(ownerRecoveryContext, queuedState, journal);
+  const journal = ownerRecoveryPreviewJournal(suite);
+  const issued = ownerRecoveryPreviewRequest(suite, queuedState, journal);
   firstJournalItem(journal).issue_id = 'issued-unobserved';
   journal.resume_status = 'issued_outcome_uncertain';
   journal.version = { revision: 2, digest: '0'.repeat(64) };
-  persistJournalFixture(ownerRecoveryContext, journal);
+  persistJournalFixture(suite, journal);
   ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork({ ...issued, journal })).toThrow('uncertain'));
-  expect(store.readHostStateSnapshot(identity)).toEqual(queuedState);
+  expect(suite.store.readHostStateSnapshot(identity)).toEqual(queuedState);
   const ambiguous = clone(queuedState);
   const queued = ambiguous.ledger.tickets.find((ticket) => ticket.ticket_id === 'writer-ticket-queued');
 
@@ -454,12 +409,12 @@ test('owner recovery preview: expired post-INTAKE owner stays fenced by issued-u
   queued.active_resources = [...queued.exclusive_resources];
 
   const ambiguousRequest: Parameters<typeof suspendLocalWork>[0] = {
-    ...ownerRecoveryPreviewRequest(ownerRecoveryContext, queuedState),
-    store: previewHostStateStore(ownerRecoveryContext, ambiguous),
+    ...ownerRecoveryPreviewRequest(suite, queuedState),
+    store: previewHostStateStore(suite, ambiguous),
   };
 
   ownerRecoveryPreviewExpired(() =>
     expect(() => suspendLocalWork(ambiguousRequest)).toThrow('ambiguous active effects'),
   );
-  expect(store.readHostStateSnapshot(identity)).toEqual(queuedState);
+  expect(suite.store.readHostStateSnapshot(identity)).toEqual(queuedState);
 });

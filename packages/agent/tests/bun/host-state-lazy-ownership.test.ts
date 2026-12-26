@@ -1,9 +1,7 @@
 import { expect, test } from 'bun:test';
-import type { Database } from 'bun:sqlite';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isPlainRecord } from '../../src/contracts/public-ingress.ts';
-import type { HostStateStore } from '../../src/host-state.ts';
 import { acquireLocalSourceWriterLease } from '../../src/orchestration/local-work-admission.ts';
 import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
 import { suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
@@ -20,68 +18,26 @@ import {
   includeExistingLedger,
   invokeUnknownFunction,
   readPresentSnapshot,
-  registerHostStateFixtureHooks,
   requiredLease,
   requiredValue,
   root,
   setFixtureField,
   sourceLeaseConfig,
-  workspace,
   writerFixture,
 } from '../helpers/host-state-test-shared.ts';
+import { ownerRecoveryPreviewRequest, quiescentJournal } from '../helpers/owner-recovery-fixture.ts';
+import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import {
-  ownerRecoveryPreviewJournal,
-  ownerRecoveryPreviewRequest,
-  type OwnerRecoveryContext,
-  persistJournalFixture,
-  quiescentJournal,
-} from '../helpers/owner-recovery-fixture.ts';
-import {
-  type ReadonlyReleaseContext,
+  readonlyReleaseContext,
   readyFrozenContour,
   unknownReadonlyFixture,
   writerAcquire,
 } from '../helpers/readonly-release-fixture.ts';
 
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
-
-const ownerRecoveryContext: OwnerRecoveryContext = {
-  get store() {
-    return store;
-  },
-  get identity() {
-    return identity;
-  },
-  get root() {
-    return root;
-  },
-  get database() {
-    return database;
-  },
-  get workspace() {
-    return workspace;
-  },
-};
+const suite = registerHostStateFixture();
 
 test('lazy ownership: execution-only intake admits and configured writer acquires exact claims', async () => {
-  const ctx = { root, sourceLeaseConfig, store, identity };
+  const ctx = suite;
   const { seed } = await writerFixture();
   const initial = commitHostState(seed);
   expect(firstClaim(initial.ledger).resources).toEqual(['execution:work']);
@@ -102,14 +58,14 @@ test('lazy ownership: execution-only intake admits and configured writer acquire
 });
 
 test('lazy ownership: source drift and readonly assignment cannot acquire a writer claim', async () => {
-  const ctx = { root, sourceLeaseConfig, store, identity };
+  const ctx = suite;
   const { seed } = await writerFixture();
   const initial = commitHostState(seed);
   expect(() =>
     acquireLocalSourceWriterLease({
       repositoryRoot: root,
       config: sourceLeaseConfig,
-      store,
+      store: suite.store,
       identity,
       nativeSessionHandle: 'thread',
       stageId: 'research_bug',
@@ -120,18 +76,18 @@ test('lazy ownership: source drift and readonly assignment cannot acquire a writ
   ).toThrow('not a source writer');
   await writeFile(path.join(root, 'src/task.ts'), 'changed');
   expect(() => writerAcquire(initial, ctx)).toThrow('declared source changed');
-  expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
+  expect(readPresentSnapshot(suite.store, identity).workVersion).toEqual(initial.workVersion);
 });
 
 test('lazy ownership: same-file writers queue FIFO while disjoint project writer proceeds', async () => {
-  const ctx = { root, sourceLeaseConfig, store, identity };
+  const ctx = suite;
   const first = writerAcquire(commitHostState((await writerFixture()).seed), ctx);
   const secondSeed = (await writerFixture('second')).seed;
   includeExistingLedger(secondSeed, first.ledger);
   secondSeed.expectedLedger = first.ledgerVersion;
   const second = commitHostState(secondSeed);
   expect(() => writerAcquire(second, ctx)).toThrow('queued');
-  const queued = readPresentSnapshot(store, { ...identity, work_id: 'second' });
+  const queued = readPresentSnapshot(suite.store, { ...identity, work_id: 'second' });
   expect(
     requiredValue(
       queued.ledger.tickets.find((ticket) => ticket.work_id === 'second' && ticket.status === 'queued'),
@@ -156,7 +112,7 @@ test('contour resources: disjoint same-project handoff freezes independently', (
   const secondSeed = includeExistingLedger(fixture('other', 'file:src/other.ts'), first.ledger);
   secondSeed.expectedLedger = first.ledgerVersion;
   commitHostState(secondSeed);
-  const freeze = readyFrozenContour({ store, identity });
+  const freeze = readyFrozenContour({ store: suite.store, identity });
   const frozen = commitHostState(freeze);
   expect(atIndex(frozen.ledger.contours, 0, 'frozen contour').work_ids).toEqual(['work']);
   expect(atIndex(frozen.ledger.tickets, 1, 'active frozen contour ticket').status).toBe('active');
@@ -181,7 +137,7 @@ test('contour resources: explicit shared resource and three queued file aliases 
     current = commitHostState(seed);
   }
 
-  const freeze = readyFrozenContour({ store, identity });
+  const freeze = readyFrozenContour({ store: suite.store, identity });
   expect(() => commitHostState(freeze)).toThrow('frozen prior-generation contour');
 });
 
@@ -208,30 +164,28 @@ test('contour resources: explicitly claimed shared nonfile resource keeps joined
   includeExistingLedger(seed, first.ledger);
   seed.expectedLedger = first.ledgerVersion;
   commitHostState(seed);
-  const freeze = readyFrozenContour({ store, identity });
+  const freeze = readyFrozenContour({ store: suite.store, identity });
   expect(() => commitHostState(freeze)).toThrow('frozen prior-generation contour');
 });
 
 test('lazy ownership: queued writer activates after owner release without changing FIFO history', async () => {
-  const ctx = { root, sourceLeaseConfig, store, identity };
+  const ctx = suite;
   const first = writerAcquire(commitHostState((await writerFixture()).seed), ctx);
   const seed = (await writerFixture('second')).seed;
   includeExistingLedger(seed, first.ledger);
   seed.expectedLedger = first.ledgerVersion;
   const second = commitHostState(seed);
   expect(() => writerAcquire(second, ctx)).toThrow('queued');
-  const queued = readPresentSnapshot(store, { ...identity, work_id: 'second' });
+  const queued = readPresentSnapshot(suite.store, { ...identity, work_id: 'second' });
 
   const queuedTicket = requiredValue(
     queued.ledger.tickets.find((ticket) => ticket.work_id === 'second' && ticket.status === 'queued'),
     'queued second writer ticket',
   );
 
-  const firstCurrent = readPresentSnapshot(store, identity);
-  suspendLocalWork(
-    ownerRecoveryPreviewRequest(ownerRecoveryContext, firstCurrent, quiescentJournal(ownerRecoveryContext)),
-  );
-  const current = readPresentSnapshot(store, { ...identity, work_id: 'second' });
+  const firstCurrent = readPresentSnapshot(suite.store, identity);
+  suspendLocalWork(ownerRecoveryPreviewRequest(suite, firstCurrent, quiescentJournal(suite)));
+  const current = readPresentSnapshot(suite.store, { ...identity, work_id: 'second' });
   const active = writerAcquire(current, ctx);
 
   const activated = requiredValue(
@@ -245,25 +199,21 @@ test('lazy ownership: queued writer activates after owner release without changi
 });
 
 test('lazy ownership: suspending queued B releases its writer intent so C acquires after A releases', async () => {
-  const ctx = { root, sourceLeaseConfig, store, identity };
+  const ctx = suite;
   const first = writerAcquire(commitHostState((await writerFixture()).seed), ctx);
   const seed = (await writerFixture('second')).seed;
   includeExistingLedger(seed, first.ledger);
   seed.expectedLedger = first.ledgerVersion;
   const second = commitHostState(seed);
   expect(() => writerAcquire(second, ctx)).toThrow(/queued/);
-  const queued = readPresentSnapshot(store, { ...identity, work_id: 'second' });
+  const queued = readPresentSnapshot(suite.store, { ...identity, work_id: 'second' });
 
   const intent = requiredValue(
     queued.ledger.tickets.find((ticket) => ticket.work_id === 'second' && ticket.status === 'queued'),
     'queued writer intent',
   );
 
-  const request = ownerRecoveryPreviewRequest(
-    ownerRecoveryContext,
-    queued,
-    quiescentJournal(ownerRecoveryContext, 'second', 'run-second'),
-  );
+  const request = ownerRecoveryPreviewRequest(suite, queued, quiescentJournal(suite, 'second', 'run-second'));
 
   setFixtureField(request.identity, 'work_id', 'second');
   setFixtureField(request.documentationContext, 'work_id', 'second');
@@ -288,13 +238,9 @@ test('lazy ownership: suspending queued B releases its writer intent so C acquir
   const third = commitHostState(thirdSeed);
   expect(() => writerAcquire(third, ctx)).toThrow(/queued/);
   suspendLocalWork(
-    ownerRecoveryPreviewRequest(
-      ownerRecoveryContext,
-      readPresentSnapshot(store, identity),
-      quiescentJournal(ownerRecoveryContext),
-    ),
+    ownerRecoveryPreviewRequest(suite, readPresentSnapshot(suite.store, identity), quiescentJournal(suite)),
   );
-  const current = readPresentSnapshot(store, { ...identity, work_id: 'third' });
+  const current = readPresentSnapshot(suite.store, { ...identity, work_id: 'third' });
   const active = writerAcquire(current, ctx);
   expect(
     active.ledger.tickets.filter((ticket) => ticket.work_id === 'third' && ticket.status === 'active'),
@@ -305,17 +251,7 @@ test('lazy ownership: suspending queued B releases its writer intent so C acquir
 });
 
 test('lazy ownership: paused execution-only work resumes with execution rights and no file rights', async () => {
-  const ctx: ReadonlyReleaseContext = {
-    store,
-    identity,
-    root,
-    sourceLeaseConfig,
-    ownerRecovery: {
-      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
-      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
-      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
-    },
-  };
+  const ctx = readonlyReleaseContext(suite);
 
   const { initial, journal, request } = await unknownReadonlyFixture(ctx, true);
   const suspended = suspendPresent(request);
@@ -323,7 +259,7 @@ test('lazy ownership: paused execution-only work resumes with execution rights a
 
   const resumed: unknown = await invokeUnknownFunction(resumePausedLocalWork, undefined, [
     {
-      store,
+      store: suite.store,
       ledger: fakeLedger,
       identity,
       attempt: 1,
@@ -336,7 +272,7 @@ test('lazy ownership: paused execution-only work resumes with execution rights a
     },
   ]);
 
-  const host = readPresentSnapshot(store, identity);
+  const host = readPresentSnapshot(suite.store, identity);
 
   if (!isPlainRecord(resumed)) throw new Error('paused resume result fixture is malformed');
   expect(resumed.status).toBe('resumed');

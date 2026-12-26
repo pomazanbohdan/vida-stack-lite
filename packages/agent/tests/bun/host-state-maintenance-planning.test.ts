@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { Database, type SQLQueryBindings } from 'bun:sqlite';
+import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import * as nodeFs from 'node:fs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,49 +16,15 @@ import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
 import { withInitialSourceCleanup } from '../helpers/initial-source-work-fixture.ts';
 import { makeFreshRepository } from '../helpers/project-upgrade-fixture.ts';
 import { governanceCount } from '../helpers/session-ledger-readers.ts';
-import { databasePath, fixture, handles, type HostStateSqlRow } from '../helpers/host-state-test-shared.ts';
+import { databasePath, handles, type HostStateSqlRow } from '../helpers/host-state-test-shared.ts';
 import { maintenanceBinding, maintenanceStore, maintenanceVerifier } from '../helpers/host-state-test-shared.ts';
-import { operationKey, registerHostStateFixtureHooks, requestDigest } from '../helpers/host-state-test-shared.ts';
+import { operationKey, requestDigest } from '../helpers/host-state-test-shared.ts';
+import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import { workspace } from '../helpers/host-state-test-shared.ts';
 
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
+const suite = registerHostStateFixture();
 
 describe('host-owned durable maintenance fence', () => {
-  const seedQuiescentWork = (
-    id: string,
-    projectIds: string[],
-    workspaceId: string = workspace,
-    repositoryId: string = 'project-repository',
-  ) => {
-    const work = fixture(id).nextWork;
-    work.workspace_id = workspaceId;
-    work.binding.repository_id = repositoryId;
-    work.binding.project_ids = projectIds;
-    work.lease = null;
-    work.execution.status = 'suspended';
-    const key = JSON.stringify([repositoryId, projectIds, work.binding.integrations_digest, id]);
-    database
-      .query<never, SQLQueryBindings[]>('INSERT INTO agent_host_state VALUES(?,?,?,?,?,?)')
-      .run(workspaceId, 'work', key, work.revision, canonicalJson(work), canonicalJsonDigest(work));
-  };
-
   const withConfiguredHostFixture = async (
     run: (fixture: {
       before: HostStateSqlRow[];
@@ -132,28 +98,28 @@ describe('host-owned durable maintenance fence', () => {
   };
 
   test('maintenance planning, inspection and release read Work once per transaction', async () => {
-    preserveHostFixtureRoot = 'case failed or timed out';
+    suite.preserveRoot = 'case failed or timed out';
     const binding = maintenanceBinding();
     let changeWorkDuringRelease = false;
 
-    const checked = new HostStateStore(database, workspace, undefined, undefined, undefined, {
+    const checked = new HostStateStore(suite.database, workspace, undefined, undefined, undefined, {
       ...maintenanceVerifier,
       verifyAcquisition: () => undefined,
       async verify(fence) {
         await Promise.resolve();
 
-        if (changeWorkDuringRelease) seedQuiescentWork('late-foreign-work', ['foreign']);
+        if (changeWorkDuringRelease) suite.seedQuiescentWork('late-foreign-work', ['foreign']);
 
         return maintenanceVerifier.verify(fence);
       },
     });
 
-    const nativeQuery = database.query.bind(database);
+    const nativeQuery = suite.database.query.bind(suite.database);
     let scans = 0;
     let stateReads = 0;
     let historyCatalogReads = 0;
 
-    const observedQuery: typeof database.query = (sql) => {
+    const observedQuery: typeof suite.database.query = (sql) => {
       if (sql.includes(" FROM agent_host_state WHERE workspace_id=? AND kind='work'")) scans++;
 
       if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) stateReads++;
@@ -176,19 +142,19 @@ describe('host-owned durable maintenance fence', () => {
       return result;
     };
 
-    const query = spyOn(database, 'query').mockImplementation(observedQuery);
+    const query = spyOn(suite.database, 'query').mockImplementation(observedQuery);
 
     try {
       let seeded = 0;
       const observations = [];
 
       for (const workCount of [0, 1, 100]) {
-        database
+        suite.database
           .transaction(() => {
-            for (; seeded < workCount; seeded++) seedQuiescentWork(`maintenance-work-${seeded}`, ['project']);
+            for (; seeded < workCount; seeded++) suite.seedQuiescentWork(`maintenance-work-${seeded}`, ['project']);
           })
           .immediate();
-        const rows = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id');
+        const rows = suite.database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id');
         const before = rows.all();
         checked.assertMaintenancePlanningAuthority(binding);
         const planning = takeReads();
@@ -228,51 +194,51 @@ describe('host-owned durable maintenance fence', () => {
       query.mockRestore();
     }
 
-    preserveHostFixtureRoot = false;
+    suite.preserveRoot = false;
   });
 
   test('maintenance token replay validates a history table created after acquisition', () => {
-    preserveHostFixtureRoot = 'case failed or timed out';
+    suite.preserveRoot = 'case failed or timed out';
     const checked = maintenanceStore();
     const binding = maintenanceBinding();
-    seedQuiescentWork('history-first', ['project']);
-    seedQuiescentWork('history-second', ['project']);
+    suite.seedQuiescentWork('history-first', ['project']);
+    suite.seedQuiescentWork('history-second', ['project']);
     const token = randomUUID();
     const receipt = checked.acquireMaintenanceFenceWithRecordedToken(binding, token);
-    database.exec(
+    suite.database.exec(
       'CREATE TABLE agent_host_runtime_code_rebind (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, action_id TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL)',
     );
-    database
+    suite.database
       .query('INSERT INTO agent_host_runtime_code_rebind VALUES(?,?,?,?,?,?)')
       .run(workspace, 'history-second', 1, 'corrupt-history', '{}', '0'.repeat(64));
-    const workRows = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id');
-    const historyRows = database.query('SELECT * FROM agent_host_runtime_code_rebind');
+    const workRows = suite.database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id');
+    const historyRows = suite.database.query('SELECT * FROM agent_host_runtime_code_rebind');
     const before = { work: workRows.all(), history: historyRows.all() };
     expect(() => checked.acquireMaintenanceFenceWithRecordedToken(binding, token)).toThrow(
       'runtime binding history receipt checksum differs',
     );
-    expect(database.inTransaction).toBe(false);
+    expect(suite.database.inTransaction).toBe(false);
     expect({ work: workRows.all(), history: historyRows.all() }).toEqual(before);
     expect(checked.readMaintenanceFence()).toEqual(receipt.fence);
-    database
+    suite.database
       .query('DELETE FROM agent_host_runtime_code_rebind WHERE workspace_id=? AND work_id=?')
       .run(workspace, 'history-second');
     expect(checked.acquireMaintenanceFenceWithRecordedToken(binding, token)).toEqual(receipt);
-    preserveHostFixtureRoot = false;
+    suite.preserveRoot = false;
   });
 
   test('planning authority validates project scope and releases its failed read scope without acquiring a fence', () => {
-    preserveHostFixtureRoot = 'case failed or timed out';
+    suite.preserveRoot = 'case failed or timed out';
     const binding = maintenanceBinding();
     const failure = new Error('fixture planning authority changed');
     let fail = false;
     let calls = 0;
 
-    const checked = new HostStateStore(database, workspace, undefined, undefined, undefined, {
+    const checked = new HostStateStore(suite.database, workspace, undefined, undefined, undefined, {
       ...maintenanceVerifier,
       verifyAcquisition: (observed, prior) => {
         calls++;
-        expect(database.inTransaction).toBe(true);
+        expect(suite.database.inTransaction).toBe(true);
         expect(observed).toEqual(binding);
         expect(prior).toBeNull();
 
@@ -286,25 +252,25 @@ describe('host-owned durable maintenance fence', () => {
     expect(() => checked.assertMaintenancePlanningAuthority({ ...binding, project_ids: ['foreign'] })).toThrow(
       'maintenance project authority mismatch',
     );
-    expect(() => database.transaction(() => checked.assertMaintenancePlanningAuthority(binding)).deferred()).toThrow(
-      'nested host state transaction forbidden',
-    );
+    expect(() =>
+      suite.database.transaction(() => checked.assertMaintenancePlanningAuthority(binding)).deferred(),
+    ).toThrow('nested host state transaction forbidden');
     expect(calls).toBe(1);
     fail = true;
     expect(() => checked.assertMaintenancePlanningAuthority(binding)).toThrow(failure);
     expect(calls).toBe(2);
-    expect(database.inTransaction).toBe(false);
+    expect(suite.database.inTransaction).toBe(false);
     expect(checked.readMaintenanceFence()).toBeNull();
     fail = false;
     expect(checked.assertMaintenancePlanningAuthority(binding)).toBeUndefined();
     expect(calls).toBe(3);
     expect(checked.readMaintenanceFence()).toBeNull();
-    expect(governanceCount(database)).toBe(0);
-    preserveHostFixtureRoot = false;
+    expect(governanceCount(suite.database)).toBe(0);
+    suite.preserveRoot = false;
   });
 
   test('released-fence proof accepts only its exact native receipt without reacquiring or releasing state', async () => {
-    preserveHostFixtureRoot = 'case failed or timed out';
+    suite.preserveRoot = 'case failed or timed out';
     const checked = maintenanceStore();
     const receipt = checked.acquireMaintenanceFence(maintenanceBinding());
     expect(() => checked.assertReleasedMaintenanceFence(receipt)).toThrow('released fence receipt stale or forged');
@@ -321,17 +287,26 @@ describe('host-owned durable maintenance fence', () => {
     expect(() => checked.assertReleasedMaintenanceFence({ ...proof, token: 'invalid' })).toThrow(
       'release receipt invalid',
     );
-    expect(() => database.transaction(() => checked.assertReleasedMaintenanceFence(proof)).deferred()).toThrow(
+    expect(() => suite.database.transaction(() => checked.assertReleasedMaintenanceFence(proof)).deferred()).toThrow(
       'nested host state transaction forbidden',
     );
-    const foreign = new HostStateStore(database, 'f'.repeat(64), undefined, undefined, undefined, maintenanceVerifier);
+
+    const foreign = new HostStateStore(
+      suite.database,
+      'f'.repeat(64),
+      undefined,
+      undefined,
+      undefined,
+      maintenanceVerifier,
+    );
+
     expect(() => foreign.assertReleasedMaintenanceFence(proof)).toThrow('released fence receipt stale or forged');
     expect(checked.readMaintenanceFence()).toEqual(released);
     const next = checked.acquireMaintenanceFence(maintenanceBinding());
     expect(next.fence.generation).toBe(released.generation + 1);
     expect(() => checked.assertReleasedMaintenanceFence(proof)).toThrow('released fence receipt stale or forged');
     expect(checked.readMaintenanceFence()).toEqual(next.fence);
-    preserveHostFixtureRoot = false;
+    suite.preserveRoot = false;
   });
 
   test('configured database identity validates the retained bootstrap sentinel binding', async () => {
@@ -447,18 +422,18 @@ describe('host-owned durable maintenance fence', () => {
       ...maintenanceVerifier,
       verifyAcquisition: () => {
         observations++;
-        expect(database.inTransaction).toBe(true);
+        expect(suite.database.inTransaction).toBe(true);
         expect(() => other.reserveOperation('race', operationKey, requestDigest)).toThrow(/locked|busy/i);
         throw Error('frozen global state changed');
       },
     };
 
-    const checked = new HostStateStore(database, workspace, undefined, undefined, undefined, verifier);
+    const checked = new HostStateStore(suite.database, workspace, undefined, undefined, undefined, verifier);
     expect(() => checked.acquireMaintenanceFenceWithRecordedToken(maintenanceBinding(), randomUUID())).toThrow(
       'frozen global state changed',
     );
     expect(observations).toBe(1);
     expect(checked.readMaintenanceFence()).toBeNull();
-    expect(governanceCount(database)).toBe(0);
+    expect(governanceCount(suite.database)).toBe(0);
   });
 });

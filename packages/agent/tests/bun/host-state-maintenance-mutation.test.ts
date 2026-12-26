@@ -8,50 +8,24 @@ import { attemptRequest, children, commitHostState, databasePath } from '../help
 import { firstClaim, firstOf, firstTicket, fixture, handles, identity } from '../helpers/host-state-test-shared.ts';
 import { invokeUnknownFunction, maintenanceBinding, maintenanceStore } from '../helpers/host-state-test-shared.ts';
 import { maintenanceVerifier, next, operationKey, parseJsonRecord } from '../helpers/host-state-test-shared.ts';
-import { parseMaintenanceRow, quiesceImportedState, readPresentSnapshot } from '../helpers/host-state-test-shared.ts';
-import { reconciliationBinding, registerHostStateFixtureHooks } from '../helpers/host-state-test-shared.ts';
+import { parseMaintenanceRow, readPresentSnapshot } from '../helpers/host-state-test-shared.ts';
+import { reconciliationBinding } from '../helpers/host-state-test-shared.ts';
 import { reopenStore, requestDigest, requiredValue, revokeTicket, root } from '../helpers/host-state-test-shared.ts';
 import { setFixtureField, type ScalarCountRow, workspace } from '../helpers/host-state-test-shared.ts';
 import { type MaintenanceSqlRow } from '../helpers/host-state-sql-readers.ts';
+import { quiescedFixtureSeed, registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import { reserveRequiredOperation } from '../helpers/continuation-fixture.ts';
 
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
+const suite = registerHostStateFixture();
 
 const resultDigest = '8'.repeat(64);
 
-const workingStore = (handle = database) =>
-  new HostStateStore(handle, workspace, undefined, undefined, undefined, maintenanceVerifier, root);
-
 describe('host-owned durable maintenance fence', () => {
-  function quiescedFixtureSeed() {
-    const seed = fixture();
-    quiesceImportedState([seed.nextWork], seed.nextLedger);
-
-    return seed;
-  }
-
   test('working mutation invokes rollback when its transaction fails after the action', () => {
-    store = workingStore();
+    suite.store = suite.workingStore();
     let fileBytes = 'before';
     expect(() =>
-      store.withWorkingMutation(
+      suite.store.withWorkingMutation(
         root,
         0,
         () => {
@@ -68,10 +42,10 @@ describe('host-owned durable maintenance fence', () => {
   });
 
   test('working mutation restores an effect when its action throws synchronously', () => {
-    store = workingStore();
+    suite.store = suite.workingStore();
     let fileBytes = 'before';
     expect(() =>
-      store.withWorkingMutation(
+      suite.store.withWorkingMutation(
         root,
         0,
         () => {
@@ -87,13 +61,13 @@ describe('host-owned durable maintenance fence', () => {
   });
 
   test('working mutation restores a failed effect before releasing its maintenance exclusion', () => {
-    store = workingStore();
+    suite.store = suite.workingStore();
     const competing = new Database(databasePath, { strict: true });
     handles.push(competing);
-    const other = workingStore(competing);
+    const other = suite.workingStore(competing);
     let restored = false;
     expect(() =>
-      store.withWorkingMutation(
+      suite.store.withWorkingMutation(
         root,
         0,
         () => {
@@ -110,10 +84,10 @@ describe('host-owned durable maintenance fence', () => {
   });
 
   test('working mutation rejects a thenable and rolls back its effect', () => {
-    store = workingStore();
+    suite.store = suite.workingStore();
     let fileBytes = 'before';
     expect(() =>
-      store.withWorkingMutation(
+      suite.store.withWorkingMutation(
         root,
         0,
         () => {
@@ -130,8 +104,8 @@ describe('host-owned durable maintenance fence', () => {
   });
 
   test('Bun can read the exact maintenance row across the process boundary', async () => {
-    store = maintenanceStore();
-    const receipt = store.acquireMaintenanceFence(maintenanceBinding());
+    suite.store = maintenanceStore();
+    const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
 
     const readWithBun = () =>
       new Promise<MaintenanceSqlRow>((resolve, reject) => {
@@ -163,14 +137,14 @@ describe('host-owned durable maintenance fence', () => {
     expect(held.revision).toBe(receipt.fence.revision);
     expect(held.digest).toBe(canonicalJsonDigest(parseJsonRecord(held.payload)));
     expect(parseJsonRecord(held.payload)).toEqual(parseJsonRecord(JSON.stringify(receipt.fence)));
-    const released = await store.releaseMaintenanceFence(receipt);
+    const released = await suite.store.releaseMaintenanceFence(receipt);
     const observed = await readWithBun();
     expect(observed.revision).toBe(released.revision);
     expect(parseJsonRecord(observed.payload)).toEqual(parseJsonRecord(JSON.stringify(released)));
   });
 
   test('a Bun write transaction excludes concurrent fence acquisition', async () => {
-    store = maintenanceStore();
+    suite.store = maintenanceStore();
 
     const code = `const { Database } = require('bun:sqlite');
       const db = new Database(process.env.VIDA_TEST_DB_PATH, { strict: true });
@@ -202,8 +176,8 @@ describe('host-owned durable maintenance fence', () => {
     });
 
     await locked;
-    expect(() => store.acquireMaintenanceFence(maintenanceBinding())).toThrow();
-    expect(store.readMaintenanceFence()).toBeNull();
+    expect(() => suite.store.acquireMaintenanceFence(maintenanceBinding())).toThrow();
+    expect(suite.store.readMaintenanceFence()).toBeNull();
 
     const finished = new Promise<void>((resolve, reject) => {
       child.on('error', reject);
@@ -214,9 +188,9 @@ describe('host-owned durable maintenance fence', () => {
 
     child.stdin.end('release\n');
     await finished;
-    const receipt = store.acquireMaintenanceFence(maintenanceBinding());
+    const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
     expect(receipt.fence.status).toBe('held');
-    await store.releaseMaintenanceFence(receipt);
+    await suite.store.releaseMaintenanceFence(receipt);
   });
 
   test('never imports authoritative state without a held maintenance receipt', () => {
@@ -226,18 +200,18 @@ describe('host-owned durable maintenance fence', () => {
       workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) },
     });
 
-    expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding)).toThrow(
+    expect(() => suite.store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding)).toThrow(
       /held maintenance receipt required/,
     );
     expect(() => {
-      invokeUnknownFunction(store.importReconciledHostState.bind(store), undefined, [
+      invokeUnknownFunction(suite.store.importReconciledHostState.bind(suite.store), undefined, [
         [seed.nextWork],
         seed.nextLedger,
         binding,
         null,
       ]);
     }).toThrow(/held maintenance receipt required/);
-    expect(store.readHostStateSnapshot(identity).work).toBeNull();
+    expect(suite.store.readHostStateSnapshot(identity).work).toBeNull();
   });
 
   test('rejects a foreign project even with a valid workspace maintenance receipt', async () => {
@@ -254,18 +228,18 @@ describe('host-owned durable maintenance fence', () => {
       ...identity,
       project_ids: ['foreign'],
     });
-    store = maintenanceStore();
-    const fence = store.acquireMaintenanceFence(maintenanceBinding());
-    expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, fence)).toThrow(
+    suite.store = maintenanceStore();
+    const fence = suite.store.acquireMaintenanceFence(maintenanceBinding());
+    expect(() => suite.store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, fence)).toThrow(
       /outside maintenance authority/,
     );
-    await store.releaseMaintenanceFence(fence);
-    expect(store.readHostStateSnapshot({ ...identity, project_ids: ['foreign'] }).work).toBeNull();
+    await suite.store.releaseMaintenanceFence(fence);
+    expect(suite.store.readHostStateSnapshot({ ...identity, project_ids: ['foreign'] }).work).toBeNull();
   });
 
   test('binds the full project scope to host authority and persisted workspace state', async () => {
-    store = maintenanceStore();
-    expect(() => store.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: ['foreign'] })).toThrow(
+    suite.store = maintenanceStore();
+    expect(() => suite.store.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: ['foreign'] })).toThrow(
       /project authority mismatch/,
     );
     const seed = fixture();
@@ -277,7 +251,7 @@ describe('host-owned durable maintenance fence', () => {
     firstTicket(seed.nextLedger).expires_at = null;
     commitHostState(seed);
 
-    const foreignAuthority = new HostStateStore(database, workspace, undefined, undefined, undefined, {
+    const foreignAuthority = new HostStateStore(suite.database, workspace, undefined, undefined, undefined, {
       ...maintenanceVerifier,
       projectIds: ['foreign'],
     });
@@ -285,20 +259,20 @@ describe('host-owned durable maintenance fence', () => {
     expect(() =>
       foreignAuthority.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: ['foreign'] }),
     ).toThrow(/excludes persisted project/);
-    const receipt = store.acquireMaintenanceFence(maintenanceBinding());
+    const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
     expect(receipt.fence.binding.project_ids).toEqual(['project']);
-    await store.releaseMaintenanceFence(receipt);
+    await suite.store.releaseMaintenanceFence(receipt);
   });
 
   test('rejects a pre-fence state snapshot after release even when state versions did not change', async () => {
-    store = maintenanceStore();
-    const before = store.readHostStateSnapshot(identity);
-    const receipt = store.acquireMaintenanceFence(maintenanceBinding());
-    await store.releaseMaintenanceFence(receipt);
+    suite.store = maintenanceStore();
+    const before = suite.store.readHostStateSnapshot(identity);
+    const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
+    await suite.store.releaseMaintenanceFence(receipt);
     const stale = { ...fixture(), expectedMaintenanceGeneration: before.maintenanceGeneration };
     expect(() => commitHostState(stale)).toThrow(/maintenance generation/);
-    expect(store.readHostStateSnapshot(identity).work).toBeNull();
-    const current = store.readHostStateSnapshot(identity);
+    expect(suite.store.readHostStateSnapshot(identity).work).toBeNull();
+    const current = suite.store.readHostStateSnapshot(identity);
     expect(current.maintenanceGeneration).toBe(1);
 
     const saved = commitHostState({
@@ -310,32 +284,32 @@ describe('host-owned durable maintenance fence', () => {
   });
 
   test('rejects pre-fence attempt requests and receipts after lease revocation and release', async () => {
-    store = maintenanceStore();
+    suite.store = maintenanceStore();
     const saved = commitHostState(fixture());
     const staleRequest = attemptRequest(saved);
-    const started = store.claimWorkflowAttempt(staleRequest);
-    store.completeWorkflowAttempt(started, { ok: true });
+    const started = suite.store.claimWorkflowAttempt(staleRequest);
+    suite.store.completeWorkflowAttempt(started, { ok: true });
     const revoke = next();
     revoke.nextWork.lease = null;
     firstTicket(revoke.nextLedger).generation = 2;
     revokeTicket(revoke.nextLedger);
     commitHostState(revoke);
-    const fence = store.acquireMaintenanceFence(maintenanceBinding());
-    await store.releaseMaintenanceFence(fence);
-    expect(() => store.claimWorkflowAttempt(staleRequest)).toThrow(/maintenance generation/);
-    expect(() => store.completeWorkflowAttempt(started, { ok: true })).toThrow(/maintenance generation/);
-    expect(() => store.markWorkflowAttemptUncertain(started)).toThrow(/maintenance generation/);
+    const fence = suite.store.acquireMaintenanceFence(maintenanceBinding());
+    await suite.store.releaseMaintenanceFence(fence);
+    expect(() => suite.store.claimWorkflowAttempt(staleRequest)).toThrow(/maintenance generation/);
+    expect(() => suite.store.completeWorkflowAttempt(started, { ok: true })).toThrow(/maintenance generation/);
+    expect(() => suite.store.markWorkflowAttemptUncertain(started)).toThrow(/maintenance generation/);
   });
 
   test('survives restart, blocks working access and rejects forged or stale tokens', async () => {
-    store = maintenanceStore();
-    const first = store.acquireMaintenanceFence(maintenanceBinding());
+    suite.store = maintenanceStore();
+    const first = suite.store.acquireMaintenanceFence(maintenanceBinding());
     expect(first.fence).toMatchObject({ status: 'held', generation: 1, revision: 1 });
     expect(first.fence.token_digest).not.toBe(first.token);
-    expect(store.readMaintenanceFence()).toEqual(first.fence);
-    expect(() => store.readHostStateSnapshot(identity)).toThrow(/maintenance fence/);
+    expect(suite.store.readMaintenanceFence()).toEqual(first.fence);
+    expect(() => suite.store.readHostStateSnapshot(identity)).toThrow(/maintenance fence/);
     expect(() => commitHostState(fixture())).toThrow(/maintenance fence/);
-    expect(() => store.reserveOperation('operations', operationKey, requestDigest)).toThrow(/maintenance fence/);
+    expect(() => suite.store.reserveOperation('operations', operationKey, requestDigest)).toThrow(/maintenance fence/);
     const competing = new Database(databasePath, { strict: true });
     handles.push(competing);
     const other = maintenanceStore(competing);
@@ -353,66 +327,66 @@ describe('host-owned durable maintenance fence', () => {
     competing.close();
     handles.pop();
     reopenStore();
-    store = maintenanceStore();
-    expect(store.assertMaintenanceFence(first)).toEqual(first.fence);
-    expect((await store.releaseMaintenanceFence(first)).status).toBe('released');
-    await Promise.resolve(expect(store.releaseMaintenanceFence(first)).rejects.toThrow(/stale or forged/));
-    expect(() => store.assertMaintenanceFence(first)).toThrow(/stale or forged/);
-    const second = store.acquireMaintenanceFence(maintenanceBinding());
+    suite.store = maintenanceStore();
+    expect(suite.store.assertMaintenanceFence(first)).toEqual(first.fence);
+    expect((await suite.store.releaseMaintenanceFence(first)).status).toBe('released');
+    await Promise.resolve(expect(suite.store.releaseMaintenanceFence(first)).rejects.toThrow(/stale or forged/));
+    expect(() => suite.store.assertMaintenanceFence(first)).toThrow(/stale or forged/);
+    const second = suite.store.acquireMaintenanceFence(maintenanceBinding());
     expect(second.fence.generation).toBe(2);
     expect(second.token).not.toBe(first.token);
-    expect(() => store.assertMaintenanceFence(first)).toThrow(/stale or forged/);
-    await store.releaseMaintenanceFence(second);
+    expect(() => suite.store.assertMaintenanceFence(first)).toThrow(/stale or forged/);
+    await suite.store.releaseMaintenanceFence(second);
   });
 
   test('rejects acquisition while a work lease is active', () => {
-    store = maintenanceStore();
+    suite.store = maintenanceStore();
     const saved = commitHostState(fixture());
-    expect(() => store.acquireMaintenanceFence(maintenanceBinding())).toThrow(/active work lease/);
-    expect(store.readHostStateSnapshot(identity)).toEqual(saved);
-    expect(store.readMaintenanceFence()).toBeNull();
+    expect(() => suite.store.acquireMaintenanceFence(maintenanceBinding())).toThrow(/active work lease/);
+    expect(suite.store.readHostStateSnapshot(identity)).toEqual(saved);
+    expect(suite.store.readMaintenanceFence()).toBeNull();
   });
 
   test('rejects acquisition while a governance operation is unresolved', async () => {
-    store = maintenanceStore();
-    const reservation = reserveRequiredOperation(store, 'operations', operationKey, requestDigest);
-    expect(() => store.acquireMaintenanceFence(maintenanceBinding())).toThrow(/governance is not quiescent/);
-    store.transitionOperation(reservation, 'commit_unknown');
-    expect(() => store.acquireMaintenanceFence(maintenanceBinding())).toThrow(/governance is not quiescent/);
-    store.transitionOperation(reservation, 'applied', resultDigest);
-    const receipt = store.acquireMaintenanceFence(maintenanceBinding());
+    suite.store = maintenanceStore();
+    const reservation = reserveRequiredOperation(suite.store, 'operations', operationKey, requestDigest);
+    expect(() => suite.store.acquireMaintenanceFence(maintenanceBinding())).toThrow(/governance is not quiescent/);
+    suite.store.transitionOperation(reservation, 'commit_unknown');
+    expect(() => suite.store.acquireMaintenanceFence(maintenanceBinding())).toThrow(/governance is not quiescent/);
+    suite.store.transitionOperation(reservation, 'applied', resultDigest);
+    const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
     expect(receipt.fence.status).toBe('held');
-    await store.releaseMaintenanceFence(receipt);
+    await suite.store.releaseMaintenanceFence(receipt);
   });
 
   test('requires an authoritative closure verifier and fences reconciliation control mutations', async () => {
-    store = new HostStateStore(database, workspace, undefined, undefined, undefined, {
+    suite.store = new HostStateStore(suite.database, workspace, undefined, undefined, undefined, {
       principal: 'fixture:maintenance-host',
       projectIds: ['project'],
       verify: () => null,
     });
-    const receipt = store.acquireMaintenanceFence(maintenanceBinding());
+    const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
     const seed = fixture();
     const binding = reconciliationBinding({ workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) } });
-    expect(() => store.openReconciliationGate(binding)).toThrow(/maintenance receipt required/);
+    expect(() => suite.store.openReconciliationGate(binding)).toThrow(/maintenance receipt required/);
     expect(() => {
-      invokeUnknownFunction(store.openReconciliationGate.bind(store), undefined, [binding, null]);
+      invokeUnknownFunction(suite.store.openReconciliationGate.bind(suite.store), undefined, [binding, null]);
     }).toThrow(/maintenance receipt required/);
-    expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding)).toThrow(
+    expect(() => suite.store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding)).toThrow(
       /maintenance receipt required/,
     );
-    expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, receipt)).toThrow(
+    expect(() => suite.store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, receipt)).toThrow(
       /imported work lease blocks maintenance/,
     );
     await Promise.resolve(
-      expect(store.releaseMaintenanceFence(receipt)).rejects.toThrow(/closure verification failed/),
+      expect(suite.store.releaseMaintenanceFence(receipt)).rejects.toThrow(/closure verification failed/),
     );
-    expect(requiredValue(store.readMaintenanceFence(), 'held maintenance fence').status).toBe('held');
+    expect(requiredValue(suite.store.readMaintenanceFence(), 'held maintenance fence').status).toBe('held');
   });
 
   test('imports quiesced state only with the held maintenance receipt', async () => {
-    store = maintenanceStore();
-    const receipt = store.acquireMaintenanceFence(maintenanceBinding());
+    suite.store = maintenanceStore();
+    const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
     const seed = fixture();
     seed.nextWork.lease = null;
     seed.nextWork.execution.status = 'suspended';
@@ -424,22 +398,24 @@ describe('host-owned durable maintenance fence', () => {
 
     for (const field of ['operation_id', 'manifest_digest', 'request_digest', 'bindings_digest', 'closure_digest']) {
       const changed = { ...binding, [field]: field === 'operation_id' ? 'different-operation' : '0'.repeat(64) };
-      expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, changed, receipt)).toThrow(
+      expect(() => suite.store.importReconciledHostState([seed.nextWork], seed.nextLedger, changed, receipt)).toThrow(
         /maintenance fence does not bind reconciliation gate/,
       );
     }
 
-    expect(database.query<ScalarCountRow, []>('SELECT COUNT(*) AS count FROM agent_host_state').get()?.count).toBe(0);
-    const gate = store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, receipt);
+    expect(
+      suite.database.query<ScalarCountRow, []>('SELECT COUNT(*) AS count FROM agent_host_state').get()?.count,
+    ).toBe(0);
+    const gate = suite.store.importReconciledHostState([seed.nextWork], seed.nextLedger, binding, receipt);
     expect(gate.status).toBe('open');
-    expect(() => store.readHostStateSnapshot(identity)).toThrow(/maintenance fence/);
-    expect((await store.releaseMaintenanceFence(receipt)).status).toBe('released');
-    expect(readPresentSnapshot(store, identity).work).toEqual(seed.nextWork);
+    expect(() => suite.store.readHostStateSnapshot(identity)).toThrow(/maintenance fence/);
+    expect((await suite.store.releaseMaintenanceFence(receipt)).status).toBe('released');
+    expect(readPresentSnapshot(suite.store, identity).work).toEqual(seed.nextWork);
   });
 
   test('rejects an imported active task without a lease before creating host state', async () => {
-    store = maintenanceStore();
-    const receipt = store.acquireMaintenanceFence(maintenanceBinding());
+    suite.store = maintenanceStore();
+    const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
     const seed = quiescedFixtureSeed();
     seed.nextWork.execution.status = 'active';
 
@@ -447,46 +423,50 @@ describe('host-owned durable maintenance fence', () => {
       workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) },
     });
 
-    expect(() => store.importReconciledHostState([seed.nextWork], seed.nextLedger, activeBinding, receipt)).toThrow(
-      /imported active work requires a lease/,
-    );
-    expect(database.query<ScalarCountRow, []>('SELECT COUNT(*) AS count FROM agent_host_state').get()?.count).toBe(0);
+    expect(() =>
+      suite.store.importReconciledHostState([seed.nextWork], seed.nextLedger, activeBinding, receipt),
+    ).toThrow(/imported active work requires a lease/);
+    expect(
+      suite.database.query<ScalarCountRow, []>('SELECT COUNT(*) AS count FROM agent_host_state').get()?.count,
+    ).toBe(0);
     seed.nextWork.execution.status = 'suspended';
 
     const suspendedBinding = reconciliationBinding({
       workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) },
     });
 
-    expect(store.importReconciledHostState([seed.nextWork], seed.nextLedger, suspendedBinding, receipt).status).toBe(
-      'open',
-    );
-    await store.releaseMaintenanceFence(receipt);
+    expect(
+      suite.store.importReconciledHostState([seed.nextWork], seed.nextLedger, suspendedBinding, receipt).status,
+    ).toBe('open');
+    await suite.store.releaseMaintenanceFence(receipt);
   });
 
   test('binds a held maintenance fence to gate opening and restore transitions', async () => {
-    store = maintenanceStore();
+    suite.store = maintenanceStore();
     const seed = quiescedFixtureSeed();
     const saved = commitHostState(seed);
-    const fence = store.acquireMaintenanceFence(maintenanceBinding());
+    const fence = suite.store.acquireMaintenanceFence(maintenanceBinding());
     const binding = reconciliationBinding(saved);
     const wrong = { ...binding, closure_digest: '0'.repeat(64) };
 
     for (const field of ['manifest_digest', 'bindings_digest', 'closure_digest']) {
-      expect(() => store.openReconciliationGate({ ...binding, [field]: '0'.repeat(64) }, fence)).toThrow(
+      expect(() => suite.store.openReconciliationGate({ ...binding, [field]: '0'.repeat(64) }, fence)).toThrow(
         /maintenance fence does not bind/,
       );
     }
 
-    expect(store.readReconciliationGate()).toBeNull();
-    expect(store.openReconciliationGate(binding, fence).status).toBe('open');
-    expect(() => store.reserveReconciliationRestore(wrong, fence)).toThrow(/maintenance fence does not bind/);
-    expect(requiredValue(store.readReconciliationGate(), 'open reconciliation gate').status).toBe('open');
-    const reservation = store.reserveReconciliationRestore(binding, fence);
-    expect(() => store.completeReconciliationRestore({ ...reservation, binding: wrong }, fence)).toThrow(
+    expect(suite.store.readReconciliationGate()).toBeNull();
+    expect(suite.store.openReconciliationGate(binding, fence).status).toBe('open');
+    expect(() => suite.store.reserveReconciliationRestore(wrong, fence)).toThrow(/maintenance fence does not bind/);
+    expect(requiredValue(suite.store.readReconciliationGate(), 'open reconciliation gate').status).toBe('open');
+    const reservation = suite.store.reserveReconciliationRestore(binding, fence);
+    expect(() => suite.store.completeReconciliationRestore({ ...reservation, binding: wrong }, fence)).toThrow(
       /maintenance fence does not bind/,
     );
-    expect(requiredValue(store.readReconciliationGate(), 'restoring reconciliation gate').status).toBe('restoring');
-    expect(store.completeReconciliationRestore(reservation, fence).status).toBe('restored');
-    await store.releaseMaintenanceFence(fence);
+    expect(requiredValue(suite.store.readReconciliationGate(), 'restoring reconciliation gate').status).toBe(
+      'restoring',
+    );
+    expect(suite.store.completeReconciliationRestore(reservation, fence).status).toBe('restored');
+    await suite.store.releaseMaintenanceFence(fence);
   });
 });

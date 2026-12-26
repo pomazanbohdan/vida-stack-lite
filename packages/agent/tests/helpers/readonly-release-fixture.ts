@@ -8,6 +8,12 @@ import type { HostStateStore, WorkIdentity, WorkState } from '../../src/host-sta
 import { acquireLocalSourceWriterLease } from '../../src/orchestration/local-work-admission.ts';
 import type { suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
 import {
+  ownerRecoveryPreviewJournal,
+  ownerRecoveryPreviewRequest,
+  persistJournalFixture,
+  type OwnerRecoveryContext,
+} from './owner-recovery-fixture.ts';
+import {
   bundleRoot,
   clone,
   commitHostState,
@@ -42,6 +48,22 @@ export interface ReadonlyReleaseContext {
       journal?: TestJournal,
     ) => Parameters<typeof suspendLocalWork>[0];
     readonly persist: (journal: TestJournal) => void;
+  };
+}
+
+export function readonlyReleaseContext(
+  host: OwnerRecoveryContext & Pick<ReadonlyReleaseContext, 'sourceLeaseConfig'>,
+): ReadonlyReleaseContext {
+  return {
+    store: host.store,
+    identity: host.identity,
+    root: host.root,
+    sourceLeaseConfig: host.sourceLeaseConfig,
+    ownerRecovery: {
+      previewJournal: () => ownerRecoveryPreviewJournal(host),
+      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(host, initial, journal),
+      persist: (journal) => persistJournalFixture(host, journal),
+    },
   };
 }
 

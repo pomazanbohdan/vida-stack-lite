@@ -21,7 +21,6 @@ import {
   maintenanceBinding,
   maintenanceStore,
   parseJsonRecord,
-  registerHostStateFixtureHooks,
   root,
   trustedTaskSourcePolicy,
   withFixtureCleanup,
@@ -30,6 +29,7 @@ import {
 } from '../helpers/host-state-test-shared.ts';
 import { taskSourceBindingOperationRows } from '../helpers/host-state-sql-readers.ts';
 import { hostStateRowsByWorkspace } from '../helpers/session-ledger-readers.ts';
+import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import {
   createProjectedTaskSourceHostFixture,
   runProjectionDenialBattery,
@@ -38,24 +38,7 @@ import {
   seedLegacyProjectionFixture,
 } from '../helpers/task-source-host-fixture.ts';
 
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
+const suite = registerHostStateFixture();
 
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
 // a scoped module mock is registered.
@@ -191,7 +174,7 @@ test('HostState database guard distinguishes adjacent synthetic large inode iden
   }) as typeof nodeFs.lstatSync);
 
   try {
-    const guarded = new HostStateStore(database, workspace, undefined, undefined, undefined, undefined, root);
+    const guarded = new HostStateStore(suite.database, workspace, undefined, undefined, undefined, undefined, root);
     expect(() => guarded.assertWorkspaceDatabasePath(root, 'authority.db')).not.toThrow();
 
     inode += 1n;
@@ -349,13 +332,13 @@ test('TaskSource projection repair feeds a public issued resource receipt from a
 });
 
 test('TaskSource projection repair initializes absent storage under its exact held fence', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
+  suite.preserveRoot = 'case failed or timed out';
   const checked = maintenanceStore();
   expect(
-    database.query("SELECT name FROM sqlite_master WHERE name='agent_host_task_source_binding_operation'").get(),
+    suite.database.query("SELECT name FROM sqlite_master WHERE name='agent_host_task_source_binding_operation'").get(),
   ).toBeNull();
   const receipt = checked.acquireMaintenanceFence(maintenanceBinding());
-  const before = hostStateRowsByWorkspace(database);
+  const before = hostStateRowsByWorkspace(suite.database);
   const repaired = checked.repairTaskSourceBindingWorkProjection(receipt);
   expect(repaired).toMatchObject({
     schema: 'TaskSourceBindingWorkProjectionRepair/v1',
@@ -364,25 +347,25 @@ test('TaskSource projection repair initializes absent storage under its exact he
     maintenance_generation: receipt.fence.generation,
     maintenance_revision: receipt.fence.revision,
   });
-  expect(taskSourceBindingOperationRows(database)).toEqual([]);
-  expect(hostStateRowsByWorkspace(database)).toEqual(before);
+  expect(taskSourceBindingOperationRows(suite.database)).toEqual([]);
+  expect(hostStateRowsByWorkspace(suite.database)).toEqual(before);
   expect(checked.repairTaskSourceBindingWorkProjection(receipt)).toEqual(repaired);
-  expect(database.query('SELECT payload,digest FROM agent_host_task_source_projection_repair').all()).toEqual([
+  expect(suite.database.query('SELECT payload,digest FROM agent_host_task_source_projection_repair').all()).toEqual([
     { payload: canonicalJson(repaired), digest: canonicalJsonDigest(repaired) },
   ]);
   await checked.releaseMaintenanceFence(receipt);
   expect(checked.readHostStateSnapshot(identity).work).toBeNull();
-  preserveHostFixtureRoot = false;
+  suite.preserveRoot = false;
 });
 
 test('TaskSource projection repair denies forged receipts, nested writes and native faults without changing seeded rows', () => {
   const deadline = performance.now() + 5_000;
-  preserveHostFixtureRoot = 'case failed or timed out';
+  suite.preserveRoot = 'case failed or timed out';
   const checked = maintenanceStore();
 
   const stage = seedLegacyProjectionFixture({
     checked,
-    database,
+    database: suite.database,
     identity,
     maintenanceBinding: maintenanceBinding(),
     root,
@@ -392,37 +375,17 @@ test('TaskSource projection repair denies forged receipts, nested writes and nat
   runProjectionDenialBattery(stage);
 
   if (performance.now() >= deadline) throw new Error('TaskSource projection denials exhausted the case deadline.');
-  preserveHostFixtureRoot = false;
-});
-
-test('TaskSource projection repair backfills legacy work identity and persists its exact repair receipt', () => {
-  const deadline = performance.now() + 5_000;
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const checked = maintenanceStore();
-
-  const stage = seedLegacyProjectionFixture({
-    checked,
-    database,
-    identity,
-    maintenanceBinding: maintenanceBinding(),
-    root,
-    workspace,
-  });
-
-  runProjectionRepairBackfill(stage);
-
-  if (performance.now() >= deadline) throw new Error('TaskSource projection fixture exhausted its case deadline.');
-  preserveHostFixtureRoot = false;
+  suite.preserveRoot = false;
 });
 
 test('TaskSource projection repair rolls back native faults and retries only its exact held fence and rows', async () => {
   const deadline = performance.now() + 5_000;
-  preserveHostFixtureRoot = 'case failed or timed out';
+  suite.preserveRoot = 'case failed or timed out';
   const checked = maintenanceStore();
 
   const stage = seedLegacyProjectionFixture({
     checked,
-    database,
+    database: suite.database,
     identity,
     maintenanceBinding: maintenanceBinding(),
     root,
@@ -433,5 +396,5 @@ test('TaskSource projection repair rolls back native faults and retries only its
   await runProjectionDigestRetryArc(stage, backfill);
 
   if (performance.now() >= deadline) throw new Error('TaskSource projection fixture exhausted its case deadline.');
-  preserveHostFixtureRoot = false;
+  suite.preserveRoot = false;
 });

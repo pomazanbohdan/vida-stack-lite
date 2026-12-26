@@ -15,7 +15,6 @@ import {
   operationKey,
   parseJsonRecord,
   recordAt,
-  registerHostStateFixtureHooks,
   reopenStore,
   requestDigest,
   requiredValue,
@@ -26,26 +25,10 @@ import {
 import { reserveRequiredOperation } from '../helpers/continuation-fixture.ts';
 import { governanceStoreRows } from '../helpers/session-ledger-readers.ts';
 import { rejectionReason } from '../helpers/expect-rejection.ts';
+import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import { consumeApprovalCounting } from '../helpers/consumer-migration-fixture.ts';
 
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
+const suite = registerHostStateFixture();
 
 const resultDigest = '8'.repeat(64);
 
@@ -53,65 +36,69 @@ describe('host SQLite governance persistence', () => {
   test('rejects malformed namespaces and approval records before any persistent state exists', async () => {
     for (const storeId of ['', '../other', 'a'.repeat(129), 123])
       expect(() => {
-        invokeUnknownFunction(store.reserveOperation.bind(store), undefined, [storeId, operationKey, requestDigest]);
+        invokeUnknownFunction(suite.store.reserveOperation.bind(suite.store), undefined, [
+          storeId,
+          operationKey,
+          requestDigest,
+        ]);
       }).toThrow(/namespace/);
-    expect(() => store.reserveOperation('operations', 'invalid', requestDigest)).toThrow(/namespace/);
-    expect(() => store.reserveOperation('operations', operationKey, 'invalid')).toThrow(/digest/);
+    expect(() => suite.store.reserveOperation('operations', 'invalid', requestDigest)).toThrow(/namespace/);
+    expect(() => suite.store.reserveOperation('operations', operationKey, 'invalid')).toThrow(/digest/);
     const malformedApproval = { ...approvalBinding() };
     setFixtureField(malformedApproval, 'extra', true);
     await Promise.resolve(
-      expect(store.consumeApproval('approvals', malformedApproval, async () => {})).rejects.toThrow(
+      expect(suite.store.consumeApproval('approvals', malformedApproval, async () => {})).rejects.toThrow(
         /^host workflow approval record is invalid$/,
       ),
     );
     expect(governanceRows()).toEqual([]);
-    expect(governanceStoreRows(database)).toEqual([]);
+    expect(governanceStoreRows(suite.database)).toEqual([]);
   });
   test('reservation and strict terminal transitions survive reopening without changing work or coordination', () => {
     const before = commitHostState(fixture());
-    const reservation = reserveRequiredOperation(store, 'operations', operationKey, requestDigest);
-    expect(store.reserveOperation('operations', operationKey, requestDigest)).toBeNull();
-    expect(() => store.transitionOperation(reservation, 'applied', resultDigest)).toThrow(/state conflict/);
+    const reservation = reserveRequiredOperation(suite.store, 'operations', operationKey, requestDigest);
+    expect(suite.store.reserveOperation('operations', operationKey, requestDigest)).toBeNull();
+    expect(() => suite.store.transitionOperation(reservation, 'applied', resultDigest)).toThrow(/state conflict/);
     reopenStore();
-    expect(store.inspectOperation('operations', operationKey)).toEqual(reservation);
-    store.transitionOperation(reservation, 'commit_unknown');
-    expect(() => store.transitionOperation(reservation, 'aborted')).toThrow(/state conflict/);
+    expect(suite.store.inspectOperation('operations', operationKey)).toEqual(reservation);
+    suite.store.transitionOperation(reservation, 'commit_unknown');
+    expect(() => suite.store.transitionOperation(reservation, 'aborted')).toThrow(/state conflict/);
     reopenStore();
-    expect(requiredValue(store.inspectOperation('operations', operationKey), 'commit unknown operation').status).toBe(
-      'commit_unknown',
-    );
-    store.transitionOperation(reservation, 'applied', resultDigest);
+    expect(
+      requiredValue(suite.store.inspectOperation('operations', operationKey), 'commit unknown operation').status,
+    ).toBe('commit_unknown');
+    suite.store.transitionOperation(reservation, 'applied', resultDigest);
     const rows = governanceRows();
-    store.transitionOperation(reservation, 'applied', resultDigest);
+    suite.store.transitionOperation(reservation, 'applied', resultDigest);
     expect(governanceRows()).toEqual(rows);
-    expect(() => store.transitionOperation(reservation, 'applied', requestDigest)).toThrow(/result conflict/);
+    expect(() => suite.store.transitionOperation(reservation, 'applied', requestDigest)).toThrow(/result conflict/);
     reopenStore();
-    expect(store.inspectOperation('operations', operationKey)).toMatchObject({
+    expect(suite.store.inspectOperation('operations', operationKey)).toMatchObject({
       status: 'applied',
       result_digest: resultDigest,
       terminal_revision: 3,
     });
-    expect(store.readHostStateSnapshot(identity)).toEqual(before);
+    expect(suite.store.readHostStateSnapshot(identity)).toEqual(before);
   });
   test('pre-commit abort is terminal and namespace ownership cannot be substituted', async () => {
-    const first = reserveRequiredOperation(store, 'first', operationKey, requestDigest);
-    const other = reserveRequiredOperation(store, 'second', operationKey, requestDigest);
-    const adapter = createHostOperationReservationStore(store.governanceCapability, 'first');
+    const first = reserveRequiredOperation(suite.store, 'first', operationKey, requestDigest);
+    const other = reserveRequiredOperation(suite.store, 'second', operationKey, requestDigest);
+    const adapter = createHostOperationReservationStore(suite.store.governanceCapability, 'first');
     expect(adapter.scope).toBe('host-sqlite');
     expect(adapter.host_capability).toBeUndefined();
     expect(() => adapter.abort(other)).toThrow(/different store/);
     await adapter.abort(first);
     expect(() => adapter.markCommitStarted(first)).toThrow(/state conflict/);
     expect(() => adapter.complete(first, resultDigest)).toThrow(/state conflict/);
-    expect(store.inspectOperation('second', operationKey)).toEqual(other);
-    const foreign = new HostStateStore(database, 'b'.repeat(64));
+    expect(suite.store.inspectOperation('second', operationKey)).toEqual(other);
+    const foreign = new HostStateStore(suite.database, 'b'.repeat(64));
     expect(foreign.inspectOperation('first', operationKey)).toBeNull();
     expect(() => foreign.transitionOperation(first, 'aborted')).toThrow(/missing/);
   });
   test.each(['fencing_token', 'request_digest', 'created_at', 'revision'])(
     'rejects a forged reservation %s without changing persisted bytes',
     (field) => {
-      const reserved = reserveRequiredOperation(store, 'operations', operationKey, requestDigest);
+      const reserved = reserveRequiredOperation(suite.store, 'operations', operationKey, requestDigest);
 
       const forged = {
         ...reserved,
@@ -124,12 +111,12 @@ describe('host SQLite governance persistence', () => {
       };
 
       const rows = governanceRows();
-      expect(() => store.transitionOperation(forged, 'commit_unknown')).toThrow(/fencing/);
+      expect(() => suite.store.transitionOperation(forged, 'commit_unknown')).toThrow(/fencing/);
       expect(governanceRows()).toEqual(rows);
     },
   );
   test('corrupt payload, row identity, revision or store identity fails closed', () => {
-    store.reserveOperation('operations', operationKey, requestDigest);
+    suite.store.reserveOperation('operations', operationKey, requestDigest);
     const original = requiredValue(governanceRows()[0], 'original governance row');
 
     const corruptions = [
@@ -139,14 +126,14 @@ describe('host SQLite governance persistence', () => {
     ] as const;
 
     for (const { column, value } of corruptions) {
-      database.query<never, [SQLQueryBindings]>(`UPDATE agent_host_governance SET ${column}=?`).run(value);
+      suite.database.query<never, [SQLQueryBindings]>(`UPDATE agent_host_governance SET ${column}=?`).run(value);
       const corruptRows = governanceRows();
 
-      const corruptStores = governanceStoreRows(database);
+      const corruptStores = governanceStoreRows(suite.database);
 
-      expect(() => store.inspectOperation('operations', operationKey)).toThrow();
+      expect(() => suite.store.inspectOperation('operations', operationKey)).toThrow();
       expect(governanceRows()).toEqual(corruptRows);
-      expect(governanceStoreRows(database)).toEqual(corruptStores);
+      expect(governanceStoreRows(suite.database)).toEqual(corruptStores);
 
       const originalValues = {
         payload: original.payload,
@@ -155,48 +142,50 @@ describe('host SQLite governance persistence', () => {
       };
 
       const originalValue = requiredValue(originalValues[column], `original governance ${column}`);
-      database.query<never, [SQLQueryBindings]>(`UPDATE agent_host_governance SET ${column}=?`).run(originalValue);
+      suite.database
+        .query<never, [SQLQueryBindings]>(`UPDATE agent_host_governance SET ${column}=?`)
+        .run(originalValue);
     }
 
-    database.query<never, [string]>('UPDATE agent_host_governance SET store_id=?').run('foreign');
+    suite.database.query<never, [string]>('UPDATE agent_host_governance SET store_id=?').run('foreign');
     const foreignRows = governanceRows();
-    expect(() => store.inspectOperation('foreign', operationKey)).toThrow(/row integrity/);
+    expect(() => suite.store.inspectOperation('foreign', operationKey)).toThrow(/row integrity/);
     expect(governanceRows()).toEqual(foreignRows);
-    database.query<never, [string]>('UPDATE agent_host_governance SET store_id=?').run('operations');
-    database.query<never, [string]>('UPDATE agent_host_governance_stores SET digest=?').run('0'.repeat(64));
+    suite.database.query<never, [string]>('UPDATE agent_host_governance SET store_id=?').run('operations');
+    suite.database.query<never, [string]>('UPDATE agent_host_governance_stores SET digest=?').run('0'.repeat(64));
 
-    const corruptStoreRows = governanceStoreRows(database);
+    const corruptStoreRows = governanceStoreRows(suite.database);
 
     const corruptGovernanceRows = governanceRows();
-    expect(() => store.inspectOperation('operations', operationKey)).toThrow(/identity/);
+    expect(() => suite.store.inspectOperation('operations', operationKey)).toThrow(/identity/);
     expect(governanceRows()).toEqual(corruptGovernanceRows);
-    expect(governanceStoreRows(database)).toEqual(corruptStoreRows);
+    expect(governanceStoreRows(suite.database)).toEqual(corruptStoreRows);
   });
   test('SQLite insert/transition failures roll back and preserve the external-effect boundary', async () => {
-    database.exec(
+    suite.database.exec(
       "CREATE TRIGGER reject_governance_insert BEFORE INSERT ON agent_host_governance BEGIN SELECT RAISE(ABORT,'injected insert failure'); END",
     );
-    expect(() => store.reserveOperation('operations', operationKey, requestDigest)).toThrow(/injected/);
+    expect(() => suite.store.reserveOperation('operations', operationKey, requestDigest)).toThrow(/injected/);
     expect(governanceRows()).toEqual([]);
-    expect(governanceStoreRows(database)).toEqual([]);
-    database.exec('DROP TRIGGER reject_governance_insert');
-    database.exec(
+    expect(governanceStoreRows(suite.database)).toEqual([]);
+    suite.database.exec('DROP TRIGGER reject_governance_insert');
+    suite.database.exec(
       "CREATE TRIGGER reject_governance_update BEFORE UPDATE ON agent_host_governance BEGIN SELECT RAISE(ABORT,'injected transition failure'); END",
     );
     let calls = 0;
     await Promise.resolve(
       expect(
-        consumeApprovalCounting(store, () => {
+        consumeApprovalCounting(suite.store, () => {
           calls++;
         }),
       ).rejects.toThrow(/injected/),
     );
     expect(calls).toBe(0);
     expect(parseJsonRecord(governanceRows()[0]?.payload ?? '').status).toBe('reserved');
-    database.exec('DROP TRIGGER reject_governance_update');
+    suite.database.exec('DROP TRIGGER reject_governance_update');
     await Promise.resolve(
       expect(
-        consumeApprovalCounting(store, () => {
+        consumeApprovalCounting(suite.store, () => {
           calls++;
         }),
       ).rejects.toThrow(/replay/),
@@ -208,23 +197,23 @@ describe('host SQLite governance persistence', () => {
 
     const apply = async () => {
       calls++;
-      expect(database.inTransaction).toBe(false);
+      expect(suite.database.inTransaction).toBe(false);
       expect(parseJsonRecord(governanceRows().find((row) => row.kind === 'approval')?.payload ?? '').status).toBe(
         'commit_unknown',
       );
     };
 
-    await store.consumeApproval('approvals', approvalBinding(), apply);
+    await suite.store.consumeApproval('approvals', approvalBinding(), apply);
     expect(parseJsonRecord(governanceRows()[0]?.payload ?? '').status).toBe('applied');
     const generation = parseJsonRecord(governanceRows()[0]?.payload ?? '').store_generation;
     reopenStore();
     await Promise.resolve(
-      expect(store.consumeApproval('approvals', approvalBinding(), apply)).rejects.toThrow(/replay/),
+      expect(suite.store.consumeApproval('approvals', approvalBinding(), apply)).rejects.toThrow(/replay/),
     );
     const second = { ...approvalBinding(), approval_id: 'approval-2' };
     await Promise.resolve(
       expect(
-        store.consumeApproval('approvals', second, async () => {
+        suite.store.consumeApproval('approvals', second, async () => {
           calls++;
           throw new Error('external outcome unknown');
         }),
@@ -235,7 +224,7 @@ describe('host SQLite governance persistence', () => {
       generation,
     ]);
     reopenStore();
-    await Promise.resolve(expect(store.consumeApproval('approvals', second, apply)).rejects.toThrow(/replay/));
+    await Promise.resolve(expect(suite.store.consumeApproval('approvals', second, apply)).rejects.toThrow(/replay/));
     expect(calls).toBe(2);
   });
   test('undefined approval callback rejection leaves durable UNKNOWN and cannot be retried', async () => {
@@ -243,7 +232,7 @@ describe('host SQLite governance persistence', () => {
     let calls = 0;
 
     const rejection = await rejectionReason(
-      store.consumeApproval('approvals', binding, async () => {
+      suite.store.consumeApproval('approvals', binding, async () => {
         calls++;
         throw undefined;
       }),
@@ -265,10 +254,10 @@ describe('host SQLite governance persistence', () => {
     expect(approvalRecord().status).toBe('commit_unknown');
     const retainedRows = governanceRows();
 
-    const retainedStores = governanceStoreRows(database);
+    const retainedStores = governanceStoreRows(suite.database);
 
     const retryFailure = await rejectionReason(
-      store.consumeApproval('approvals', binding, async () => {
+      suite.store.consumeApproval('approvals', binding, async () => {
         calls++;
       }),
     );
@@ -279,17 +268,17 @@ describe('host SQLite governance persistence', () => {
     expect(retryFailure.message).toBe('workflow approval receipt replay or commit unknown');
     expect(calls).toBe(1);
     expect(governanceRows()).toEqual(retainedRows);
-    expect(governanceStoreRows(database)).toEqual(retainedStores);
+    expect(governanceStoreRows(suite.database)).toEqual(retainedStores);
     expect(approvalRecord().status).toBe('commit_unknown');
   });
   test('failed final approval commit leaves an inspectable unknown outcome after reopen', async () => {
-    database.exec(
+    suite.database.exec(
       "CREATE TRIGGER reject_approval_final BEFORE UPDATE ON agent_host_governance WHEN NEW.revision=3 BEGIN SELECT RAISE(ABORT,'final commit failure'); END",
     );
     let calls = 0;
     await Promise.resolve(
       expect(
-        consumeApprovalCounting(store, () => {
+        consumeApprovalCounting(suite.store, () => {
           calls++;
         }),
       ).rejects.toThrow(/final commit/),
@@ -298,7 +287,7 @@ describe('host SQLite governance persistence', () => {
     expect(parseJsonRecord(governanceRows()[0]?.payload ?? '').status).toBe('commit_unknown');
     await Promise.resolve(
       expect(
-        consumeApprovalCounting(store, () => {
+        consumeApprovalCounting(suite.store, () => {
           calls++;
         }),
       ).rejects.toThrow(/replay/),
@@ -312,7 +301,7 @@ describe('host SQLite governance persistence', () => {
     let release!: () => void;
     let calls = 0;
 
-    const pending = store.consumeApproval('approvals', approvalBinding(), async () => {
+    const pending = suite.store.consumeApproval('approvals', approvalBinding(), async () => {
       calls++;
       await new Promise<void>((resolve) => {
         release = resolve;
@@ -353,18 +342,18 @@ describe('host SQLite governance persistence', () => {
     expect(() => {
       invokeUnknownFunction(createHostOperationReservationStore, undefined, [{}]);
     }).toThrow(/opaque/);
-    const capability = store.governanceCapability;
+    const capability = suite.store.governanceCapability;
     expect(() => {
-      setFixtureField(store, 'governanceCapability', {});
+      setFixtureField(suite.store, 'governanceCapability', {});
     }).toThrow();
     const adapter = createHostOperationReservationStore(capability, 'operations');
-    const reservation = reserveRequiredOperation(store, 'operations', operationKey, requestDigest);
-    store.transitionOperation = () => {
+    const reservation = reserveRequiredOperation(suite.store, 'operations', operationKey, requestDigest);
+    suite.store.transitionOperation = () => {
       throw new Error('replaced method');
     };
 
     await adapter.markCommitStarted(reservation);
-    const other = new HostStateStore(database, workspace);
+    const other = new HostStateStore(suite.database, workspace);
     expect(() =>
       invokeMalformedTrustedHostInput({
         authentication: trustedHostAuthentication(),
@@ -380,16 +369,16 @@ describe('host SQLite governance persistence', () => {
     expect(() =>
       invokeMalformedTrustedHostInput({
         authentication,
-        services: { ...services, workflowAttempts: store },
+        services: { ...services, workflowAttempts: suite.store },
       }),
     ).toThrow(/share one host state owner/);
     expect(() => invokeMalformedTrustedHostInput({ authentication, services })).not.toThrow();
 
     const attemptsWithoutOwner = {
-      claimWorkflowAssignment: store.claimWorkflowAssignment.bind(store),
-      completeWorkflowAttempt: store.completeWorkflowAttempt.bind(store),
-      markWorkflowAttemptUncertain: store.markWorkflowAttemptUncertain.bind(store),
-      abortUnstartedWorkflowAttempt: store.abortUnstartedWorkflowAttempt.bind(store),
+      claimWorkflowAssignment: suite.store.claimWorkflowAssignment.bind(suite.store),
+      completeWorkflowAttempt: suite.store.completeWorkflowAttempt.bind(suite.store),
+      markWorkflowAttemptUncertain: suite.store.markWorkflowAttemptUncertain.bind(suite.store),
+      abortUnstartedWorkflowAttempt: suite.store.abortUnstartedWorkflowAttempt.bind(suite.store),
     };
 
     expect(() =>
