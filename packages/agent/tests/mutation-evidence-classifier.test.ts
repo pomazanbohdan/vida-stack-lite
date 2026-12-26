@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
-import type { MutationBodyEvent } from '../tooling/mutation-evidence.js';
+import {
+  confirmedRunnerOutcome,
+  parseMutationBodyEvents,
+  type MutationBodyEvent,
+} from '../tooling/mutation-evidence.ts';
 
-test('native mutation classifier requires an exact exit and assertion-proven outcome pair', async () => {
-  expect(existsSync(new URL('../tooling/mutation-evidence.ts', import.meta.url))).toBe(true);
-  const { confirmedRunnerOutcome } = await import('../tooling/mutation-evidence.ts');
+test('native mutation classifier requires an exact exit and assertion-proven outcome pair', () => {
   expect(confirmedRunnerOutcome(1, 'killed')).toBe('killed');
   expect(confirmedRunnerOutcome(1, 'killed', 1)).toBe('killed');
 
@@ -19,10 +20,7 @@ test('native mutation classifier requires an exact exit and assertion-proven out
   for (const exit of [0, 2, 137, null]) expect(confirmedRunnerOutcome(exit, 'killed')).toBe('unknown');
 });
 
-test('native body evidence rejects duplicate identities and wrong selected files', async () => {
-  expect(existsSync(new URL('../tooling/mutation-evidence.ts', import.meta.url))).toBe(true);
-  const { parseMutationBodyEvents } = await import('../tooling/mutation-evidence.ts');
-
+test('native body evidence rejects duplicate identities and wrong selected files', () => {
   const event: MutationBodyEvent = {
     schema: 'MutationBodyEvent/v1',
     test_file: 'tests/native-owner.test.ts',

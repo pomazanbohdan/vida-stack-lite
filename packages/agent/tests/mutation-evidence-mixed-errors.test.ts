@@ -33,7 +33,14 @@ test('confirms a body assertion as the sole failed outcome', () => {
     [bodyEvent],
   );
 
-  expect(result.outcome).toBe('killed');
+  expect(result).toMatchObject({
+    tests: 1,
+    assertions: 1,
+    failures: 1,
+    assertionFailures: 1,
+    errors: 0,
+    outcome: 'killed',
+  });
   expect(confirmedRunnerOutcome(1, result.outcome)).toBe('killed');
 });
 
@@ -70,8 +77,14 @@ test('does not confirm a body assertion when a separate testcase has a runtime e
     [bodyEvent],
   );
 
-  expect(result).toMatchObject({ tests: 2, assertions: 1, failures: 1, errors: 1 });
-  expect(result.outcome).toBe('unproven');
+  expect(result).toMatchObject({
+    tests: 2,
+    assertions: 1,
+    failures: 1,
+    assertionFailures: 1,
+    errors: 1,
+    outcome: 'unproven',
+  });
   expect(confirmedRunnerOutcome(1, result.outcome)).toBe('unknown');
 });
 
@@ -80,6 +93,13 @@ test('keeps a runtime error without a mutation assertion unproven', () => {
     'tests/one.test.mjs',
   ]);
 
-  expect(result.outcome).toBe('unproven');
+  expect(result).toMatchObject({
+    tests: 1,
+    assertions: 0,
+    failures: 0,
+    assertionFailures: 0,
+    errors: 1,
+    outcome: 'unproven',
+  });
   expect(confirmedRunnerOutcome(1, result.outcome)).toBe('unknown');
 });

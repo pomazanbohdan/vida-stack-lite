@@ -50,15 +50,15 @@ export type MutationEvidenceReceipt = Record<string, CanonicalJsonValue> & {
   per_test_capture?: MutationPerTestCaptureReceipt;
 };
 
-export type ObservedExit = { observed: true; exitCode: number } | { observed: false };
+type ObservedExit = { observed: true; exitCode: number } | { observed: false };
 
 export type TimedOutChild = Pick<Bun.Subprocess, 'pid' | 'exited' | 'signalCode' | 'kill' | 'unref'> & {
   nativeGroup?: WindowsOwnedGroup;
 };
 
-export type OutputChild = Pick<Bun.ReadableSubprocess, 'stdout' | 'stderr'> & TimedOutChild;
+type OutputChild = Pick<Bun.ReadableSubprocess, 'stdout' | 'stderr'> & TimedOutChild;
 
-export type OutputReader = {
+type OutputReader = {
   read: () => Promise<{ done: true; value?: Uint8Array | undefined } | { done: false; value: Uint8Array }>;
   cancel: () => Promise<void>;
   releaseLock: () => void;
