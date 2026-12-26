@@ -1526,22 +1526,9 @@
       "count": 1
     }
   },
-  "tests/interrupted-source-retirement.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
-    }
-  },
   "tests/knip-precommit.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    }
-  },
-  "tests/local-work-item-recovery.test.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
     }
   },
   "tests/mastra-continuation-bridge.test.ts": {
@@ -1603,17 +1590,6 @@
   "tests/reclaim-guard-restoration.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
-    }
-  },
-  "tests/release-github-publication.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 7
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
     }
   },
   "tests/release-retarget-state.test.ts": {
