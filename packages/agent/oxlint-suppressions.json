@@ -1608,11 +1608,6 @@
       "count": 1
     }
   },
-  "tests/local-work-item-store.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    }
-  },
   "tests/mastra-continuation-bridge.test.ts": {
     "anti-slop/no-known-value-widening": {
       "count": 1
@@ -1747,11 +1742,6 @@
       "count": 2
     }
   },
-  "tests/release-preparation.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 4
-    }
-  },
   "tests/release-retarget-state.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 10
@@ -1861,11 +1851,6 @@
     }
   },
   "tests/sdk-package-compatibility.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    }
-  },
-  "tests/session-engine-frontier.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
