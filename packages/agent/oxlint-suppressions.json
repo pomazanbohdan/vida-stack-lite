@@ -1160,11 +1160,6 @@
       "count": 3
     }
   },
-  "tests/consumer-configuration-relocation-recovery.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/contained-controller-fixture.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1200,9 +1195,6 @@
   },
   "tests/coverage-producer-map-custody.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },

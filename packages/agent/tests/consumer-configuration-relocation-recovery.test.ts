@@ -19,123 +19,138 @@ const encoded = (bytes: Uint8Array) => ({
   sha256: createHash('sha256').update(bytes).digest('hex'),
 });
 
+type Recover = () => ReturnType<typeof captureConsumerConfigurationForRecovery>;
+
+async function prepareRecovery(root: string) {
+  await mkdir(path.join(root, 'old/nested'), { recursive: true });
+  await mkdir(path.join(root, 'new'));
+  const initial = { projectRoot: root, repository: 'example', projectMappings: ['alpha=old'] };
+  writeLegacyConfigurationFixture(initial);
+  await mkdir(path.join(root, '.agent'));
+  await writeFile(path.join(root, 'old/nested/a.txt'), 'sentinel');
+  const request = { ...initial, projectMappings: ['alpha=new'], projectMoves: ['alpha=old:new'] };
+  const original = captureConsumerConfiguration(request);
+  const access = requireSafeRepositoryAccess(root);
+  const identity = access.directoryIdentity('.', 'configuration root');
+  const relocation = freezeConsumerRelocation(request, original, identity);
+  const target = Buffer.from(original.targetConfig);
+
+  const record: ConsumerConfigurationOperation = {
+    ...configurationJournalHeader,
+    operation_id: original.plan.operation_id,
+    root,
+    root_identity: identity,
+    workspace_id: deriveWorkspaceId(request.repository, root),
+    request,
+    binding: original.plan.binding,
+    before: original.before.map(encoded),
+    target: encoded(target),
+    receipt: null,
+    progress: 'intent',
+    relocation,
+  };
+
+  const pendingPath = path.join(root, '.agent/runtime-initialization.pending.v1.json');
+
+  const observe = async (value: ConsumerConfigurationOperation, check: (recover: Recover) => void) => {
+    const pending = Buffer.from(JSON.stringify(value) + '\n');
+    await writeFile(pendingPath, pending);
+
+    check(() =>
+      captureConsumerConfigurationForRecovery(request, {
+        pending: Buffer.from(pending),
+        before: original.before,
+        target,
+        beforeReceipt: null,
+        targetReceipt: null,
+      }),
+    );
+    expect(await readFile(pendingPath)).toEqual(pending);
+  };
+
+  return { original, access, relocation, record, observe };
+}
+
 test('read-only recovery admits only the original object and qualified directory snapshots', async () => {
   const deadline = performance.now() + 30000;
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-relocation-recovery-')));
   let succeeded = false;
 
   try {
-    await mkdir(path.join(root, 'old/nested'), { recursive: true });
-    await mkdir(path.join(root, 'new'));
-    const initial = { projectRoot: root, repository: 'example', projectMappings: ['alpha=old'] };
-    writeLegacyConfigurationFixture(initial);
-    await mkdir(path.join(root, '.agent'));
-    await writeFile(path.join(root, 'old/nested/a.txt'), 'sentinel');
-    const request = { ...initial, projectMappings: ['alpha=new'], projectMoves: ['alpha=old:new'] };
-    const original = captureConsumerConfiguration(request);
-    const access = requireSafeRepositoryAccess(root);
-    const identity = access.directoryIdentity('.', 'configuration root');
-    const relocation = freezeConsumerRelocation(request, original, identity);
+    const { original, access, relocation, record, observe } = await prepareRecovery(root);
+    const source = path.join(root, 'old/nested/a.txt');
+    const destination = path.join(root, 'new/nested/a.txt');
+    const held = path.join(root, 'held-sentinel');
+    const config = path.join(root, 'agent-runtime.config.v1.yaml');
+    const policy = path.join(root, 'docs/agent-instructions/documentation-policy.v1.json');
 
-    const record = (): ConsumerConfigurationOperation => ({
-      ...configurationJournalHeader,
-      operation_id: original.plan.operation_id,
-      root,
-      root_identity: identity,
-      workspace_id: deriveWorkspaceId(request.repository, root),
-      request,
-      binding: original.plan.binding,
-      before: original.before.map(encoded),
-      target: encoded(Buffer.from(original.targetConfig)),
-      receipt: null,
-      progress: 'intent',
-      relocation,
-    });
-
-    const pendingPath = path.join(root, '.agent/runtime-initialization.pending.v1.json');
-
-    const observe = async (value: unknown) => {
-      const pending = Buffer.from(JSON.stringify(value) + '\n');
-      await writeFile(pendingPath, pending);
-
-      const result = captureConsumerConfigurationForRecovery(request, {
-        pending,
-        before: original.before,
-        target: Buffer.from(original.targetConfig),
-        beforeReceipt: null,
-        targetReceipt: null,
-      });
-
-      expect(await readFile(pendingPath)).toEqual(pending);
-
-      return result;
+    const expectBinding = (recover: Recover) => {
+      expect(recover().plan.binding).toBe(original.plan.binding);
     };
 
-    expect((await observe(record())).plan.binding).toBe(original.plan.binding);
-    await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), original.targetConfig);
-    await writeFile(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), original.targetPolicy);
-    await Promise.resolve(
-      expect(
-        observe({
-          ...record(),
-          progress: 'complete',
-          relocation: { ...relocation, policy: { ...relocation.policy, state: 'completed' } },
-        }),
-      ).rejects.toThrow('Relocation policy precedes file completion'),
+    await observe(record, expectBinding);
+    await writeFile(config, original.targetConfig);
+    await writeFile(policy, original.targetPolicy);
+    await observe(
+      {
+        ...record,
+        progress: 'complete',
+        relocation: { ...relocation, policy: { ...relocation.policy, state: 'completed' } },
+      },
+      (recover) => {
+        expect(recover).toThrow('Relocation policy precedes file completion');
+      },
     );
-    await writeFile(path.join(root, 'agent-runtime.config.v1.yaml'), original.before[2]!);
-    await writeFile(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), original.before[3]!);
+    await writeFile(config, original.before[2]!);
+    await writeFile(policy, original.before[3]!);
+
     const item = relocation.inventory[0]!;
     const file = item.files[0]!;
     const issued = { ...relocation, inventory: [{ ...item, files: [{ ...file, state: 'issued' as const }] }] };
-    await Promise.resolve(expect(observe({ ...record(), relocation: issued })).rejects.toThrow());
+
+    const expectRefusal = (snapshot: typeof relocation) =>
+      observe({ ...record, relocation: snapshot }, (recover) => {
+        expect(recover).toThrow();
+      });
+
+    await expectRefusal(issued);
     await mkdir(path.join(root, 'new/nested'));
-    const targetDirectories = [{ path: 'new/nested', identity: access.directoryIdentity('new/nested', 'target') }];
-    const qualified = { ...issued, inventory: [{ ...issued.inventory[0]!, targetDirectories }] };
-    await Promise.resolve(expect(observe({ ...record(), relocation: qualified })).rejects.toThrow());
-    await rename(path.join(root, 'old/nested/a.txt'), path.join(root, 'new/nested/a.txt'));
-    await Promise.resolve(expect(observe({ ...record(), relocation: issued })).rejects.toThrow());
-    expect((await observe({ ...record(), relocation: qualified })).plan.binding).toBe(original.plan.binding);
+    const directory = { path: 'new/nested', identity: access.directoryIdentity('new/nested', 'target') };
+    const qualifiedItem = { ...issued.inventory[0]!, targetDirectories: [directory] };
+    const qualified = { ...issued, inventory: [qualifiedItem] };
+    await expectRefusal(qualified);
+    await rename(source, destination);
+    await expectRefusal(issued);
+    await observe({ ...record, relocation: qualified }, expectBinding);
 
     const completed = {
       ...qualified,
-      inventory: [{ ...qualified.inventory[0]!, files: [{ ...file, state: 'completed' as const }] }],
+      inventory: [{ ...qualifiedItem, files: [{ ...file, state: 'completed' as const }] }],
     };
 
-    expect(
-      (await observe({ ...record(), relocation: completed })).relocationInventory[0]!.files[0]!.bytes.toString(),
-    ).toBe('sentinel');
-    await rename(path.join(root, 'new/nested/a.txt'), path.join(root, 'held-sentinel'));
-    await writeFile(path.join(root, 'new/nested/a.txt'), 'sentinel');
-    await Promise.resolve(expect(observe({ ...record(), relocation: completed })).rejects.toThrow());
-    await rm(path.join(root, 'new/nested/a.txt'));
-    await rename(path.join(root, 'held-sentinel'), path.join(root, 'new/nested/a.txt'));
-    await writeFile(path.join(root, 'old/nested/a.txt'), 'collision');
-    await Promise.resolve(expect(observe({ ...record(), relocation: completed })).rejects.toThrow());
-    await rm(path.join(root, 'old/nested/a.txt'));
-    await writeFile(path.join(root, 'new/nested/a.txt'), 'changed');
-    await Promise.resolve(expect(observe({ ...record(), relocation: completed })).rejects.toThrow());
+    await observe({ ...record, relocation: completed }, (recover) => {
+      expect(recover().relocationInventory[0]!.files[0]!.bytes.toString()).toBe('sentinel');
+    });
+    await rename(destination, held);
+    await writeFile(destination, 'sentinel');
+    await expectRefusal(completed);
+    await rm(destination);
+    await rename(held, destination);
+    await writeFile(source, 'collision');
+    await expectRefusal(completed);
+    await rm(source);
+    await writeFile(destination, 'changed');
+    await expectRefusal(completed);
 
-    const invalid: unknown[] = [
-      {
-        ...record(),
-        relocation: {
-          ...qualified,
-          inventory: [{ ...qualified.inventory[0]!, targetDirectories: [{ ...targetDirectories[0]!, extra: true }] }],
-        },
-      },
-      {
-        ...record(),
-        relocation: {
-          ...qualified,
-          inventory: [
-            { ...qualified.inventory[0]!, targetDirectories: [{ ...targetDirectories[0]!, path: 'new/foreign' }] },
-          ],
-        },
-      },
-    ];
+    for (const invalid of [
+      { ...directory, extra: true },
+      { ...directory, path: 'new/foreign' },
+    ]) {
+      const inventory = [{ ...qualifiedItem, targetDirectories: [invalid] }];
+      const value = { ...record, relocation: { ...qualified, inventory } };
+      expect(() => validateConsumerConfigurationOperation(value)).toThrow();
+    }
 
-    for (const value of invalid) expect(() => validateConsumerConfigurationOperation(value)).toThrow();
     succeeded = true;
   } finally {
     console.info('Retained consumer fixture: ' + root);
