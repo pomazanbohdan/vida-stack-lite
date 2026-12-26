@@ -100,7 +100,7 @@ export async function loadSimulationCases(
     return suffix && suffix !== '.' ? path.join(root, ...suffix.split('/')) : root;
   }
 
-  function trackedOpen(file: PathLike, flags: OpenMode, mode?: Mode | null): number {
+  function prepareOpen(file: PathLike, flags: OpenMode) {
     const cleanFlags = isNumberValue(flags) ? flags & ~simulatedNoFollow & ~simulatedDirectory : flags;
     const resolved = translatedPath(file);
 
@@ -127,14 +127,36 @@ export async function loadSimulationCases(
       }
     }
 
-    const fd = realFs.openSync(resolved, cleanFlags, mode);
-    fdPaths.set(fd, path.resolve(String(resolved)));
-    fdAccess.set(fd, cleanFlags);
+    const track = (fd: number) => {
+      fdPaths.set(fd, path.resolve(String(resolved)));
+      fdAccess.set(fd, cleanFlags);
 
-    if (isNumberValue(cleanFlags) && cleanFlags & realFs.constants.O_CREAT && cleanFlags & realFs.constants.O_RDWR)
-      copyDescriptors.add(fd);
+      if (isNumberValue(cleanFlags) && cleanFlags & realFs.constants.O_CREAT && cleanFlags & realFs.constants.O_RDWR)
+        copyDescriptors.add(fd);
 
-    return fd;
+      return fd;
+    };
+
+    return { resolved, cleanFlags, track };
+  }
+
+  function trackedOpen(file: PathLike, flags: OpenMode, mode?: Mode | null): number {
+    const { resolved, cleanFlags, track } = prepareOpen(file, flags);
+
+    return track(realFs.openSync(resolved, cleanFlags, mode));
+  }
+
+  type OpenCallback = (error: NodeJS.ErrnoException | null, fd: number) => void;
+
+  function trackedOpenAsync(file: PathLike, flags: OpenMode, mode: number | OpenCallback, callback?: OpenCallback) {
+    const done = isNumberValue(mode) ? callback : mode;
+
+    if (!done) throw new Error('descriptor open requires a callback');
+    const { resolved, cleanFlags, track } = prepareOpen(file, flags);
+    const settled: OpenCallback = (error, fd) => done(error, error ? fd : track(fd));
+
+    if (isNumberValue(mode)) realFs.open(resolved, cleanFlags, mode, settled);
+    else realFs.open(resolved, cleanFlags, settled);
   }
 
   function trackedClose(fd: number): void {
@@ -266,6 +288,7 @@ export async function loadSimulationCases(
     ...realFs,
     constants: { ...realFs.constants, O_NOFOLLOW: simulatedNoFollow, O_DIRECTORY: simulatedDirectory },
     openSync: trackedOpen,
+    open: trackedOpenAsync,
     closeSync: trackedClose,
     fstatSync(fd: number, options?: { bigint?: boolean }): Stats | BigIntStats {
       return simulatedBoundaryStat(realFs.fstatSync(fd, options));
@@ -1089,14 +1112,33 @@ export async function loadSimulationCases(
         return 'locked';
       }),
     ).toBe('locked');
-    await access.withExclusiveLockAsync('data/operation.json', 'operation', async () => {
-      await Promise.resolve(
-        expect(
-          contender.withExclusiveLockAsync('data/operation.json', 'contender', async () => undefined),
-        ).rejects.toThrow(),
-      );
+    // Same-process async holders queue. Waiting inside the holder would block its own release.
+    const order: string[] = [];
+
+    const holder = access.withExclusiveLockAsync('data/operation.json', 'operation', async () => {
+      order.push('holder');
       expect(access.readBytes('data/operation.json', 'operation')).toEqual(payload);
+
+      return realFs.readFileSync(sidecar);
     });
+
+    const queued = contender.withExclusiveLockAsync('data/operation.json', 'contender', async () => {
+      order.push('contender');
+    });
+
+    const [liveLock] = await Promise.all([holder, queued]);
+    expect(order).toEqual(['holder', 'contender']);
+    expect(realFs.existsSync(sidecar)).toBe(false);
+
+    // A live lock outside the FIFO still denies acquisition and must survive byte-for-byte.
+    realFs.writeFileSync(sidecar, liveLock, { flag: 'wx' });
+    await Promise.resolve(
+      expect(
+        contender.withExclusiveLockAsync('data/operation.json', 'contender', async () => undefined),
+      ).rejects.toBeInstanceOf(linuxSafe.SafeRepositoryLockContentionError),
+    );
+    expect(realFs.readFileSync(sidecar)).toEqual(liveLock);
+    realFs.unlinkSync(sidecar);
     await Promise.resolve(
       expect(
         access.withExclusiveLockAsync('data/operation.json', 'throwing operation', async () => {

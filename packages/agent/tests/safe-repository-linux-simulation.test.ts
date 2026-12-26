@@ -5,10 +5,52 @@ import { loadSimulationCases } from './helpers/safe-repository-linux-simulation-
 
 const isolated = process.env.LINUX_SIMULATION_ISOLATED === '1';
 const underStryker = process.env.STRYKER_MUTATOR_WORKER !== undefined;
-const simulationCases = await loadSimulationCases(isLinuxHost() && (isolated || underStryker));
+const active = isLinuxHost() && (isolated || underStryker);
+const simulationCases = await loadSimulationCases(active);
 
-test('runs Linux descriptor simulation in an isolated Bun process', () => {
-  if (isolated || underStryker || !isLinuxHost()) return;
+const caseNames = [
+  'rejects a native candidate that differs from the selected simulated module identity',
+  'releases CAS locks at the filename byte boundary without stranding custody',
+  'closes every owned descriptor after repeated traversal open and create faults',
+  'publishes complete old or new bytes to raw readers through forced copy fallback',
+  'denies a second writer until failed replacement recovery completes',
+  'retains original replacement and recovery-probe failures together',
+  'real Linux FIFO and repeated traversal faults stay prompt and leak-free',
+  'performs descriptor-bound reads, creates, locks, and compare-reserve-replace',
+  'keeps a same-content replacement after a move error in UNKNOWN custody',
+  'locks an existing payload without changing it and excludes other holders',
+  'rejects unsafe paths, wrong node types, hard links, and bounded-size violations',
+  'reclaims stale locks and refuses live, invalid, or guarded lock ownership',
+  'keeps stale reclaim guards fail-closed when owner evidence is live, malformed, or mixed',
+  'rejects an unsafe reclaim guard node without changing outside data',
+  'rejects private backup inode substitution without overwriting the target',
+  'preserves original backup when orphan target is substituted after descriptor verification',
+  'preserves original backup when rollback target is substituted after descriptor verification',
+  'copies without reflink using explicit offsets and completes partial writes',
+  'cleans only its failed exclusive copies and preserves uncertain foreign or partial targets',
+  'recovers orphan backups and restores the original after clone failure',
+];
+
+if (active && (simulationCases?.size !== caseNames.length || new Set(caseNames).size !== caseNames.length))
+  throw new Error('Linux simulation case count differs from the registered suite');
+
+test('runs Linux descriptor simulation in an isolated Bun process', async () => {
+  if (isolated || underStryker) return;
+
+  const { requireSafeRepositoryAccess, safeRepositoryProviderAvailable } =
+    await import('../src/config/safe-repository-access.ts');
+
+  if (!safeRepositoryProviderAvailable) {
+    expect(() => requireSafeRepositoryAccess(process.cwd())).toThrow(/provider is not available/);
+
+    return;
+  }
+
+  const access = requireSafeRepositoryAccess(process.cwd());
+  expect(access.platform).toBe(process.platform);
+  expect(access.provider).toBe(isLinuxHost() ? 'linux-proc-fd' : 'fs-safe-windows');
+
+  if (!isLinuxHost()) return;
 
   const child = spawnSync(process.execPath, ['test', 'tests/safe-repository-linux-simulation.test.ts'], {
     cwd: process.cwd(),
@@ -17,175 +59,21 @@ test('runs Linux descriptor simulation in an isolated Bun process', () => {
     timeout: 120_000,
   });
 
-  if (!child.error && !child.signal && Number.isInteger(child.status) && child.status !== 0)
-    console.error(`${child.stdout}\n${child.stderr}`);
+  const output = `${child.stdout ?? ''}\n${child.stderr ?? ''}`;
   expect(child.error).toBeUndefined();
   expect(child.signal).toBe(null);
-  expect(child.status).toBe(0);
-  expect(`${child.stdout ?? ''}\n${child.stderr ?? ''}`).toContain(
-    'BUN_TEST_SUITE_COMPLETE:Linux descriptor-bound safe repository simulation',
-  );
+  expect(child.status, output).toBe(0);
+  expect(output).toContain('BUN_TEST_SUITE_COMPLETE:Linux descriptor-bound safe repository simulation');
 }, 180_000);
 
 describe('Linux descriptor-bound safe repository simulation', () => {
-  test('rejects a native candidate that differs from the selected simulated module identity', async () => {
-    const run = simulationCases?.get(
-      'rejects a native candidate that differs from the selected simulated module identity',
-    );
+  for (const name of caseNames) {
+    test(name, async () => {
+      if (!active) return;
+      const run = simulationCases?.get(name);
 
-    if (!run) return;
-
-    await run();
-  });
-  test('releases CAS locks at the filename byte boundary without stranding custody', async () => {
-    const run = simulationCases?.get('releases CAS locks at the filename byte boundary without stranding custody');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('closes every owned descriptor after repeated traversal open and create faults', async () => {
-    const run = simulationCases?.get('closes every owned descriptor after repeated traversal open and create faults');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('publishes complete old or new bytes to raw readers through forced copy fallback', async () => {
-    const run = simulationCases?.get('publishes complete old or new bytes to raw readers through forced copy fallback');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('denies a second writer until failed replacement recovery completes', async () => {
-    const run = simulationCases?.get('denies a second writer until failed replacement recovery completes');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('retains original replacement and recovery-probe failures together', async () => {
-    const run = simulationCases?.get('retains original replacement and recovery-probe failures together');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('real Linux FIFO and repeated traversal faults stay prompt and leak-free', async () => {
-    const run = simulationCases?.get('real Linux FIFO and repeated traversal faults stay prompt and leak-free');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('performs descriptor-bound reads, creates, locks, and compare-reserve-replace', async () => {
-    const run = simulationCases?.get('performs descriptor-bound reads, creates, locks, and compare-reserve-replace');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('keeps a same-content replacement after a move error in UNKNOWN custody', async () => {
-    const run = simulationCases?.get('keeps a same-content replacement after a move error in UNKNOWN custody');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('locks an existing payload without changing it and excludes other holders', async () => {
-    const run = simulationCases?.get('locks an existing payload without changing it and excludes other holders');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('rejects unsafe paths, wrong node types, hard links, and bounded-size violations', async () => {
-    const run = simulationCases?.get('rejects unsafe paths, wrong node types, hard links, and bounded-size violations');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('reclaims stale locks and refuses live, invalid, or guarded lock ownership', async () => {
-    const run = simulationCases?.get('reclaims stale locks and refuses live, invalid, or guarded lock ownership');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('keeps stale reclaim guards fail-closed when owner evidence is live, malformed, or mixed', async () => {
-    const run = simulationCases?.get(
-      'keeps stale reclaim guards fail-closed when owner evidence is live, malformed, or mixed',
-    );
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('rejects an unsafe reclaim guard node without changing outside data', async () => {
-    const run = simulationCases?.get('rejects an unsafe reclaim guard node without changing outside data');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('rejects private backup inode substitution without overwriting the target', async () => {
-    const run = simulationCases?.get('rejects private backup inode substitution without overwriting the target');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  for (const recovery of ['orphan', 'rollback']) {
-    test(`preserves original backup when ${recovery} target is substituted after descriptor verification`, async () => {
-      const run = simulationCases?.get(
-        `preserves original backup when ${recovery} target is substituted after descriptor verification`,
-      );
-
-      if (!run) return;
-
+      if (!run) throw new Error('Missing Linux simulation: ' + name);
       await run();
     });
   }
-
-  test('copies without reflink using explicit offsets and completes partial writes', async () => {
-    const run = simulationCases?.get('copies without reflink using explicit offsets and completes partial writes');
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('cleans only its failed exclusive copies and preserves uncertain foreign or partial targets', async () => {
-    const run = simulationCases?.get(
-      'cleans only its failed exclusive copies and preserves uncertain foreign or partial targets',
-    );
-
-    if (!run) return;
-
-    await run();
-  });
-
-  test('recovers orphan backups and restores the original after clone failure', async () => {
-    const run = simulationCases?.get('recovers orphan backups and restores the original after clone failure');
-
-    if (!run) return;
-
-    await run();
-  });
 });

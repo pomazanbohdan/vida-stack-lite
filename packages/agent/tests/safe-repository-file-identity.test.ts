@@ -22,7 +22,10 @@ test.skipIf(process.platform !== 'win32' && !safeRepositoryProviderAvailable)(
     let passed = false;
 
     try {
-      const observe = requireSafeRepositoryAccess(safeDir).observeFileIdentity;
+      const access = requireSafeRepositoryAccess(safeDir);
+      expect(access.platform).toBe(process.platform);
+      expect(access.provider).toBe(process.platform === 'win32' ? 'fs-safe-windows' : 'linux-proc-fd');
+      const observe = access.observeFileIdentity;
 
       if (!observe) throw new Error('native provider did not expose file identity');
       const data = path.join(safeDir, 'data');

@@ -8141,8 +8141,13 @@ export function detectSafeRepositoryAccess(repositoryRoot: string): SafeReposito
   reject(!safeRepositoryProviderAvailable, 'a native component-wise no-follow provider is not available on this host');
   reject(!fsSafePackageAttested(), 'fs-safe package attestation is not established');
 
-  const provider = linuxHandleProvider() ? 'linux-proc-fd' : 'fs-safe-windows';
+  const linux = linuxHandleProvider();
+  reject(
+    !linux && process.platform !== 'win32',
+    'a native component-wise no-follow provider is not available on this host',
+  );
 
+  const provider = linux ? 'linux-proc-fd' : 'fs-safe-windows';
   const factories = { 'fs-safe-windows': windowsAccess, 'linux-proc-fd': linuxAccess };
 
   return factories[provider](root);
