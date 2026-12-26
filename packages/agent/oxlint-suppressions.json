@@ -1715,23 +1715,6 @@
       "count": 1
     }
   },
-  "tests/public-ingress-boundary.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 5
-    }
-  },
   "tests/public-ingress-error-fallback.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -1855,11 +1838,6 @@
       "count": 1
     },
     "anti-slop/no-unknown-returns": {
-      "count": 4
-    }
-  },
-  "tests/runtime-package-resource-read.test.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
       "count": 4
     }
   },
