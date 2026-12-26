@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadForwardPayloadRuntime } from '../../../tooling/agent/controllers/forward-payload-runtime.ts';
+import { rejectionReason } from './helpers/expect-rejection.ts';
 
 const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,6 +30,24 @@ const files = {
 
 const fixtures: string[] = [];
 
+const inputs = Object.entries(files).map(([relative, source]) => {
+  const bytes = Buffer.from(source, 'utf8');
+
+  return { path: relative, bytes, sha256: hash(bytes), size: bytes.length };
+});
+
+const manifestFiles = inputs.map(({ path, sha256, size }) => ({ path, sha256, size }));
+
+const manifestBytes = Buffer.from(
+  JSON.stringify(
+    { schema: 'VidaAgentPreparedPayload/v1', files: manifestFiles, unresolved_integration_paths: [] },
+    null,
+    2,
+  ) + '\n',
+);
+
+const manifestSha = hash(manifestBytes);
+
 afterEach(() => {
   for (const fixture of fixtures.splice(0)) rmSync(fixture, { recursive: true, force: true });
 });
@@ -48,36 +67,24 @@ function createFixture() {
     path.join(installed, 'node_modules'),
     process.platform === 'win32' ? 'junction' : 'dir',
   );
-  const manifestFiles = [];
 
-  for (const [relative, source] of Object.entries(files)) {
-    const bytes = Buffer.from(source, 'utf8');
+  for (const { path: relative, bytes } of inputs) {
     const stagedFile = path.join(payload, relative);
     const installedFile = path.join(root, 'repository', relative);
     mkdirSync(path.dirname(stagedFile), { recursive: true });
     mkdirSync(path.dirname(installedFile), { recursive: true });
     writeFileSync(stagedFile, bytes);
     writeFileSync(installedFile, bytes);
-    manifestFiles.push({ path: relative, sha256: hash(bytes), size: bytes.length });
   }
 
-  const manifestBytes = Buffer.from(
-    JSON.stringify(
-      { schema: 'VidaAgentPreparedPayload/v1', files: manifestFiles, unresolved_integration_paths: [] },
-      null,
-      2,
-    ) + '\n',
-  );
-
   writeFileSync(path.join(payload, 'vida-agent-payload.manifest.v1.json'), manifestBytes);
-  const manifestSha = hash(manifestBytes);
 
   return { root: path.join(root, 'repository'), payload, manifestSha };
 }
 
 function alterInstalled(
   fixture: ReturnType<typeof createFixture>,
-  relative: string,
+  relative: typeof helperPath | typeof schemaPath,
   alteration: 'missing' | 'modified',
 ) {
   const file = path.join(fixture.root, relative);
@@ -88,28 +95,22 @@ function alterInstalled(
 
 async function expectDependencyDenial(
   fixture: ReturnType<typeof createFixture>,
-  relative: string,
+  relative: typeof helperPath | typeof schemaPath,
   alteration: 'missing' | 'modified',
 ) {
   alterInstalled(fixture, relative, alteration);
   // The real loader verifies the unchanged selected stage before inspecting installed bytes.
 
-  try {
-    await loadForwardPayloadRuntime(fixture.root, fixture.payload, fixture.manifestSha);
-    throw new Error('loader unexpectedly accepted installed dependency drift');
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const code: unknown = error instanceof Error && 'code' in error ? error.code : undefined;
-    const failurePath: unknown = error instanceof Error && 'path' in error ? error.path : undefined;
-    expect(message).not.toContain('PUBLIC_INGRESS_IMPORT_SENTINEL');
+  const error = await rejectionReason(loadForwardPayloadRuntime(fixture.root, fixture.payload, fixture.manifestSha));
+  expect(error).toBeInstanceOf(Error);
 
-    if (alteration === 'missing') {
-      expect(code).toBe('ENOENT');
-      expect(failurePath).toBe(path.join(fixture.root, relative));
-    } else {
-      expect(message).toContain(`forward payload runtime dependency differs: ${relative}`);
-    }
-  }
+  if (!(error instanceof Error)) throw error;
+  expect(error.message).not.toContain('PUBLIC_INGRESS_IMPORT_SENTINEL');
+
+  if (alteration === 'missing')
+    expect(error).toMatchObject({ code: 'ENOENT', path: path.join(fixture.root, relative) });
+  else expect(error.message).toBe(`forward payload runtime dependency differs: ${relative}`);
+  expect(readFileSync(path.join(fixture.payload, relative), 'utf8')).toBe(files[relative]);
 }
 
 describe('forward payload scope validator dependency custody', () => {

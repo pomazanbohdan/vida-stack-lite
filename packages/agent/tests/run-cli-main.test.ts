@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { inspectDevelopmentController } from '../bin/development-controller.ts';
 import { main } from '../bin/run.ts';
+import { rejectionReason } from './helpers/expect-rejection.ts';
 
 const controllerRoots = new Set<string>();
 const controllerUnavailable = 'Development controller root is unavailable.';
@@ -27,19 +28,19 @@ afterEach(() => {
 });
 
 async function controllerInspectionFailure(controllerRoot: string): Promise<NodeJS.ErrnoException> {
-  let failure: unknown;
-
-  try {
-    await inspectDevelopmentController({ controllerRoot });
-  } catch (error) {
-    failure = error;
-  }
-
-  expect(failure).toBeInstanceOf(Error);
+  const failure = await rejectionReason(inspectDevelopmentController({ controllerRoot }));
 
   if (!(failure instanceof Error)) throw new Error('Expected controller inspection to fail with an Error.');
 
   return failure;
+}
+
+async function expectUnavailable(root: string) {
+  const failure = await controllerInspectionFailure(root);
+  expect(failure.message).toBe(controllerUnavailable);
+  expect(failure.code).toBeUndefined();
+  expect(failure.cause).toBeInstanceOf(Error);
+  expect(failure.cause).toHaveProperty('code', 'ENOENT');
 }
 
 function io() {
@@ -56,7 +57,7 @@ function io() {
   };
 }
 
-type RunExecutor = (args: string[]) => Promise<void>;
+type RunExecutor = NonNullable<Parameters<typeof main>[0]>['execute'];
 
 async function invokeMain(args: string[] = [], execute?: RunExecutor) {
   const output = io();
@@ -72,16 +73,21 @@ async function invokeMain(args: string[] = [], execute?: RunExecutor) {
 
 const contractNextAction = 'Next action: inspect the exact work and check its issued contract before retrying.';
 
+function expectBlocked({ output, exit }: Awaited<ReturnType<typeof invokeMain>>, code: string, message: string) {
+  expect(output.errors).toEqual([
+    JSON.stringify({ schema: 'VidaAgentRunResult/v1', status: 'blocked', code, message }),
+  ]);
+  expect(output.logs).toEqual([]);
+  expect(exit.exitCode).toBe(1);
+}
+
+const invalidArguments = `Launcher arguments are incomplete or contain an unsupported option. ${contractNextAction}`;
+
 describe('development controller root diagnostics', () => {
   test('maps an absent physical root to a path-free domain error with ENOENT cause', async () => {
     const parent = controllerRootFixture();
     const root = path.join(parent, 'absent-root');
-    const failure = await controllerInspectionFailure(root);
-    expect(failure.message).toBe(controllerUnavailable);
-    expect(failure.cause).toBeInstanceOf(Error);
-
-    if (!(failure.cause instanceof Error)) throw new Error('Expected ENOENT to be retained as an Error cause.');
-    expect('code' in failure.cause ? failure.cause.code : undefined).toBe('ENOENT');
+    await expectUnavailable(root);
     expect(existsSync(root)).toBe(false);
   });
 
@@ -92,13 +98,9 @@ describe('development controller root diagnostics', () => {
     mkdirSync(target);
     symlinkSync(target, root, process.platform === 'win32' ? 'junction' : 'dir');
     rmSync(target, { recursive: true, force: true });
+    await expectUnavailable(root);
     expect(lstatSync(root).isSymbolicLink()).toBe(true);
-    const failure = await controllerInspectionFailure(root);
-    expect(failure.message).toBe(controllerUnavailable);
-    expect(failure.cause).toBeInstanceOf(Error);
-
-    if (!(failure.cause instanceof Error)) throw new Error('Expected ENOENT to be retained as an Error cause.');
-    expect('code' in failure.cause ? failure.cause.code : undefined).toBe('ENOENT');
+    expect(existsSync(target)).toBe(false);
   });
 
   test('keeps a later missing controller.json failure as its original ENOENT', async () => {
@@ -107,6 +109,7 @@ describe('development controller root diagnostics', () => {
     mkdirSync(root);
     const failure = await controllerInspectionFailure(root);
     expect(failure.code).toBe('ENOENT');
+    expect(failure.path).toBe(path.join(root, 'controller.json'));
     expect(failure.message).not.toBe(controllerUnavailable);
     expect(failure.cause).toBeUndefined();
   });
@@ -155,18 +158,20 @@ describe('development controller root diagnostics', () => {
     const result = spawnSync(
       process.execPath,
       ['--no-env-file', '--no-install', entrypoint, 'inspect', '--controller-root', root],
-      { cwd: path.resolve(import.meta.dirname, '..'), encoding: 'utf8' },
+      { cwd: path.resolve(import.meta.dirname, '..'), encoding: 'utf8', timeout: 3000, maxBuffer: 65536 },
     );
 
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.signal).toBeNull();
     expect(result.stdout).toBe('');
-    expect(JSON.parse(result.stderr.trim())).toEqual({
-      status: 'blocked',
-      code: 'GAP-DEVELOPMENT-CONTROLLER-001',
-      message: controllerUnavailable,
-    });
+    expect(result.stderr).toBe(
+      JSON.stringify({
+        status: 'blocked',
+        code: 'GAP-DEVELOPMENT-CONTROLLER-001',
+        message: controllerUnavailable,
+      }) + '\n',
+    );
     expect(existsSync(root)).toBe(false);
   });
 });
@@ -174,25 +179,24 @@ describe('development controller root diagnostics', () => {
 describe('vida-agent run CLI main', () => {
   test('does nothing when imported', async () => {
     let executed = false;
+    const output = io();
+    const exit = { exitCode: 17 };
     await main({
       isMain: false,
+      io: output.value,
+      exit,
       execute: async () => {
         executed = true;
       },
     });
     expect(executed).toBe(false);
+    expect(output.logs).toEqual([]);
+    expect(output.errors).toEqual([]);
+    expect(exit.exitCode).toBe(17);
   });
 
   test('writes object results as JSON', async () => {
-    const output = io();
-    const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
-    await main({
-      isMain: true,
-      args: ['--value'],
-      io: output.value,
-      exit,
-      execute: async (args: string[]) => ({ args }),
-    });
+    const { output, exit } = await invokeMain(['--value'], async (args) => ({ args }));
     expect(output.logs).toEqual(['{"args":["--value"]}']);
     expect(output.errors).toEqual([]);
     expect(exit.exitCode).toBeUndefined();
@@ -210,34 +214,16 @@ describe('vida-agent run CLI main', () => {
   test('maps known failures to public error output', async () => {
     const failure = Object.assign(new Error('private details'), { code: 'GAP-VIDA-RUN-CLI-001' });
 
-    const { output, exit } = await invokeMain([], async () => {
+    const result = await invokeMain([], async () => {
       throw failure;
     });
 
-    expect(output.errors).toEqual([
-      JSON.stringify({
-        schema: 'VidaAgentRunResult/v1',
-        status: 'blocked',
-        code: 'GAP-VIDA-RUN-CLI-001',
-        message: `Launcher arguments are incomplete or contain an unsupported option. ${contractNextAction}`,
-      }),
-    ]);
-    expect(output.logs).toEqual([]);
-    expect(exit.exitCode).toBe(1);
+    expectBlocked(result, 'GAP-VIDA-RUN-CLI-001', invalidArguments);
   });
 
   test('uses the real default run parser for an unsupported option', async () => {
-    const { output, exit } = await invokeMain(['--invalid-ci-option']);
-    expect(output.errors).toEqual([
-      JSON.stringify({
-        schema: 'VidaAgentRunResult/v1',
-        status: 'blocked',
-        code: 'GAP-VIDA-RUN-CLI-001',
-        message: `Launcher arguments are incomplete or contain an unsupported option. ${contractNextAction}`,
-      }),
-    ]);
-    expect(output.logs).toEqual([]);
-    expect(exit.exitCode).toBe(1);
+    const result = await invokeMain(['--invalid-ci-option']);
+    expectBlocked(result, 'GAP-VIDA-RUN-CLI-001', invalidArguments);
   });
 
   test('recognized CLI codes take precedence over misleading lifecycle wording', async () => {
@@ -254,20 +240,11 @@ describe('vida-agent run CLI main', () => {
         { code },
       );
 
-      const { output, exit } = await invokeMain([], async () => {
+      const result = await invokeMain([], async () => {
         throw failure;
       });
 
-      expect(output.errors).toEqual([
-        JSON.stringify({
-          schema: 'VidaAgentRunResult/v1',
-          status: 'blocked',
-          code,
-          message: `${publicMessage} ${contractNextAction}`,
-        }),
-      ]);
-      expect(output.logs).toEqual([]);
-      expect(exit.exitCode).toBe(1);
+      expectBlocked(result, code, publicMessage + ' ' + contractNextAction);
     }
   });
 
@@ -295,37 +272,23 @@ describe('vida-agent run CLI main', () => {
     for (const control of controls) {
       const failure = Object.assign(new Error(control.message), control.code ? { code: control.code } : {});
 
-      const { output, exit } = await invokeMain([], async () => {
+      const result = await invokeMain([], async () => {
         throw failure;
       });
 
-      expect(output.errors).toEqual([
-        JSON.stringify({
-          schema: 'VidaAgentRunResult/v1',
-          status: 'blocked',
-          code: control.code ?? 'GAP-VIDA-RUN-EXECUTION-001',
-          message: control.expected,
-        }),
-      ]);
-      expect(output.logs).toEqual([]);
-      expect(exit.exitCode).toBe(1);
+      expectBlocked(result, control.code ?? 'GAP-VIDA-RUN-EXECUTION-001', control.expected);
     }
   });
 
   test('maps unknown failures to the stable fallback', async () => {
-    const { output, exit } = await invokeMain([], async () => {
+    const result = await invokeMain([], async () => {
       throw new Error('private details');
     });
 
-    expect(output.errors).toEqual([
-      JSON.stringify({
-        schema: 'VidaAgentRunResult/v1',
-        status: 'blocked',
-        code: 'GAP-VIDA-RUN-EXECUTION-001',
-        message: `The requested run was blocked by runtime validation. ${contractNextAction}`,
-      }),
-    ]);
-    expect(output.logs).toEqual([]);
-    expect(exit.exitCode).toBe(1);
+    expectBlocked(
+      result,
+      'GAP-VIDA-RUN-EXECUTION-001',
+      'The requested run was blocked by runtime validation. ' + contractNextAction,
+    );
   });
 });

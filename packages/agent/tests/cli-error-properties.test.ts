@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readCliErrorProperty } from '../bin/cli-error-properties.ts';
@@ -58,9 +59,8 @@ test('caught error property reading denies primitives and preserves missing valu
 
 test('caught error property reading preserves own, inherited and callable values', () => {
   const inherited = { message: 'inherited' };
-  const own: Record<string, unknown> = {};
+  const own = { exitCode: 9 };
   Object.setPrototypeOf(own, inherited);
-  own.exitCode = 9;
   const callable = Object.assign(() => undefined, { code: 'CALLABLE' });
   expect(readCliErrorProperty(own, 'message')).toBe('inherited');
   expect(readCliErrorProperty(own, 'exitCode')).toBe(9);
@@ -121,15 +121,10 @@ test('caught error property reading propagates getter and proxy failures by iden
       },
     ),
   ]) {
-    let observed: unknown;
-
-    try {
-      readCliErrorProperty(value, 'message');
-    } catch (error) {
-      observed = error;
-    }
-
-    expect(observed).toBe(sentinel);
+    assert.throws(
+      () => readCliErrorProperty(value, 'message'),
+      (error) => error === sentinel,
+    );
   }
 });
 
@@ -142,8 +137,9 @@ test('caught error TS helper is included in the actual package and standalone di
       ? Object.getOwnPropertyDescriptor(manifest, 'files')?.value
       : undefined;
 
-  expect(files).toContain('bin/cli-error-properties.ts');
-  expect(files).not.toContain('bin/cli-error-properties.mjs');
-  expect(standaloneDiscoveryFiles).toContain('bin/cli-error-properties.ts');
-  expect(standaloneDiscoveryFiles).not.toContain('bin/cli-error-properties.mjs');
+  for (const entries of [files, standaloneDiscoveryFiles]) {
+    assert.ok(Array.isArray(entries));
+    expect(entries.filter((entry) => entry === 'bin/cli-error-properties.ts')).toHaveLength(1);
+    expect(entries).not.toContain('bin/cli-error-properties.mjs');
+  }
 });

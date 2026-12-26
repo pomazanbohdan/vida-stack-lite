@@ -9,7 +9,7 @@ import {
 } from '../tooling/sdk-artifact-capture.ts';
 import { expectedJavascriptFiles } from '../tooling/maintained-source-inventory.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
-import { sdkArtifactFixture } from './helpers/sdk-artifact-fixture.ts';
+import { sdkArtifactData, sdkArtifactFixture } from './helpers/sdk-artifact-fixture.ts';
 
 const roots: string[] = [];
 
@@ -48,34 +48,33 @@ test('captured-byte validation matches the bounded reader', async () => {
   const asyncCapture = await captureSelectedSdkJavascriptOutputs(value.root, value.selectedInputs);
   expect(sync.evidence).toBe(asyncCapture.evidence);
   expect(sync.paths).toEqual(asyncCapture.paths);
-  const member = sync.paths[0];
 
-  if (!member) throw new Error('fixture member is missing');
-  expect(sync.readBytes(member)).toEqual(asyncCapture.readBytes(member));
+  for (const { path, bytes } of value.outputs) {
+    artifacts.get(path)?.fill(0);
+    expect(sync.readBytes(path)).toEqual(bytes);
+    expect(asyncCapture.readBytes(path)).toEqual(bytes);
+  }
+
+  expect(() => sync.readBytes('dist/src/missing.js')).toThrow(/was not captured/u);
 });
 
 test('captured-byte validation denies stale selected inputs and missing or changed outputs synchronously', () => {
-  const value = fixture();
+  const value = sdkArtifactData();
+
+  const validate = (artifacts: Map<string, Buffer>, inputs = value.selectedInputs) =>
+    captureSelectedSdkJavascriptOutputsFromCapturedBytes(import.meta.dir, inputs, artifacts);
+
   const staleInputs = new Map(value.selectedInputs);
   staleInputs.set('src/nested/transitive.ts', Buffer.from('export const other = true;\n'));
-  expect(() =>
-    captureSelectedSdkJavascriptOutputsFromCapturedBytes(value.root, staleInputs, value.artifacts()),
-  ).toThrow(/selected package formation bytes/u);
-
-  const missingOutput = value.artifacts();
-  missingOutput.delete(value.outputs[0]?.path ?? '');
-  expect(() =>
-    captureSelectedSdkJavascriptOutputsFromCapturedBytes(value.root, value.selectedInputs, missingOutput),
-  ).toThrow(/JavaScript is missing/u);
-
-  const changedOutput = value.artifacts();
+  expect(() => validate(value.artifacts(), staleInputs)).toThrow(/selected package formation bytes/u);
   const output = value.outputs[0];
 
   if (!output) throw new Error('fixture output is missing');
-  changedOutput.set(output.path, Buffer.from('changed emitted bytes\n'));
-  expect(() =>
-    captureSelectedSdkJavascriptOutputsFromCapturedBytes(value.root, value.selectedInputs, changedOutput),
-  ).toThrow(/differs from its formation receipt/u);
+  const artifacts = value.artifacts();
+  expect(artifacts.delete(output.path)).toBe(true);
+  expect(() => validate(artifacts)).toThrow(/JavaScript is missing/u);
+  artifacts.set(output.path, Buffer.from('changed emitted bytes\n'));
+  expect(() => validate(artifacts)).toThrow(/differs from its formation receipt/u);
 });
 
 test('rejects stale selected transitive source bytes even when the receipt is self-consistent', async () => {
@@ -138,27 +137,20 @@ test('rejects missing, foreign, byte-count and digest-tampered JavaScript output
   value.writeReceipt(foreign);
   await expectRejection(captureSelectedSdkJavascriptOutputs(value.root, value.selectedInputs), /exact four/u);
 
-  const count = value.receipt();
-  const firstCount = count.outputs[0];
+  for (const field of ['bytes', 'sha256']) {
+    const receipt = value.receipt();
+    const first = receipt.outputs[0];
 
-  if (!firstCount) throw new Error('fixture output row is missing');
-  count.outputs[0] = { ...firstCount, bytes: firstCount.bytes + 1 };
-  value.writeReceipt(count);
-  await expectRejection(
-    captureSelectedSdkJavascriptOutputs(value.root, value.selectedInputs),
-    /differs from its formation receipt/u,
-  );
+    if (!first) throw new Error('fixture output row is missing');
 
-  const digest = value.receipt();
-  const firstDigest = digest.outputs[0];
-
-  if (!firstDigest) throw new Error('fixture output row is missing');
-  digest.outputs[0] = { ...firstDigest, sha256: '0'.repeat(64) };
-  value.writeReceipt(digest);
-  await expectRejection(
-    captureSelectedSdkJavascriptOutputs(value.root, value.selectedInputs),
-    /differs from its formation receipt/u,
-  );
+    if (field === 'bytes') first.bytes++;
+    else first.sha256 = '0'.repeat(64);
+    value.writeReceipt(receipt);
+    await expectRejection(
+      captureSelectedSdkJavascriptOutputs(value.root, value.selectedInputs),
+      /differs from its formation receipt/u,
+    );
+  }
 });
 
 test('rejects a linked emitted JavaScript member through the bounded reader', async () => {

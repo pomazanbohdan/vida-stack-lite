@@ -3,40 +3,31 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test } from 'bun:test';
+import { afterAll, beforeAll, test } from 'bun:test';
 import { rejectFocusedTests } from '../tooling/focused-test-guard.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function fixture(filenameSuffix = '.ts') {
-  const directory = mkdtempSync(path.join(tmpdir(), 'focused-test-guard-'));
+let directory: string;
+let serial = 0;
 
-  return {
-    file: path.join(directory, `sample.test${filenameSuffix}`),
-    clean: () => rmSync(directory, { recursive: true, force: true }),
-  };
+beforeAll(() => {
+  directory = mkdtempSync(path.join(tmpdir(), 'focused-test-guard-'));
+});
+
+afterAll(() => {
+  if (directory) rmSync(directory, { recursive: true, force: true });
+});
+
+function acceptsSource(source: string, suffix = '.ts') {
+  const file = path.join(directory, 'sample-' + ++serial + '.test' + suffix);
+  writeFileSync(file, source, { flag: 'wx' });
+
+  return rejectFocusedTests(packageRoot, [file]);
 }
 
-async function rejectsSource(source: string, filenameSuffix = '.ts'): Promise<void> {
-  const temporary = fixture(filenameSuffix);
-
-  try {
-    writeFileSync(temporary.file, source);
-    await assert.rejects(rejectFocusedTests(packageRoot, [temporary.file]), /Focused test is forbidden/);
-  } finally {
-    temporary.clean();
-  }
-}
-
-async function acceptsSource(source: string, filenameSuffix = '.ts'): Promise<void> {
-  const temporary = fixture(filenameSuffix);
-
-  try {
-    writeFileSync(temporary.file, source);
-    await rejectFocusedTests(packageRoot, [temporary.file]);
-  } finally {
-    temporary.clean();
-  }
+async function rejectsSource(source: string, suffix = '.ts') {
+  await assert.rejects(acceptsSource(source, suffix), /Focused test is forbidden: .*:\d+$/u);
 }
 
 test('rejects named aliases, computed focus, and local alias chains', async () => {
@@ -119,14 +110,7 @@ test('uses lexical binding identity when aliases and focused properties share na
 });
 
 test('reports the source line for implicit global focus', async () => {
-  const temporary = fixture();
-
-  try {
-    writeFileSync(temporary.file, "\n\ntest.only('focused', () => {});\n");
-    await assert.rejects(rejectFocusedTests(packageRoot, [temporary.file]), /Focused test is forbidden: .*:3$/u);
-  } finally {
-    temporary.clean();
-  }
+  await assert.rejects(acceptsSource("\n\ntest.only('focused', () => {});\n"), /Focused test is forbidden: .*:3$/u);
 });
 
 test('preserves imported test provenance through catch var and ordinary lexical shadowing', async () => {
@@ -147,30 +131,13 @@ test('parses standard TypeScript generic arrows and angle type assertions', asyn
 });
 
 test('parses JSX files while still detecting focused aliases', async () => {
-  await rejectsSource(
-    `import { test as check } from 'bun:test';
-    const view = <section />;
-    check.only('focused', () => view);`,
-    '.tsx',
-  );
-  await acceptsSource(
-    `import { test } from 'bun:test';
-    const view = <section />;
-    test('ordinary', () => view);`,
-    '.tsx',
-  );
-  await rejectsSource(
-    `import { test as check } from 'bun:test';
-    const view = <section />;
-    check.only('focused', () => view);`,
-    '.jsx',
-  );
-  await acceptsSource(
-    `import { test } from 'bun:test';
-    const view = <section />;
-    test('ordinary', () => view);`,
-    '.jsx',
-  );
+  for (const suffix of ['.tsx', '.jsx']) {
+    await rejectsSource(
+      "import {test as check} from 'bun:test'; const view=<section/>;check.only('focused',()=>view);",
+      suffix,
+    );
+    await acceptsSource("import {test} from 'bun:test';const view=<section/>;test('ordinary',()=>view);", suffix);
+  }
 });
 
 test('detects focused aliases inside TypeScript angle assertions', async () => {

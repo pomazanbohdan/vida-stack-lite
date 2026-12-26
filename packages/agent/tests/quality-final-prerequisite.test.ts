@@ -17,7 +17,22 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const originalBudgetPlan = process.env.VIDA_CRAP_BUDGET_PLAN;
 const temporaryRoots: string[] = [];
 
-test('scoped lower-bound proof preserves ceilings without admitting historical measurements', () => {
+function coverageInputs(): CoverageInputs {
+  return {
+    sources: [],
+    source_fingerprint: 'a'.repeat(64),
+    tests: [],
+    test_selection: { mode: 'full-current-test-set', tests: [] },
+    test_inputs: [],
+    test_fingerprint: 'b'.repeat(64),
+    tool_inputs: [],
+    tool_fingerprint: 'c'.repeat(64),
+    module_inputs: [],
+    input_bytes: {},
+  };
+}
+
+function correspondence() {
   const original = [{ identity: 'original', complexity: 3 }];
   const current = [{ identity: 'current', complexity: 2, coverage: 1, crap: 2 }];
 
@@ -32,6 +47,11 @@ test('scoped lower-bound proof preserves ceilings without admitting historical m
     },
   ];
 
+  return { original, current, budget };
+}
+
+test('scoped lower-bound proof preserves ceilings without admitting historical measurements', () => {
+  const { original, current, budget } = correspondence();
   const [row] = scopedCrapFunctionProof(original, current, budget);
   expect(row).toMatchObject({ original_source_complexity: 3, conservative_crap_ceiling: 3, complexity: 2, crap: 2 });
   expect(row).not.toHaveProperty('baseline_coverage');
@@ -54,33 +74,9 @@ test('scoped lower-bound proof preserves ceilings without admitting historical m
 });
 
 test('scoped v1 producer builds the same serialized report without mutating its inputs', () => {
-  const functions = scopedCrapFunctionProof(
-    [{ identity: 'original', complexity: 3 }],
-    [{ identity: 'current', complexity: 2, coverage: 1, crap: 2 }],
-    [
-      {
-        identity: 'original',
-        current_identity: 'current',
-        baseline_complexity: 3,
-        max_complexity: 3,
-        max_crap: 12,
-        rationale: 'Frozen synthetic unit correspondence',
-      },
-    ],
-  );
-
-  const inputs: CoverageInputs = {
-    sources: [],
-    source_fingerprint: 'a'.repeat(64),
-    tests: [],
-    test_selection: { mode: 'full-current-test-set', tests: [] },
-    test_inputs: [],
-    test_fingerprint: 'b'.repeat(64),
-    tool_inputs: [],
-    tool_fingerprint: 'c'.repeat(64),
-    module_inputs: [],
-    input_bytes: {},
-  };
+  const { original, current, budget } = correspondence();
+  const functions = scopedCrapFunctionProof(original, current, budget);
+  const inputs = coverageInputs();
 
   const input = {
     contour: 'sample',
@@ -133,18 +129,7 @@ test('scoped v1 producer builds the same serialized report without mutating its 
 });
 
 test('final quality rejects a perfect selected mutation pilot even with matching input identities', () => {
-  const inputs: CoverageInputs = {
-    sources: [],
-    source_fingerprint: 'a'.repeat(64),
-    tests: [],
-    test_selection: { mode: 'full-current-test-set', tests: [] },
-    test_inputs: [],
-    test_fingerprint: 'b'.repeat(64),
-    tool_inputs: [],
-    tool_fingerprint: 'c'.repeat(64),
-    module_inputs: [],
-    input_bytes: {},
-  };
+  const inputs = coverageInputs();
 
   const summary = {
     schema: 'CandidateMutationReport/v4',
@@ -248,37 +233,20 @@ test('final quality budget preflight rejects malformed, incomplete, non-exhausti
   const root = fixtureRoot();
   const planPath = path.join(root, 'plan.json');
 
-  const plan = {
-    schema: 'VidaCrapBudgetPlan/v1',
-    baseline_ref: 'b549951',
-    baseline_coverage_report_ref: 'packages/agent/coverage/bun-unified/coverage-final.json',
-    baseline_coverage_report_sha256: 'a'.repeat(64),
-    baseline_functions: [],
-    new_functions: [],
-    removed_functions: [],
-    new_sources: [],
-    removed_sources: [],
-  };
+  const plan = prerequisitePlan('packages/agent/coverage/bun-unified/coverage-final.json');
+  process.env.VIDA_CRAP_BUDGET_PLAN = planPath;
+  writeFileSync(planPath, '{');
+  expect(await rejectionReason(readBudgetPlan())).toBeInstanceOf(SyntaxError);
 
-  const cases: { name: string; bytes: string }[] = [
-    { name: 'malformed JSON', bytes: '{' },
-    {
-      name: 'incomplete exact disposition arrays',
-      bytes: JSON.stringify({ ...plan, removed_sources: undefined }),
-    },
-    { name: 'no baseline or removed function dispositions', bytes: JSON.stringify(plan) },
-    { name: 'explicitly non-exhaustive plan', bytes: JSON.stringify({ ...plan, exhaustive: false }) },
-    {
-      name: 'explicitly non-executable plan',
-      bytes: JSON.stringify({ ...plan, status: 'SOURCE_LINEAGE_ONLY_NON_EXECUTABLE_NOT_EXHAUSTIVE' }),
-    },
-    { name: 'wrong published baseline', bytes: JSON.stringify({ ...plan, baseline_ref: 'different-baseline' }) },
-  ];
-
-  for (const item of cases) {
-    writeFileSync(planPath, item.bytes);
-    process.env.VIDA_CRAP_BUDGET_PLAN = planPath;
-    await expectRejection(readBudgetPlan(), /./u);
+  for (const [change, reason] of [
+    [{ removed_sources: undefined }, /exact source\/function addition\/removal arrays/u],
+    [{ baseline_functions: [] }, /must include published baseline function dispositions/u],
+    [{ exhaustive: false }, /non-executable or non-exhaustive/u],
+    [{ status: 'SOURCE_LINEAGE_ONLY_NON_EXECUTABLE_NOT_EXHAUSTIVE' }, /non-executable or non-exhaustive/u],
+    [{ baseline_ref: 'different-baseline' }, /schema or published baseline ref/u],
+  ] as const) {
+    writeFileSync(planPath, JSON.stringify({ ...plan, ...change }));
+    await expectRejection(readBudgetPlan(), reason);
   }
 });
 
@@ -294,7 +262,7 @@ test('final quality budget preflight rejects a missing frozen plan before creati
   const missingPath = path.join(root, 'missing-plan.json');
   process.env.VIDA_CRAP_BUDGET_PLAN = missingPath;
   const failure = await rejectionReason(readBudgetPlan());
-  expect(failure).toBeInstanceOf(Error);
+  expect(failure).toHaveProperty('code', 'ENOENT');
 
   if (!(failure instanceof Error)) throw new Error('Budget preflight rejection is not an Error');
   expect(failure.message).toContain('ENOENT');

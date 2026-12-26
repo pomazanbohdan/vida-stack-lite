@@ -82,8 +82,10 @@ test('historical JUnit rejects Bun 1.5 uncaught, flaky and unknown records fail-
     xml.replace('<testsuites', '<testsuites><system-out>noise</system-out>'),
     // 1.5 counter drift must still reconcile fail-closed.
     xml.replace('tests="288"', 'tests="287"'),
-  ])
+  ]) {
+    expect(changed).not.toBe(xml);
     expect(() => historicalReferenceJUnit(Buffer.from(changed), fixtureRoot, selected)).toThrow();
+  }
 });
 
 const probeFile = 'tests/probe.test.ts';
@@ -120,19 +122,16 @@ test('mutation JUnit counts Bun 1.5 shape outcomes and tolerates its new attribu
 
   // The parser counts a file suite's direct cases before its nested suites.
   expect(observed).toEqual(['unhandled probe:failed', 'passes:passed', 'fails:failed', 'skipped one:skipped']);
-  expect(totals.tests).toBe(4);
-  expect(totals.assertions).toBe(2);
-  expect(totals.failures).toBe(2);
-  expect(totals.errors).toBe(0);
-  expect(totals.skipped).toBe(1);
+  expect(totals).toMatchObject({ tests: 4, assertions: 2, failures: 2, errors: 0, skipped: 1 });
 });
 
 test('mutation JUnit denies 1.5 uncaught failures and proves a body-killed outcome', () => {
   // An unhandled-rejection record is not a proven Bun assertion failure.
-  expect(() => junitOutcome(mutation15Fixture(), [probeFile])).toThrow();
+  const xml = mutation15Fixture();
+  expect(() => junitOutcome(xml, [probeFile])).toThrow(/not proven to be a Bun assertion failure/u);
 
   // Assertion failures without body proof stay unproven (1.5 shape, no uncaught record).
-  const noUncaught = mutation15Fixture().replace(
+  const noUncaught = xml.replace(
     '<failure type="Error" message="probe-unhandled" uncaught="true">Error: probe-unhandled&#10;</failure>',
     '<failure type="AssertionError" message="m">AssertionError: m</failure>',
   );
@@ -160,5 +159,6 @@ test('mutation JUnit denies 1.5 uncaught failures and proves a body-killed outco
     },
   ];
 
+  expect(junitOutcome(killed, [probeFile]).outcome).toBe('unproven');
   expect(junitOutcome(killed, [probeFile], [], bodyEvents).outcome).toBe('killed');
 });

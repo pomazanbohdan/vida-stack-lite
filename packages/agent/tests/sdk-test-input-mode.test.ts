@@ -30,7 +30,7 @@ function captureFixture(
   return { root, ...sdkArtifactFixture(root, identity) };
 }
 
-function deliveryFixture(receipt: unknown): string {
+function deliveryFixture(receipt: { schema: string; purpose: string }): string {
   const root = temporaryRoot('sdk-test-input-delivery-');
   mkdirSync(path.join(root, 'dist'));
   writeFileSync(path.join(root, 'dist/sdk-formation.json'), JSON.stringify(receipt) + '\n');
@@ -68,6 +68,7 @@ test('captured SDK test inputs accept the exact test receipt and return owned em
   const returned = captured.readBytes(output.path);
   returned[0] = 0;
   expect(captured.readBytes(output.path)).toEqual(output.bytes);
+  expect(Object.isFrozen(captured.paths)).toBe(true);
 });
 
 test.each([
@@ -81,7 +82,6 @@ test.each([
 
 test.each(['input', 'output', 'version'] as const)('test input receipt rejects %s drift', async (drift) => {
   const value = captureFixture();
-  const receipt = value.receipt();
 
   if (drift === 'input') {
     const changed = new Map(value.selectedInputs);
@@ -107,6 +107,7 @@ test.each(['input', 'output', 'version'] as const)('test input receipt rejects %
     return;
   }
 
+  const receipt = value.receipt();
   receipt.version = '9.9.9';
   value.writeReceipt(receipt);
   await expectRejection(
@@ -143,8 +144,10 @@ test('public SDK delivery rejects a product-labeled receipt carrying test purpos
 });
 
 test('SDK readiness skips non-SDK selections before package access', async () => {
-  const root = path.join(os.tmpdir(), 'not-the-agent-package');
+  const root = path.join(temporaryRoot('sdk-selection-'), 'absent');
   expect(await ensureSdkCoverageInputsForTests({ root, tests: ['tests/configured-workflow.test.ts'] })).toBeUndefined();
+
+  expect(existsSync(root)).toBe(false);
 
   for (const file of [
     'tests/sdk-package-compatibility.test.ts',

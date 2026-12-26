@@ -39,14 +39,21 @@ for (const [label, cases] of [
   ['selected error', [{ name: selectedName, state: 'error' }]],
 ] satisfies [string, Case[]][]) {
   test(`runtime diagnostic rejects ${label}`, () => {
-    expect(() => validateRuntimeDiagnosticJUnit(report(cases))).toThrow();
+    expect(() => validateRuntimeDiagnosticJUnit(report(cases))).toThrow(
+      /exact single passing diagnostic case required/u,
+    );
   });
 }
 
 test('runtime diagnostic retains exact JUnit file and counter attribution', () => {
-  expect(() => validateRuntimeDiagnosticJUnit(report([{ name: selectedName }], 'foreign.test.ts'))).toThrow();
+  expect(() => validateRuntimeDiagnosticJUnit(report([{ name: selectedName }], 'foreign.test.ts'))).toThrow(
+    /selected test files|binding/u,
+  );
   expect(() =>
     validateRuntimeDiagnosticJUnit(report([{ name: selectedName }]).replace('tests="1"', 'tests="2"')),
-  ).toThrow();
+  ).toThrow(/counter does not match/u);
+  expect(() =>
+    validateRuntimeDiagnosticJUnit(report([{ name: selectedName }, { name: 'other', state: 'error' }])),
+  ).toThrow(/exact single passing diagnostic case required/u);
   expect(() => validateRuntimeDiagnosticJUnit('<not-xml')).toThrow();
 });

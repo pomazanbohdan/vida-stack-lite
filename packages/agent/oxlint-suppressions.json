@@ -1094,11 +1094,6 @@
       "count": 1
     }
   },
-  "tests/cli-error-properties.test.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/config-rebind-schema-contract.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
@@ -1168,14 +1163,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
-    }
-  },
-  "tests/development-controller-observation.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 5
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
     }
   },
   "tests/development-controller.test.ts": {
@@ -1378,6 +1365,11 @@
   "tests/helpers/delivered-work-continuation-fixture.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
+    }
+  },
+  "tests/helpers/development-observation-fixture.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
     }
   },
   "tests/helpers/documentation-policy-fixture.ts": {
@@ -1589,7 +1581,7 @@
       "count": 5
     },
     "anti-slop/no-unknown-returns": {
-      "count": 5
+      "count": 3
     }
   },
   "tests/historical-terminal-synthesis-capture.test.ts": {
@@ -1991,11 +1983,6 @@
       "count": 2
     }
   },
-  "tests/sdk-test-input-mode.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/session-engine-frontier.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
@@ -2077,11 +2064,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
-    }
-  },
-  "tests/windows-live-attestation.test.ts": {
-    "anti-slop/no-unknown-returns": {
-      "count": 2
     }
   },
   "tests/windows-readonly-metadata.test.ts": {

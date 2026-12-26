@@ -9,7 +9,7 @@ import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
 
 const roots = ['packages/agent', 'packages/codex', 'tests/agent', 'tooling/agent', '.githooks'];
 
-let temporaryRoots: string[] = [];
+const temporaryRoots: string[] = [];
 
 function fixture(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ts-only-source-gate-'));
@@ -37,12 +37,12 @@ function compileFiles(packageRoot: string, root: string, files: readonly string[
     cwd: packageRoot,
     encoding: 'utf8',
     windowsHide: true,
+    timeout: 30_000,
   });
 }
 
 afterEach(() => {
-  for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
-  temporaryRoots = [];
+  for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 describe('TS-only maintained source gate', () => {
@@ -93,13 +93,10 @@ describe('TS-only maintained source gate', () => {
 
     const result = scanMaintainedSources(root);
 
-    expect(result.generatedExcludedPaths).toEqual(['packages/agent/node_modules', 'packages/codex/node_modules']);
-    expect(result.counts.files).toBe(baseline.counts.files);
-    expect(result.counts.typescript).toBe(baseline.counts.typescript);
-    expect(result.counts.javascriptViolations).toBe(baseline.counts.javascriptViolations);
-    expect(result.codeFiles).toEqual(baseline.codeFiles);
-    expect(result.typescriptFiles).toEqual(baseline.typescriptFiles);
-    expect(result.violations).toEqual(baseline.violations);
+    expect(result).toEqual({
+      ...baseline,
+      generatedExcludedPaths: ['packages/agent/node_modules', 'packages/codex/node_modules'],
+    });
   });
 
   test('continues to reject links at source, unknown dependency, and other generated boundaries', () => {
@@ -220,7 +217,8 @@ describe('TS-only maintained source gate', () => {
     const result = compileFiles(path.resolve(process.cwd()), root, files);
 
     expect(result.error).toBeUndefined();
-    expect(result.status).not.toBe(0);
+    expect(result.signal).toBeNull();
+    expect(result.status).toBe(1);
     expect(`${result.stdout}${result.stderr}`).toContain('TS2322');
   });
 
@@ -264,7 +262,7 @@ describe('TS-only maintained source gate', () => {
       'export type StateVersion = { revision: number; digest: string };\nexport type WorkIdentity = { repository_id: string; project_ids: string[]; integrations_digest: string; work_id: string };\n',
     );
     const success = await run('success');
-    expect(success.exitCode).toBe(0);
+    expect(success).toMatchObject({ exitCode: 0, signal: null, timedOut: false, spawnError: null });
     expect(success.output_capture?.complete).toBe(true);
     expect(success.processCustody?.processGroupTerminationObserved).toBe(true);
     expect(readFileSync(path.join(root, 'success.stdout.log'), 'utf8')).toContain('0 diagnostics');
@@ -287,7 +285,7 @@ describe('TS-only maintained source gate', () => {
     const root = fixture();
     rmSync(path.join(root, 'tests/agent'), { recursive: true });
 
-    expect(() => scanMaintainedSources(root)).toThrow();
+    expect(() => scanMaintainedSources(root)).toThrow(/ENOENT/u);
   });
 
   test('fails closed on symlinks and unsupported or root-selecting CLI arguments', () => {

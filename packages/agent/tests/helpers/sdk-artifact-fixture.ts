@@ -5,10 +5,7 @@ import { expectedJavascriptFiles } from '../../tooling/maintained-source-invento
 
 type SdkArtifactIdentity = { schema: string; purpose?: string };
 
-export function sdkArtifactFixture(
-  root: string,
-  identity: SdkArtifactIdentity = { schema: 'CandidatePackageBuild/v1' },
-) {
+export function sdkArtifactData(identity: SdkArtifactIdentity = { schema: 'CandidatePackageBuild/v1' }) {
   const outputs = expectedJavascriptFiles.map((file, index) => ({
     path: `dist/src/${file}`,
     bytes: Buffer.from(`export const member${index} = ${index};\n`),
@@ -23,18 +20,6 @@ export function sdkArtifactFixture(
     ['src/trusted-host.ts', Buffer.from('export const trustedHost = true;\n')],
     ['tooling/build-package.ts', Buffer.from('export const builder = true;\n')],
   ]);
-
-  for (const [relative, bytes] of selectedInputs) {
-    const destination = path.join(root, relative);
-    mkdirSync(path.dirname(destination), { recursive: true });
-    writeFileSync(destination, bytes);
-  }
-
-  for (const output of outputs) {
-    const destination = path.join(root, output.path);
-    mkdirSync(path.dirname(destination), { recursive: true });
-    writeFileSync(destination, output.bytes);
-  }
 
   const receipt = () => {
     const baseReceipt: SdkArtifactIdentity = { schema: identity.schema };
@@ -57,18 +42,31 @@ export function sdkArtifactFixture(
     });
   };
 
-  const writeReceipt = (value = receipt()) => {
-    mkdirSync(path.join(root, 'dist'), { recursive: true });
-    writeFileSync(path.join(root, 'dist/sdk-formation.json'), JSON.stringify(value) + '\n');
-  };
-
-  writeReceipt();
-
   const artifacts = () =>
     new Map<string, Buffer>([
       ['dist/sdk-formation.json', Buffer.from(JSON.stringify(receipt()) + '\n')],
       ...outputs.map(({ path: file, bytes }) => [file, Buffer.from(bytes)] as const),
     ]);
 
-  return { outputs, selectedInputs, receipt, writeReceipt, artifacts };
+  return { outputs, selectedInputs, receipt, artifacts };
+}
+
+export function sdkArtifactFixture(root: string, identity?: SdkArtifactIdentity) {
+  const data = sdkArtifactData(identity);
+  const { receipt, outputs } = data;
+  // Only emitted bytes cross the filesystem boundary. Source inputs come from the selected snapshot.
+
+  for (const output of outputs) {
+    const file = path.join(root, output.path);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, output.bytes);
+  }
+
+  const writeReceipt = (value = receipt()) => {
+    writeFileSync(path.join(root, 'dist/sdk-formation.json'), JSON.stringify(value) + '\n');
+  };
+
+  writeReceipt();
+
+  return { ...data, writeReceipt };
 }

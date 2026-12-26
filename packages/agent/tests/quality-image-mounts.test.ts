@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { linkFixturePath } from '../tooling/admission-gate-fixture.ts';
-import { qualityImageMountArguments } from '../tooling/quality-image-mounts.ts';
+import { qualityImageMountArguments, trustedQualityRoots } from '../tooling/quality-image-mounts.ts';
 import type { QualityExecutionImage } from '../tooling/quality-execution-image.ts';
 import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
 
@@ -20,7 +20,6 @@ function fixture() {
   const stage = path.join(base, 'stage');
 
   for (const directory of [
-    source,
     path.join(packageRoot, 'coverage'),
     path.join(packageRoot, '.tmp'),
     path.join(packageRoot, 'node_modules'),
@@ -93,16 +92,7 @@ test('mounts immutable image and dependencies before hiding Source, with only bo
     stage,
     stage,
   ]);
-  const writableSources: string[] = [];
-
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] === '--bind') writableSources.push(args[index + 1]!);
-  }
-
-  expect(writableSources).toEqual([coverage, temporary, stage]);
-  expect(writableSources).not.toContain(repository);
-  expect(writableSources).not.toContain(source);
-  expect(writableSources).not.toContain(dependency);
+  expect(trustedQualityRoots(image, stage)).toEqual({ stage, coverage, temporary });
   complete();
 });
 
@@ -115,7 +105,7 @@ test('native mount hides live Source, denies input writes and retains output wri
 
   const probe = `
     const fs = require('node:fs');
-    const [source, repository, packageRoot] = process.argv.slice(1);
+    const [source, repository, packageRoot, stage] = process.argv.slice(1);
     if (fs.existsSync(source + '/live-secret')) throw new Error('live Source visible');
     for (const file of [source + '/new', repository + '/input', packageRoot + '/node_modules/new']) {
       let denied = false;
@@ -125,6 +115,7 @@ test('native mount hides live Source, denies input writes and retains output wri
     if (fs.readFileSync(packageRoot + '/node_modules/qualified', 'utf8') !== 'dependency') throw new Error('dependency unavailable');
     fs.writeFileSync(packageRoot + '/coverage/result', 'coverage');
     fs.writeFileSync(packageRoot + '/.tmp/result', 'temporary');
+    fs.writeFileSync(stage + '/result', 'staged');
   `;
 
   const command = [
@@ -144,6 +135,7 @@ test('native mount hides live Source, denies input writes and retains output wri
     source,
     repository,
     packageRoot,
+    stage,
   ];
 
   const timeoutMs = 3000;
@@ -173,6 +165,8 @@ test('native mount hides live Source, denies input writes and retains output wri
     stderr: { bytes: 0, truncated: false },
   });
   expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
+  expect(readFileSync(path.join(stage, 'result'), 'utf8')).toBe('staged');
+  expect(readFileSync(path.join(dependency, 'qualified'), 'utf8')).toBe('dependency');
   expect(readFileSync(path.join(repository, 'input'), 'utf8')).toBe('sealed');
   expect(readFileSync(path.join(packageRoot, 'coverage/result'), 'utf8')).toBe('coverage');
   expect(readFileSync(path.join(packageRoot, '.tmp/result'), 'utf8')).toBe('temporary');
@@ -181,18 +175,17 @@ test('native mount hides live Source, denies input writes and retains output wri
 
 test('rejects noncanonical roots, stage paths inside inputs, and writable aliases', () => {
   const { image, source, repository, stage, packageRoot, base, complete } = fixture();
-  mkdirSync(path.join(source, 'stage'));
-  mkdirSync(path.join(repository, 'stage'));
   expect(() => qualityImageMountArguments(image, 'relative-stage')).toThrow(/canonical absolute/u);
   expect(() => qualityImageMountArguments({ ...image, repository: `${repository}/../repository` }, stage)).toThrow(
     /canonical/u,
   );
-  expect(() => qualityImageMountArguments(image, path.join(source, 'stage'))).toThrow(
-    /stage directory overlaps an input root/u,
-  );
-  expect(() => qualityImageMountArguments(image, path.join(repository, 'stage'))).toThrow(
-    /stage directory overlaps an input root/u,
-  );
+
+  for (const input of [source, repository, image.dependency_root]) {
+    const nested = path.join(input, 'stage');
+    mkdirSync(nested, { recursive: true });
+    expect(() => qualityImageMountArguments(image, nested)).toThrow(/stage directory overlaps an input root/u);
+    expect(() => trustedQualityRoots(image, nested)).toThrow(/stage directory overlaps an input root/u);
+  }
 
   const stageAlias = path.join(base, 'stage-alias');
   linkFixturePath(stageAlias, stage);

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { forwardReviewFileDigest } from '../bin/forward-review-proof.ts';
+import { forwardReviewFileDigest, verifyForwardReviewSet } from '../bin/forward-review-proof.ts';
 import { isRecord as isReviewRecord } from '../src/contracts/forward-controller-values.ts';
 
 test('forward review digests preserve UTF-8 and the visible bytes of a view', () => {
@@ -25,8 +25,6 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { verifyForwardReviewSet } from '../bin/forward-review-proof.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type ReceiptItem = {
   kind: string;
@@ -64,6 +62,8 @@ function withReviewFixture(run: (root: string, items: ReceiptItem[]) => void): v
         scope_reviewed: 'complete',
       });
 
+      const receiptDigest = reviewHash(receipt);
+
       const reverse = reviewJson({
         schema: 'VidaForwardReverseValidation/v1',
         operation_id: reviewOperation,
@@ -71,7 +71,7 @@ function withReviewFixture(run: (root: string, items: ReceiptItem[]) => void): v
         actor: 'actor-' + kind,
         history_id: 'history-' + kind,
         sealed_fingerprint: reviewPlan,
-        review_sha256: reviewHash(receipt),
+        review_sha256: receiptDigest,
         result: 'pass',
       });
 
@@ -83,7 +83,7 @@ function withReviewFixture(run: (root: string, items: ReceiptItem[]) => void): v
       return {
         kind,
         path: receiptPath,
-        sha256: reviewHash(receipt),
+        sha256: receiptDigest,
         reverse_path: reversePath,
         reverse_sha256: reviewHash(reverse),
         status: 'passed' as const,
@@ -105,7 +105,8 @@ function reviewTree(root: string): string[] {
     for (const name of readdirSync(path.join(root, relative)).sort()) {
       const file = relative ? `${relative}/${name}` : name;
       const absolute = path.join(root, file);
-      const stat = lstatSync(absolute);
+      const stat = lstatSync(absolute, { bigint: true });
+      entries.push(`identity:${file}:${stat.dev}:${stat.ino}:${stat.mtimeNs}`);
 
       if (stat.isSymbolicLink()) entries.push(`link:${file}:${readlinkSync(absolute)}`);
       else if (stat.isDirectory()) {
@@ -140,13 +141,13 @@ function replaceReviewRecord(
 ): void {
   const file = path.join(root, reverse ? item.reverse_path : item.path);
   const record = requiredReviewRecord(JSON.parse(readFileSync(file, 'utf8')));
-  const bytes = reviewJson({ ...record, ...changes });
+  const updated = { ...record, ...changes };
+  const bytes = reviewJson(updated);
   writeFileSync(file, bytes);
 
   if (reverse) item.reverse_sha256 = reviewHash(bytes);
   else {
     item.sha256 = reviewHash(bytes);
-    const updated = { ...record, ...changes };
     const reverseFile = path.join(root, item.reverse_path);
     const paired = requiredReviewRecord(JSON.parse(readFileSync(reverseFile, 'utf8')));
 
@@ -231,18 +232,15 @@ for (const [label, field, value] of [
   ['not blind', 'fresh_blind', false],
   ['failed verdict', 'verdict', 'fail'],
   ['incomplete scope', 'scope_reviewed', 'partial'],
-  ['duplicate actor', 'actor', 'actor-security'],
-  ['duplicate history', 'history_id', 'history-security'],
-  ['duplicate native call', 'native_tool_ref', 'call-security'],
+  ['duplicate actor', 'actor', 'actor-correctness'],
+  ['duplicate history', 'history_id', 'history-correctness'],
+  ['duplicate native call', 'native_tool_ref', 'call-correctness'],
 ] as const)
   test('forward review rejects ' + label + ' without writes', () => {
     withReviewFixture((root, items) => {
       const item = label.startsWith('duplicate') ? items[1]! : items[0]!;
 
-      const actual =
-        label.startsWith('duplicate') && isStringValue(value) ? value.replace('security', 'correctness') : value;
-
-      replaceReviewRecord(root, item, false, { [field]: actual });
+      replaceReviewRecord(root, item, false, { [field]: value });
       deniedReview(root, items, 'forward review provenance or reverse binding invalid');
     });
   });

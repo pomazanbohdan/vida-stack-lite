@@ -23,14 +23,13 @@ const options = {
 };
 
 test('forward lifecycle typed ingress retains binding and phase denials before payload access', async () => {
+  const invalid = { name: 'Error', message: 'new-work lifecycle CLEAR binding invalid' };
+
   for (const documentationWorkId of [null, '', 'foreign/work', 'vida-runtime-forward-fix-20260928'])
-    await assert.rejects(ensureForwardLifecycleClear({ ...options, documentationWorkId }), {
-      message: 'new-work lifecycle CLEAR binding invalid',
-    });
-  await assert.rejects(ensureForwardLifecycleClear({ ...options, newHash: options.oldHash }), {
-    message: 'new-work lifecycle CLEAR binding invalid',
-  });
+    await assert.rejects(ensureForwardLifecycleClear({ ...options, documentationWorkId }), invalid);
+  await assert.rejects(ensureForwardLifecycleClear({ ...options, newHash: options.oldHash }), invalid);
   await assert.rejects(ensureForwardLifecycleClear({ ...options, phase: 'reissue' }), {
+    name: 'Error',
     message: 'lifecycle CLEAR phase invalid',
   });
 });
@@ -42,6 +41,10 @@ test('forward lifecycle direct TS CLI publishes one blocked JSON receipt for mis
 
   assert.equal(result.closeObserved, true, subprocessFailure('forward CLEAR CLI ingress', result));
   assert.equal(result.exitCode, 1);
+  assert.equal(result.signal, null);
+  assert.equal(result.childError, null);
+  assert.equal(result.stderrTruncated, false);
+  assert.equal(result.stdoutTruncated, false);
   assert.equal(result.timedOut, false);
   assert.equal(result.stdout.byteLength, 0);
   assert.equal(result.stderr.toString(), '{"status":"blocked","message":"new-work lifecycle CLEAR binding invalid"}\n');
