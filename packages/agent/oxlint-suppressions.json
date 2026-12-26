@@ -1948,17 +1948,6 @@
       "count": 33
     }
   },
-  "tests/runtime-config-rebind-limits.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 3
-    }
-  },
   "tests/runtime-config-yaml.test.ts": {
     "anti-slop/no-known-value-widening": {
       "count": 1

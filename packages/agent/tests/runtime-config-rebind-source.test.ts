@@ -1,14 +1,13 @@
 import { expect, spyOn, test } from 'bun:test';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { configure } from '../bin/configure.ts';
 import * as repositoryAccess from '../src/config/safe-repository-access.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import {
   checkedCliObject,
   databaseState,
   fixture,
-  fixtureCall,
+  configureProfile,
   json,
   profileEffectArgs,
   profileOperation,
@@ -36,9 +35,7 @@ const foreignSelector = json({
 
 const timeout = 30_000;
 
-const runConfigure = (args: string[]) => fixtureCall((input) => configure(input), args);
-
-test.each([
+const driftCases = [
   ['source bytes', 'packages/agent/bin/run.ts', '// changed Source', /bundle differs from the approved profile plan/],
   [
     'inventory addition',
@@ -53,28 +50,40 @@ test.each([
     json({ private: false, workspaces: ['packages/agent'] }),
     /Source workspace or package identity differs/,
   ],
-] as const)(
-  'Source profile apply rejects %s drift before acquiring maintenance',
-  async (_change, relative, replacement, diagnostic) => {
+] as const;
+
+test(
+  'Source profile apply rejects bundle, inventory, selector and workspace drift before acquiring maintenance',
+  async () => {
     await withRuntimeConfigFixtureCase(async () => {
       const f = fixture({ sourceMode: true });
 
       const plan = checkedCliObject(
-        await runConfigure(profilePlanArgs(f.root, 'proposed.yaml')),
+        await configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
         'Source profile plan',
       );
 
+      expect(plan.status).toBe('planned');
       const approval = requiredCliString(plan, 'plan_digest', 'Source profile approval');
       const operationPath = path.join(f.root, requiredCliString(plan, 'operation_path', 'Source profile operation'));
       const operation = readFileSync(operationPath);
       const receipt = readFileSync(path.join(f.root, receiptPath));
       const before = databaseState(f);
-      f.put(relative, replacement);
-      await expectRejection(runConfigure(profileEffectArgs(f.root, 'apply', approval)), diagnostic);
-      expect(databaseState(f)).toEqual(before);
-      expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.oldYaml);
-      expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
-      expect(readFileSync(operationPath)).toEqual(operation);
+
+      for (const [change, relative, replacement, diagnostic] of driftCases) {
+        const file = path.join(f.root, relative);
+        const original = existsSync(file) ? readFileSync(file) : null;
+        f.put(relative, replacement);
+        await expectRejection(configureProfile(profileEffectArgs(f.root, 'apply', approval)), diagnostic);
+        expect(databaseState(f)).toEqual(before);
+        expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.oldYaml);
+        expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+        expect(readFileSync(operationPath), change).toEqual(operation);
+        expect(readFileSync(file, 'utf8'), change).toBe(replacement);
+
+        if (original === null) rmSync(file);
+        else f.put(relative, original);
+      }
     }, timeout);
   },
   timeout,
@@ -108,7 +117,7 @@ test.each(['package.json', 'packages/agent/package.json'])(
 
       try {
         await expectRejection(
-          runConfigure(profilePlanArgs(f.root, 'proposed.yaml')),
+          configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
           /Source workspace or package manifest changed during capture/,
         );
       } finally {
@@ -120,6 +129,7 @@ test.each(['package.json', 'packages/agent/package.json'])(
       expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.oldYaml);
       expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
       expect(databaseState(f)).toEqual(before);
+      expect(existsSync(path.join(f.root, selectorPath))).toBe(false);
       expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
     }, timeout);
   },
@@ -131,13 +141,15 @@ test(
   async () => {
     await withRuntimeConfigFixtureCase(async () => {
       const f = fixture();
-      rmSync(path.join(f.root, selectorPath));
+      const selector = path.join(f.root, selectorPath);
+      rmSync(selector);
       const before = databaseState(f);
       await expectRejection(
-        runConfigure(profilePlanArgs(f.root, 'proposed.yaml')),
+        configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
         /initialized consumer profile rebind requires the executing standalone runtime/,
       );
       expect(databaseState(f)).toEqual(before);
+      expect(existsSync(path.join(f.root, selectorPath))).toBe(false);
       expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
     }, timeout);
   },
@@ -152,10 +164,11 @@ test(
       f.put(selectorPath, foreignSelector);
       const before = databaseState(f);
       const receipt = readFileSync(path.join(f.root, receiptPath));
-      await expectRejection(runConfigure(profilePlanArgs(f.root, 'proposed.yaml')), /Source configuration rejects/);
+      await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')), /Source configuration rejects/);
       expect(databaseState(f)).toEqual(before);
       expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.oldYaml);
       expect(readFileSync(path.join(f.root, receiptPath))).toEqual(receipt);
+      expect(readFileSync(path.join(f.root, selectorPath), 'utf8')).toBe(foreignSelector);
       expect(existsSync(path.join(f.root, '.agent/work', profileOperation))).toBe(false);
     }, timeout);
   },

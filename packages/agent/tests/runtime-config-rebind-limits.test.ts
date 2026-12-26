@@ -1,4 +1,4 @@
-import { test, expect } from 'bun:test';
+import { test, expect, spyOn } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { currentState } from '../bin/runtime-config-rebind.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
@@ -28,32 +28,18 @@ import {
   type HostStateRowId,
   type HostStateRowIdPayload,
 } from './helpers/runtime-config-rebind-fixture.ts';
-import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 registerRuntimeConfigFixtureCleanup();
 
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
-
-function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
-  let current: unknown = target;
-
-  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, key);
-
-    if (descriptor !== undefined) {
-      if ('value' in descriptor) return descriptor.value;
-
-      const getterValue: unknown = descriptor.get?.call(receiver);
-
-      return getterValue;
-    }
-
-    current = Object.getPrototypeOf(current);
-  }
-
-  return undefined;
+function workRow(db: Database, workspace: string) {
+  return requiredSqliteRow(
+    db
+      .query<HostStateRowIdPayload, [string]>(
+        "SELECT rowid,payload FROM agent_host_state WHERE workspace_id=? AND kind='work'",
+      )
+      .get(workspace),
+    'work row',
+  );
 }
 
 test('compact config binding handles over ten thousand readonly row nodes and rejects raw-payload-only plan drift', async () => {
@@ -158,14 +144,7 @@ test('compact config binding rejects malformed UTF-8 payload bytes with unchange
   seedState(f);
   const config = loadRuntimeConfig(f.root);
   withDatabase(f, (db) => {
-    const row = requiredSqliteRow(
-        db
-          .query<HostStateRowIdPayload, [string]>(
-            "SELECT rowid,payload FROM agent_host_state WHERE workspace_id=? AND kind='work'",
-          )
-          .get(f.workspace),
-        'work row for UTF-8 case',
-      ),
+    const row = workRow(db, f.workspace),
       work = checkedRecord(parseFixtureJson(checkedString(row.payload, 'work payload')), 'work payload'),
       replacement = String.fromCharCode(0xfffd),
       rowId = checkedSqliteInteger(row.rowid, 'work rowid');
@@ -223,14 +202,7 @@ test('compact config binding rejects one persisted row beyond the JSON depth bud
 
   expect(Buffer.byteLength(payload, 'utf8')).toBeLessThanOrEqual(MAX_CANONICAL_BYTES);
   withDatabase(f, (db) => {
-    const row = requiredSqliteRow(
-      db
-        .query<HostStateRowIdPayload, [string]>(
-          "SELECT rowid,payload FROM agent_host_state WHERE workspace_id=? AND kind='work'",
-        )
-        .get(f.workspace),
-      'work row for JSON depth case',
-    );
+    const row = workRow(db, f.workspace);
     // Keep the row's original digest as authentic stored metadata. The altered payload deliberately does not claim
     // a matching digest: structural preflight must reject it before ordinary JSON parsing and digest validation.
 
@@ -262,14 +234,7 @@ test('compact config binding accepts a row just below the canonical byte budget'
   seedState(f);
   const config = loadRuntimeConfig(f.root);
   withDatabase(f, (db) => {
-    const row = requiredSqliteRow(
-        db
-          .query<HostStateRowIdPayload, [string]>(
-            "SELECT rowid,payload FROM agent_host_state WHERE workspace_id=? AND kind='work'",
-          )
-          .get(f.workspace),
-        'work row for canonical byte case',
-      ),
+    const row = workRow(db, f.workspace),
       originalWork = checkedFixtureWork(parseFixtureJson(checkedString(row.payload, 'work payload')), f),
       rowId = checkedSqliteInteger(row.rowid, 'work rowid');
 
@@ -305,11 +270,11 @@ test('compact config binding accepts a row just below the canonical byte budget'
 
     expect(payloadBytes).toBeGreaterThan(MAX_CANONICAL_BYTES - 2048);
     expect(payloadBytes).toBeLessThanOrEqual(MAX_CANONICAL_BYTES);
-    db.query('UPDATE agent_host_state SET payload=?,digest=? WHERE rowid=?').run(
-      payload,
-      canonicalJsonDigest(work),
-      rowId,
-    );
+    expect(
+      db
+        .query('UPDATE agent_host_state SET payload=?,digest=? WHERE rowid=?')
+        .run(payload, canonicalJsonDigest(work), rowId).changes,
+    ).toBe(1);
   });
   const digest = withDatabase(f, (db) => currentState(db, f.workspace, f.root, config));
   expect(digest).toMatch(/^[a-f0-9]{64}$/);
@@ -319,8 +284,7 @@ test('compact config binding rejects an oversized row before fetching its payloa
   const f = fixture({ sourceMode: true });
   seedState(f);
 
-  const config = loadRuntimeConfig(f.root),
-    observedQueries: string[] = [];
+  const config = loadRuntimeConfig(f.root);
 
   withDatabase(f, (db) => {
     const row = requiredSqliteRow(
@@ -330,31 +294,17 @@ test('compact config binding rejects an oversized row before fetching its payloa
       'oversized work row',
     );
 
-    db.query('UPDATE agent_host_state SET payload=zeroblob(?) WHERE rowid=?').run(MAX_CANONICAL_BYTES + 1, row.rowid);
+    expect(
+      db.query('UPDATE agent_host_state SET payload=zeroblob(?) WHERE rowid=?').run(MAX_CANONICAL_BYTES + 1, row.rowid)
+        .changes,
+    ).toBe(1);
 
-    const observedDatabase = new Proxy(db, {
-      get(target, property) {
-        if (property === 'query') {
-          const observedQuery: Database['query'] = (sql) => {
-            observedQueries.push(sql);
-
-            return target.query(sql);
-          };
-
-          return observedQuery;
-        }
-
-        const value: unknown = readProperty(target, property, target);
-
-        if (isUnknownFunction(value)) return (...args: unknown[]): unknown => value.call(target, ...args);
-
-        return value;
-      },
-    });
-
-    expect(() => currentState(observedDatabase, f.workspace, f.root, config)).toThrow(
-      /row payload exceeds canonical byte budget/,
+    using queries = spyOn(db, 'query');
+    expect(() => currentState(db, f.workspace, f.root, config)).toThrow(/row payload exceeds canonical byte budget/);
+    const reads = queries.mock.calls.map(([sql]) => sql).filter((sql) => /\bFROM\s+agent_host_state\b/i.test(sql));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toMatch(
+      /^\s*SELECT\s+1\s+AS\s+oversized\s+FROM\s+agent_host_state\s+WHERE.*length\(CAST\(payload AS BLOB\)\)/i,
     );
-    expect(observedQueries.some((sql) => sql.includes('SELECT *, CAST(payload AS BLOB)'))).toBe(false);
   });
 });

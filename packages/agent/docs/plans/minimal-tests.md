@@ -30,10 +30,8 @@ title: Ревізія тестів Agent у межах лімітів
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
 - [ ] `tests/bun/host-state-session-producer.test.ts`
-- [ ] `tests/runtime-config-rebind-source.test.ts`
 - [ ] `tests/completed-source-workflow-release.test.ts`
 - [ ] `tests/readonly-bookkeeping-archive.test.ts`
-- [ ] `tests/runtime-config-rebind-limits.test.ts`
 - [ ] `tests/crap-gate-cli.test.ts`
 - [ ] `tests/local-work-item-hardening.test.ts`
 - [ ] `tests/writer-postimage-rollover.test.ts`
