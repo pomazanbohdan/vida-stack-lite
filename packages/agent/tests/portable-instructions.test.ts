@@ -28,6 +28,7 @@ afterAll(() => {
 
 beforeAll(() => {
   const started = performance.now();
+  const template = readFileSync(path.join(bundleRoot, 'templates/AGENTS.template.md'), 'utf8');
 
   for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
     const root = mkdtempSync(path.join(os.tmpdir(), 'vida agent-\u0454-'));
@@ -44,11 +45,7 @@ beforeAll(() => {
       cpSync(path.join(bundleRoot, relative), destination);
     }
 
-    const agents = readFileSync(path.join(bundleRoot, 'templates/AGENTS.template.md'), 'utf8').replaceAll(
-      '{{BUNDLE}}',
-      bundleName,
-    );
-
+    const agents = template.replaceAll('{{BUNDLE}}', bundleName);
     writeFileSync(path.join(consumer, 'AGENTS.md'), agents);
     fixtures.set(bundleName, { consumer, bundle, agents });
   }
@@ -62,12 +59,15 @@ beforeAll(() => {
 for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
   test(`portable AGENTS template remains portable after relocation: ${bundleName}`, () => {
     const { consumer, bundle, agents } = fixtures.get(bundleName)!;
+    expect(readFileSync(path.join(consumer, 'AGENTS.md'), 'utf8')).toBe(agents);
     expect(agents).not.toContain('{{BUNDLE}}');
     expect(agents).toContain(`runtime-package: ${bundleName}`);
     expect(agents).toContain('vida-agent instructions --path development-lifecycle');
     expect(agents).toContain('vida-agent instructions --path NAME');
 
-    const bootstrapSection = agents.slice(0, agents.indexOf('## Trace intent to implementation'));
+    const boundary = agents.indexOf('## Trace intent to implementation');
+    expect(boundary).toBeGreaterThan(0);
+    const bootstrapSection = agents.slice(0, boundary);
 
     expect(bootstrapSection).toContain('Mandatory bootstrap');
 
@@ -121,6 +121,7 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
       expect(instruction.package).toBe('vida-agent');
       expect(instruction.path).toBe(path.join(bundle, 'instructions', `${name}.md`));
       const content = readFileSync(instruction.path, 'utf8');
+      expect(content).toBe(readFileSync(path.join(bundleRoot, 'instructions', name + '.md'), 'utf8'));
       expect(content.trim().length).toBeGreaterThan(0);
       expect(content).not.toMatch(
         /\b(?:crmbx|3mob|creatio-sample|agentsustem)\b|C:[/\\]|\/(?:Users|home)\/|agent-runtime\//i,

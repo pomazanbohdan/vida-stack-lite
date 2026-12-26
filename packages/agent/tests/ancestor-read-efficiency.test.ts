@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
@@ -13,7 +13,7 @@ test.skipIf(process.platform !== 'linux')(
     const payload = Buffer.from([0, 1, 2, 127, 128, 255]);
     writeFileSync(path.join(repositoryRoot, 'value.bin'), payload);
     const originalDirname = path.dirname;
-    const dirnameSpy = spyOn(path, 'dirname').mockImplementation((value: string) => originalDirname(value));
+    const dirnameSpy = spyOn(path, 'dirname').mockImplementation(originalDirname);
     let passed = false;
 
     try {
@@ -44,9 +44,13 @@ test.skipIf(process.platform !== 'linux')(
     let passed = false;
 
     try {
+      expect(requireSafeRepositoryAccess(realRoot).readBytes('value.txt', 'real ancestor fixture').toString()).toBe(
+        'must not be read',
+      );
       expect(() =>
         requireSafeRepositoryAccess(symlinkedRoot).readBytes('value.txt', 'symlink ancestor fixture'),
       ).toThrow(/unsafe ancestor/u);
+      expect(readFileSync(path.join(realRoot, 'value.txt'), 'utf8')).toBe('must not be read');
       passed = true;
     } finally {
       if (passed) rmSync(fixture, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdtemp, open, rm, type FileHandle } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm, type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
@@ -15,14 +15,19 @@ test('keeps a drained capture complete when syncing the capture files is slow', 
   const syncSpy = spyOn(prototype, 'sync').mockImplementation(() => Bun.sleep(800));
 
   try {
+    const stdoutFile = path.join(root, 'stdout.log');
+    const stderrFile = path.join(root, 'stderr.log');
+
     const result = await executeMutationCommand(
       [process.execPath, '-e', "process.stdout.write('kept')"],
       process.cwd(),
       3_000,
-      { stdoutFile: path.join(root, 'stdout.log'), stderrFile: path.join(root, 'stderr.log') },
+      { stdoutFile, stderrFile },
     );
 
     expect(syncSpy).toHaveBeenCalled();
+    expect(await readFile(stdoutFile, 'utf8')).toBe('kept');
+    expect(await readFile(stderrFile, 'utf8')).toBe('');
     expect(result.spawnError).toBeNull();
     expect(result.output_capture).toMatchObject({ complete: true, stdout: { bytes: 4, retained_bytes: 4 } });
   } finally {

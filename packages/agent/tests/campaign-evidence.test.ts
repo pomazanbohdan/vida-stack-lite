@@ -67,11 +67,22 @@ test('only a matching retained coverage run can remove a contour from the work q
     const select = () =>
       campaignSelection(snapshot, receipt.commit, { mode: 'unclosed', coverageOnly: true, plan: true });
 
-    await expectRejection(select(), /not canonical/u);
-    writeFileSync(outcome, JSON.stringify({ ...operation, status: 'UNKNOWN' }));
-    await expectRejection(select(), /outcome/u);
-    writeFileSync(outcome, JSON.stringify({ ...operation, execution_complete: false }));
-    await expectRejection(select(), /outcome/u);
+    await expectRejection(select(), /Campaign coverage path is not canonical/u);
+
+    for (const change of [
+      { status: 'UNKNOWN' },
+      { execution_complete: false },
+      { phase: 'pending' },
+      { reservation_safe_to_release: false },
+      { report_rejected: true },
+      { report_validated: true },
+      { quality_complete: true },
+      { original_error_diagnostic: 'failure' },
+    ]) {
+      writeFileSync(outcome, JSON.stringify({ ...operation, ...change }));
+      await expectRejection(select(), /Campaign coverage outcome is not a completed focused diagnostic/u);
+    }
+
     writeFileSync(outcome, JSON.stringify(operation));
     snapshot.attempts[0]!.max_cc = 9;
     await expectRejection(select(), /retained evidence/u);

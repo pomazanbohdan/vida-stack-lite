@@ -29,28 +29,16 @@ title: Ревізія тестів Agent у межах лімітів
 [оцінки часу](../../tooling/gate-shards.json). Суміжні сценарії зі спільною
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
-- [ ] `tests/no-comments-plugin.test.ts`
 - [ ] `tests/observed-testing.test.ts`
-- [ ] `tests/portable-instructions.test.ts`
-- [ ] `tests/runtime-package-layout.test.ts`
-- [ ] `tests/safe-repository-async-fd-primitives.test.ts`
-- [ ] `tests/safe-repository-file-identity.test.ts`
 - [ ] `tests/zombies.test.ts`
-- [ ] `tests/ancestor-read-efficiency.test.ts`
 - [ ] `tests/bun/lifecycle-intake.model.test.ts`
 - [ ] `tests/bun/service-operation-launch-predicates.test.ts`
 - [ ] `tests/bun/task-source-binding.test.ts`
-- [ ] `tests/campaign-evidence.test.ts`
-- [ ] `tests/contour-measurements.test.ts`
 - [ ] `tests/cross-file-interference-canary.test.ts`
 - [ ] `tests/deferred-attestation.test.ts`
-- [ ] `tests/final-crap-evidence.test.ts`
-- [ ] `tests/fs-safe-archive-entry.test.ts`
 - [ ] `tests/initial-source-phase-timing.test.ts`
 - [ ] `tests/linux-release-install.test.ts`
 - [ ] `tests/local-work-item-fixture-custody.test.ts`
-- [ ] `tests/measured-quality-maxima.test.ts`
-- [ ] `tests/mutation-output-slow-sync.test.ts`
 - [ ] `tests/native-mutation-mechanics.test.ts`
 - [ ] `tests/native-mutation-output.test.ts`
 - [ ] `tests/owned-cleanup-completion.test.ts`
@@ -60,6 +48,5 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/public-cli-fixture-timing.test.ts`
 - [ ] `tests/reclaim-guard-native.test.ts`
 - [ ] `tests/research-source-catalog.test.ts`
-- [ ] `tests/safe-repository-decision-core.test.ts`
 - [ ] `tests/safe-repository-linux-simulation.test.ts`
 - [ ] `tests/target-critical-section.test.ts`

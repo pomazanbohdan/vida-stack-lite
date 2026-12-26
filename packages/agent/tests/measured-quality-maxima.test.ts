@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { measuredMaxima, pushedHead, validateFreshQualityReports } from '../tooling/git-quality-hooks.js';
 
@@ -51,17 +52,16 @@ test('joins fresh coverage and CRAP reports by exact run id and hashes validated
     maximum_crap: 2,
     maximum_complexity: 2,
   });
-  expect(summary.crap_report_sha256).toHaveLength(64);
-  expect(summary.coverage_report_sha256).toHaveLength(64);
+  const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  expect(summary.crap_report_sha256).toBe(digest(input.crapReportBytes));
+  expect(summary.coverage_report_sha256).toBe(digest(input.coverageReportBytes));
 
-  const changed = validateFreshQualityReports({
-    ...input,
-    crapReportBytes: Buffer.concat([input.crapReportBytes, Buffer.from('\n')]),
-    coverageReportBytes: Buffer.concat([input.coverageReportBytes, Buffer.from('\n')]),
-  });
-
-  expect(changed.crap_report_sha256).not.toBe(summary.crap_report_sha256);
-  expect(changed.coverage_report_sha256).not.toBe(summary.coverage_report_sha256);
+  for (const field of ['crapReportBytes', 'coverageReportBytes'] as const) {
+    const changed = { ...input, [field]: Buffer.concat([input[field], Buffer.from('\n')]) };
+    const result = validateFreshQualityReports(changed);
+    expect(result.crap_report_sha256).toBe(digest(changed.crapReportBytes));
+    expect(result.coverage_report_sha256).toBe(digest(changed.coverageReportBytes));
+  }
 });
 
 test('rejects a stale coverage report from another run', () => {
@@ -109,12 +109,14 @@ test('pre-push counts current HEAD refs and ignores deletion for both object for
 });
 
 test('pre-push rejects malformed ref rows and any non-current live local object', () => {
-  const head = 'a'.repeat(40);
-  const zero = '0'.repeat(40);
+  for (const length of [40, 64]) {
+    const head = 'a'.repeat(length);
+    const zero = '0'.repeat(length);
 
-  for (const row of ['one two three', 'one two three four five', 'ref bad remote ' + zero]) {
-    expect(() => pushedHead(row, head)).toThrow(/Malformed pre-push ref row/);
+    for (const row of ['one two three', 'one two three four five', 'ref bad remote ' + zero]) {
+      expect(() => pushedHead(row, head)).toThrow(/Malformed pre-push ref row/);
+    }
+
+    expect(() => pushedHead('ref ' + 'b'.repeat(length) + ' remote ' + zero, head)).toThrow(/current HEAD/);
   }
-
-  expect(() => pushedHead('ref ' + 'b'.repeat(40) + ' remote ' + zero, head)).toThrow(/current HEAD/);
 });

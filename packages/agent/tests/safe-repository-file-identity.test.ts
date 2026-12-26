@@ -40,7 +40,10 @@ test.skipIf(process.platform !== 'win32' && !safeRepositoryProviderAvailable)(
       expect(observe('data/hardlink', 'hardlink')).toBe(identity);
       renameSync(item, path.join(data, 'original'));
       writeFileSync(item, 'same');
-      expect(observe('data/item', 'replacement')).not.toBe(identity);
+      const replacement = observe('data/item', 'replacement');
+      expect(replacement).not.toBe(identity);
+      expect(observe('data/original', 'renamed')).toBe(identity);
+      expect(observe('data/hardlink', 'retained')).toBe(identity);
       expect(readFileSync(item, 'utf8')).toBe('same');
       expect(() => observe('data', 'directory')).toThrow();
       expect(() => observe('../escape', 'escape')).toThrow();
@@ -59,6 +62,7 @@ test.skipIf(process.platform !== 'win32' && !safeRepositoryProviderAvailable)(
         renameSync(safeDir + '-moved', safeDir);
       }
 
+      expect(observe('data/item', 'restored root')).toBe(replacement);
       passed = true;
     } finally {
       if (passed) rmSync(safeDir, { recursive: true, force: true });

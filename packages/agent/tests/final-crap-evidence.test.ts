@@ -20,7 +20,12 @@ test('final qualification rejects altered CRAP rows even when the run and source
   const expected = createHash('sha256').update(original).digest('hex');
   expect(requireRecomputedCrap(original, expected)).toBe(expected);
 
+  expect(() => requireRecomputedCrap(Buffer.concat([original, Buffer.from('\n')]), expected)).toThrow(
+    'CRAP report differs',
+  );
+
   for (const change of [
+    { functions: [{ ...row, coverage: 0 }] },
     { budget_plan_sha256: 'other' },
     { functions: [{ ...row, rationale: 'other' }] },
     { functions: [{ ...row, crap: 2 }] },

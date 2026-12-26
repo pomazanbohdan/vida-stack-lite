@@ -1,6 +1,6 @@
 import { expect, test, afterEach } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -31,7 +31,7 @@ function createWorkspace(): WorkspaceLayout {
   const other = path.join(base, 'other');
   mkdirSync(workspace, { recursive: true });
   mkdirSync(other, { recursive: true });
-  writeFileSync(path.join(workspace, 'plugin.ts'), readFileSync(pluginSource, 'utf8'));
+  copyFileSync(pluginSource, path.join(workspace, 'plugin.ts'));
   writeFileSync(
     path.join(workspace, '.oxlintrc.json'),
     JSON.stringify({
@@ -72,21 +72,24 @@ function runOxlint(
 
   args.push(...target);
 
-  const env: Record<string, string> = {};
-
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined) env[key] = value;
-  }
-
-  if (tsgolintExecutable) env.OXLINT_TSGOLINT_PATH = tsgolintExecutable;
+  const env = tsgolintExecutable ? { ...process.env, OXLINT_TSGOLINT_PATH: tsgolintExecutable } : process.env;
 
   const result = spawnSync(process.execPath, args, { cwd, env, encoding: 'utf8' });
+
+  if (result.error) throw result.error;
+  expect(result.signal).toBeNull();
 
   return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
 }
 
 function commentErrorLines(run: OxlintRun): string[] {
   return run.output.split('\n').filter((line) => line.includes('repo(no-comments)'));
+}
+
+function expectComments(run: OxlintRun) {
+  expect(run.status).toBe(1);
+  expect(commentErrorLines(run)).toHaveLength(5);
+  expect(run.output).toContain('Comments are forbidden');
 }
 
 function resolveTsgolintExecutable(): string {
@@ -107,10 +110,7 @@ afterEach(() => {
 test('repo/no-comments reports line, block, JSDoc, inline and oxlint-disable directive comments and not string, template or regex literals containing comment text', () => {
   const layout = createWorkspace();
   const run = runOxlint(layout.workspace, path.join(layout.workspace, '.oxlintrc.json'), [layout.fixture], false);
-  expect(run.status).toBe(1);
-  const errors = commentErrorLines(run);
-  expect(errors.length).toBe(5);
-  expect(run.output).toContain('Comments are forbidden');
+  expectComments(run);
   expect(run.output).not.toContain('fixture.ts:1:1');
   expect(run.output).not.toContain('stringText');
   expect(run.output).not.toContain('templateText');
@@ -128,8 +128,7 @@ test('repo/no-comments accepts a shebang line as a functional launcher directive
 test('jsPlugins specifiers resolve relative to the config file, not the current working directory', () => {
   const layout = createWorkspace();
   const run = runOxlint(layout.other, path.join(layout.workspace, '.oxlintrc.json'), [layout.fixture], false);
-  expect(run.status).toBe(1);
-  expect(commentErrorLines(run).length).toBe(5);
+  expectComments(run);
 });
 
 test('repo/no-comments is enforced in oxlint --type-aware mode with the tsgolint native executable', () => {
@@ -137,8 +136,7 @@ test('repo/no-comments is enforced in oxlint --type-aware mode with the tsgolint
   const tsgolintExecutable = resolveTsgolintExecutable();
   const config = path.join(layout.workspace, '.oxlintrc.json');
   const run = runOxlint(layout.workspace, config, [layout.fixture], true, tsgolintExecutable);
-  expect(run.status).toBe(1);
-  expect(commentErrorLines(run).length).toBe(5);
+  expectComments(run);
 });
 
 test('production oxlint.config.json registers the repo plugin and keeps repo/no-comments disabled until the cleanup waves land', () => {

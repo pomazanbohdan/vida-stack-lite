@@ -1799,14 +1799,6 @@
       "count": 1
     }
   },
-  "tests/reclaim-quarantine-contention.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/reconcile-readonly-dispatch.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 2
@@ -1924,11 +1916,6 @@
     },
     "anti-slop/no-unknown-returns": {
       "count": 4
-    }
-  },
-  "tests/runtime-package-layout.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
     }
   },
   "tests/runtime-package-resource-read.test.ts": {
@@ -2052,11 +2039,6 @@
     }
   },
   "tests/workflow-approval-consumption-contract.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
-  "tests/workspace-database-close-custody.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }

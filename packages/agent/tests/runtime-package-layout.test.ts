@@ -8,27 +8,21 @@ import { fileURLToPath } from 'node:url';
 import * as runtimeConfig from '../src/config/runtime-config.js';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.js';
 import * as runtimeInventory from '../tooling/maintained-source-inventory.ts';
-import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
+import { isFunctionValue, isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 function hasRuntimePackageCodePaths(value: unknown): value is typeof runtimeConfig {
   return (
     isObjectValue(value) &&
     value !== null &&
     'runtimePackageCodePaths' in value &&
-    typeof value.runtimePackageCodePaths === 'function'
+    isFunctionValue(value.runtimePackageCodePaths)
   );
 }
 
 const originalFsExports = Object.freeze({ ...fsNamespace });
 const originalInventoryExports = Object.freeze({ ...runtimeInventory });
 
-test('runtime package paths reuse the owned access and preserve live inventory parity', () => {
-  const access = runtimeConfig.runtimePackageAccess();
-
-  const expected = runtimeInventory
-    .runtimeExecutableInventory(access.repository_root, 'source')
-    .map((file) => 'runtime-package/' + file);
-
+function observeAccess(access: safeRepositoryAccess.SafeRepositoryAccess) {
   let accessCalls = 0;
 
   const observedAccess = {
@@ -50,13 +44,24 @@ test('runtime package paths reuse the owned access and preserve live inventory p
     },
   };
 
+  return { observedAccess, calls: () => accessCalls };
+}
+
+test('runtime package paths reuse the owned access and preserve live inventory parity', () => {
+  const access = runtimeConfig.runtimePackageAccess();
+
+  const expected = runtimeInventory
+    .runtimeExecutableInventory(access.repository_root, 'source')
+    .map((file) => 'runtime-package/' + file);
+
+  const { observedAccess, calls } = observeAccess(access);
   expect(runtimeConfig.runtimePackageCodePaths('runtime-package', observedAccess)).toEqual(expected);
   expect(expected).toContain('runtime-package/bin/cli-metadata.ts');
   expect(expected).not.toContain('runtime-package/bin/cli-metadata.mjs');
   expect(expected).toContain('runtime-package/tooling/maintained-source-inventory.ts');
   expect(expected).not.toContain('runtime-package/tooling/maintained-source-inventory.mjs');
   // Discovery retains the original scanner; consumers live-read bytes through the owned access.
-  expect(accessCalls).toBe(0);
+  expect(calls()).toBe(0);
 });
 
 test('runtime package paths reject a wrong root before calling its access methods', () => {
@@ -64,31 +69,11 @@ test('runtime package paths reject a wrong root before calling its access method
 
   try {
     const safeAccess = safeRepositoryAccess.requireSafeRepositoryAccess(unrelatedRoot);
-    let accessReads = 0;
-
-    const countedAccess = {
-      ...safeAccess,
-      fileExists(target: string, label: string): boolean {
-        accessReads += 1;
-
-        return safeAccess.fileExists(target, label);
-      },
-      listFiles(target: string, label: string): readonly string[] {
-        accessReads += 1;
-
-        return safeAccess.listFiles(target, label);
-      },
-      readBytes(target: string, label: string): Buffer {
-        accessReads += 1;
-
-        return safeAccess.readBytes(target, label);
-      },
-    };
-
-    expect(() => runtimeConfig.runtimePackageCodePaths('runtime-package', countedAccess)).toThrow(
+    const { observedAccess, calls } = observeAccess(safeAccess);
+    expect(() => runtimeConfig.runtimePackageCodePaths('runtime-package', observedAccess)).toThrow(
       'runtime package access root differs',
     );
-    expect(accessReads).toBe(0);
+    expect(calls()).toBe(0);
   } finally {
     rmSync(unrelatedRoot, { recursive: true, force: true });
   }

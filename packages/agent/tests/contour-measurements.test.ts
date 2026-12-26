@@ -9,7 +9,15 @@ test('focused counts cannot trade missing hits between files or misstate entry r
   const miss = { identity: 'miss', complexity: 3, coverage: 0, crap: 12 };
   const a = { coverage, functions: [hit] };
   const b = { coverage: { ...coverage, functions: missed }, functions: [miss] };
-  expect(focusedMeasurements([a, b]).coverage.functions).toEqual({ total: 2, covered: 1 });
+  const both = { total: 2, covered: 2 };
+  expect(focusedMeasurements([a, b])).toEqual({
+    coverage: { functions: { total: 2, covered: 1 }, lines: both, statements: both, branches: both },
+    functions: [hit, miss],
+  });
+  expect(() => focusedMeasurements([a, a])).toThrow('Duplicate coverage function identity');
+  expect(() => focusedMeasurements([{ ...a, functions: [{ ...hit, coverage: 0.5 }] }])).toThrow(
+    'Invalid binary function coverage',
+  );
   expect(() =>
     focusedMeasurements([
       { ...a, functions: [miss] },
@@ -19,6 +27,8 @@ test('focused counts cannot trade missing hits between files or misstate entry r
   expect(() => focusedMeasurements([{ ...b, functions: [{ ...miss, crap: 3 }] }])).toThrow('CRAP');
 
   for (const covered of [2, 0.5, -1]) {
-    expect(() => focusedMeasurements([{ ...a, coverage: { ...coverage, lines: { total: 1, covered } } }])).toThrow();
+    expect(() => focusedMeasurements([{ ...a, coverage: { ...coverage, lines: { total: 1, covered } } }])).toThrow(
+      covered < 0 ? 'Invalid contour number' : 'Invalid file coverage counter: lines',
+    );
   }
 });

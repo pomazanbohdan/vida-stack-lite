@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,9 +9,8 @@ test('the release archive loader extracts through the native route without a lib
   const packageRoot = fileURLToPath(new URL('../', import.meta.url));
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-fs-safe-archive-')));
 
-  expect(fsSafeArchiveEntry(packageRoot)).toContain('fs-safe');
-
   try {
+    expect(fsSafeArchiveEntry(packageRoot)).toContain('fs-safe');
     mkdirSync(path.join(root, 'input/package'), { recursive: true });
     mkdirSync(path.join(root, 'output'));
     writeFileSync(path.join(root, 'input/package/member.txt'), 'member');
@@ -33,6 +32,7 @@ test('the release archive loader extracts through the native route without a lib
 
     expect(child.stderr.toString()).toBe('');
     expect(child.exitCode).toBe(0);
+    expect(readdirSync(path.join(root, 'output'))).toEqual(['member.txt']);
     expect(readFileSync(path.join(root, 'output/member.txt'), 'utf8')).toBe('member');
   } finally {
     rmSync(root, { recursive: true, force: true });
