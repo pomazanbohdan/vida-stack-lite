@@ -25,6 +25,7 @@ import { registerHostStateStoreInstance } from '../../src/research-journal-contr
 import { assertProperty } from '../helpers/assert-property.js';
 
 const BUNDLE = path.resolve(import.meta.dirname, '../..');
+const template = readFileSync(path.join(BUNDLE, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8');
 const WORKSPACE = 'a'.repeat(64);
 const WORK_ID = 'fixture-work';
 const RUN_ID = 'fixture-run';
@@ -45,7 +46,6 @@ afterEach(() => {
 function buildRoot(): string {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-preflight-model-'));
   roots.push(root);
-  const template = readFileSync(path.join(BUNDLE, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8');
 
   writeFileSync(path.join(root, 'AGENTS.md'), '# Fixture repository policy\n');
   writeFileSync(path.join(root, 'AGENT.sidecar.md'), '# Fixture sidecar\n');
@@ -345,20 +345,10 @@ function buildStore(initial: StoreState) {
   return { store: store as never, state };
 }
 
-function planAttached(real: Real): boolean {
-  const plans = real.state.work.lifecycle.references.filter((reference) => reference.kind === 'source_plan');
-
-  return plans.filter((reference) => reference.disposition === 'current').length === 1;
-}
-
-function rejectsHostState(action: () => HostStateSnapshot | null): boolean {
-  try {
-    action();
-
-    return false;
-  } catch (error) {
-    return error instanceof HostStateError;
-  }
+function currentPlans(real: Real) {
+  return real.state.work.lifecycle.references.filter(
+    (reference) => reference.kind === 'source_plan' && reference.disposition === 'current',
+  );
 }
 
 /** Mirrors the real attachment order: INTAKE trace, plan artifact in TRACE, then the pass-only PLAN move. */
@@ -375,13 +365,12 @@ type MovePlan = {
   report: 'pass' | 'gap';
   moves: { count: number; phase: LifecyclePhase };
   applied: boolean;
-  before: readonly [number, number];
 };
 
 function applyMoves(model: Model, real: Real, plan: MovePlan) {
-  const [beforeWork, beforeLedger] = plan.before;
-  const expectedWork = beforeWork + (plan.applied ? plan.moves.count : 0);
-  const expectedLedger = beforeLedger + (plan.applied ? plan.moves.count : 0);
+  const delta = plan.applied ? plan.moves.count : 0;
+  const expectedWork = model.workRevision + delta;
+  const expectedLedger = model.ledgerRevision + delta;
 
   expect(real.state.work.revision).toBe(expectedWork);
   expect(real.state.ledger.revision).toBe(expectedLedger);
@@ -395,7 +384,7 @@ function applyMoves(model: Model, real: Real, plan: MovePlan) {
   model.ledgerRevision = expectedLedger;
 
   expect(real.state.work.lifecycle.phase).toBe(model.phase);
-  expect(planAttached(real)).toBe(model.planAttached);
+  expect(currentPlans(real)).toHaveLength(model.planAttached ? 1 : 0);
 
   if (plan.report === 'gap') expect(real.state.work.lifecycle.phase).not.toBe('PLAN');
 }
@@ -467,7 +456,6 @@ for (const report of ['pass', 'gap'] as const) {
       const attach: fc.Command<Model, Real> = {
         check: () => true,
         run(model, real) {
-          const before: readonly [number, number] = [real.state.work.revision, real.state.ledger.revision];
           const moves = expectedMoves(model, report);
           const applied = model.journalFenced && moves.count > 0;
 
@@ -482,10 +470,15 @@ for (const report of ['pass', 'gap'] as const) {
             });
 
           if (applied) expect(call()).not.toBeNull();
-          else if (moves.count > 0) expect(rejectsHostState(call)).toBe(true);
-          else expect(call()).not.toBeNull();
+          else {
+            const before = structuredClone(real.state);
 
-          applyMoves(model, real, { report, moves, applied, before });
+            if (moves.count > 0) expect(call).toThrow(HostStateError);
+            else expect(call()).not.toBeNull();
+            expect(real.state).toEqual(before);
+          }
+
+          applyMoves(model, real, { report, moves, applied });
         },
       };
 

@@ -29,18 +29,7 @@ title: Ревізія тестів Agent у межах лімітів
 [оцінки часу](../../tooling/gate-shards.json). Суміжні сценарії зі спільною
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
-- [ ] `tests/project-configuration-contract.test.ts`
-- [ ] `tests/retarget-handoff-verifier.test.ts`
-- [ ] `tests/windows-owned-process.test.ts`
-- [ ] `tests/bun/source-preflight-operations.model.test.ts`
-- [ ] `tests/product-config-adoption-v2.test.ts`
-- [ ] `tests/release-source-assurance.test.ts`
-- [ ] `tests/sdk-package-compatibility.test.ts`
 - [ ] `../../tests/agent/cloud-bootstrap.test.ts`
-- [ ] `tests/bun-pack-metadata.test.ts`
-- [ ] `tests/clean-publication-locks.test.ts`
-- [ ] `tests/configured-context.test.ts`
-- [ ] `tests/implementation-scope.test.ts`
 - [ ] `tests/project-source-domain-contract.test.ts`
 - [ ] `tests/safe-repository-directory-custody.test.ts`
 - [ ] `tests/bun-1.5-cli-exit-hardening.test.ts`

@@ -9,25 +9,29 @@ import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
 const windowsOnly = process.platform === 'win32' && process.arch === 'x64';
 const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 
-async function fixture(): Promise<string> {
-  const root = await mkdtemp(path.join(tmpdir(), 'vida-windows-job-'));
-
-  return root;
+function fixture() {
+  return mkdtemp(path.join(tmpdir(), 'vida-windows-job-'));
 }
 
-async function persist(root: string, name: string, value: unknown): Promise<void> {
-  await writeFile(path.join(root, name), `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx' });
-}
-
-async function run(root: string, command: string[], timeoutMs = 5_000, outputByteLimit = 4096) {
-  return executeMutationCommand(command, root, timeoutMs, {
+async function run(
+  root: string,
+  command: string[],
+  timeoutMs = 5_000,
+  overrides: Parameters<typeof executeMutationCommand>[3] = {},
+) {
+  const result = await executeMutationCommand(command, root, timeoutMs, {
     ownedProcessGroup: true,
-    outputByteLimit,
-    stdoutFile: path.join(root, 'stdout.bin'),
-    stderrFile: path.join(root, 'stderr.bin'),
+    outputByteLimit: 4096,
     terminationGraceMs: 1_000,
     forceWaitMs: 1_000,
+    stdoutFile: path.join(root, 'stdout.bin'),
+    stderrFile: path.join(root, 'stderr.bin'),
+    ...overrides,
   });
+
+  await writeFile(path.join(root, 'result.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
+
+  return result;
 }
 
 function expectClosed(result: Awaited<ReturnType<typeof executeMutationCommand>>, minimumProcesses = 1) {
@@ -101,17 +105,10 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
     `,
     );
 
-    const result = await executeMutationCommand([process.execPath, '--no-env-file', child, ...args], root, 5_000, {
-      ownedProcessGroup: true,
-      outputByteLimit: 4096,
-      stdoutFile: path.join(root, 'stdout.bin'),
-      stderrFile: path.join(root, 'stderr.bin'),
-      env: { ...process.env, VIDA_JOB_TEST: '\u0437\u043d\u0430\u0447\u0435\u043d\u043d\u044f with spaces' },
-      terminationGraceMs: 1000,
-      forceWaitMs: 1000,
+    const result = await run(root, [process.execPath, '--no-env-file', child, ...args], 5_000, {
+      env: { ...process.env, VIDA_JOB_TEST: 'значення with spaces' },
     });
 
-    await persist(root, 'result.json', result);
     const stdout = await readFile(path.join(root, 'stdout.bin'));
     const stderr = await readFile(path.join(root, 'stderr.bin'));
     expectClosed(result);
@@ -133,9 +130,9 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
     const root = await fixture();
     const child = await writeChild(root, "process.stdout.write('exit-seven'); process.exit(7);");
     const result = await run(root, [process.execPath, '--no-env-file', child]);
-    await persist(root, 'result.json', result);
     expectClosed(result);
     expect(result.exitCode).toBe(7);
+    expect(result.spawnError).toBeNull();
     expect(result.timedOut).toBe(false);
     expect(await readFile(path.join(root, 'stdout.bin'), 'utf8')).toBe('exit-seven');
   });
@@ -157,7 +154,6 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
       pidFile,
     ]);
 
-    await persist(root, 'result.json', result);
     const pidText = await readFile(pidFile, 'utf8');
     expectClosed(result, 2);
     expect(Number(pidText)).toBeGreaterThan(0);
@@ -177,7 +173,6 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
       2_000,
     );
 
-    await persist(root, 'result.json', result);
     expectClosed(result, 2);
     expect(result.timedOut).toBe(true);
   });
@@ -187,14 +182,10 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
     const effect = path.join(root, 'effect.json');
     const child = await writeChild(root, `await Bun.write(${JSON.stringify(effect)}, 'ran');`);
 
-    const result = await executeMutationCommand([process.execPath, '--no-env-file', child], root, 3_000, {
-      ownedProcessGroup: true,
+    const result = await run(root, [process.execPath, '--no-env-file', child], 3_000, {
       nativeStatusFile: path.join(root, 'native-status.json'),
-      stdoutFile: path.join(root, 'stdout.bin'),
-      stderrFile: path.join(root, 'stderr.bin'),
     });
 
-    await persist(root, 'result.json', result);
     expect(result.native_status_file).toBe(path.join(root, 'native-status.json'));
     expect(result.native_status_error).toBe('windows-native-status-unsupported');
     expect(await Bun.file(path.join(root, 'native-status.json')).exists()).toBe(false);
@@ -206,13 +197,13 @@ describe.skipIf(!windowsOnly)('native Windows process group custody', () => {
   test('hashes full output while retaining only the configured prefix', async () => {
     const root = await fixture();
     const child = await writeChild(root, "process.stdout.write('x'.repeat(256 * 1024));");
-    const result = await run(root, [process.execPath, '--no-env-file', child], 5_000, 1024);
-    await persist(root, 'result.json', result);
+    const result = await run(root, [process.execPath, '--no-env-file', child], 5_000, { outputByteLimit: 1024 });
     expectClosed(result);
     const retained = await readFile(path.join(root, 'stdout.bin'));
     assert.ok(result.output_capture?.complete);
     expect(result.output_capture?.stdout).toMatchObject({ bytes: 256 * 1024, retained_bytes: 1024, truncated: true });
-    expect(result.output_capture?.stdout.sha256).toBe(digest(new Uint8Array(Buffer.alloc(256 * 1024, 'x'))));
-    expect(retained.byteLength).toBe(1024);
+    const full = Buffer.alloc(256 * 1024, 'x');
+    expect(result.output_capture.stdout.sha256).toBe(digest(full));
+    expect(retained).toEqual(full.subarray(0, 1024));
   });
 });

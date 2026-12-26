@@ -30,16 +30,23 @@ test('bundled scope denies missing fields, unknown fields and duplicate paths', 
 
   for (const key of Object.keys(scope)) {
     const incomplete = Object.fromEntries(Object.entries(scope).filter(([field]) => field !== key));
-    expect(expectReturned(() => validateImplementationScope(incomplete))).toBe(false);
+    expect(
+      expectReturned(() => validateImplementationScope(incomplete)),
+      key,
+    ).toBe(false);
+    expect(validateImplementationScope.errors).toMatchObject([
+      { keyword: 'required', params: { missingProperty: key } },
+    ]);
   }
 
-  expect(expectReturned(() => validateImplementationScope({ ...scope, unlisted: true }))).toBe(false);
-  expect(
-    expectReturned(() =>
-      validateImplementationScope({ ...scope, allowed_paths: ['src/example.ts', 'src/example.ts'] }),
-    ),
-  ).toBe(false);
-  expect(expectReturned(() => validateImplementationScope({ ...scope, allowed_paths: [] }))).toBe(false);
+  for (const [change, keyword] of [
+    [{ unlisted: true }, 'additionalProperties'],
+    [{ allowed_paths: ['src/example.ts', 'src/example.ts'] }, 'uniqueItems'],
+    [{ allowed_paths: [] }, 'minItems'],
+  ] as const) {
+    expect(expectReturned(() => validateImplementationScope({ ...scope, ...change }))).toBe(false);
+    expect(validateImplementationScope.errors).toMatchObject([{ keyword }]);
+  }
 });
 
 test('bundled string sets reject empty members while optional documentation paths may be empty', () => {
@@ -53,14 +60,15 @@ test('bundled string sets reject empty members while optional documentation path
     'behavior_trace',
     'test_trace',
     'diagnostic_trace',
+    'documentation_paths',
   ] as const) {
     expect(expectReturned(() => validateImplementationScope({ ...scope, [key]: [''] }))).toBe(false);
-    expect(validateImplementationScope.errors?.some((error) => error.keyword === 'minLength')).toBe(true);
+    expect(validateImplementationScope.errors).toMatchObject([
+      { keyword: 'minLength', instancePath: '/' + key + '/0' },
+    ]);
   }
 
   expect(expectReturned(() => validateImplementationScope({ ...scope, documentation_paths: [] }))).toBe(true);
-  expect(expectReturned(() => validateImplementationScope({ ...scope, documentation_paths: [''] }))).toBe(false);
-  expect(validateImplementationScope.errors?.some((error) => error.keyword === 'minLength')).toBe(true);
 });
 
 test('selected schemas control validation independently of the bundled contract', () => {
@@ -101,5 +109,9 @@ test('selected schema retains every validation error in one decision', () => {
 
   expect(expectReturned(() => validate({ left: 'invalid', right: 12, extra: true }))).toBe(false);
   expect(validate.errors).toHaveLength(3);
-  expect(validate.errors?.map((error) => error.keyword).sort()).toEqual(['additionalProperties', 'type', 'type']);
+  expect(validate.errors?.map((error) => error.keyword + ':' + error.instancePath).sort()).toEqual([
+    'additionalProperties:',
+    'type:/left',
+    'type:/right',
+  ]);
 });

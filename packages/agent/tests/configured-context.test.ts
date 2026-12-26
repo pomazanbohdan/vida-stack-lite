@@ -70,7 +70,10 @@ mkdirSync(path.join(root, 'docs'), { recursive: true });
 
 mkdirSync(path.join(root, '.codex/skills/clio'), { recursive: true });
 
-writeFileSync(path.join(root, 'docs/context.md'), '# Fixture source\nCurrent test context.\n');
+const sourceFile = path.join(root, 'docs/context.md');
+const sourceText = '# Fixture source\nCurrent test context.\n';
+
+writeFileSync(sourceFile, sourceText);
 
 writeFileSync(path.join(root, '.codex/skills/clio/SKILL.md'), '# Fixture skill\nUse only the selected test source.\n');
 
@@ -112,7 +115,7 @@ describe('configured local context', () => {
       return {
         ...access,
         readBytes(target: string, label: string): Buffer {
-          if (path.resolve(root, target) !== path.join(root, 'docs/context.md')) return access.readBytes(target, label);
+          if (path.resolve(root, target) !== sourceFile) return access.readBytes(target, label);
 
           if (++reads === 2) shared.write('after!');
 
@@ -145,19 +148,26 @@ describe('configured local context', () => {
       ['official', 'a2a-1'],
       ['skill', '.codex/skills/clio/SKILL.md'],
     ]);
-    const officialEntry = first.entries.find((entry) => entry.id === 'a2a-1');
+    const officialEntry = first.entries[1];
 
     if (!officialEntry) throw Error('official context entry is missing');
     expect(officialEntry).toMatchObject({ status: 'unfetched_reference', sha256: null, bytes: null, content: null });
 
-    for (const entry of [first.entries[0], first.entries[2]]) {
+    for (const [entry, file] of [
+      [first.entries[0], sourceFile],
+      [first.entries[2], path.join(root, '.codex/skills/clio/SKILL.md')],
+    ] as const) {
       if (!entry) throw Error('expected local context entry is missing');
-      expect(entry.status).toBe('local_excerpt');
-      expect(entry.sha256).toMatch(/^[a-f0-9]{64}$/);
+      const bytes = readFileSync(file);
+      expect(entry).toMatchObject({
+        status: 'local_excerpt',
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        bytes: bytes.length,
+        content: bytes.toString('utf8'),
+        truncated: false,
+      });
       expect(entry.bytes).toBeGreaterThan(0);
-
-      if (entry.content === null) throw Error('local context content is missing');
-      expect(entry.content.length).toBeLessThanOrEqual(8192);
+      expect(entry.content?.length).toBeLessThanOrEqual(8192);
     }
 
     const { digest, ...body } = first;
@@ -166,18 +176,28 @@ describe('configured local context', () => {
 
   test('bounds a large local excerpt while retaining both ends of the selected source', () => {
     const largeSource = `${'A'.repeat(5_000)}${'B'.repeat(5_000)}`;
-    writeFileSync(path.join(root, 'docs/context.md'), largeSource);
-    const result = buildConfiguredContext(root, config, { ...base, source_ids: ['candidate-testing'], skill_refs: [] });
-    const entry = result.entries[0];
+    writeFileSync(sourceFile, largeSource);
 
-    if (!entry) throw new Error('large configured context entry is missing');
-    expect(entry.truncated).toBe(true);
-    expect(entry.content).toHaveLength(8192);
-    expect(entry.content).toContain('[middle omitted; read source for complete content]');
-    expect(entry.content?.startsWith('A'.repeat(100))).toBe(true);
-    expect(entry.content?.endsWith('B'.repeat(100))).toBe(true);
-    expect(entry.bytes).toBe(Buffer.byteLength(largeSource));
-    expect(entry.sha256).toBe(createHash('sha256').update(largeSource).digest('hex'));
+    try {
+      const result = buildConfiguredContext(root, config, {
+        ...base,
+        source_ids: ['candidate-testing'],
+        skill_refs: [],
+      });
+
+      const entry = result.entries[0];
+
+      if (!entry) throw new Error('large configured context entry is missing');
+      expect(entry.truncated).toBe(true);
+      expect(entry.content).toHaveLength(8192);
+      expect(entry.content).toContain('[middle omitted; read source for complete content]');
+      expect(entry.content?.startsWith('A'.repeat(100))).toBe(true);
+      expect(entry.content?.endsWith('B'.repeat(100))).toBe(true);
+      expect(entry.bytes).toBe(Buffer.byteLength(largeSource));
+      expect(entry.sha256).toBe(createHash('sha256').update(largeSource).digest('hex'));
+    } finally {
+      writeFileSync(sourceFile, sourceText);
+    }
   });
 
   nativePackageTest('reads the selected package resource twice and binds exact bytes without sidecar writes', () => {

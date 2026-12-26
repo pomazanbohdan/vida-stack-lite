@@ -1,3 +1,5 @@
+import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
+import { expectRejection } from './helpers/expect-rejection.ts';
 import { expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +22,7 @@ import { validateConsumerConfigurationOperation } from '../bin/consumer-configur
 
 function fixture() {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-product-operation-')));
+  console.info('Retained product operation fixture: ' + root);
   mkdirSync(path.join(root, 'one'));
   mkdirSync(path.join(root, 'docs/agent-instructions'), { recursive: true });
   const legacy = { projectRoot: root, repository: 'example', projectMappings: ['one=one'] };
@@ -85,7 +88,6 @@ function fixture() {
 
 test('full product model and explicit identity map are bound into the v2 plan', () => {
   const { root, model, request } = fixture();
-  console.info('Retained product operation fixture: ' + root);
   const captured = captureConsumerConfiguration(request);
   expect(captured.plan.schema).toBe('ConsumerConfigurationPlan/v2');
 
@@ -98,7 +100,6 @@ test('full product model and explicit identity map are bound into the v2 plan', 
 
 test('every full-model field and identity mapping changes the plan binding', () => {
   const { root, request } = fixture();
-  console.info('Retained product binding fixture: ' + root);
   const before = readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'));
   const initial = captureConsumerConfiguration(request);
   const changed = structuredClone(request);
@@ -111,7 +112,6 @@ test('every full-model field and identity mapping changes the plan binding', () 
 
 test('explicit product paths resolve through the existing context instead of legacy path aliases', () => {
   const { root, model, request } = fixture();
-  console.info('Retained product path profile fixture: ' + root);
   const prior = loadRuntimeConfig(root);
 
   if (prior.schema !== 'AgentRuntimeConfig/v1') throw new Error('Expected the legacy path fixture');
@@ -145,17 +145,16 @@ test('explicit product paths resolve through the existing context instead of leg
 
 test('v2 request refuses mixed, malformed and ambiguous input before target observation', () => {
   const { root, request } = fixture();
-  console.info('Retained product refusal fixture: ' + root);
-  expect(() =>
-    captureConsumerConfiguration({
-      ...request,
-      projectRoot: path.join(root, 'absent'),
-      // @ts-expect-error Deliberately malformed boundary input for the runtime validator.
-      productModel: { ...request.productModel, extra: true },
-    }),
-  ).toThrow();
-  // @ts-expect-error Deliberately malformed boundary input for the runtime validator.
-  expect(() => captureConsumerConfiguration({ ...request, projectMappings: ['one=one'] })).toThrow();
+  const absent = path.join(root, 'absent');
+
+  for (const invalid of [
+    { ...request, projectRoot: absent, productModel: { ...request.productModel, extra: true } },
+    { ...request, projectMappings: ['one=one'] },
+  ]) {
+    expect(() => callWithUntrustedArguments(captureConsumerConfiguration, [invalid])).toThrow();
+  }
+
+  expect(existsSync(absent)).toBe(false);
   expect(() => captureConsumerConfiguration({ ...request, legacyProjectIdMap: { unknown: 'codex' } })).toThrow();
   expect(() => captureConsumerConfiguration({ ...request, repository: 'foreign' })).toThrow(/repository/);
   expect(existsSync(path.join(root, '.agent'))).toBe(false);
@@ -163,19 +162,17 @@ test('v2 request refuses mixed, malformed and ambiguous input before target obse
 
 test('initialization rejects a product model inconsistent with explicit mappings before target access', async () => {
   const { root, model } = fixture();
-  console.info('Retained product initialization refusal fixture: ' + root);
-  await Promise.resolve(
-    expect(
-      initializeProjectFromBundle(
-        {
-          projectRoot: path.join(root, 'absent'),
-          repository: 'example',
-          projectMappings: ['other=one'],
-          productModel: model,
-        },
-        path.resolve('C:/project/vida-agent/packages/agent'),
-      ),
-    ).rejects.toThrow(/model differs/),
+  await expectRejection(
+    initializeProjectFromBundle(
+      {
+        projectRoot: path.join(root, 'absent'),
+        repository: 'example',
+        projectMappings: ['other=one'],
+        productModel: model,
+      },
+      path.resolve(import.meta.dir, '..'),
+    ),
+    /model differs/,
   );
   expect(existsSync(path.join(root, 'absent'))).toBe(false);
   expect(existsSync(path.join(root, '.agent'))).toBe(false);
@@ -212,8 +209,7 @@ function pendingFixture() {
 }
 
 test('v2 pending codec rejects mixed versions and preserves the complete frozen request', () => {
-  const { root, request, record } = pendingFixture();
-  console.info('Retained product journal fixture: ' + root);
+  const { request, record } = pendingFixture();
   expect(validateConsumerConfigurationOperation(record).request).toEqual(request);
   expect(() => validateConsumerConfigurationOperation({ ...record, version: 1 })).toThrow();
   expect(() =>
@@ -226,16 +222,17 @@ test('v2 pending codec rejects mixed versions and preserves the complete frozen 
 
 test('v2 recovery fences a changed explicit model and foreign target bytes', async () => {
   const { root, request, capture } = pendingFixture();
-  console.info('Retained product recovery fixture: ' + root);
   const pending = path.join(root, '.agent/runtime-initialization.pending.v1.json');
   const before = readFileSync(pending);
   const changed = structuredClone(request);
   changed.productModel.repository.prefix = 'OTHER';
-  await Promise.resolve(
-    expect(resumeConsumerConfiguration(changed, capture.plan.operation_id)).rejects.toThrow(/identity/),
-  );
-  writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'foreign target bytes');
-  await Promise.resolve(expect(resumeConsumerConfiguration(request, capture.plan.operation_id)).rejects.toThrow());
+  const config = path.join(root, 'agent-runtime.config.v1.yaml');
+  const original = readFileSync(config);
+  await expectRejection(resumeConsumerConfiguration(changed, capture.plan.operation_id), /identity/);
   expect(readFileSync(pending)).toEqual(before);
-  expect(readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe('foreign target bytes');
+  expect(readFileSync(config)).toEqual(original);
+  writeFileSync(config, 'foreign target bytes');
+  await expectRejection(resumeConsumerConfiguration(request, capture.plan.operation_id));
+  expect(readFileSync(pending)).toEqual(before);
+  expect(readFileSync(config, 'utf8')).toBe('foreign target bytes');
 });

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
 import { releaseSourceProfileHash, validateReleaseSourceJUnit } from '../tooling/windows-push-profile.ts';
 
+const pkg = path.resolve(import.meta.dir, '..');
 const files = ['tests/a.test.ts', 'tests/b.test.ts'];
 
 function report(second: 'passed' | 'skipped' | 'empty'): string {
@@ -21,8 +22,6 @@ function report(second: 'passed' | 'skipped' | 'empty'): string {
 }
 
 test('release assurance never directs child Git at the hook repository or index', () => {
-  const pkg = path.resolve(import.meta.dir, '..');
-
   const program = `
     import { releaseAssuranceEnvironment } from './tooling/git-quality-hooks.ts';
     const child = releaseAssuranceEnvironment(process.cwd(), process.execPath);
@@ -36,7 +35,8 @@ test('release assurance never directs child Git at the hook repository or index'
     timeout: 3_000,
   });
 
-  expect(result.status).toBe(0);
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual({});
 });
 
@@ -62,20 +62,30 @@ test('profile digest binds canonical commands independent of installation path',
 
   expect(releaseSourceProfileHash('win32-x64', files)).toBe(expected);
   expect(releaseSourceProfileHash('linux-x64', files)).not.toBe(expected);
+  expect(releaseSourceProfileHash('win32-x64', files.slice(1))).not.toBe(expected);
 });
 
 test('assurance requires a passed case in each selected file', () => {
-  expect(validateReleaseSourceJUnit(report('passed'), files).totals.passed).toBe(2);
-  expect(() => validateReleaseSourceJUnit(report('skipped'), files)).toThrow();
-  expect(() => validateReleaseSourceJUnit(report('empty'), files)).toThrow();
-  expect(() => validateReleaseSourceJUnit(report('passed').replace('</testsuites>', ''), files)).toThrow();
-  expect(() => validateReleaseSourceJUnit(report('passed'), [...files, 'tests/missing.test.ts'])).toThrow();
+  const passed = report('passed');
+  const counts = { passed: 1, skipped: 0, failed: 0, error: 0 };
+  expect(validateReleaseSourceJUnit(passed, files)).toEqual({
+    totals: { ...counts, passed: 2 },
+    files: files.map((file) => ({ file, counts })),
+  });
+
+  for (const invalid of [
+    report('skipped'),
+    report('empty'),
+    passed.replace('</testsuites>', ''),
+    passed.replaceAll(files[1]!, files[0]!),
+  ])
+    expect(() => validateReleaseSourceJUnit(invalid, files)).toThrow();
+  expect(() => validateReleaseSourceJUnit(passed, [...files, 'tests/missing.test.ts'])).toThrow();
 });
 
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
   'Windows installer release selection validates maintained no-link fixture',
   async () => {
-    const pkg = path.resolve(import.meta.dir, '..');
     const parent = path.join(pkg, '.tmp');
     await mkdir(parent, { recursive: true });
     const root = await mkdtemp(path.join(parent, 'windows-installer-assurance-'));

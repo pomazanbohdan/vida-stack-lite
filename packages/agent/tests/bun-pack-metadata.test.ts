@@ -72,71 +72,41 @@ test('reads sorted regular file inventory and full integrity from the produced a
   }
 });
 
+const manifestEntry = { path: 'package/package.json', body: packageJson };
+
+async function rejectEntries(entries: TarFixtureEntry[], reason: RegExp) {
+  const owned = fixture(archive([manifestEntry, ...entries]));
+
+  try {
+    await expectRejection(readBunPackMetadata({ archive: owned.archive, ...expected }), reason);
+  } finally {
+    owned.dispose();
+  }
+}
+
 test('rejects duplicate and non-canonical archive paths', async () => {
-  for (const entries of [
+  await rejectEntries(
     [
-      { path: 'package/package.json', body: packageJson },
       { path: 'package/a.js', body: 'one' },
       { path: 'package/a.js', body: 'two' },
     ],
-    [
-      { path: 'package/package.json', body: packageJson },
-      { path: 'package/../escape.js', body: 'unsafe' },
-    ],
-    [
-      { path: 'package/package.json', body: packageJson },
-      { path: 'package//empty.js', body: 'unsafe' },
-    ],
-    [
-      { path: 'package/package.json', body: packageJson },
-      { path: 'package\\escape.js', body: 'unsafe' },
-    ],
-  ]) {
-    const owned = fixture(archive(entries));
+    /duplicate path/u,
+  );
 
-    try {
-      await expectRejection(
-        readBunPackMetadata({ archive: owned.archive, ...expected }),
-        /duplicate path|not canonical/u,
-      );
-    } finally {
-      owned.dispose();
-    }
-  }
+  for (const entry of ['package/../escape.js', 'package//empty.js', 'package\\escape.js'])
+    await rejectEntries([{ path: entry, body: 'unsafe' }], /not canonical/u);
 });
 
 test('rejects links, directories, foreign roots and archive identity mismatches', async () => {
-  for (const entries of [
-    [
-      { path: 'package/package.json', body: packageJson },
-      { path: 'package/link', type: '2', link: 'outside' },
-    ],
-    [
-      { path: 'package/package.json', body: packageJson },
-      { path: 'package/hardlink', type: '1', link: 'package/file' },
-    ],
-    [
-      { path: 'package/package.json', body: packageJson },
-      { path: 'package/folder', type: '5' },
-    ],
-    [
-      { path: 'package/package.json', body: packageJson },
-      { path: 'other/file.js', body: 'foreign' },
-    ],
-  ]) {
-    const owned = fixture(archive(entries));
+  for (const entry of [
+    { path: 'package/link', type: '2', link: 'outside' },
+    { path: 'package/hardlink', type: '1', link: 'package/file' },
+    { path: 'package/folder', type: '5' },
+  ])
+    await rejectEntries([entry], /regular files only/u);
+  await rejectEntries([{ path: 'other/file.js', body: 'foreign' }], /not canonical/u);
 
-    try {
-      await expectRejection(
-        readBunPackMetadata({ archive: owned.archive, ...expected }),
-        /regular files only|not canonical/u,
-      );
-    } finally {
-      owned.dispose();
-    }
-  }
-
-  const owned = fixture(archive([{ path: 'package/package.json', body: packageJson }]));
+  const owned = fixture(archive([manifestEntry]));
 
   try {
     await expectRejection(
@@ -162,18 +132,7 @@ test('rejects archive and expanded-file sizes before materializing unbounded inp
     archiveBound.dispose();
   }
 
-  const oversizedEntry = fixture(
-    archive([
-      { path: 'package/package.json', body: packageJson },
-      { path: 'package/large.bin', declaredSize: 64 * 1024 * 1024 + 1 },
-    ]),
-  );
-
-  try {
-    await expectRejection(readBunPackMetadata({ archive: oversizedEntry.archive, ...expected }), /size limit/u);
-  } finally {
-    oversizedEntry.dispose();
-  }
+  await rejectEntries([{ path: 'package/large.bin', declaredSize: 64 * 1024 * 1024 + 1 }], /size limit/u);
 });
 
 for (const [target, otherTarget, asset] of [
@@ -181,19 +140,12 @@ for (const [target, otherTarget, asset] of [
   ['bun-windows-x64', 'bun-linux-x64', 'vida-agent-bun-windows-x64.exe'],
 ] as const)
   test(`accepts only the selected ${target} native asset above the generic file bound`, async () => {
-    const body = Buffer.alloc(64 * 1024 * 1024 + 1);
-    const pattern = randomFillSync(Buffer.alloc(8 * 1024));
+    const body = Buffer.alloc(64 * 1024 * 1024 + 1, randomFillSync(Buffer.alloc(8 * 1024)));
 
-    for (let offset = 0; offset < body.length; offset += pattern.length) pattern.copy(body, offset);
+    const nativeArchive = (name: string) =>
+      fixture(gzipSync(archive([manifestEntry, { path: 'package/dist/standalone/' + name, body }]), { level: 1 }));
 
-    const owned = fixture(
-      gzipSync(
-        archive([
-          { path: 'package/package.json', body: packageJson },
-          { path: `package/dist/standalone/${asset}`, body },
-        ]),
-      ),
-    );
+    const owned = nativeArchive(asset);
 
     try {
       const result = await readBunPackMetadata({ archive: owned.archive, ...expected, nativeTarget: target });
@@ -207,14 +159,7 @@ for (const [target, otherTarget, asset] of [
       owned.dispose();
     }
 
-    const wrongName = fixture(
-      gzipSync(
-        archive([
-          { path: 'package/package.json', body: packageJson },
-          { path: `package/dist/standalone/${asset}.bak`, body },
-        ]),
-      ),
-    );
+    const wrongName = nativeArchive(asset + '.bak');
 
     try {
       await expectRejection(
@@ -267,14 +212,15 @@ test('preserves the native and manifest bounds and rejects unsupported targets',
 });
 
 test('rejects corrupt checksums and truncated archive bodies', async () => {
-  const checksum = archive([{ path: 'package/package.json', body: packageJson }]);
+  const valid = archive([manifestEntry]);
+  const checksum = Buffer.from(valid);
   checksum[0] = checksum[0]! ^ 1;
-  const manifest = tarEntry({ path: 'package/package.json', body: packageJson });
+  const manifest = tarEntry(manifestEntry);
   const payload = tarEntry({ path: 'package/data.bin', body: Buffer.alloc(100), declaredSize: 1024 });
   const truncated = Buffer.concat([manifest, payload.subarray(0, 512 + 100)]);
-  const validGzip = gzipSync(archive([{ path: 'package/package.json', body: packageJson }]));
+  const validGzip = gzipSync(valid);
   const corruptGzip = validGzip.subarray(0, validGzip.length - 6);
-  const validZstd = zstdCompressSync(archive([{ path: 'package/package.json', body: packageJson }]));
+  const validZstd = zstdCompressSync(valid);
   expect(await readBunPackBytes({ bytes: validZstd, ...expected })).toHaveLength(1);
   const corruptZstd = validZstd.subarray(0, validZstd.length - 6);
 
@@ -293,7 +239,7 @@ test('rejects corrupt checksums and truncated archive bodies', async () => {
 });
 
 test('requires exact captured manifest bytes when supplied', async () => {
-  const bytes = archive([{ path: 'package/package.json', body: packageJson }]);
+  const bytes = archive([manifestEntry]);
   expect(await readBunPackBytes({ bytes, ...expected, manifest: Buffer.from(packageJson) })).toHaveLength(1);
   await expectRejection(
     readBunPackBytes({ bytes, ...expected, manifest: Buffer.from(packageJson + ' ') }),

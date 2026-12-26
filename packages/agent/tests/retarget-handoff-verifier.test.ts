@@ -116,10 +116,9 @@ async function fixture(
   writeJSON(root, folder + '/source-seal.json', {
     entries: [{ path: 'packages/agent/lib.js', sha256: digest('old') }],
   });
-  write(root, 'packages/agent/bin/vida-agent.ts', 'export const inert = 1;\n');
 
-  for (const file of [
-    ...standaloneDiscoveryFiles.filter((file) => file !== 'package.json'),
+  const buildFiles = new Set([
+    ...standaloneDiscoveryFiles,
     'tooling/maintained-source-inventory.ts',
     'TESTING.md',
     '.bun-version',
@@ -130,18 +129,25 @@ async function fixture(
     'tooling/pack-sdk.ts',
     'tooling/owned-staging.ts',
     ...expectedJavascriptFiles.map((file) => 'dist/src/' + file),
-  ])
-    write(root, 'packages/agent/' + file, 'inert fixture bytes\n');
+  ]);
+
+  buildFiles.delete('package.json');
+  buildFiles.delete('.bun-version');
+
+  for (const file of buildFiles) write(root, 'packages/agent/' + file, 'inert fixture bytes\n');
   write(root, 'packages/agent/.bun-version', '1.4.2\n');
 
   for (const directory of ['instructions', 'templates', 'schemas'])
     write(root, 'packages/agent/' + directory + '/fixture-resource.txt', 'inert fixture resource bytes\n');
 
-  const inputs = standaloneBuildInputInventory(path.join(root, 'packages/agent')).map((file) => {
-    const bytes = readFileSync(path.join(root, 'packages/agent', file));
+  const packageRoot = path.join(root, 'packages/agent');
 
-    return { path: file, bytes: bytes.length, sha256: digest(bytes) };
-  });
+  const captured = standaloneBuildInputInventory(packageRoot).map((file) => ({
+    path: file,
+    bytes: readFileSync(path.join(packageRoot, file)),
+  }));
+
+  const inputs = captured.map(({ path, bytes }) => ({ path, bytes: bytes.length, sha256: digest(bytes) }));
 
   const asset = Buffer.from('inert bytes; never execute'),
     assetName = 'vida-agent-bun-linux-x64';
@@ -157,9 +163,7 @@ async function fixture(
   };
 
   const contents = {
-    ...Object.fromEntries(
-      inputs.map((input) => ['package/' + input.path, readFileSync(path.join(root, 'packages/agent', input.path))]),
-    ),
+    ...Object.fromEntries(captured.map(({ path, bytes }) => ['package/' + path, bytes])),
     'package/lib.js': readFileSync(path.join(root, 'packages/agent/lib.js')),
     'package/dist/standalone/manifest.json': JSON.stringify(native),
     ['package/dist/standalone/' + assetName]: asset,
@@ -185,15 +189,43 @@ async function fixture(
   return { root, input: { root, operation }, oldBytes, bytes };
 }
 
+const planPath = folder + '/retarget/plan.json';
+const statePath = folder + '/retarget/state.json';
+
+const tracked = [
+  planPath,
+  statePath,
+  folder + '/retarget/custody/seal.json',
+  folder + '/release.json',
+  pending,
+  archive,
+  folder + '/retarget/custody/publication.tgz',
+];
+
+function snapshot(root: string, files = tracked) {
+  return files.map((file) => {
+    const absolute = path.join(root, file);
+
+    return { file, bytes: existsSync(absolute) ? readFileSync(absolute) : null };
+  });
+}
+
+async function stageAndPlan(input: ReleaseInput) {
+  await stageNativeRetargetCandidate({ ...input, candidateFile: '.tmp/candidate.json' });
+  await planReleaseRetarget({ ...input, actor: 'isolated human controller' });
+}
+
 test('retarget staging rejects a stable payload pin that differs from captured Source', async () => {
   const value = await fixture({ payloadPin: '1.4.3' });
 
   try {
+    const before = snapshot(value.root);
     await assert.rejects(
       stageNativeRetargetCandidate({ root: value.root, operation, candidateFile: '.tmp/candidate.json' }),
       /candidate native manifest differs/,
     );
     assert.equal(existsSync(path.join(value.root, folder, 'retarget/candidate.json')), false);
+    assert.deepEqual(snapshot(value.root), before);
   } finally {
     rmSync(value.root, { recursive: true, force: true });
   }
@@ -219,43 +251,12 @@ test('completed handoff yields a frozen receipt and changed archive is held read
   const value = await fixture();
 
   try {
-    await stageNativeRetargetCandidate({
-      root: value.root,
-      operation,
-      candidateFile: '.tmp/candidate.json',
-    });
-    await planReleaseRetarget({ root: value.root, operation, actor: 'isolated human controller' });
-
-    const snapshot = (file: string): Buffer | null =>
-      existsSync(path.join(value.root, file)) ? readFileSync(path.join(value.root, file)) : null;
-
-    const incomplete = [
-      folder + '/retarget/plan.json',
-      folder + '/retarget/state.json',
-      folder + '/retarget/custody/seal.json',
-      folder + '/release.json',
-      pending,
-      archive,
-      folder + '/retarget/custody/publication.tgz',
-    ];
-
-    const incompleteBefore = incomplete.map(snapshot);
+    await stageAndPlan(value.input);
+    const incomplete = snapshot(value.root);
     await assert.rejects(verifyCompletedReleaseRetargetHandoff(value.input));
-
-    for (const [index, file] of incomplete.entries()) assert.deepEqual(snapshot(file), incompleteBefore[index]);
+    assert.deepEqual(snapshot(value.root), incomplete);
     await applyReleaseRetarget(value.input);
-
-    const tracked = [
-      folder + '/retarget/plan.json',
-      folder + '/retarget/state.json',
-      folder + '/retarget/custody/seal.json',
-      folder + '/release.json',
-      pending,
-      archive,
-      folder + '/retarget/custody/publication.tgz',
-    ];
-
-    const before = tracked.map(snapshot);
+    const before = snapshot(value.root);
     const proof = await verifyCompletedReleaseRetargetHandoff(value.input);
     assert.ok(proof);
     assert.equal(proof?.operation_id, operation);
@@ -267,10 +268,8 @@ test('completed handoff yields a frozen receipt and changed archive is held read
     assert.equal(Object.isFrozen(proof?.previous.pack_metadata), true);
     assert.equal(Object.isFrozen(proof?.current.pack_metadata[0]?.files), true);
 
-    for (const [index, file] of tracked.entries()) assert.deepEqual(snapshot(file), before[index]);
+    assert.deepEqual(snapshot(value.root), before);
 
-    const planPath = folder + '/retarget/plan.json';
-    const statePath = folder + '/retarget/state.json';
     const planBytes = readFileSync(path.join(value.root, planPath));
     const stateBytes = readFileSync(path.join(value.root, statePath));
 
@@ -297,19 +296,18 @@ test('completed handoff yields a frozen receipt and changed archive is held read
     state.plan_digest = resealedPlan.digest;
     write(value.root, planPath, releaseJSON(resealedPlan));
     write(value.root, statePath, releaseJSON(reseal(state)));
-    const tamperedPlan = snapshot(planPath);
-    const tamperedState = snapshot(statePath);
+    const tampered = snapshot(value.root);
     await assert.rejects(verifyCompletedReleaseRetargetHandoff(value.input), /previous release custody differs/);
-    assert.deepEqual(snapshot(planPath), tamperedPlan);
-    assert.deepEqual(snapshot(statePath), tamperedState);
+    assert.deepEqual(snapshot(value.root), tampered);
     write(value.root, planPath, planBytes);
     write(value.root, statePath, stateBytes);
 
-    const changedArchive = Buffer.from(snapshot(archive) ?? Buffer.alloc(0));
+    const changedArchive = readFileSync(path.join(value.root, archive));
+    assert.deepEqual(changedArchive, value.bytes);
     changedArchive[0] = changedArchive[0]! ^ 1;
     write(value.root, archive, changedArchive);
     await assert.rejects(verifyCompletedReleaseRetargetHandoff(value.input));
-    assert.deepEqual(snapshot(archive), changedArchive);
+    assert.deepEqual(readFileSync(path.join(value.root, archive)), changedArchive);
   } finally {
     rmSync(value.root, { recursive: true, force: true });
   }
@@ -328,10 +326,7 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
   const value = await fixture();
 
   try {
-    await stageNativeRetargetCandidate({ root: value.root, operation, candidateFile: '.tmp/candidate.json' });
-    await planReleaseRetarget({ root: value.root, operation, actor: 'isolated human controller' });
-
-    const statePath = folder + '/retarget/state.json';
+    await stageAndPlan(value.input);
     const rawJSON: unknown = JSON.parse(readFileSync(path.join(value.root, statePath), 'utf8'));
 
     if (
@@ -358,20 +353,12 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
     const protectedFiles = [
       ...new Set([
         ...source.observations.filter((entry) => entry.kind !== 'directory').map((entry) => entry.path),
-        archive,
-        folder + '/release.json',
-        pending,
-        folder + '/retarget/plan.json',
-        statePath,
-        folder + '/retarget/custody/seal.json',
-        folder + '/retarget/custody/publication.tgz',
+        ...tracked,
         ...retargetCustodyCopies(value.root, folder + '/retarget/custody'),
       ]),
     ];
 
-    const before = protectedFiles.map((file) =>
-      existsSync(path.join(value.root, file)) ? readFileSync(path.join(value.root, file)) : null,
-    );
+    const before = snapshot(value.root, protectedFiles);
 
     assert.deepEqual(await inspectReleaseRetarget(value.input), {
       status: 'sealed-unknown-phase',
@@ -380,19 +367,11 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
       qualified: false,
     });
 
-    for (const [index, file] of protectedFiles.entries())
-      assert.deepEqual(
-        existsSync(path.join(value.root, file)) ? readFileSync(path.join(value.root, file)) : null,
-        before[index],
-      );
+    assert.deepEqual(snapshot(value.root, protectedFiles), before);
 
     await assert.rejects(applyReleaseRetarget(value.input), /repair phase UNKNOWN/);
 
-    for (const [index, file] of protectedFiles.entries())
-      assert.deepEqual(
-        existsSync(path.join(value.root, file)) ? readFileSync(path.join(value.root, file)) : null,
-        before[index],
-      );
+    assert.deepEqual(snapshot(value.root, protectedFiles), before);
   } finally {
     rmSync(value.root, { recursive: true, force: true });
   }

@@ -12,25 +12,21 @@ import { sdkCompatibilityManifest, verifySdkPackage } from '../tooling/pack-sdk.
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { expectedJavascriptFiles } from '../tooling/maintained-source-inventory.ts';
 import * as trustedHost from '../src/trusted-host.ts';
-import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { z } from 'zod';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function sourceVersions() {
-  const source: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+const source = z
+  .object({
+    main: z.string(),
+    types: z.string(),
+    exports: z.record(z.string(), z.unknown()),
+    engines: z.object({ node: z.string(), npm: z.string() }),
+  })
+  .parse(JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')));
 
-  if (source === null || !isObjectValue(source) || Array.isArray(source))
-    throw new Error('Source package manifest must be an object');
-  const engines: unknown = 'engines' in source ? source.engines : undefined;
-
-  if (engines === null || !isObjectValue(engines) || Array.isArray(engines))
-    throw new Error('Source package engines must be an object');
-
-  if (!('node' in engines) || !isStringValue(engines.node) || !('npm' in engines) || !isStringValue(engines.npm))
-    throw new Error('Source Node and npm engine declarations must be strings');
-
-  return { bun: readPin(packageRoot), node: engines.node, npm: engines.npm };
-}
+const versions = { bun: readPin(packageRoot), ...source.engines };
 
 function writeManifest(
   root: string,
@@ -55,37 +51,31 @@ function writeManifest(
   );
 }
 
-function packageFixture(npm: unknown, node: string): string {
+function packageFixture(npm: unknown, node: string, files: string[] = []): string {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-sdk-engine-range-'));
-  const versions = sourceVersions();
-  writeManifest(root, { bun: versions.bun, node }, npm);
+  writeManifest(root, { bun: versions.bun, node }, npm, files);
   writeFileSync(path.join(root, '.bun-version'), `${versions.bun}\n`);
 
   return root;
 }
 
 test('SDK compatibility manifest keeps only the SDK prepack hook and payload', () => {
-  const parsedSource: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
-
-  if (parsedSource === null || !isObjectValue(parsedSource) || Array.isArray(parsedSource))
-    throw new Error('Source package manifest must be an object');
-
-  const sourceExports: unknown = 'exports' in parsedSource ? parsedSource.exports : undefined;
-  const sourceMain: unknown = 'main' in parsedSource ? parsedSource.main : undefined;
-  const sourceTypes: unknown = 'types' in parsedSource ? parsedSource.types : undefined;
-
-  if (!isStringValue(sourceMain) || !isStringValue(sourceTypes))
-    throw new Error('Source package manifest exports, main, and types must be present');
-
   const { value } = sdkCompatibilityManifest({ root: packageRoot });
 
   expect(value.scripts).toEqual({ prepack: 'bun bin/bun.ts tooling/pack-sdk.ts --verify' });
   expect(value.files.some((entry) => entry.startsWith('tests/'))).toBe(false);
-  expect(value.files).not.toContain('TESTING.md');
-  expect(value.files).not.toContain('.oxfmtrc.json');
-  expect(value.files).not.toContain('oxlint.config.json');
-  expect(value.files).not.toContain('stryker.config.ts');
-  expect(value.files).not.toContain('vitest.config.ts');
+
+  for (const excluded of [
+    'TESTING.md',
+    'tsconfig.json',
+    '.oxfmtrc.json',
+    'oxlint.config.json',
+    'stryker.config.ts',
+    'vitest.config.ts',
+  ])
+    expect(value.files).not.toContain(excluded);
+  expect(Object.hasOwn(value, 'bin')).toBe(false);
+  expect(new Set(value.files).size).toBe(value.files.length);
   expect(value.files.filter((entry) => entry.startsWith('tooling/')).sort()).toEqual([
     'tooling/bun-pack-metadata.ts',
     'tooling/maintained-source-inventory.ts',
@@ -95,22 +85,22 @@ test('SDK compatibility manifest keeps only the SDK prepack hook and payload', (
     'tooling/preflight.ts',
   ]);
 
-  expect(value.exports).toEqual(sourceExports);
-  expect(value.main).toBe(sourceMain);
-  expect(value.types).toBe(sourceTypes);
+  expect(value.exports).toEqual(source.exports);
+  expect(value.main).toBe(source.main);
+  expect(value.types).toBe(source.types);
   expect(trustedHost.suspendCompletedSourceWorkflowWork).toBeTypeOf('function');
-  expect(value.files).toContain('dist/src/index.js');
-  expect(value.files).toContain('dist/src/runtime.js');
-  expect(value.files).toContain('dist/src/documentation/transition-proof.js');
-  expect(value.files).toContain('dist/src/trusted-host.js');
-  expect(value.files).toContain('dist/sdk-formation.json');
-  expect(value.files).toContain('dist/src/**/*.d.ts');
-  expect(value.files).toContain('schemas/agent-runtime-config.v1.schema.json');
-  expect(value.files).toContain('templates/**');
-  expect(value.files).toContain('instructions/**');
-  expect(value.files).toContain('dist/portable/bun.lock');
 
   for (const file of [
+    'dist/src/index.js',
+    'dist/src/runtime.js',
+    'dist/src/documentation/transition-proof.js',
+    'dist/src/trusted-host.js',
+    'dist/sdk-formation.json',
+    'dist/src/**/*.d.ts',
+    'schemas/agent-runtime-config.v1.schema.json',
+    'templates/**',
+    'instructions/**',
+    'dist/portable/bun.lock',
     'bin/bun.ts',
     'bin/cli-error-properties.ts',
     'bin/standalone-resources.ts',
@@ -118,12 +108,6 @@ test('SDK compatibility manifest keeps only the SDK prepack hook and payload', (
     'bin/init-prompt.ts',
     'bin/init-cli-input.ts',
     'bin/init-terminal.ts',
-    'tooling/pack-sdk.ts',
-    'tooling/bun-pack-metadata.ts',
-    'tooling/owned-staging.ts',
-    'tooling/owned-cleanup-completion.ts',
-    'tooling/maintained-source-inventory.ts',
-    'tooling/preflight.ts',
   ])
     expect(value.files).toContain(file);
 });
@@ -157,7 +141,6 @@ test('SDK compatibility manifest omits the root lock and tests while retaining t
   const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-lock-projection-'));
 
   try {
-    const versions = sourceVersions();
     writeManifest(temporary, versions, versions.npm, ['bun.lock', 'dist/portable/bun.lock', 'tests', 'tests/**']);
     const { value } = sdkCompatibilityManifest({ root: temporary });
     expect(value.files).not.toContain('bun.lock');
@@ -173,7 +156,6 @@ test('SDK compatibility manifest accepts npm whole-major x-ranges', () => {
   const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-engine-range-'));
 
   try {
-    const versions = sourceVersions();
     writeManifest(temporary, versions, versions.npm);
     expect(sdkCompatibilityManifest({ root: temporary }).value.engines.npm).toBe(versions.npm);
   } finally {
@@ -185,8 +167,6 @@ test('SDK compatibility manifest rejects malformed consumer engine metadata befo
   const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-engine-range-'));
 
   try {
-    const versions = sourceVersions();
-
     for (const specification of ['012.x', '12.2.x', '12.x-beta', '>=12', '', undefined]) {
       writeManifest(temporary, versions, specification);
       expect(() => sdkCompatibilityManifest({ root: temporary })).toThrow(/engines\.npm/);
@@ -200,7 +180,6 @@ test('SDK compatibility manifest rejects malformed consumer engine metadata befo
 });
 
 test('SDK verification treats Node and npm engine declarations as consumer metadata', async () => {
-  const versions = sourceVersions();
   const differentNodeVersion = versions.node.split('.');
   differentNodeVersion[2] = String(Number(differentNodeVersion[2]) + 1);
   const npmMajor = Number(versions.npm.slice(0, versions.npm.indexOf('.')));
@@ -214,7 +193,6 @@ test('SDK verification treats Node and npm engine declarations as consumer metad
 });
 
 test('SDK verification checks the exact Bun pin before package artifacts', async () => {
-  const versions = sourceVersions();
   const root = packageFixture(versions.npm, versions.node);
 
   try {
@@ -229,16 +207,13 @@ test('SDK verification checks the exact Bun pin before package artifacts', async
 });
 
 test('SDK verification rejects schema drift and non-file manifest entries after reading required files', async () => {
-  const versions = sourceVersions();
-  const root = packageFixture(versions.npm, versions.node);
+  const explicit = 'required.txt';
+  const sourceSchema = 'schemas/resource.json';
+  const distSchema = 'dist/' + sourceSchema;
+  const files = ['src/index.ts', explicit, sourceSchema, distSchema, 'dist/portable/bun.lock'];
+  const root = packageFixture(versions.npm, versions.node, files);
 
   try {
-    const explicit = 'required.txt';
-    const sourceSchema = 'schemas/resource.json';
-    const distSchema = `dist/${sourceSchema}`;
-    const files = ['src/index.ts', explicit, sourceSchema, distSchema, 'dist/portable/bun.lock'];
-    writeManifest(root, versions, versions.npm, files);
-
     for (const relative of [
       ...sdkCompatibilityManifest({ root }).value.files,
       ...expectedJavascriptFiles.map((name) => `dist/src/${name}`),

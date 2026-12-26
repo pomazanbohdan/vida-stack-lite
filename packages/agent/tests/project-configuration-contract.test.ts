@@ -42,35 +42,8 @@ const baseInputs = Object.freeze({
   flows: stringify(originalDocuments.flows, { lineWidth: 0 }),
 });
 
-const inputPaths = [
-  PROJECT_CONFIGURATION_PATHS.project,
-  PROJECT_CONFIGURATION_PATHS.agents,
-  PROJECT_CONFIGURATION_PATHS.flows,
-] as const;
-
 const inputKeys = ['project', 'agents', 'flows'] as const;
 const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
-
-/**
- * Contract map for every inventoried function in project-configuration.ts:
- * - projectConfigurationInputDigest: exact ordered path + UTF-8 length + text binding;
- *   digest independently modeled below. Cases: Zero, One, Many, Boundary, Interface, Exception.
- * - validator and compose: lazy Ajv validation, fixed local references, matching identity,
- *   schema revisions, runtime conversion and deep immutable documents. Cases: Simple, One,
- *   Boundary, Interface, Exception. The private functions are reached through real exported APIs.
- * - composeProjectConfigurationInputs: one caller snapshot, parse all three documents, preserve
- *   exact input capture, and expose no caller mutation/accessor effects. Cases: Zero, One, Many,
- *   Boundary, Interface, Exception.
- * - parseProjectConfiguration: same config/documents as composition plus the independent digest.
- *   Cases: Simple, Interface, Exception; parity is asserted against composition.
- * - splitRuntimeConfig: pure value-preserving v1 conversion, including configured local references
- *   and paths. Cases: Zero, One, Many, Boundary, Interface, Exception.
- *
- * Replay and persistence/restart are N/A: these functions parse and convert values in memory and
- * have no state transition or persistence contract. Cross-surface consistency applies as
- * compose/parse/split parity and is asserted below. These developer-authored contracts do not
- * establish numeric coverage, frozen CRAP budgets, or mutation qualification.
- */
 
 describe('project configuration component contracts', () => {
   test('serialize then parse preserves supported IDs and YAML-sensitive settings', () => {
@@ -100,6 +73,7 @@ describe('project configuration component contracts', () => {
         const parsed = parseProjectConfiguration(inputs, undefined, LEGACY_RUNTIME_CONFIGURATION_PATH);
         expect(parsed.config).toEqual(config);
         expect(parsed.documents).toEqual(documents);
+        expect(parsed.input_digest).toBe(independentDigest(inputs));
       }),
       { seed: 20261010, numRuns: 50 },
     );
@@ -118,9 +92,9 @@ describe('project configuration component contracts', () => {
     );
     expect(roundTrip.project.knowledge).toEqual(original.knowledge);
 
-    for (const source of original.knowledge.sources.filter((entry) => entry.kind === 'local')) {
-      const packagePrefix = original.runtime.bundle + '/';
+    const packagePrefix = original.runtime.bundle + '/';
 
+    for (const source of original.knowledge.sources.filter((entry) => entry.kind === 'local')) {
       if (source.location.startsWith(packagePrefix)) {
         readRuntimePackageResourceText(
           runtimePackageAccess(),
@@ -158,10 +132,10 @@ describe('project configuration component contracts', () => {
   test('captures own input text before caller changes and rejects accessors without invoking them', () => {
     const mutable = { ...baseInputs };
     const composed = composeProjectConfigurationInputs(mutable);
-    const captured = structuredClone(composed.captured);
     mutable.project = 'schema: changed\n';
     mutable.agents = '';
-    expect(composed.captured).toEqual(captured);
+    mutable.flows = 'mutated';
+    expect(composed.captured).toEqual(baseInputs);
     expect(isFrozenTree(composed.documents)).toBe(true);
     expect(isFrozenTree(composed.config)).toBe(true);
 
@@ -198,11 +172,12 @@ describe('project configuration component contracts', () => {
 
     for (const key of inputKeys) {
       const changed: Record<'project' | 'agents' | 'flows', string> = { ...baseInputs, [key]: `${baseInputs[key]}\n` };
-      expect(projectConfigurationInputDigest(changed)).not.toBe(expected);
+      const actual = projectConfigurationInputDigest(changed);
+      expect(actual, key).not.toBe(expected);
+      expect(actual, key).toBe(independentDigest(changed));
     }
 
-    const revision = { ...asRecord(parseRuntimeConfigDocument(baseInputs.project)) };
-    revision.revision = Number(revision.revision) + 1;
+    const revision = { ...originalDocuments.project, revision: originalDocuments.project.revision + 1 };
     const revisionInput = { ...baseInputs, project: stringify(revision, { lineWidth: 0 }) };
     expect(projectConfigurationInputDigest(revisionInput)).not.toBe(expected);
   });
@@ -219,9 +194,9 @@ describe('project configuration component contracts', () => {
   });
 
   test('accepts the aggregate byte limit and rejects one byte over it', () => {
-    const exact = { project: 'p'.repeat(MAX_CONFIG_BYTES), agents: '', flows: '' };
+    const exact = { project: 'p'.repeat(MAX_CONFIG_BYTES - 3), agents: 'я', flows: 'x' };
     expect(projectConfigurationInputDigest(exact)).toBe(independentDigest(exact));
-    expect(() => projectConfigurationInputDigest({ ...exact, flows: 'x' })).toThrow(/byte budget/);
+    expect(() => projectConfigurationInputDigest({ ...exact, flows: 'xx' })).toThrow(/byte budget/);
   });
 
   test('runtime schema caps every unrestricted integer at the safe boundary', () => {
@@ -252,9 +227,8 @@ describe('project configuration component contracts', () => {
       setNumericField(atBoundary, field, Number.MAX_SAFE_INTEGER);
       expect(validate(atBoundary), field.join('.')).toBe(true);
 
-      const overBoundary = structuredClone(original);
-      setNumericField(overBoundary, field, Number.MAX_SAFE_INTEGER + 1);
-      expect(validate(overBoundary), field.join('.')).toBe(false);
+      setNumericField(atBoundary, field, Number.MAX_SAFE_INTEGER + 1);
+      expect(validate(atBoundary), field.join('.')).toBe(false);
     }
   });
 
@@ -268,33 +242,28 @@ describe('project configuration component contracts', () => {
   });
 
   test('enforces schema versions, local component references, identity and safe revision bounds', () => {
-    const parsed = asRecord(parseRuntimeConfigDocument(baseInputs.project));
-    const wrongSchema = { ...parsed, schema: 'VidaProjectConfig/v2' };
-    expect(() => composeProjectConfigurationInputs({ ...baseInputs, project: stringify(wrongSchema) })).toThrow(
-      /schema is invalid/,
-    );
-    const movedReference = { ...parsed, components: { agents: 'elsewhere.yaml', flows: 'flows.yaml' } };
-    expect(() => composeProjectConfigurationInputs({ ...baseInputs, project: stringify(movedReference) })).toThrow(
-      /schema is invalid/,
-    );
+    const { project, agents, flows } = originalDocuments;
 
-    const agentsDoc = asRecord(parseRuntimeConfigDocument(baseInputs.agents));
-    agentsDoc.config_id = 'different-project';
-    expect(() => composeProjectConfigurationInputs({ ...baseInputs, agents: stringify(agentsDoc) })).toThrow(
-      /identities differ/,
-    );
+    for (const invalid of [
+      { ...project, schema: 'VidaProjectConfig/v2' },
+      { ...project, components: { agents: 'elsewhere.yaml', flows: 'flows.yaml' } },
+    ]) {
+      expect(() => composeProjectConfigurationInputs({ ...baseInputs, project: stringify(invalid) })).toThrow(
+        /schema is invalid/,
+      );
+    }
 
-    const safeMaximum = Number.MAX_SAFE_INTEGER;
-    const maxProject = { ...parsed, revision: safeMaximum };
-    const maxAgents = { ...agentsDoc, config_id: parsed.config_id, revision: safeMaximum };
-    const flowsDoc = { ...asRecord(parseRuntimeConfigDocument(baseInputs.flows)), revision: safeMaximum };
-    expect(() =>
-      composeProjectConfigurationInputs({
-        project: stringify(maxProject),
-        agents: stringify(maxAgents),
-        flows: stringify(flowsDoc),
-      }),
-    ).not.toThrow();
+    const other = stringify({ ...agents, config_id: 'different-project' });
+    expect(() => composeProjectConfigurationInputs({ ...baseInputs, agents: other })).toThrow(/identities differ/);
+    const revision = Number.MAX_SAFE_INTEGER;
+
+    const composed = composeProjectConfigurationInputs({
+      project: stringify({ ...project, revision }),
+      agents: stringify({ ...agents, revision }),
+      flows: stringify({ ...flows, revision }),
+    });
+
+    expect(composed.config.config_revision).toBe(revision);
 
     for (const { revision: invalidRevision, error: expectedError } of [
       { revision: 0, error: /schema is invalid/ },
@@ -305,7 +274,7 @@ describe('project configuration component contracts', () => {
       expect(() =>
         composeProjectConfigurationInputs({
           ...baseInputs,
-          agents: stringify({ ...asRecord(parseRuntimeConfigDocument(baseInputs.agents)), revision: invalidRevision }),
+          agents: stringify({ ...agents, revision: invalidRevision }),
         }),
       ).toThrow(expectedError);
     }
@@ -336,13 +305,9 @@ describe('project configuration component contracts', () => {
 function independentDigest(inputs: Readonly<Record<'project' | 'agents' | 'flows', string>>): string {
   const hash = createHash('sha256');
   hash.update('VidaProjectConfigurationInputs/v1\0');
-  const keys = inputKeys;
 
-  for (let index = 0; index < inputPaths.length; index += 1) {
-    const key = keys[index];
-    const inputPath = inputPaths[index];
-
-    if (key === undefined || inputPath === undefined) throw new Error('Digest input order is incomplete.');
+  for (const key of inputKeys) {
+    const inputPath = '.vida/' + key + '.yaml';
     const text = inputs[key];
     const bytes = Buffer.byteLength(text, 'utf8');
     hash.update(inputPath);
@@ -381,7 +346,6 @@ function projectSourceInputs(): Readonly<Record<'project' | 'agents' | 'flows', 
   return { ...baseInputs, project: projectYaml };
 }
 
-/** @param {unknown} value @returns {boolean} */
 function isFrozenTree(value: unknown): boolean {
   if (value === null || !isObjectValue(value)) return true;
 

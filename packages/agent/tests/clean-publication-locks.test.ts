@@ -2,7 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import {
+  requireSafeRepositoryAccess,
+  SafeRepositoryLockContentionError,
+} from '../src/config/safe-repository-access.ts';
 import {
   CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
   PROJECT_INITIALIZATION_PATH,
@@ -16,11 +19,30 @@ import {
 } from '../src/config/storage-read-admission.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 
-test('clean publication holds both existing receipt locks under the live gate', async () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-clean-locks-')));
+const receipts = [RUNTIME_INITIALIZATION_PATH, PROJECT_INITIALIZATION_PATH];
+
+function fixture(prefix: string) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
   mkdirSync(path.join(root, '.agent'));
   const workspace = deriveWorkspaceId('locks', root);
   const access = requireSafeRepositoryAccess(root);
+
+  const expectReleased = async () => {
+    for (const receipt of receipts)
+      expect(await access.withExclusiveLockAsync(receipt, 'next binder', async () => receipt)).toBe(receipt);
+  };
+
+  return {
+    root,
+    workspace,
+    access,
+    expectReleased,
+    marker: path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH),
+  };
+}
+
+test('clean publication holds both existing receipt locks under the live gate', async () => {
+  const { root, workspace, access, expectReleased, marker } = fixture('vida-clean-locks-');
   let stale: InitConfigAdmissionProof | undefined;
   let publishCalls = 0;
   let competingCalls = 0;
@@ -39,18 +61,27 @@ test('clean publication holds both existing receipt locks under the live gate', 
     await withCleanInitializationPublicationLocks(proof, root, workspace, async () => {
       publishCalls++;
 
-      for (const receipt of [RUNTIME_INITIALIZATION_PATH, PROJECT_INITIALIZATION_PATH])
-        await Promise.resolve(
-          expect(
-            access.withExclusiveLockAsync(receipt, 'competing binder', async () => {
-              competingCalls++;
-            }),
-          ).rejects.toMatchObject({
-            code: process.platform === 'win32' ? 'file_lock_timeout' : 'EEXIST',
-          }),
-        );
+      const compete = () => {
+        competingCalls++;
+      };
+
+      for (const receipt of receipts) {
+        if (process.platform === 'linux') {
+          // A nested async contender queues behind this callback on Linux.
+          expect(() => access.withExclusiveLock(receipt, 'competing binder', compete)).toThrow(
+            SafeRepositoryLockContentionError,
+          );
+        } else {
+          await Promise.resolve(
+            expect(
+              access.withExclusiveLockAsync(receipt, 'competing binder', async () => compete()),
+            ).rejects.toMatchObject({ code: 'file_lock_timeout' }),
+          );
+        }
+      }
+
       expect(competingCalls).toBe(0);
-      writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'retained marker');
+      writeFileSync(marker, 'retained marker');
     });
     expect(publishCalls).toBe(1);
     await Promise.resolve(
@@ -61,18 +92,17 @@ test('clean publication holds both existing receipt locks under the live gate', 
       ).rejects.toThrow('Clean initialization is pending'),
     );
     expect(publishCalls).toBe(1);
-    expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe('retained marker');
+    expect(readFileSync(marker, 'utf8')).toBe('retained marker');
   });
   expect(() => assertGateOnlyUnderInitAdmission(stale!, root, workspace)).toThrow(
     'invalid init/config admission proof',
   );
+  await expectReleased();
   console.info('Retained clean publication fixture: ' + root);
 });
 
 test('publication callback failure is not retried and retains its marker', async () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-clean-lock-failure-')));
-  mkdirSync(path.join(root, '.agent'));
-  const workspace = deriveWorkspaceId('locks', root);
+  const { root, workspace, expectReleased, marker } = fixture('vida-clean-lock-failure-');
   const failure = new Error('published callback failure');
   let calls = 0;
   await withExclusiveInitConfigAdmission(root, workspace, async (proof) => {
@@ -80,16 +110,15 @@ test('publication callback failure is not retried and retains its marker', async
       expect(
         withCleanInitializationPublicationLocks(proof, root, workspace, async () => {
           calls++;
-          writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'retained failure marker');
+          writeFileSync(marker, 'retained failure marker');
           throw failure;
         }),
       ).rejects.toBe(failure),
     );
     expect(calls).toBe(1);
     assertGateOnlyUnderInitAdmission(proof, root, workspace);
-    expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(
-      'retained failure marker',
-    );
+    expect(readFileSync(marker, 'utf8')).toBe('retained failure marker');
   });
+  await expectReleased();
   console.info('Retained failed publication fixture: ' + root);
 });

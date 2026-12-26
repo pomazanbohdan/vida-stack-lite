@@ -2122,11 +2122,6 @@
       "count": 2
     }
   },
-  "tests/windows-owned-process.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/windows-readonly-metadata.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 8

@@ -1,19 +1,8 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import {
-  existsSync,
-  lstatSync,
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import * as nodeFs from 'node:fs';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   INITIALIZED_PROJECT_PATHS,
@@ -25,9 +14,7 @@ import {
 } from '../src/config/project-paths.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { validateProjectInitializationReceipt } from '../src/config/project-initialization-record.ts';
-import { configuredTestRepositoryRoot } from './configured-context.ts';
 import { expectRejection, expectReturned } from './helpers/expect-rejection.ts';
-import { completeProjectUpgradeFixture, makeFreshRepository } from './helpers/project-upgrade-fixture.js';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import {
   activeRuntimeConfigurationSource,
@@ -42,147 +29,25 @@ import {
 
 import { captureCoverageConsumerBinding, assertCoverageConsumerBinding } from '../tooling/coverage-consumer-binding.ts';
 
-const repositoryRoot = process.env.AGENT_RUNTIME_TEST_CONTEXT_ROOT ?? configuredTestRepositoryRoot();
-const sourceBytes = readFileSync(path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'));
-
-const yaml = sourceBytes.toString('utf8');
-const originalConfig = expectReturned(() => parseRuntimeConfigYaml(yaml));
+import {
+  repositoryRoot,
+  sourceBytes,
+  yaml,
+  originalConfig,
+  createLegacyConfigFixture,
+  withConsumerRoots,
+  withLegacy,
+  publishGate,
+  observeGate,
+  observeLiveLayoutCasLock,
+  withActivatedConfig,
+} from './helpers/runtime-config-repair-fixture.ts';
 
 const missingActivation =
   'Project activation is missing while current .vida outputs remain; recover the existing upgrade before configuration access.';
 
-function finishActivatedConfigFixture(root: string, passed: boolean, deadlineAt: number): void {
-  if (passed && performance.now() < deadlineAt) rmSync(root, { recursive: true, force: true });
-  else process.stderr.write(`Retained failed, expired, or pending activated config fixture: ${root}\n`);
-}
-
-function createLegacyConfigFixture() {
-  const deadlineAt = performance.now() + 5000;
-  const root = mkdtempSync(path.join(tmpdir(), 'config-repair-cache-'));
-
-  for (const marker of originalConfig.repository.root_markers) {
-    const target = path.join(root, marker);
-    mkdirSync(path.dirname(target), { recursive: true });
-
-    if (marker === '.git') mkdirSync(target);
-    else writeFileSync(target, 'fixture marker\n');
-  }
-
-  for (const source of originalConfig.knowledge.sources.filter((item) => item.kind === 'local')) {
-    const target = path.join(root, source.location);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, 'fixture source\n');
-  }
-
-  const configFile = path.join(root, 'agent-runtime.config.v1.yaml');
-  writeFileSync(configFile, sourceBytes);
-
-  return { root, configFile, deadlineAt };
-}
-
-function closeLegacyConfigFixture(
-  fixture: ReturnType<typeof createLegacyConfigFixture>,
-  passed: boolean,
-  ...otherFixtures: ReturnType<typeof createLegacyConfigFixture>[]
-): void {
-  const errors: unknown[] = [];
-
-  for (const owned of [fixture, ...otherFixtures]) {
-    try {
-      if (passed && performance.now() < owned.deadlineAt) rmSync(owned.root, { recursive: true, force: true });
-      else console.error('Retained failed or expired configuration fixture: ' + owned.root);
-    } catch (error) {
-      console.error('Retained configuration fixture after cleanup failure: ' + owned.root);
-      errors.push(error);
-    }
-  }
-
-  if (errors.length) throw new AggregateError(errors, 'Configuration fixture cleanup failed.');
-}
-
-function withLegacy(check: (fixture: ReturnType<typeof createLegacyConfigFixture>) => void) {
-  const fixture = createLegacyConfigFixture();
-  let passed = false;
-
-  try {
-    check(fixture);
-    passed = true;
-  } finally {
-    closeLegacyConfigFixture(fixture, passed);
-  }
-}
-
-function publishGate(root: string, bytes = Buffer.from('unvalidated gate fixture bytes\n')) {
-  const vida = path.join(root, '.vida');
-  const gate = path.join(vida, STORAGE_ADMISSION_GATE_FILE);
-  mkdirSync(vida, { recursive: true });
-  writeFileSync(gate, bytes);
-
-  return { vida, gate };
-}
-
-function observeGate(root: string, afterListing?: () => void) {
-  const seen = { checks: 0, listings: 0, guarded: false };
-  const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
-
-  const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((requestedRoot) => {
-    const access = originalRequire(requestedRoot);
-
-    if (path.resolve(requestedRoot) !== path.resolve(root)) return access;
-
-    return {
-      ...access,
-      observeFileExists(target: string, label: string) {
-        if (target === '.vida') seen.checks++;
-
-        if (target === '.vida/layout.v1.json' && label === 'project upgrade output evidence') seen.guarded = true;
-
-        return (access.observeFileExists ?? access.fileExists)(target, label);
-      },
-      listFiles(target: string, label: string) {
-        const entries = access.listFiles(target, label);
-
-        if (target === '.vida' && ++seen.listings === 1) afterListing?.();
-
-        return entries;
-      },
-    };
-  });
-
-  return { seen, [Symbol.dispose]: () => spy.mockRestore() };
-}
-
-type ObservedCasLock = { lock?: { name: string; bytes: Buffer<ArrayBuffer> } };
-
-function observeLiveLayoutCasLock(root: string): { name: string; bytes: Buffer<ArrayBuffer> } {
-  const vida = path.join(root, '.vida');
-  const access = requireSafeRepositoryAccess(root);
-  const originalFsync = nodeFs.fsyncSync;
-  const observation: ObservedCasLock = {};
-
-  const fsync = spyOn(nodeFs, 'fsyncSync').mockImplementation((fd) => {
-    originalFsync(fd);
-
-    if (observation.lock) return;
-    const names = readdirSync(vida).filter((entry) => entry.endsWith('.cas.lock'));
-
-    if (names.length !== 1) return;
-    const name = names[0]!;
-    const bytes = readFileSync(path.join(vida, name));
-    const owner: unknown = JSON.parse(bytes.toString('utf8'));
-    expect(owner).toMatchObject({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: process.pid });
-    observation.lock = { name, bytes };
-  });
-
-  try {
-    expect(access.fileExists('.vida/layout.v1.json', 'observe actual layout CAS lock')).toBe(false);
-  } finally {
-    fsync.mockRestore();
-  }
-
-  if (!observation.lock) throw new Error('Real layout read did not expose its live CAS lock.');
-
-  return observation.lock;
+function sourceDigest(bytes: Buffer) {
+  return 'agent-runtime.config.v1.yaml:' + new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 }
 
 function assertLockCustody(kind: 'orphan-lock' | 'quarantine') {
@@ -332,6 +197,7 @@ describe('current-v1 exact-byte config repair boundary', () => {
       if (relativePath === PROJECT_ACTIVATION_PATH) expect(probe.seen.listings).toBe(1);
       else expect(probe.seen.listings).toBeGreaterThanOrEqual(2);
       expect(readFileSync(injected)).toEqual(injectedBytes);
+      expect(readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'))).toEqual(sourceBytes);
     } finally {
       process.stderr.write(`Retained raced configuration reader fixture: ${root}\n`);
     }
@@ -340,7 +206,7 @@ describe('current-v1 exact-byte config repair boundary', () => {
   test('blocks and preserves a persistent upgrade intent', () => {
     const { root } = createLegacyConfigFixture();
     publishGate(root);
-    const intent = path.join(root, '.vida/project-upgrade.v1.json');
+    const intent = path.join(root, PROJECT_UPGRADE_OPERATION_PATH);
     const intentBytes = Buffer.from('retained unresolved upgrade intent\n');
     writeFileSync(intent, intentBytes);
 
@@ -362,49 +228,24 @@ describe('current-v1 exact-byte config repair boundary', () => {
   );
 
   test('rejects the previous physical identity after replacing a consumer directory at the same path', async () => {
-    const original = createLegacyConfigFixture();
-    const replacement = createLegacyConfigFixture();
-    const movedRoot = original.root + '.retained-original';
-    let originalMoved = false;
-    let replacementMoved = false;
-    let passed = false;
+    await withConsumerRoots(async ({ first, packageRoot, env, replaceRoot }) => {
+      const before = await captureCoverageConsumerBinding(packageRoot, env);
 
-    try {
-      const packageRoot = path.join(original.root, 'packages/agent');
-      const environment = { AGENT_RUNTIME_TEST_REPOSITORY_ROOT: original.root };
-      const before = await captureCoverageConsumerBinding(packageRoot, environment);
-
-      if (existsSync(movedRoot)) throw new Error('Owned configuration move destination already exists.');
-      renameSync(original.root, movedRoot);
-      originalMoved = true;
-      renameSync(replacement.root, original.root);
-      replacementMoved = true;
-      const after = await captureCoverageConsumerBinding(packageRoot, environment);
+      replaceRoot();
+      const after = await captureCoverageConsumerBinding(packageRoot, env);
       expect(after.repository_root).toBe(before.repository_root);
       expect(after.source_digest).toBe(before.source_digest);
       expect(after.root_identity_sha256).not.toBe(before.root_identity_sha256);
       await expectRejection(
-        assertCoverageConsumerBinding(before, packageRoot, environment),
+        assertCoverageConsumerBinding(before, packageRoot, env),
         /changed since collection: root_identity_sha256/,
       );
-      expect(readFileSync(path.join(original.root, 'agent-runtime.config.v1.yaml'))).toEqual(sourceBytes);
-      passed = true;
-    } finally {
-      closeLegacyConfigFixture({ ...original, root: originalMoved ? movedRoot : original.root }, passed, {
-        ...replacement,
-        root: replacementMoved ? original.root : replacement.root,
-      });
-    }
+      expect(readFileSync(first.configFile)).toEqual(sourceBytes);
+    });
   });
 
   test('coverage consumer binding distinguishes physical roots and rejects source-byte drift', async () => {
-    const first = createLegacyConfigFixture();
-    const second = createLegacyConfigFixture();
-    let passed = false;
-
-    try {
-      const packageRoot = path.join(first.root, 'packages/agent');
-      const env = { AGENT_RUNTIME_TEST_REPOSITORY_ROOT: first.root };
+    await withConsumerRoots(async ({ first, second, packageRoot, env }) => {
       const binding = await captureCoverageConsumerBinding(packageRoot, env);
 
       const another = await captureCoverageConsumerBinding(packageRoot, {
@@ -441,10 +282,7 @@ describe('current-v1 exact-byte config repair boundary', () => {
         assertCoverageConsumerBinding(binding, packageRoot, { AGENT_RUNTIME_TEST_REPOSITORY_ROOT: second.root }),
         /changed since collection: repository_root/,
       );
-      passed = true;
-    } finally {
-      closeLegacyConfigFixture(first, passed, second);
-    }
+    });
   });
 
   test('accepts current YAML and BOM bytes without granting runtime authority', () => {
@@ -456,10 +294,11 @@ describe('current-v1 exact-byte config repair boundary', () => {
       repositoryRoot,
     );
 
-    expect(runtimeConfigDigest(target)).toBe(runtimeConfigDigest(loaded));
-    expect(runtimeConfigDigest(bomTarget)).toBe(runtimeConfigDigest(loaded));
-    expect(target).not.toBe(loaded);
-    expect(() => assertLoadedRuntimeConfig(target, repositoryRoot)).toThrow(/must come from loadRuntimeConfig/);
+    for (const candidate of [target, bomTarget]) {
+      expect(runtimeConfigDigest(candidate)).toBe(runtimeConfigDigest(loaded));
+      expect(candidate).not.toBe(loaded);
+      expect(() => assertLoadedRuntimeConfig(candidate, repositoryRoot)).toThrow(/must come from loadRuntimeConfig/);
+    }
   });
 
   test('binds repair target instructions to the declared configuration source without granting authority', () => {
@@ -546,11 +385,10 @@ describe('current-v1 exact-byte config repair boundary', () => {
     withLegacy(({ root }) => {
       const loaded = loadRuntimeConfig(root);
       const binding = capturedRuntimeConfigurationBinding(loaded);
-      const sha256 = new Bun.CryptoHasher('sha256').update(sourceBytes).digest('hex');
       expect(binding).toEqual({
         repository_root: root,
         source: 'agent-runtime.config.v1.yaml',
-        source_digest: `agent-runtime.config.v1.yaml:${sha256}`,
+        source_digest: sourceDigest(sourceBytes),
       });
       expect(Object.isFrozen(binding)).toBe(true);
     });
@@ -579,12 +417,8 @@ describe('current-v1 exact-byte config repair boundary', () => {
       expect(next).not.toBe(first);
       expect(runtimeConfigDigest(next)).toBe(runtimeConfigDigest(first));
       expect(nextBinding).not.toBe(firstBinding);
-      expect(firstBinding.source_digest).toBe(
-        `agent-runtime.config.v1.yaml:${new Bun.CryptoHasher('sha256').update(sourceBytes).digest('hex')}`,
-      );
-      expect(nextBinding.source_digest).toBe(
-        `agent-runtime.config.v1.yaml:${new Bun.CryptoHasher('sha256').update(changedBytes).digest('hex')}`,
-      );
+      expect(firstBinding.source_digest).toBe(sourceDigest(sourceBytes));
+      expect(nextBinding.source_digest).toBe(sourceDigest(changedBytes));
       expect(Object.isFrozen(firstBinding)).toBe(true);
       expect(Object.isFrozen(nextBinding)).toBe(true);
       expect(capturedRuntimeConfigurationBinding(first)).toBe(firstBinding);
@@ -592,58 +426,9 @@ describe('current-v1 exact-byte config repair boundary', () => {
   });
 });
 
-function activatedDiagnostics() {
-  const diagnosticEnabled = process.env.VIDA_ACTIVATED_CONFIG_PHASE_DIAGNOSTIC === '1';
-  const diagnosticStartedAt = performance.now();
-  const phases: { phase: string; elapsed_ms: number }[] = [];
-  let currentPhase = 'fixture construction';
-  let phaseStartedAt = diagnosticStartedAt;
-  const diagnostic = 'activated-config-phase-v1';
-
-  function markPhase(nextPhase?: string) {
-    if (!diagnosticEnabled) return;
-    const entry = { phase: currentPhase, elapsed_ms: performance.now() - phaseStartedAt };
-    phases.push(entry);
-    process.stderr.write(JSON.stringify({ diagnostic, ...entry }) + '\n');
-    currentPhase = nextPhase ?? '';
-    phaseStartedAt = performance.now();
-  }
-
-  function report(passed: boolean) {
-    markPhase();
-
-    if (diagnosticEnabled)
-      process.stderr.write(
-        JSON.stringify({
-          diagnostic,
-          passed,
-          case_deadline_ms: 90_000,
-          elapsed_ms: performance.now() - diagnosticStartedAt,
-          phases,
-        }) + '\n',
-      );
-  }
-
-  return { markPhase, report };
-}
-
 describe('activated project config reader closure', () => {
   test('loads completed project config and rejects changed receipt identity after warming its cache', async () => {
-    const deadlineAt = performance.now() + 90_000;
-    const { markPhase, report } = activatedDiagnostics();
-    let cleanupRoot: string | undefined;
-    let passed = false;
-
-    try {
-      const root = await makeFreshRepository('config-repair-activated-shared-', { includeLocalInstructions: false });
-      cleanupRoot = root;
-      markPhase('upgrade module import');
-      markPhase('completed upgrade fixture');
-      await completeProjectUpgradeFixture(root, {
-        operationId: 'config-reader-activated-shared-001',
-        actor: 'test-owner: activated runtime config reader',
-        instructionRef: 'tests/runtime-config-repair-boundary.test.ts',
-      });
+    await withActivatedConfig((root, markPhase) => {
       markPhase('activated config reader success');
       const loaded = expectReturned(() => loadRuntimeConfig(root));
       markPhase('active config capability probe');
@@ -693,17 +478,6 @@ describe('activated project config reader closure', () => {
         'activated project configuration differs from its exact initialization closure',
       );
       expect(readFileSync(receiptPath)).toEqual(changedReceiptBytes);
-
-      if (performance.now() >= deadlineAt) throw new Error('Activated config fixture deadline expired.');
-      passed = true;
-    } finally {
-      try {
-        markPhase('cleanup');
-
-        if (cleanupRoot !== undefined) finishActivatedConfigFixture(cleanupRoot, passed, deadlineAt);
-      } finally {
-        report(passed);
-      }
-    }
+    });
   }, 90_000);
 });
