@@ -1125,11 +1125,6 @@
       "count": 3
     }
   },
-  "tests/coverage-preload-lifecycle.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
   "tests/coverage-producer-map-custody.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1150,17 +1145,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
-    }
-  },
-  "tests/development-controller.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 7
     }
   },
   "tests/documentation-policy-transition.test.ts": {
@@ -1638,17 +1622,6 @@
   "tests/mutation-map.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
-    }
-  },
-  "tests/native-delivery-evidence-repair.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 8
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
     }
   },
   "tests/native-mutation-pool.test.ts": {
