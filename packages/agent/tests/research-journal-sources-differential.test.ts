@@ -1,186 +1,59 @@
-/* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
-import { recordDigest, validateResult, type JsonRecord } from '../src/research-journal-contract.ts';
-
-// validateSources is an unexported delegate of validateResult, so this harness drives it through the exported
-// validateResult wrapper: every case builds a fully valid ResearchResult, corrupts source_refs (or a sibling the
-// delegate ordering interacts with), and pins the exact legacy message + code. Legacy-green before the rewrite and
-// identical after.
+import { type JsonRecord, validateResult as runResult } from '../src/research-journal-contract.ts';
+import {
+  capture,
+  journalRecords,
+  makeFinding,
+  makeSource,
+  makeOption,
+  makeBlockedCompleteness as makeCompleteness,
+} from './helpers/research-journal-records.ts';
 
 const DEFAULT = 'GAP-RESEARCH-DECISION-001';
 const SCHEMA = 'GAP-RESEARCH-DECISION-SCHEMA-001';
 const PRIVACY = 'GAP-RESEARCH-DECISION-PRIVACY-001';
 const ARRAY = 'GAP-RESEARCH-DECISION-ARRAY-001';
 const TIMESTAMP = 'GAP-RESEARCH-DECISION-TIMESTAMP-001';
-
-// the three cross-field codes validateSources owns
 const WVP_LOCATOR = 'GAP-WVP-SOURCE-LOCATOR-001';
 const WVP_TYPE = 'GAP-WVP-SOURCE-TYPE-001';
 const WVP_INDEPENDENCE = 'GAP-WVP-INDEPENDENCE-001';
-
-function capture<T>(fn: () => T): { message: string; code: string } {
-  try {
-    fn();
-  } catch (e) {
-    // SAFETY: caught values are Error-shaped by construction (fail() throws ResearchDecisionError); code narrows to string because only ResearchDecisionError carries one.
-    const err = e as { message?: unknown; code?: string };
-
-    return { message: String(err?.message ?? e), code: err?.code ?? '' };
-  }
-
-  throw new Error('expected function to throw');
-}
-
-function timestamp(): string {
-  return new Date(Date.now() - 60_000).toISOString();
-}
+const { makeResult, makeActivation } = journalRecords('use-sources-harness', 'blocked');
 
 function futureTimestamp(): string {
   return new Date(Date.now() + 600_000).toISOString();
 }
 
-function makeActivation(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    use_id: 'use-sources-harness',
-    risk: 'medium',
-    phase: 'trace',
-    lane: 'documentation-researcher',
-    trigger: 'research_intent',
-    required_instruction_ids: [],
-    instruction_ids: ['research-protocol'],
-    registry_digest: 'a'.repeat(64),
-    source_digests: [{ instruction_id: 'research-protocol', source_sha256: 'b'.repeat(64) }],
-    ...overrides,
-  };
-}
-
-// the canonical internal source the findings/conflicts fixtures reference
-function makeSource(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    source_id: 'source-1',
-    source_kind: 'internal',
-    locator: 'repository://current/source',
-    title: 'Current source',
-    version_or_date: 'current',
-    claim: 'The admitted requirement is supported by the current source.',
-    retrieved_at: timestamp(),
-    independence_group: null,
-    digest: null,
-    ...overrides,
-  };
-}
-
-// a valid external source: HTTPS locator + a distinct independence group
-function makeExternalSource(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
+function makeExternalSource(overrides: JsonRecord = {}) {
+  return makeSource({
     source_id: 'source-ext',
     source_kind: 'external',
     locator: 'https://example.com/research',
     title: 'External source',
-    version_or_date: 'current',
     claim: 'The external source corroborates the requirement.',
-    retrieved_at: timestamp(),
     independence_group: 'group-a',
-    digest: null,
     ...overrides,
-  };
-}
-
-function makeFinding(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    finding_id: 'finding-1',
-    statement: 'Preserve the current file format.',
-    source_ids: ['source-1'],
-    evidence_class: 'Static',
-    status: 'confirmed',
-    ...overrides,
-  };
-}
-
-function makeOption(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    option_id: 'research-option',
-    label: 'Preserve',
-    description: 'Keep the current format.',
-    evidence_refs: ['source-1'],
-    ...overrides,
-  };
-}
-
-function makeCompleteness(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    status: 'blocked',
-    required_questions: ['What must be preserved?'],
-    answered_questions: [],
-    missing_questions: ['What must be preserved?'],
-    material_gaps: [],
-    external_validation: {
-      required: false,
-      source_count: 0,
-      minimum_sources: 0,
-      status: 'not_required',
-      live_check: false,
-    },
-    ...overrides,
-  };
-}
-
-function makeResultBody(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const stamp = timestamp();
-
-  const body: Record<string, unknown> = {
-    schema: 'ResearchResult/v1',
-    result_id: 'fixture-research-result',
-    work_item_id: 'work-item-1',
-    source_revision: 'rev-1',
-    scope_id: 'result-scope',
-    contour: 'requirements',
-    topic: 'Current source requirements',
-    objective: 'Identify supported requirements.',
-    question: 'What must be preserved?',
-    source_refs: [makeSource()],
-    findings: [makeFinding()],
-    uncertainties: [],
-    conflicts: [],
-    evidence_classes: ['Static'],
-    br_ids: [],
-    sr_ids: [],
-    ac_ids: [],
-    gap_ids: [],
-    options: [makeOption()],
-    recommendation: {
-      option_id: 'research-option',
-      rationale: 'The source supports preserving the format.',
-      evidence_refs: ['source-1'],
-    },
-    completeness: makeCompleteness(),
-    readiness: 'blocked',
-    instruction_activation: makeActivation(),
-    actor: 'fixture-agent',
-    pointer: 'WORK.md',
-    created_at: stamp,
-    updated_at: stamp,
-  };
-
-  mutate?.(body);
-
-  return body;
-}
-
-function makeResult(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const body = makeResultBody(mutate);
-
-  // SAFETY: the fixture rows are built from JSON-shaped literals by construction; the cast only satisfies the recordDigest parameter type.
-  return { ...body, digest: recordDigest(body as JsonRecord) };
-}
-
-// validateResult is exported and receives the caller's JsonRecord; the harness corrupts rows and casts them in
-function runResult(row: Record<string, unknown>): void {
-  // SAFETY: the fixture rows are built from JSON-shaped literals by construction; the cast only satisfies the validateResult parameter type.
-  validateResult(row as JsonRecord);
+  });
 }
 
 describe('validateSources differential via the validateResult wrapper', () => {
+  type Source = ReturnType<typeof makeSource>;
+
+  function rejectSources(sources: (Source | string | null)[], message: string, code: string) {
+    const row = makeResult((r) => {
+      r.source_refs = sources;
+    });
+
+    expect(capture(() => runResult(row))).toEqual({ message, code });
+  }
+
+  function acceptSource(overrides: Source) {
+    const row = makeResult((r) => {
+      r.source_refs = [makeSource(overrides)];
+    });
+
+    expect(() => runResult(row)).not.toThrow();
+  }
+
   test('a valid internal source passes through without mutation', () => {
     const row = makeResult();
     const before = JSON.stringify(row);
@@ -227,25 +100,13 @@ describe('validateSources differential via the validateResult wrapper', () => {
   });
 
   test('array bounds: empty and oversized source_refs both map to source_refs invalid', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source_refs invalid', code: DEFAULT });
+    rejectSources([], 'source_refs invalid', DEFAULT);
 
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = Array.from({ length: 65 }, (_, index) => makeSource({ source_id: `source-${index}` }));
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source_refs invalid', code: DEFAULT });
+    rejectSources(
+      Array.from({ length: 65 }, (_, index) => makeSource({ source_id: `source-${index}` })),
+      'source_refs invalid',
+      DEFAULT,
+    );
 
     // the upper bound is exclusive at 65 but 64 dense sources pass the bound gate
     const sixtyFour = Array.from({ length: 64 }, (_, index) =>
@@ -270,7 +131,7 @@ describe('validateSources differential via the validateResult wrapper', () => {
   });
 
   test('dense-array gate precedes the per-item loop', () => {
-    const sparse: unknown[] = [];
+    const sparse: Source[] = [];
 
     sparse[2] = makeSource({ source_id: 'source-sparse' });
 
@@ -287,438 +148,197 @@ describe('validateSources differential via the validateResult wrapper', () => {
   });
 
   test('a non-record source item fails the asRecord gate', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = ['source-1'];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source ref must be a plain object', code: SCHEMA });
+    rejectSources(['source-1'], 'source ref must be a plain object', SCHEMA);
 
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [null];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source ref must be a plain object', code: SCHEMA });
+    rejectSources([null], 'source ref must be a plain object', SCHEMA);
   });
 
-  test('exact key set rejects an unsupported source field', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ unsupported_field: true })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source ref contains unsupported fields', code: SCHEMA });
-  });
+  type SourceFailure = [overrides: Source, message: string, code: string];
 
-  test('source_id pattern corruption maps to source_id invalid before the cross-field gates', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ source_id: 'Bad Id' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source_id invalid', code: DEFAULT });
-
-    // the head stage fires source_id before the locator whitespace gate
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ source_id: 'Bad Id', locator: ' leading space' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source_id invalid', code: DEFAULT });
-  });
-
-  test('source_kind enum corruption maps to source_kind invalid', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ source_kind: 'bogus' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source_kind invalid', code: DEFAULT });
-  });
-
-  test('locator text-bound corruption maps to source locator invalid', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ locator: '' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source locator invalid', code: DEFAULT });
-
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ locator: 'x'.repeat(2049) })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source locator invalid', code: DEFAULT });
-  });
-
-  test('locator privacy corruption maps to source locator contains sensitive material', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ locator: 'repository://api_key=secret123' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source locator contains sensitive material', code: PRIVACY });
-  });
-
-  test('locator surrounding whitespace is a distinct cross-field gate', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ locator: ' repository://current/source' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source locator contains surrounding whitespace', code: WVP_LOCATOR });
+  test.each<[string, SourceFailure[]]>([
+    [
+      'exact key set rejects an unsupported source field',
+      [[{ unsupported_field: true }, 'source ref contains unsupported fields', SCHEMA]],
+    ],
+    [
+      'source_id pattern corruption maps to source_id invalid before the cross-field gates',
+      [
+        [{ source_id: 'Bad Id' }, 'source_id invalid', DEFAULT],
+        [{ source_id: 'Bad Id', locator: ' leading space' }, 'source_id invalid', DEFAULT],
+      ],
+    ],
+    [
+      'source_kind enum corruption maps to source_kind invalid',
+      [[{ source_kind: 'bogus' }, 'source_kind invalid', DEFAULT]],
+    ],
+    [
+      'locator text-bound corruption maps to source locator invalid',
+      [
+        [{ locator: '' }, 'source locator invalid', DEFAULT],
+        [{ locator: 'x'.repeat(2049) }, 'source locator invalid', DEFAULT],
+      ],
+    ],
+    [
+      'locator privacy corruption maps to source locator contains sensitive material',
+      [[{ locator: 'repository://api_key=secret123' }, 'source locator contains sensitive material', PRIVACY]],
+    ],
+    [
+      'locator surrounding whitespace is a distinct cross-field gate',
+      [[{ locator: ' repository://current/source' }, 'source locator contains surrounding whitespace', WVP_LOCATOR]],
+    ],
+    [
+      'tail title corruption maps after the uniqueness gate',
+      [
+        [{ title: '' }, 'source title invalid', DEFAULT],
+        [{ title: 'x'.repeat(513) }, 'source title invalid', DEFAULT],
+        [{ title: 'token=abcdef123456' }, 'source title contains sensitive material', PRIVACY],
+      ],
+    ],
+    [
+      'tail claim corruption maps after the title gate',
+      [
+        [{ claim: '' }, 'source claim invalid', DEFAULT],
+        [{ claim: 'x'.repeat(4097) }, 'source claim invalid', DEFAULT],
+        [{ claim: 'api_key=secret123' }, 'source claim contains sensitive material', PRIVACY],
+      ],
+    ],
+    [
+      'success path re-checks tail privacy after the schema passes',
+      [
+        [
+          { digest: 'a'.repeat(64), title: 'client_secret=abc12345' },
+          'source title contains sensitive material',
+          PRIVACY,
+        ],
+      ],
+    ],
+  ])('%s', (_title, checks) => {
+    for (const [overrides, message, code] of checks) rejectSources([makeSource(overrides)], message, code);
   });
 
   test('an http locator must be typed external', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ locator: 'http://example.com/a' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'external URL source must be typed external', code: WVP_TYPE });
+    rejectSources(
+      [makeSource({ locator: 'http://example.com/a' })],
+      'external URL source must be typed external',
+      WVP_TYPE,
+    );
 
     // an internal non-http locator is unaffected
-    expect(() =>
-      runResult(
-        makeResult((r) => {
-          r.source_refs = [makeSource({ locator: 'ftp://example.com/a' })];
-        }),
-      ),
-    ).not.toThrow();
+    acceptSource({ locator: 'ftp://example.com/a' });
   });
 
   test('an external locator must be a valid HTTPS URL', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [
-              makeExternalSource({ locator: 'http://example.com/research', independence_group: 'group-a' }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'external source locator must be a valid HTTPS URL', code: WVP_LOCATOR });
+    rejectSources(
+      [makeExternalSource({ locator: 'http://example.com/research', independence_group: 'group-a' })],
+      'external source locator must be a valid HTTPS URL',
+      WVP_LOCATOR,
+    );
 
     // a username-only locator passes the privacy gate and trips the username check in the URL validation
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [
-              makeExternalSource({ locator: 'https://user@example.com/research', independence_group: 'group-a' }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'external source locator must be a valid HTTPS URL', code: WVP_LOCATOR });
+    rejectSources(
+      [makeExternalSource({ locator: 'https://user@example.com/research', independence_group: 'group-a' })],
+      'external source locator must be a valid HTTPS URL',
+      WVP_LOCATOR,
+    );
 
     // a user:password locator trips the privacy gate before the URL validation ever runs
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [
-              makeExternalSource({ locator: 'https://user:pass@example.com/research', independence_group: 'group-a' }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source locator contains sensitive material', code: PRIVACY });
+    rejectSources(
+      [makeExternalSource({ locator: 'https://user:pass@example.com/research', independence_group: 'group-a' })],
+      'source locator contains sensitive material',
+      PRIVACY,
+    );
   });
 
   test('external locators must be distinct', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [
-              makeExternalSource({ source_id: 'source-ext-1', independence_group: 'group-a' }),
-              makeExternalSource({ source_id: 'source-ext-2', independence_group: 'group-b' }),
-            ].map((source) => ({ ...source, locator: 'https://example.com/research' }));
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'external source locators must be distinct', code: WVP_INDEPENDENCE });
+    rejectSources(
+      [
+        makeExternalSource({ source_id: 'source-ext-1', independence_group: 'group-a' }),
+        makeExternalSource({ source_id: 'source-ext-2', independence_group: 'group-b' }),
+      ].map((source) => ({ ...source, locator: 'https://example.com/research' })),
+      'external source locators must be distinct',
+      WVP_INDEPENDENCE,
+    );
   });
 
   test('external independence_group is required and distinct', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeExternalSource({ independence_group: null })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'external source independence_group is required', code: WVP_INDEPENDENCE });
+    rejectSources(
+      [makeExternalSource({ independence_group: null })],
+      'external source independence_group is required',
+      WVP_INDEPENDENCE,
+    );
 
     // distinct locators clear the locator gate so the group-distinctness gate is the one that fires
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [
-              makeExternalSource({
-                source_id: 'source-ext-1',
-                locator: 'https://example.com/one',
-                independence_group: 'group-a',
-              }),
-              makeExternalSource({
-                source_id: 'source-ext-2',
-                locator: 'https://example.com/two',
-                independence_group: 'group-a',
-              }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'external source independence groups must be distinct', code: WVP_INDEPENDENCE });
+    rejectSources(
+      [
+        makeExternalSource({
+          source_id: 'source-ext-1',
+          locator: 'https://example.com/one',
+          independence_group: 'group-a',
+        }),
+        makeExternalSource({
+          source_id: 'source-ext-2',
+          locator: 'https://example.com/two',
+          independence_group: 'group-a',
+        }),
+      ],
+      'external source independence groups must be distinct',
+      WVP_INDEPENDENCE,
+    );
   });
 
   test('internal independence_group is validated but not required', () => {
     // an internal source with a valid independence_group passes
-    expect(() =>
-      runResult(
-        makeResult((r) => {
-          r.source_refs = [makeSource({ independence_group: 'group-a' })];
-        }),
-      ),
-    ).not.toThrow();
+    acceptSource({ independence_group: 'group-a' });
 
     // an internal source with an oversized independence_group fails the optional-text gate
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ independence_group: 'x'.repeat(257) })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source independence_group invalid', code: DEFAULT });
+    rejectSources([makeSource({ independence_group: 'x'.repeat(257) })], 'source independence_group invalid', DEFAULT);
   });
 
   test('duplicate source_id fires the uniqueness gate after the cross-field gates', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [
-              makeSource({ source_id: 'source-1', title: 'First' }),
-              makeSource({ source_id: 'source-1', title: 'Second' }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source refs contain duplicate source_id', code: DEFAULT });
+    rejectSources(
+      [makeSource({ source_id: 'source-1', title: 'First' }), makeSource({ source_id: 'source-1', title: 'Second' })],
+      'source refs contain duplicate source_id',
+      DEFAULT,
+    );
 
     // the uniqueness gate fires before the tail title gate: a duplicate plus a bad title still reports the duplicate
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [
-              makeSource({ source_id: 'source-1', title: 'First' }),
-              makeSource({ source_id: 'source-1', title: '' }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source refs contain duplicate source_id', code: DEFAULT });
-  });
-
-  test('tail title corruption maps after the uniqueness gate', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ title: '' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source title invalid', code: DEFAULT });
-
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ title: 'x'.repeat(513) })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source title invalid', code: DEFAULT });
-
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ title: 'token=abcdef123456' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source title contains sensitive material', code: PRIVACY });
-  });
-
-  test('tail claim corruption maps after the title gate', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ claim: '' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source claim invalid', code: DEFAULT });
-
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ claim: 'x'.repeat(4097) })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source claim invalid', code: DEFAULT });
-
-    // claim privacy fires after a valid title
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ claim: 'api_key=secret123' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source claim contains sensitive material', code: PRIVACY });
+    rejectSources(
+      [makeSource({ source_id: 'source-1', title: 'First' }), makeSource({ source_id: 'source-1', title: '' })],
+      'source refs contain duplicate source_id',
+      DEFAULT,
+    );
   });
 
   test('retrieved_at date corruption maps with the legacy message and code', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ retrieved_at: 'not-a-timestamp' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source retrieved_at invalid', code: DEFAULT });
+    rejectSources([makeSource({ retrieved_at: 'not-a-timestamp' })], 'source retrieved_at invalid', DEFAULT);
 
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ retrieved_at: futureTimestamp() })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source retrieved_at is in the future', code: TIMESTAMP });
+    rejectSources([makeSource({ retrieved_at: futureTimestamp() })], 'source retrieved_at is in the future', TIMESTAMP);
   });
 
   test('version_or_date optional-text corruption maps after the retrieved_at gate', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ version_or_date: '' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source version_or_date invalid', code: DEFAULT });
+    rejectSources([makeSource({ version_or_date: '' })], 'source version_or_date invalid', DEFAULT);
 
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ version_or_date: 'x'.repeat(257) })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source version_or_date invalid', code: DEFAULT });
+    rejectSources([makeSource({ version_or_date: 'x'.repeat(257) })], 'source version_or_date invalid', DEFAULT);
 
     // version_or_date privacy fires after a valid retrieved_at
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ version_or_date: 'secret=abcdef123456' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source version_or_date contains sensitive material', code: PRIVACY });
+    rejectSources(
+      [makeSource({ version_or_date: 'secret=abcdef123456' })],
+      'source version_or_date contains sensitive material',
+      PRIVACY,
+    );
 
     // a null version_or_date is accepted (optional)
-    expect(() =>
-      runResult(
-        makeResult((r) => {
-          r.source_refs = [makeSource({ version_or_date: null })];
-        }),
-      ),
-    ).not.toThrow();
+    acceptSource({ version_or_date: null });
   });
 
   test('digest hash corruption maps to source digest invalid', () => {
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ digest: 'not-a-digest' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source digest invalid', code: DEFAULT });
+    rejectSources([makeSource({ digest: 'not-a-digest' })], 'source digest invalid', DEFAULT);
 
     // a null digest is accepted (optional)
-    expect(() =>
-      runResult(
-        makeResult((r) => {
-          r.source_refs = [makeSource({ digest: null })];
-        }),
-      ),
-    ).not.toThrow();
+    acceptSource({ digest: null });
 
     // a valid digest passes
-    expect(() =>
-      runResult(
-        makeResult((r) => {
-          r.source_refs = [makeSource({ digest: 'a'.repeat(64) })];
-        }),
-      ),
-    ).not.toThrow();
+    acceptSource({ digest: 'a'.repeat(64) });
   });
 
   test('sourceIds membership semantics flow from the delegate return value', () => {
@@ -765,45 +385,17 @@ describe('validateSources differential via the validateResult wrapper', () => {
 
   test('cross-field precedence: head gates precede tail gates across items', () => {
     // item 0 has a bad source_id (head), item 1 has a bad title (tail); the head gate on item 0 fires first
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [
-              makeSource({ source_id: 'Bad', title: 'First' }),
-              makeSource({ source_id: 'source-2', title: '' }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source_id invalid', code: DEFAULT });
+    rejectSources(
+      [makeSource({ source_id: 'Bad', title: 'First' }), makeSource({ source_id: 'source-2', title: '' })],
+      'source_id invalid',
+      DEFAULT,
+    );
 
     // item 0 valid head but bad title, item 1 duplicate source_id: item 0's title fires first
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [
-              makeSource({ source_id: 'source-1', title: '' }),
-              makeSource({ source_id: 'source-1', title: 'Second' }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source title invalid', code: DEFAULT });
-  });
-
-  test('success path re-checks tail privacy after the schema passes', () => {
-    // a digest that is a valid hex string but the title carries sensitive material: the schema passes the digest,
-    // the success-path privacy re-check fires on the title
-    expect(
-      capture(() =>
-        runResult(
-          makeResult((r) => {
-            r.source_refs = [makeSource({ digest: 'a'.repeat(64), title: 'client_secret=abc12345' })];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'source title contains sensitive material', code: PRIVACY });
+    rejectSources(
+      [makeSource({ source_id: 'source-1', title: '' }), makeSource({ source_id: 'source-1', title: 'Second' })],
+      'source title invalid',
+      DEFAULT,
+    );
   });
 });

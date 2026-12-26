@@ -73,7 +73,30 @@ function finding() {
   };
 }
 
-export function journalRecords(useId: string) {
+export function makeOption(overrides: JsonRecord = {}): JsonRecord {
+  return {
+    option_id: 'research-option',
+    label: 'Preserve',
+    description: 'Keep the current format.',
+    evidence_refs: ['source-1'],
+    ...overrides,
+  };
+}
+
+export function makeRecommendation(overrides: JsonRecord = {}): JsonRecord {
+  return {
+    option_id: 'research-option',
+    rationale: 'The source supports preserving the format.',
+    evidence_refs: ['source-1'],
+    ...overrides,
+  };
+}
+
+export function makeFinding(overrides: JsonRecord = {}): JsonRecord {
+  return { ...finding(), source_ids: ['source-1'], ...overrides };
+}
+
+export function journalRecords(useId: string, readiness: 'blocked' | 'ready' = 'ready') {
   function makeActivation(overrides: JsonRecord = {}): JsonRecord {
     return {
       use_id: useId,
@@ -89,7 +112,7 @@ export function journalRecords(useId: string) {
     };
   }
 
-  function journalRecord(fields: JsonRecord, mutate?: (row: JsonRecord) => void): JsonRecord {
+  function journalBody(fields: JsonRecord, mutate?: (row: JsonRecord) => void): JsonRecord {
     const body: JsonRecord = {
       ...fields,
       work_item_id: 'work-item-1',
@@ -97,25 +120,14 @@ export function journalRecords(useId: string) {
       topic: 'Current source requirements',
       uncertainties: [],
       conflicts: [],
-      br_ids: ['br-1'],
-      sr_ids: ['sr-1'],
-      ac_ids: ['ac-1'],
+      br_ids: readiness === 'ready' ? ['br-1'] : [],
+      sr_ids: readiness === 'ready' ? ['sr-1'] : [],
+      ac_ids: readiness === 'ready' ? ['ac-1'] : [],
       gap_ids: [],
-      options: [
-        {
-          option_id: 'research-option',
-          label: 'Preserve',
-          description: 'Keep the current format.',
-          evidence_refs: ['source-1'],
-        },
-      ],
-      recommendation: {
-        option_id: 'research-option',
-        rationale: 'The source supports preserving the format.',
-        evidence_refs: ['source-1'],
-      },
-      completeness: makeReadyCompleteness(),
-      readiness: 'ready',
+      options: [makeOption()],
+      recommendation: makeRecommendation(),
+      completeness: readiness === 'ready' ? makeReadyCompleteness() : makeBlockedCompleteness(),
+      readiness,
       instruction_activation: makeActivation(),
       actor: 'fixture-agent',
       pointer: 'WORK.md',
@@ -124,6 +136,11 @@ export function journalRecords(useId: string) {
     };
 
     mutate?.(body);
+
+    return body;
+  }
+
+  function signed(body: JsonRecord): JsonRecord {
     const serialized = canonicalize(body);
 
     if (serialized === undefined) throw new Error('journal fixture cannot be serialized');
@@ -131,8 +148,8 @@ export function journalRecords(useId: string) {
     return { ...body, digest: createHash('sha256').update(serialized).digest('hex') };
   }
 
-  function makeResult(mutate?: (row: JsonRecord) => void) {
-    return journalRecord(
+  function makeResultBody(mutate?: (row: JsonRecord) => void) {
+    return journalBody(
       {
         schema: 'ResearchResult/v1',
         result_id: 'fixture-research-result',
@@ -141,25 +158,31 @@ export function journalRecords(useId: string) {
         objective: 'Identify supported requirements.',
         question,
         source_refs: [makeSource()],
-        findings: [{ ...finding(), source_ids: ['source-1'] }],
+        findings: [makeFinding()],
         evidence_classes: ['Static'],
       },
       mutate,
     );
   }
 
+  function makeResult(mutate?: (row: JsonRecord) => void) {
+    return signed(makeResultBody(mutate));
+  }
+
   function makeSynthesis(mutate?: (row: JsonRecord) => void) {
-    return journalRecord(
-      {
-        schema: 'ResearchSynthesis/v1',
-        bundle_id: 'fixture-research-synthesis',
-        scope_id: 'synthesis-scope',
-        result_refs: [{ result_id: 'fixture-research-result', digest: 'a'.repeat(64) }],
-        findings: [{ ...finding(), source_refs: ['source-1'] }],
-      },
-      mutate,
+    return signed(
+      journalBody(
+        {
+          schema: 'ResearchSynthesis/v1',
+          bundle_id: 'fixture-research-synthesis',
+          scope_id: 'synthesis-scope',
+          result_refs: [{ result_id: 'fixture-research-result', digest: 'a'.repeat(64) }],
+          findings: [{ ...finding(), source_refs: ['source-1'] }],
+        },
+        mutate,
+      ),
     );
   }
 
-  return { makeResult, makeSynthesis, makeActivation };
+  return { makeResultBody, makeResult, makeSynthesis, makeActivation };
 }
