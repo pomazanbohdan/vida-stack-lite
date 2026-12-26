@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { collectIsolatedNativeMutationBatch } from '../tooling/mutation-batch-pilot.ts';
 import { CampaignResourceError } from '../tooling/contour-campaign.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
@@ -21,13 +22,11 @@ function fixture(count = 4) {
   const ids = Array.from({ length: count }, (_, index) => String(index));
   const batch = { identities: ids.map((id) => 'identity-' + id), local_ids: ids };
   const tickets = ids.map(() => deferred());
-  const started = ids.map(() => deferred());
   const calls: string[] = [];
   const publications: Array<{ id: string; completed: number }> = [];
 
   const invoke = (id: string) => {
     calls.push(id);
-    started[Number(id)]!.resolve({ status: 'passed' });
 
     return tickets[Number(id)]!.promise;
   };
@@ -40,7 +39,18 @@ function fixture(count = 4) {
     for (const ticket of tickets) ticket.resolve({ status: 'killed' });
   };
 
-  return { batch, tickets, started, calls, publications, invoke, progress, finish };
+  // Observe settlement after all promise reactions have run, before releasing held workers.
+  const track = (publish = progress, ...limits: [] | [minimum: number, workers: number]) => {
+    let done = false;
+
+    const pending = collectIsolatedNativeMutationBatch(batch, () => 1000, invoke, publish, ...limits).finally(() => {
+      done = true;
+    });
+
+    return { pending, settled: () => done };
+  };
+
+  return { batch, tickets, calls, publications, invoke, progress, finish, track };
 }
 
 test('isolated pool rolls at most two workers and reports actual observations in input order', async () => {
@@ -50,11 +60,11 @@ test('isolated pool rolls at most two workers and reports actual observations in
   try {
     expect(current.calls).toEqual(['0', '1']);
     current.tickets[1]!.resolve({ status: 'passed' });
-    await current.started[2]!.promise;
+    await nextTurn();
     expect(current.calls).toEqual(['0', '1', '2']);
     expect(current.publications).toEqual([]);
     current.tickets[2]!.resolve({ status: 'killed' });
-    await current.started[3]!.promise;
+    await nextTurn();
     expect(current.calls).toEqual(['0', '1', '2', '3']);
     expect(current.publications).toEqual([]);
     current.tickets[3]!.resolve({ status: 'passed' });
@@ -88,11 +98,12 @@ test('explicit four-worker pool refills one slot and retains ordered observation
   try {
     expect(current.calls).toEqual(['0', '1', '2', '3']);
     current.tickets[3]!.resolve({ status: 'killed' });
-    await current.started[4]!.promise;
+    await nextTurn();
     expect(current.calls).toEqual(['0', '1', '2', '3', '4']);
     expect(current.publications).toEqual([]);
     current.tickets[4]!.resolve({ status: 'killed' });
-    await current.started[5]!.promise;
+    await nextTurn();
+    expect(current.calls).toEqual(['0', '1', '2', '3', '4', '5']);
     current.finish();
     const result = await pending;
     expect(result.results.map(({ local_id }) => local_id)).toEqual(['0', '1', '2', '3', '4', '5']);
@@ -107,24 +118,13 @@ test('explicit four-worker pool refills one slot and retains ordered observation
 
 test('four-worker UNKNOWN stops assignment and drains all three held siblings', async () => {
   const current = fixture(6);
-  let settled = false;
-
-  const pending = collectIsolatedNativeMutationBatch(
-    current.batch,
-    () => 1000,
-    current.invoke,
-    current.progress,
-    1,
-    4,
-  ).finally(() => {
-    settled = true;
-  });
+  const { pending, settled } = current.track(current.progress, 1, 4);
 
   try {
     current.tickets[1]!.resolve({ status: 'unknown', reason: 'unobserved termination' });
-    await Promise.resolve();
+    await nextTurn();
     expect(current.calls).toEqual(['0', '1', '2', '3']);
-    expect(settled).toBe(false);
+    expect(settled()).toBe(false);
 
     for (const index of [0, 2, 3]) current.tickets[index]!.resolve({ status: 'killed' });
     const result = await pending;
@@ -148,22 +148,13 @@ test.each([0, 1, 3, 5, 2.5, NaN, Infinity])('pool rejects an unsupported worker 
 
 test('UNKNOWN stops assignment immediately and drains a held sibling without classifying later IDs', async () => {
   const current = fixture();
-  let settled = false;
-
-  const pending = collectIsolatedNativeMutationBatch(
-    current.batch,
-    () => 1000,
-    current.invoke,
-    current.progress,
-  ).finally(() => {
-    settled = true;
-  });
+  const { pending, settled } = current.track();
 
   try {
     current.tickets[1]!.resolve({ status: 'unknown', reason: 'unobserved native termination' });
-    await Promise.resolve();
+    await nextTurn();
     expect(current.calls).toEqual(['0', '1']);
-    expect(settled).toBe(false);
+    expect(settled()).toBe(false);
     current.tickets[0]!.resolve({ status: 'killed' });
     const result = await pending;
     expect(result.results).toEqual([
@@ -181,22 +172,13 @@ test('UNKNOWN stops assignment immediately and drains a held sibling without cla
 
 test('a thrown undefined stops new assignments, keeps a later real row and leaves the progress gap explicit', async () => {
   const current = fixture();
-  let settled = false;
-
-  const pending = collectIsolatedNativeMutationBatch(
-    current.batch,
-    () => 1000,
-    current.invoke,
-    current.progress,
-  ).finally(() => {
-    settled = true;
-  });
+  const { pending, settled } = current.track();
 
   try {
     current.tickets[0]!.reject(undefined);
-    await Promise.resolve();
+    await nextTurn();
     expect(current.calls).toEqual(['0', '1']);
-    expect(settled).toBe(false);
+    expect(settled()).toBe(false);
     current.tickets[1]!.resolve({ status: 'passed' });
     const result = await pending;
     expect(result.failures).toEqual([{ offset: 0, phase: 'invoke', error: undefined }]);
@@ -253,9 +235,7 @@ test('a throwing outcome getter cannot escape custody or permit another launch w
       },
     });
     await visited.promise;
-    // Let a rejected worker and its Promise.all observer report before release.
-    await Promise.resolve();
-    await Promise.resolve();
+    await nextTurn();
     expect(settled).toBe(false);
     expect(current.calls).toEqual(['0', '1']);
     current.tickets[1]!.resolve({ status: 'killed' });
@@ -288,21 +268,12 @@ test('two storage denials stay distinct from invocation errors and unattempted I
 
 test('storage denial prevents refill while an already launched sibling still owns its outcome', async () => {
   const current = fixture();
-  let settled = false;
-
-  const pending = collectIsolatedNativeMutationBatch(
-    current.batch,
-    () => 1000,
-    current.invoke,
-    current.progress,
-  ).finally(() => {
-    settled = true;
-  });
+  const { pending, settled } = current.track();
 
   try {
     current.tickets[1]!.reject(new CampaignResourceError('/owned', null));
-    await Promise.resolve();
-    expect(settled).toBe(false);
+    await nextTurn();
+    expect(settled()).toBe(false);
     expect(current.calls).toEqual(['0', '1']);
     current.tickets[0]!.resolve({ status: 'killed' });
     const result = await pending;
@@ -320,25 +291,17 @@ test('a progress error retains its row, disables publication and drains the sibl
   const current = fixture();
   const error = new Error('publication failed');
   const publications: string[] = [];
-  let settled = false;
 
-  const pending = collectIsolatedNativeMutationBatch(
-    current.batch,
-    () => 1000,
-    current.invoke,
-    (row) => {
-      publications.push(row.local_id);
-      throw error;
-    },
-  ).finally(() => {
-    settled = true;
+  const { pending, settled } = current.track((row) => {
+    publications.push(row.local_id);
+    throw error;
   });
 
   try {
     current.tickets[0]!.resolve({ status: 'passed' });
-    await Promise.resolve();
+    await nextTurn();
     expect(current.calls).toEqual(['0', '1']);
-    expect(settled).toBe(false);
+    expect(settled()).toBe(false);
     current.tickets[1]!.resolve({ status: 'killed' });
     const result = await pending;
     expect(result.results.map((row) => row.status)).toEqual(['survived', 'killed']);

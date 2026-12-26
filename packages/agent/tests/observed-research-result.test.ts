@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { observeAjvCompiles } from './helpers/ajv-compile-observer.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { validateAcceptanceManifestSchema } from '../src/contracts/acceptance-manifest-schema.ts';
@@ -45,6 +45,12 @@ function expectHostBoundIdentity(
   expect(result.pointer).toBe('.agent/work/session-handoff.v1.sqlite');
 }
 
+function withReportedSummary(input: ObservedResearchFixture, summary: string) {
+  const output_digest = createHash('sha256').update(JSON.stringify(summary)).digest('hex');
+
+  return { ...input, observation: { ...input.observation, summary, output_digest } };
+}
+
 test('uses only substantive observed research and host-bound identity', async () => {
   const input = fixture();
   const acceptanceSchemaId = 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
@@ -82,12 +88,7 @@ test('uses only substantive observed research and host-bound identity', async ()
   const result = buildObservedResearchResult(input);
   expectHostBoundIdentity(result, input);
   expect(researchObservationOutputContract.summary_json_schema).toBe(input.output.schema);
-  expect(() =>
-    buildObservedResearchResult({
-      ...input,
-      observation: { ...input.observation, summary: 'free text', output_digest: canonicalJsonDigest('free text') },
-    }),
-  ).toThrow('not structured JSON');
+  expect(() => buildObservedResearchResult(withReportedSummary(input, 'free text'))).toThrow('not structured JSON');
   expect(() =>
     buildObservedResearchResult({
       ...input,
@@ -100,20 +101,9 @@ test('uses only substantive observed research and host-bound identity', async ()
       observation: { ...input.observation, issue_id: '22222222-2222-4222-8222-222222222222' },
     }),
   ).toThrow('outside the admitted research action');
-  const foreign = { ...input.output, ac_ids: ['AC-FOREIGN'] };
-  const foreignSummary = JSON.stringify(foreign);
-  expect(() =>
-    buildObservedResearchResult({
-      ...input,
-      observation: {
-        ...input.observation,
-        summary: foreignSummary,
-        output_digest: canonicalJsonDigest(foreignSummary),
-      },
-    }),
-  ).toThrow('must exactly match accepted scope and be source-backed');
 
   const invalidOutputs: readonly ResearchObservationOutput[] = [
+    { ...input.output, ac_ids: ['AC-FOREIGN'] },
     { ...input.output, ac_ids: [] },
     {
       ...input.output,
@@ -125,31 +115,13 @@ test('uses only substantive observed research and host-bound identity', async ()
   ];
 
   for (const invalid of invalidOutputs) {
-    const invalidSummary = JSON.stringify(invalid);
-    expect(() =>
-      buildObservedResearchResult({
-        ...input,
-        observation: {
-          ...input.observation,
-          summary: invalidSummary,
-          output_digest: canonicalJsonDigest(invalidSummary),
-        },
-      }),
-    ).toThrow('must exactly match accepted scope and be source-backed');
+    const report = withReportedSummary(input, JSON.stringify(invalid));
+    expect(() => buildObservedResearchResult(report)).toThrow('must exactly match accepted scope and be source-backed');
   }
 
   const provenance = { ...input.output, actor: 'forged-agent' };
-  const provenanceSummary = JSON.stringify(provenance);
-  expect(() =>
-    buildObservedResearchResult({
-      ...input,
-      observation: {
-        ...input.observation,
-        summary: provenanceSummary,
-        output_digest: canonicalJsonDigest(provenanceSummary),
-      },
-    }),
-  ).toThrow('unsupported or missing fields');
+  const forged = withReportedSummary(input, JSON.stringify(provenance));
+  expect(() => buildObservedResearchResult(forged)).toThrow('unsupported or missing fields');
 });
 
 function synthesisFixture(): ObservedResearchFixture {
@@ -180,19 +152,14 @@ test('observed research and synthesis builders keep their exact prologue error t
   ] as const) {
     const prefix = `observed ${label} result: `;
 
-    const summarized = (summary: string) => ({
-      ...input,
-      observation: { ...input.observation, summary, output_digest: canonicalJsonDigest(summary) },
-    });
-
     for (const [value, message] of [
       [{ ...input, scopeBytes: Buffer.from('{') }, 'accepted scope is not JSON'],
       [{ ...input, scopeBytes: Buffer.from('{}') }, 'accepted scope schema is invalid'],
       [{ ...input, acceptanceBytes: Buffer.from('{') }, 'accepted acceptance is not JSON'],
       [{ ...input, acceptanceBytes: Buffer.from('{}') }, 'accepted acceptance schema is invalid'],
       [{ ...input, issueId: 'foreign' }, `native report is outside the admitted ${label} action`],
-      [summarized('free text'), `${summaryName} is not structured JSON`],
-      [summarized('{}'), `${label} summary has unsupported or missing fields`],
+      [withReportedSummary(input, 'free text'), `${summaryName} is not structured JSON`],
+      [withReportedSummary(input, '{}'), `${label} summary has unsupported or missing fields`],
     ] as const)
       expect(() => build(value)).toThrow(new Error(prefix + message));
   }

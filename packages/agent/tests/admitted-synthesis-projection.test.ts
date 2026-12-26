@@ -3,13 +3,11 @@ import {
   citedSynthesisConstraints,
   correctivePacketEvidence,
 } from '../src/orchestration/admitted-development-packet.ts';
-import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { createHash } from 'node:crypto';
 import type { SessionBridgeObservation } from '../src/orchestration/mastra-session-bridge.ts';
-import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
-import type { WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { ResearchSynthesis } from '../src/research-decision.ts';
 import type { MastraSessionLedgerState } from '../src/orchestration/persistent-session-handoff.ts';
-import { runtimeConfigDigest } from '../src/config/runtime-config.ts';
+import { runtimeConfigDigest, type AgentRuntimeConfig, type WorkItemSelection } from '../src/config/runtime-config.ts';
 import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.ts';
 import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
 import { configuredTestContext } from './configured-context.ts';
@@ -108,7 +106,7 @@ describe('admitted synthesis packet projection', () => {
   });
 });
 
-test('projects only typed failed validator findings with an observation-bound diagnostic reference', () => {
+function configuredSecurityValidation() {
   const { config } = configuredTestContext();
   const workflowId = 'implementation_change';
   const workflow: AgentRuntimeConfig['workflows'][string] | undefined = config.workflows[workflowId];
@@ -142,16 +140,19 @@ test('projects only typed failed validator findings with an observation-bound di
 
   if (waveIndex < 0) throw new Error('Focused validation stage is not in the configured workflow');
 
-  const action = sessionActionsForWave(
-    config,
-    selection,
-    { work_id: 'work-item', attempt: 1, scope_digest: 'b'.repeat(64) },
-    workflowId,
-    waveIndex,
-    [],
-  ).find((candidate) => candidate.stage_id === stage.id && candidate.role === 'security-data-validator');
+  const scope = { work_id: 'work-item', attempt: 1, scope_digest: 'b'.repeat(64) };
+
+  const action = sessionActionsForWave(config, selection, scope, workflowId, waveIndex, []).find(
+    (candidate) => candidate.stage_id === stage.id && candidate.role === 'security-data-validator',
+  );
 
   if (!action) throw new Error('Configured security validator action is unavailable');
+
+  return { config, workflow, workflowId, stage, scope, waveIndex, action };
+}
+
+test('projects only typed failed validator findings with an observation-bound diagnostic reference', () => {
+  const { config, workflow, workflowId, stage, scope, waveIndex, action } = configuredSecurityValidation();
   const actionId = action.action_id;
   const evidenceRefs = ['artifact://validation/current'];
 
@@ -172,15 +173,15 @@ test('projects only typed failed validator findings with an observation-bound di
     tool_call_ref: 'validator-call-current',
     status: 'reported_failed',
     summary,
-    output_digest: canonicalJsonDigest(summary),
+    output_digest: createHash('sha256').update(JSON.stringify(summary)).digest('hex'),
     evidence_refs: evidenceRefs,
   };
 
   const journal: MastraSessionLedgerState = {
     schema: 'MastraSessionLedger/v1',
     workspace_id: 'workspace-current',
-    work_id: 'work-item',
-    attempt: 1,
+    work_id: scope.work_id,
+    attempt: scope.attempt,
     run_id: 'run-current',
     step_id: null,
     completed: [
@@ -198,7 +199,7 @@ test('projects only typed failed validator findings with an observation-bound di
               stage_id: stage.id,
               role: action.role,
               config_digest: runtimeConfigDigest(config),
-              scope_digest: 'b'.repeat(64),
+              scope_digest: scope.scope_digest,
               bindings_manifest_ref: 'c'.repeat(64),
             },
             issue_id: observation.issue_id,

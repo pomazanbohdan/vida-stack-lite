@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml, stringify } from 'yaml';
-import { productModelSchema } from '../src/config/product-model.ts';
+import { productModelSchema, type ProductModelDefinition } from '../src/config/product-model.ts';
 import { isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { initializeProject, main as initMain, type InitMainOptions } from '../bin/init.ts';
 import {
@@ -25,7 +25,7 @@ import { configure, main as configureMain, requestFromPlan } from '../bin/config
 import { readSetupInput } from '../bin/init-cli-input.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 
-function approvedModel() {
+function loadApprovedModel() {
   const value: unknown = parseYaml(
     readFileSync(new URL('../docs/decisions/configuration/project-config.proposed.yaml', import.meta.url), 'utf8'),
   );
@@ -35,11 +35,17 @@ function approvedModel() {
   return productModelSchema.parse({ schema: 'ProductModel/v1', version: 1, ...value });
 }
 
-test('complete canonical product-model CLI forwards exact approved choices without prompting', async () => {
-  const fixture = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-model-cli-')));
-  let completed = false;
+let approvedTemplate: ProductModelDefinition | undefined;
 
-  try {
+function approvedModel() {
+  // Invalid-input cases mutate nested fields. Only the private template is shared.
+  approvedTemplate ??= loadApprovedModel();
+
+  return structuredClone(approvedTemplate);
+}
+
+test('complete canonical product-model CLI forwards exact approved choices without prompting', async () => {
+  await withInputFixture(async (fixture) => {
     const projectRoot = path.join(fixture, 'not-observed');
     const model = approvedModel();
     const input = path.join(fixture, 'input.json');
@@ -48,25 +54,10 @@ test('complete canonical product-model CLI forwards exact approved choices witho
       JSON.stringify({ projectRoot, model, reconcile: false, legacyProjectIdMap: { plugin: 'codex' } }),
     );
 
-    const requests: unknown[] = [],
-      output: string[] = [],
-      errors: unknown[] = [];
-
-    const exit: Pick<NodeJS.Process, 'exitCode'> = { exitCode: undefined };
-    await initMain({
-      isMain: true,
-      bunRuntime: true,
-      args: ['--product-model', input],
-      io: { log: (x) => output.push(x), error: (x) => errors.push(x) },
-      exit,
-      initialize: (request) => {
-        requests.push(request);
-
-        return { status: 'completed' };
-      },
-    });
-    expect(errors).toEqual([]);
-    expect(requests).toEqual([
+    const cli = initHarness(['--product-model', input]);
+    await cli.run();
+    expect(cli.err).toEqual([]);
+    expect(cli.requests).toEqual([
       {
         projectRoot,
         repository: model.repository.repository_id,
@@ -76,43 +67,24 @@ test('complete canonical product-model CLI forwards exact approved choices witho
         reconcileExisting: false,
       },
     ]);
-    expect(JSON.parse(output[0] ?? 'null')).toEqual({ status: 'completed' });
-    expect(exit.exitCode).toBeUndefined();
+    expect(JSON.parse(cli.out[0] ?? 'null')).toEqual({ status: 'completed' });
+    expect(cli.exit.exitCode).toBeUndefined();
     expect(existsSync(projectRoot)).toBe(false);
-    completed = true;
-  } finally {
-    if (completed) rmSync(fixture, { recursive: true, force: true });
-    else console.error(`Retained CLI fixture: ${fixture}`);
-  }
+  });
 });
 
 test.each([{ args: [] }, { args: ['--project-root', path.resolve('never-observed-cli-root')] }])(
   'missing non-TTY setup %j returns input_required before initialization',
   async ({ args }) => {
-    const output: string[] = [],
-      errors: unknown[] = [];
-
-    let calls = 0;
-    const exit: Pick<NodeJS.Process, 'exitCode'> = { exitCode: undefined };
-    await initMain({
-      isMain: true,
-      bunRuntime: true,
-      args: [...args],
-      io: { log: (x) => output.push(x), error: (x) => errors.push(x) },
-      exit,
-      initialize: () => {
-        calls++;
-
-        return { status: 'completed' };
-      },
-    });
-    expect(calls).toBe(0);
-    expect(errors).toEqual([]);
-    expect(JSON.parse(output[0] ?? 'null')).toEqual({
+    const cli = initHarness([...args]);
+    await cli.run();
+    expect(cli.requests).toHaveLength(0);
+    expect(cli.err).toEqual([]);
+    expect(JSON.parse(cli.out[0] ?? 'null')).toEqual({
       status: 'input_required',
       missing: args.length === 0 ? ['/projectRoot', '/model', '/reconcile'] : ['/model', '/reconcile'],
     });
-    expect(exit.exitCode).toBe(1);
+    expect(cli.exit.exitCode).toBe(1);
   },
 );
 

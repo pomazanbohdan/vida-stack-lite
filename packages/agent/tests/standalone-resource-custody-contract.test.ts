@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
+import { rejectionReason } from './helpers/expect-rejection.ts';
 import { mock, test } from 'bun:test';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -14,43 +17,25 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { materializeResources, resourceDigest } from '../bin/standalone-resources.ts';
+import { materializeResources } from '../bin/standalone-resources.ts';
 import type { ResourceIndexEntry } from '../bin/standalone-resources.ts';
-import { isNumberValue, isObjectValue } from '../src/contracts/predicate-primitives.ts';
+import { isNumberValue } from '../src/contracts/predicate-primitives.ts';
 
 // Keep these references before mock.module updates Bun's live ESM bindings.
 const originalFsExports = Object.freeze({ ...fs });
 
-function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
-  let current: unknown = target;
-
-  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, key);
-
-    if (descriptor !== undefined) {
-      if ('value' in descriptor) return descriptor.value;
-
-      return descriptor.get?.call(receiver);
-    }
-
-    current = Object.getPrototypeOf(current);
-  }
-
-  return undefined;
-}
+const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 function fixture() {
   const cache = mkdtempSync(path.join(tmpdir(), 'vida-resource-custody-'));
   const bytes = Buffer.from('captured resource bytes');
 
-  const index: [ResourceIndexEntry] = [
-    { path: 'instructions/owned.md', bytes: bytes.length, sha256: resourceDigest(bytes) },
-  ];
+  const index: [ResourceIndexEntry] = [{ path: 'instructions/owned.md', bytes: bytes.length, sha256: digest(bytes) }];
 
   return {
     cache,
     version: '0.1.2',
-    payloadId: resourceDigest(JSON.stringify(index)),
+    payloadId: digest(JSON.stringify(index)),
     index,
     loadFiles: async () => new Map([['instructions/owned.md', new Blob([bytes])]]),
   };
@@ -71,31 +56,16 @@ async function isolatedResourceModule() {
   return fresh;
 }
 
-async function rejectedValue(promise: Promise<unknown>): Promise<unknown> {
-  let rejected = false;
-  let value: unknown;
-
-  try {
-    await promise;
-  } catch (error) {
-    rejected = true;
-    value = error;
-  }
-
-  assert.equal(rejected, true, 'expected operation to reject');
-
-  return value;
+function assertNoStagingFiles(cache: string) {
+  const pending = readdirSync(cache).filter((name) => name.startsWith('.pending-') || name.endsWith('.lock'));
+  assert.deepEqual(pending, []);
 }
 
 test('failed prepublication materialization drains writes and removes only its original stage', async () => {
   const value = fixture();
   const bytes = Buffer.from('captured resource bytes');
 
-  const entries = Array.from({ length: 2 }, (_, index) => ({
-    path: `instructions/${index}.md`,
-    bytes: bytes.length,
-    sha256: resourceDigest(bytes),
-  }));
+  const entries = [0, 1].map((id) => ({ ...value.index[0], path: `instructions/${id}.md` }));
 
   let slowWriteSettled = false;
 
@@ -104,7 +74,7 @@ test('failed prepublication materialization drains writes and removes only its o
       materializeResources({
         ...value,
         index: entries,
-        payloadId: resourceDigest(JSON.stringify(entries)),
+        payloadId: digest(JSON.stringify(entries)),
         loadFiles: async () => {
           const files = new Map(entries.map((entry) => [entry.path, new Blob([bytes])]));
           const first = entries[0];
@@ -112,13 +82,13 @@ test('failed prepublication materialization drains writes and removes only its o
           assert.ok(first && second);
           Object.defineProperty(files.get(first.path), 'arrayBuffer', {
             value: async () => {
-              await Bun.sleep(15);
               throw new Error('owned archive failure');
             },
           });
           Object.defineProperty(files.get(second.path), 'arrayBuffer', {
             value: async () => {
-              await Bun.sleep(30);
+              // Let an early rejection propagate before the second reader can finish.
+              await setImmediate();
               slowWriteSettled = true;
 
               return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length);
@@ -131,14 +101,7 @@ test('failed prepublication materialization drains writes and removes only its o
       /owned archive failure/,
     );
     assert.equal(slowWriteSettled, true);
-    assert.deepEqual(
-      readdirSync(value.cache).filter((name) => name.startsWith('.pending-')),
-      [],
-    );
-    assert.deepEqual(
-      readdirSync(value.cache).filter((name) => name.endsWith('.lock')),
-      [],
-    );
+    assertNoStagingFiles(value.cache);
   } finally {
     rmSync(value.cache, { recursive: true, force: true });
   }
@@ -182,7 +145,7 @@ test('prepublication failures preserve falsy rejection values', async () => {
 
   try {
     for (const reason of [undefined, null, 0, false, '']) {
-      const actual = await rejectedValue(
+      const actual = await rejectionReason(
         materializeResources({
           ...value,
           loadFiles: async () => {
@@ -192,19 +155,17 @@ test('prepublication failures preserve falsy rejection values', async () => {
       );
 
       assert.strictEqual(actual, reason);
-      assert.equal(readdirSync(value.cache).filter((name) => name.startsWith('.pending-')).length, 0);
-      assert.equal(readdirSync(value.cache).filter((name) => name.endsWith('.lock')).length, 0);
+      assertNoStagingFiles(value.cache);
 
       const blob = new Blob();
       Object.defineProperty(blob, 'arrayBuffer', { value: async () => Promise.reject(reason) });
 
-      const writeFailure = await rejectedValue(
+      const writeFailure = await rejectionReason(
         materializeResources({ ...value, loadFiles: async () => new Map([[value.index[0].path, blob]]) }),
       );
 
       assert.strictEqual(writeFailure, reason);
-      assert.equal(readdirSync(value.cache).filter((name) => name.startsWith('.pending-')).length, 0);
-      assert.equal(readdirSync(value.cache).filter((name) => name.endsWith('.lock')).length, 0);
+      assertNoStagingFiles(value.cache);
     }
   } finally {
     rmSync(value.cache, { recursive: true, force: true });
@@ -243,7 +204,7 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
     try {
       const isolated = await isolatedResourceModule();
 
-      assert.strictEqual(await rejectedValue(isolated.materializeResources(identityFailure)), undefined);
+      assert.strictEqual(await rejectionReason(isolated.materializeResources(identityFailure)), undefined);
       const stageName = readdirSync(identityFailure.cache).find((name) => name.startsWith('.pending-'));
       assert.ok(stageName);
       assert.ok(fs.lstatSync(path.join(identityFailure.cache, stageName)).isDirectory());
@@ -438,18 +399,18 @@ test('embedded inventory is prepared once per cold or warm materialization', asy
   let traversals = 0;
   let loads = 0;
 
-  const index = new Proxy(entries, {
-    get(target, key, receiver): unknown {
-      if (key === Symbol.iterator) traversals++;
+  Object.defineProperty(entries, Symbol.iterator, {
+    value() {
+      traversals++;
 
-      return readPropertyValue(target, key, receiver);
+      return entries.values();
     },
   });
 
   const options = {
     ...value,
-    index,
-    payloadId: resourceDigest(JSON.stringify(entries)),
+    index: entries,
+    payloadId: digest(JSON.stringify(entries)),
     loadFiles: async () => {
       loads++;
 

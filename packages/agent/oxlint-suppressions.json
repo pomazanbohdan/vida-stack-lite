@@ -2208,17 +2208,6 @@
       "count": 1
     }
   },
-  "tests/standalone-resource-custody-contract.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 3
-    }
-  },
   "tests/standalone.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
