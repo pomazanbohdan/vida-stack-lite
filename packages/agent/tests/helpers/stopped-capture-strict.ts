@@ -364,6 +364,15 @@ const verifyTerminal = async () => {
     }
 
     writeJson(f.root, c.operation.terminalEvidence.observation_ref, terminal);
+    const identity = { ...c.operation.identity, integrations_digest: 'a'.repeat(64) };
+    writeJson(f.root, c.requestRef, { workspace_id: f.workspace, ...c.operation, identity });
+
+    for (const mode of ['inspect', 'plan'] as const) {
+      await expectRejection(invoke(mode), 'Capture work identity differs');
+      assertUnchanged();
+    }
+
+    writeJson(f.root, c.requestRef, { workspace_id: f.workspace, ...c.operation });
     expect(await invoke('inspect')).toMatchObject({ status: 'inspect_current' });
     expect(await invoke('plan')).toMatchObject({ status: 'planned' });
     assertUnchanged();

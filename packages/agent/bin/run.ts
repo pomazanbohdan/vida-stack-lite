@@ -3075,9 +3075,10 @@ async function captureStoppedSource(args: string[]) {
 
   verifyCurrent();
   const workspace = inspectCliHostWorkspaceDatabase(root, databasePath, input.workspace_id);
-  const selected = workspace.work.find((row) => row.identity.work_id === input.identity.work_id);
+  const requestedIdentity = canonicalJson(input.identity);
+  const selected = workspace.work.find((row) => canonicalJson(row.identity) === requestedIdentity);
 
-  if (!selected) throw Error('fixture exact work missing');
+  if (!selected) throw Error('Capture work identity differs');
   const { workspace_id: _workspaceId, ...operation } = input;
 
   const planPath = fixture
