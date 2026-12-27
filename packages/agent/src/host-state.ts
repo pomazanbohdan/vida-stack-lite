@@ -1984,7 +1984,7 @@ function canIndexStoppedPaths(entries: readonly unknown[]): boolean {
 
 function stoppedPathLookup<T extends { readonly path: string }>(entries: readonly T[]) {
   // Preserve find's first match and error order for malformed persisted inventories.
-  if (!canIndexStoppedPaths(entries)) return (path: string) => entries.find((entry) => entry.path === path);
+  if (!canIndexStoppedPaths(entries)) return (path: string) => entries.find((source) => source.path === path);
   const byPath = new Map<string, T>();
 
   for (const entry of entries) {
