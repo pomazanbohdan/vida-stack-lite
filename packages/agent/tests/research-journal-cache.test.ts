@@ -1,8 +1,84 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { digest, resolveInstructionActivation } from '../src/research-journal-contract.ts';
+import {
+  asRecord,
+  digest,
+  resolveInstructionActivation,
+  validateRecordInstructionActivation,
+} from '../src/research-journal-contract.ts';
 import { createHistoricalResearchActivationFixture } from './helpers/historical-research-fixture.ts';
+
+test('a current activation requires matching ordered source digests in both record and history', () => {
+  const f = createHistoricalResearchActivationFixture();
+
+  try {
+    const { root, feature, activationUse: use } = f;
+
+    const {
+      use_id,
+      risk,
+      phase,
+      lane,
+      trigger,
+      required_instruction_ids,
+      instruction_ids,
+      registry_digest,
+      source_digests,
+    } = use;
+
+    const activation = {
+      use_id,
+      risk,
+      phase,
+      lane,
+      trigger,
+      required_instruction_ids,
+      instruction_ids,
+      registry_digest,
+      source_digests,
+    };
+
+    const stale = source_digests.map((entry) => ({ ...entry, source_sha256: '0'.repeat(64) }));
+
+    const validate = (sources = source_digests) => {
+      const record = asRecord(
+        {
+          schema: 'ResearchResult/v1',
+          scope_id: use.scope_id,
+          work_item_id: use.work_item_id,
+          source_revision: use.source_revision,
+          instruction_activation: { ...activation, source_digests: sources },
+        },
+        'fixture',
+      );
+
+      validateRecordInstructionActivation(record, {
+        root,
+        feature,
+        authority_checkpoint_path: undefined,
+        activation_history_direct_read: true,
+      });
+    };
+
+    f.write(f.historyPath, '');
+    expect(() => validate(stale)).toThrow(/does not match the current resolver/u);
+    expect(() => validate()).toThrow(/use is missing or stale/u);
+    f.write(f.historyPath, f.historyBytes);
+    expect(() => validate()).not.toThrow();
+    const reordered = [...source_digests].reverse();
+    expect(() => validate(reordered)).toThrow(/does not match the current resolver/u);
+
+    for (const sources of [stale, reordered]) {
+      const body = asRecord({ ...use, source_digests: sources }, 'history');
+      delete body.digest;
+      f.write(f.historyPath, JSON.stringify({ ...body, digest: digest(body) }) + '\n');
+      expect(() => validate()).toThrow(/use is missing or stale/u);
+    }
+  } finally {
+    f.dispose();
+  }
+});
 
 test('read-only activation trusts only an intact current cache and leaves rejected bytes untouched', () => {
   const f = createHistoricalResearchActivationFixture();

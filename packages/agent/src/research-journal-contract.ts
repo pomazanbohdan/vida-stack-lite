@@ -1910,28 +1910,58 @@ function validateReadyTrace(record: JsonRecord): void {
   if (!parsed.success) fail('ready research requires BR/SR/AC bindings', 'GAP-RESEARCH-TRACE-001');
 }
 
-function activationUseMatchesResolution(
-  use: ActivationUse,
-  context: ActivationContext,
+function checkedActivationResolution(
+  activation: JsonRecord,
+  instructionIds: readonly string[],
   resolution: InstructionActivationResolution,
-): boolean {
-  const expectedSourceDigests = resolution.bindings.map((binding) => ({
-    instruction_id: binding.instruction_id,
-    source_sha256: binding.source_sha256,
-  }));
+  label: string,
+) {
+  const blocking = resolution.gaps.find((gap) => gap.blocking === true);
 
+  if (blocking) fail(label + ' has a blocking resolver gap: ' + blocking.code, 'GAP-RESEARCH-ACTIVATION-001');
+  const stale = () => fail(label + ' is stale or does not match the current resolver', 'GAP-RESEARCH-ACTIVATION-001');
+
+  if (activation.registry_digest !== resolution.registry_digest) stale();
+  const order = canonicalJson(resolution.deterministic_order);
+
+  if (canonicalJson(instructionIds) !== order) stale();
+
+  const sources = canonicalJson(
+    resolution.bindings.map(({ instruction_id, source_sha256 }) => ({
+      instruction_id,
+      source_sha256,
+    })),
+  );
+
+  if (canonicalJson(activation.source_digests) !== sources) stale();
+
+  return { order, sources, registry: resolution.registry_digest, context: resolution.context };
+}
+
+function activationUseMatchesScope(use: ActivationUse, context: ActivationContext): boolean {
   return (
     use.work_item_id === context.work_item_id &&
     use.source_revision === context.source_revision &&
-    use.scope_id === context.scope_id &&
-    use.registry_digest === resolution.registry_digest &&
+    use.scope_id === context.scope_id
+  );
+}
+
+function activationUseMatchesResolution(
+  use: ActivationUse,
+  expected: ReturnType<typeof checkedActivationResolution>,
+): boolean {
+  const { context } = expected;
+
+  return (
+    activationUseMatchesScope(use, context) &&
+    use.registry_digest === expected.registry &&
     use.risk === context.risk &&
     use.phase === context.phase &&
     use.lane === context.lane &&
     use.trigger === (context.triggers[0] ?? 'always_on') &&
     canonicalJson(use.required_instruction_ids) === canonicalJson(context.required_instruction_ids) &&
-    canonicalJson(use.instruction_ids) === canonicalJson(resolution.deterministic_order) &&
-    canonicalJson(use.source_digests) === canonicalJson(expectedSourceDigests)
+    canonicalJson(use.instruction_ids) === expected.order &&
+    canonicalJson(use.source_digests) === expected.sources
   );
 }
 
@@ -1991,6 +2021,29 @@ function validateRecordActivationFields(activation: JsonRecord, label: string, i
   return { requiredInstructionIds, instructionIds };
 }
 
+function validateRecordSources(activation: JsonRecord, instructionIds: readonly string[], label: string): void {
+  if (!Array.isArray(activation.source_digests))
+    fail(label + ' source_digests are incomplete', 'GAP-RESEARCH-ACTIVATION-001');
+  const sourceDigests: readonly unknown[] = activation.source_digests;
+
+  if (sourceDigests.length !== instructionIds.length)
+    fail(label + ' source_digests are incomplete', 'GAP-RESEARCH-ACTIVATION-001');
+
+  for (let i = 0; i < sourceDigests.length; i++) {
+    if (!Object.hasOwn(sourceDigests, i)) fail(label + ' source_digests are incomplete', 'GAP-RESEARCH-ACTIVATION-001');
+  }
+
+  const remaining = new Set(instructionIds);
+  sourceDigests.forEach((item) => {
+    const source = asRecord(item, label + ' source digest');
+    exactKeys(source, activationSourceKeys, label + ' source digest');
+    const instructionId = id(source.instruction_id, label + ' source instruction_id');
+
+    if (!remaining.delete(instructionId)) fail(label + ' source binding is invalid', 'GAP-RESEARCH-ACTIVATION-001');
+    hash(source.source_sha256, label + ' source_sha256');
+  });
+}
+
 export function validateRecordInstructionActivation(
   record: JsonRecord,
   context?: DecisionValidationContext,
@@ -2002,28 +2055,7 @@ export function validateRecordInstructionActivation(
 
   const { requiredInstructionIds, instructionIds } = validateRecordActivationFields(activation, label, isDecision);
 
-  if (!Array.isArray(activation.source_digests))
-    fail(label + ' source_digests are incomplete', 'GAP-RESEARCH-ACTIVATION-001');
-  const sourceDigests: readonly unknown[] = activation.source_digests;
-
-  if (
-    sourceDigests.length !== instructionIds.length ||
-    Array.from({ length: sourceDigests.length }, (_, index) => index).some(
-      (index) => !Object.hasOwn(sourceDigests, index),
-    )
-  )
-    fail(label + ' source_digests are incomplete', 'GAP-RESEARCH-ACTIVATION-001');
-  const sourceIds = new Set<string>();
-  sourceDigests.forEach((item) => {
-    const source = asRecord(item, label + ' source digest');
-    exactKeys(source, activationSourceKeys, label + ' source digest');
-    const instructionId = id(source.instruction_id, label + ' source instruction_id');
-
-    if (sourceIds.has(instructionId) || !instructionIds.includes(instructionId))
-      fail(label + ' source binding is invalid', 'GAP-RESEARCH-ACTIVATION-001');
-    sourceIds.add(instructionId);
-    hash(source.source_sha256, label + ' source_sha256');
-  });
+  validateRecordSources(activation, instructionIds, label);
 
   if (!context) return;
 
@@ -2043,22 +2075,7 @@ export function validateRecordInstructionActivation(
   } satisfies ActivationContextInput;
 
   const resolution = resolveInstructionActivation(activationContext, { root: context.root, write_cache: false });
-  const blocking = resolution.gaps.filter((gap) => gap.blocking === true);
-
-  if (blocking.length > 0)
-    fail(label + ' has a blocking resolver gap: ' + blocking[0]!.code, 'GAP-RESEARCH-ACTIVATION-001');
-
-  const expectedSourceDigests = resolution.bindings.map((binding) => ({
-    instruction_id: binding.instruction_id,
-    source_sha256: binding.source_sha256,
-  }));
-
-  if (
-    activation.registry_digest !== resolution.registry_digest ||
-    canonicalJson(instructionIds) !== canonicalJson(resolution.deterministic_order) ||
-    canonicalJson(activation.source_digests) !== canonicalJson(expectedSourceDigests)
-  )
-    fail(label + ' is stale or does not match the current resolver', 'GAP-RESEARCH-ACTIVATION-001');
+  const expected = checkedActivationResolution(activation, instructionIds, resolution, label);
 
   const history = () =>
     readActivationHistory(context.root, context.feature, text(record.work_item_id, 'record work_item_id'));
@@ -2071,11 +2088,9 @@ export function validateRecordInstructionActivation(
           activationHistoryRelative(context.feature, text(record.work_item_id, 'record work_item_id')),
           history,
         )
-  )
-    .reverse()
-    .find((candidate) => candidate.use_id === activation.use_id);
+  ).findLast((candidate) => candidate.use_id === activation.use_id);
 
-  if (!use || !activationUseMatchesResolution(use, resolution.context, resolution))
+  if (!use || !activationUseMatchesResolution(use, expected))
     fail(label + ' use is missing or stale', 'GAP-RESEARCH-ACTIVATION-001');
 }
 
