@@ -1,5 +1,8 @@
-import { expect } from 'bun:test';
-import { expectRejection } from './expect-rejection.ts';
+import { expect, spyOn } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { runConfigureProfileRebind } from '../../bin/runtime-config-rebind.ts';
+import { retryPendingWorkspaceDatabaseCloses } from '../../src/config/workspace-database-raw.ts';
+import { expectRejection, rejectionReason } from './expect-rejection.ts';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { loadRuntimeConfig, parseRuntimeConfigYaml, runtimeConfigDigest } from '../../src/config/runtime-config.ts';
@@ -128,12 +131,56 @@ const preserveSource = async (change: string) => {
   }, profileIntegrationTimeout);
 };
 
+async function interruptAndFailClose(root: string, approval: string) {
+  const primary = new Error('fixture interruption at fenced');
+  const secondary = new Error('fixture close failure');
+  const close = Object.getOwnPropertyDescriptors(Database.prototype).close.value;
+
+  if (!close) throw new Error('Expected Database.close');
+
+  let armed = false;
+
+  const spy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force) {
+    if (armed && this.filename.startsWith(root + path.sep)) {
+      armed = false;
+      throw secondary;
+    }
+
+    close.call(this, force);
+  });
+
+  try {
+    const failure = await rejectionReason(
+      runConfigureProfileRebind(
+        { mode: 'apply', projectRoot: root, operationId: profileOperation, approval },
+        {
+          onPhase(phase) {
+            if (phase !== 'fenced') return;
+            armed = true;
+            throw primary;
+          },
+        },
+      ),
+    );
+
+    if (!(failure instanceof AggregateError)) throw failure;
+    const errors: readonly unknown[] = failure.errors;
+    const [work, cleanup] = errors;
+    expect(errors).toHaveLength(2);
+    expect(work).toBe(primary);
+    expect(cleanup instanceof Error && cleanup.cause).toBe(secondary);
+  } finally {
+    spy.mockRestore();
+    retryPendingWorkspaceDatabaseCloses();
+  }
+}
+
 const resumeOrdinary = async () => {
   const f = fixture();
   const receiptPath = path.join(f.root, '.agent/runtime-initialization.v1.json');
   const receipt = readFileSync(receiptPath);
   const approval = await approveProfilePlan(f.root);
-  await expectRejection(interruptProfileEffect(f.root, 'apply', approval, 'fenced'), 'fixture interruption at fenced');
+  await interruptAndFailClose(f.root, approval);
   const held = fence(f);
   expect(held).toMatchObject({ status: 'held', binding: { operation_id: profileOperation } });
   const before = databaseState(f);

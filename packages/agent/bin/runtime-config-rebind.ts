@@ -4127,6 +4127,7 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
 
   const operationPath = `${operationDirectory}/${delivery ? deliveryOperationName : operationName}`;
   const db = database(root, config, mode === 'plan');
+  let outcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
 
   try {
     if (request.mode === 'plan') {
@@ -4321,7 +4322,15 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
 
       return profileResult;
     });
+  } catch (error) {
+    outcome = { ok: false, error };
+    throw error;
   } finally {
-    closeWorkspaceDatabaseWithAdmission(db);
+    finishWorkspaceDatabaseClose(
+      db,
+      outcome,
+      closeWorkspaceDatabaseWithAdmission,
+      'Profile rebind and workspace database close both failed',
+    );
   }
 }
