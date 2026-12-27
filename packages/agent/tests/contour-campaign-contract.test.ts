@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { trustedQualityRoots } from '../tooling/quality-image-mounts.ts';
 import { linkFixturePath } from '../tooling/admission-gate-fixture.ts';
 import {
+  checkImageSelection,
   processResult,
   campaignImage,
   retainedInputs,
@@ -364,10 +365,7 @@ test('campaign selection normalizes every active executable registry Source and 
 
   for (const partition of selected) {
     const normalized = campaignPartition(partition);
-    expect(normalized.sources).toEqual(
-      partition.sources ?? (partition.requiredReportedSource ? [partition.requiredReportedSource] : []),
-    );
-    expect(normalized.tests).toEqual(partition.tests);
+    checkImageSelection(partition, normalized);
     expect(normalized.sources?.length).toBeGreaterThan(0);
     expect(normalized.tests?.length).toBeGreaterThan(0);
   }

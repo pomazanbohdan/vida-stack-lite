@@ -1,8 +1,15 @@
+import { expect } from 'bun:test';
+import { descriptorHasValidSelection } from '../../tooling/mutation-command-runner.ts';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { executeMutationCommand } from '../../tooling/mutation-evidence.ts';
-import { executeContourCampaign, isolatedCommand, type CampaignOutcome } from '../../tooling/contour-campaign.ts';
+import {
+  campaignImageRequest,
+  executeContourCampaign,
+  isolatedCommand,
+  type CampaignOutcome,
+} from '../../tooling/contour-campaign.ts';
 import type { MutationPartition } from '../../tooling/mutation-partitions.ts';
 import type { selectContourCampaign } from '../../tooling/contour-progress.ts';
 import type { QualityExecutionImage } from '../../tooling/quality-execution-image.ts';
@@ -215,4 +222,24 @@ export async function runCampaign(state: CampaignOutcome['state'], coverageOnly 
   );
 
   return { ...result, calls, recorded };
+}
+
+export function checkImageSelection(partition: MutationPartition, normalized: MutationPartition) {
+  const sources = partition.sources ?? (partition.requiredReportedSource ? [partition.requiredReportedSource] : []);
+  const tests = partition.tests ?? [];
+  const selection = campaignImageRequest(normalized).selection;
+  expect(normalized.sources).toEqual(sources);
+  expect(normalized.tests).toEqual(partition.tests);
+  expect(selection.sources).toEqual([...sources].sort());
+  expect(selection.tests).toEqual([...tests].sort());
+  expect(
+    descriptorHasValidSelection({
+      schema: 'MutationInputDescriptor/v4',
+      partition: partition.name,
+      partition_sources: [...sources].sort(),
+      tests,
+      test_selection: selection,
+      test_inputs: tests.map((file) => ({ path: file, sha256: '0'.repeat(64) })),
+    }),
+  ).toBe(true);
 }

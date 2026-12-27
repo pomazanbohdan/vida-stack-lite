@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
+  campaignImageSelection,
   campaignPartition,
   CampaignResourceError,
   campaignProcessState,
@@ -110,12 +111,7 @@ async function stageExecutionImage(
             storeRoot: trusted
               ? trustedStageImageStore(values, repository)
               : (values['image-store'] ?? path.join(path.dirname(repository), '.vida-quality-inputs')),
-            selection: {
-              mode: 'focused-diagnostic',
-              contour: partition.name,
-              sources: partition.sources ?? [],
-              tests: partition.tests ?? [],
-            },
+            selection: campaignImageSelection(partition),
           };
 
           if (trusted) Object.assign(prepareRequest, { dependencyMode: 'linked' as const });

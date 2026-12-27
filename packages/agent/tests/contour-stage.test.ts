@@ -12,6 +12,7 @@ import {
   assertTrustedFreshDirectories,
 } from '../tooling/contour-stage.ts';
 import { contourStageInputOutcome } from '../tooling/contour-progress.ts';
+import { campaignImageSelection } from '../tooling/contour-campaign.ts';
 import { runContourProgressWithNative, writeContourOutput } from '../tooling/contour-progress-cli.ts';
 import { linkFixturePath } from '../tooling/admission-gate-fixture.js';
 import { expectRejection } from './helpers/expect-rejection.ts';
@@ -107,6 +108,9 @@ test.each([
 test('trusted coverage candidate binds the declared contour and refuses altered inputs', () => {
   const request = trustedRequest();
   const { selection } = request;
+  const captured = campaignImageSelection({ ...selection, name: selection.contour });
+  expect(classify({ ...request, selection: captured })).toEqual(classify(request));
+  expect(classify({ ...request, selection: { ...captured, sources: captured.sources.slice(1) } }).kind).toBe('refused');
   expect(classify(request)).toEqual({
     kind: 'candidate',
     qualified: false,

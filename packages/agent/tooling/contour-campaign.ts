@@ -357,16 +357,21 @@ const prepareSelectedSdkInputs: PrepareSdkInputs = async (input) => {
   await ensureSdkCoverageInputsForTests(input);
 };
 
+/** Bind the same ordered paths as the native mutation descriptor before fingerprinting. */
+export function campaignImageSelection(partition: MutationPartition) {
+  return {
+    mode: 'focused-diagnostic' as const,
+    contour: partition.name,
+    sources: mutationPartitionSources(partition).sort(),
+    tests: [...(partition.tests ?? [])].sort(),
+  };
+}
+
 export function campaignImageRequest(partition: MutationPartition, prepareForLaunch?: PrepareSdkInputs) {
   return {
     sourcePackageRoot: packageRoot,
     storeRoot: path.join(path.dirname(repositoryRoot), '.vida-quality-inputs'),
-    selection: {
-      mode: 'focused-diagnostic',
-      contour: partition.name,
-      sources: partition.sources ?? [],
-      tests: partition.tests ?? [],
-    },
+    selection: campaignImageSelection(partition),
     additionalToolInputs: [
       ...mutationToolInputs,
       'tooling/contour-campaign.ts',
