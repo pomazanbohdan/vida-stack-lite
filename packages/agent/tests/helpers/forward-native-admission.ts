@@ -30,8 +30,8 @@ export const nativeImports = [
   './fs-safe-attestation.js',
   '../contracts/forward-controller-values.js',
   '../contracts/predicate-primitives.js',
-  // Literal root/native resolution, binary identity, loader cores, Windows cache keys: sync + deferred.
-  ...Array.from({ length: 14 }, () => '@openclaw/fs-safe'),
+  // Sync and deferred Windows checks share one native.js load.
+  ...Array.from({ length: 13 }, () => '@openclaw/fs-safe'),
 ];
 
 const nativePath = "path.join(fsSafePackageRoot(), 'dist', 'native.js')";
@@ -48,8 +48,21 @@ export const nativeDenials: readonly [string, string, string, number][] = [
   ['truncated ancestor walk', 'if (parent === ancestor) return;', 'return;', 1],
   ['foreign canonical root', 'rootRealPath: root,', 'rootRealPath: foreignRoot,', 2],
   ['missing canonical root', 'rootRealPath: root,', '', 2],
-  ['foreign root', nativePath, "path.join(foreignRoot, 'dist', 'native.js')", 3],
-  ['foreign module', nativePath, "path.join(fsSafePackageRoot(), 'dist', 'foreign.js')", 3],
+  ['foreign root', nativePath, "path.join(foreignRoot, 'dist', 'native.js')", 2],
+  ['foreign module', nativePath, "path.join(fsSafePackageRoot(), 'dist', 'foreign.js')", 2],
+  ['foreign Windows root', 'windowsBindingCandidate(fsSafePackageRoot)', 'windowsBindingCandidate(foreignRoot)', 1],
+  [
+    'foreign deferred Windows root',
+    'windowsBindingCandidate(() => root)',
+    'windowsBindingCandidate(() => foreignRoot)',
+    1,
+  ],
+  [
+    'foreign shared Windows module',
+    "path.join(root(), 'dist', 'native.js')",
+    "path.join(root(), 'dist', 'other.js')",
+    1,
+  ],
   ['unresolved root', 'return fsSafeAttestedSlots().root;', 'return foreignRoot;', 1],
   [
     'foreign native package',
@@ -93,14 +106,14 @@ export const nativeDenials: readonly [string, string, string, number][] = [
     'binding[key]',
     1,
   ],
-  ['changed source of the qualified Windows binding getter', 'modules?.getter ??', '', 2],
+  ['changed source of the qualified Windows binding getter', 'modules?.getter ??', '', 1],
   [
     'missing Windows cache check before mutation',
     'if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;',
     '',
-    2,
+    1,
   ],
-  ['unconditional Windows JS module loading', 'modules?.exports ??', '', 2],
+  ['unconditional Windows JS module loading', 'modules?.exports ??', '', 1],
   [
     'unverified resolved Windows native path',
     "path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey",
@@ -195,6 +208,15 @@ const protectedSuffixes = [
 
 export const nativeAdditions = [
   ['sealed native admission refuses an external qualification-state reference', 'void qualifiedWindowsBinding;\n'],
+  ...[
+    'windowsCandidateMethods',
+    'windowsBindingCandidate',
+    'windowsCandidateUnchanged',
+    'rememberWindowsModules',
+    'retainWindowsBinding',
+    'windowsPackageCurrent',
+    'attestWindowsCandidateAsync',
+  ].map((name) => ['sealed admission refuses an external reference to ' + name, 'void ' + name + ';\n'] as const),
   [
     'new review rejects a foreign caller of the computed native resolver',
     'resolveFsSafeNativePackageRoot(foreignRoot, foreignNativeTarget);\n',

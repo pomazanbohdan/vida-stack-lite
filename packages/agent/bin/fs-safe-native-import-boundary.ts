@@ -202,6 +202,17 @@ const qualificationBindings = new Set([
   'qualifiedWindowsModules',
 ]);
 
+const closedWindowsNames = new Set([
+  ...qualificationBindings,
+  'windowsCandidateMethods',
+  'windowsBindingCandidate',
+  'windowsCandidateUnchanged',
+  'rememberWindowsModules',
+  'retainWindowsBinding',
+  'windowsPackageCurrent',
+  'attestWindowsCandidateAsync',
+]);
+
 // The pinned Windows reader and its loader form one exact recipe. These declarations
 // are the admission owner's expected syntax, independent of the examined package.
 const pinnedWindowsRecipeSource =
@@ -527,13 +538,36 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
     return undefined;
   return binding;
 }
-function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
-  if (!fsSafePackageAttested() || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
+interface WindowsBindingCandidate {
+  readonly modules: QualifiedWindowsModules | undefined;
+  readonly nativeModule: QualifiedWindowsModules['exports'];
+  readonly getter: QualifiedWindowsModules['getter'];
+  readonly binding: WindowsNativeBinding;
+  readonly methods: readonly WindowsNativeMethodValue[];
+}
+
+function windowsCandidateMethods(binding: WindowsNativeBinding): readonly WindowsNativeMethodValue[] | undefined {
+  const methods = windowsNativeMethodValues(binding);
+
+  if (methods.some((method) => !isFunctionValue(method))) return undefined;
+
+  if (
+    qualifiedWindowsBinding &&
+    (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
+  )
     return undefined;
+
+  return methods;
+}
+
+function windowsBindingCandidate(root: Thunk<string>): WindowsBindingCandidate | undefined {
   const modules = qualifiedWindowsModules;
+
   if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
+
   const requiredNativeModule: unknown =
-    modules?.exports ?? moduleRequire(path.join(fsSafePackageRoot(), 'dist', 'native.js'));
+    modules?.exports ?? moduleRequire(path.join(root(), 'dist', 'native.js'));
+
   const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
     isRecordValue(value) &&
     (!('getNativeBinding' in value) || value.getNativeBinding === undefined || isFunctionValue(value.getNativeBinding));
@@ -546,16 +580,51 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
 
   if (!isFunctionValue(getter)) return undefined;
   const binding = getter.call(nativeModule);
+
   if (!binding) return undefined;
-  const methods = windowsNativeMethodValues(binding);
-  if (methods.some((method) => !isFunctionValue(method))) return undefined;
+  const methods = windowsCandidateMethods(binding);
+
+  if (!methods) return undefined;
+
+  return { modules, nativeModule, getter, binding, methods };
+}
+
+function windowsCandidateUnchanged(candidate: WindowsBindingCandidate): boolean {
+  const { modules, binding, methods } = candidate;
+
+  return (
+    !windowsNativeMethodValues(binding).some((method, index) => method !== methods[index]) &&
+    (modules === undefined || windowsModuleEntriesCurrent(modules))
+  );
+}
+
+function rememberWindowsModules(candidate: WindowsBindingCandidate, jsKey: string, nativeKey: string): void {
+  const { nativeModule, getter, binding } = candidate;
+  const jsEntry = moduleRequire.cache[jsKey];
+  const nativeEntry = moduleRequire.cache[nativeKey];
+
   if (
-    qualifiedWindowsBinding &&
-    (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
+    Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value === getter &&
+    jsEntry?.exports === nativeModule &&
+    nativeEntry?.exports === binding
   )
-    return undefined;
-  if (qualifiedWindowsBinding && !matchesWindowsNativeBinding(binding, modules)) return undefined;
+    qualifiedWindowsModules = { jsKey, nativeKey, jsEntry, nativeEntry, exports: nativeModule, getter };
+}
+
+function retainWindowsBinding(candidate: WindowsBindingCandidate): WindowsNativeBinding {
+  const { binding, methods } = candidate;
+  qualifiedWindowsBinding ??= binding;
+  qualifiedWindowsMethods ??= methods;
+
+  return binding;
+}
+
+function windowsPackageCurrent(candidate: WindowsBindingCandidate): boolean {
+  const { binding, modules } = candidate;
+
+  if (qualifiedWindowsBinding && !matchesWindowsNativeBinding(binding, modules)) return false;
   const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget()];
+
   const packageStillAttested =
     expected !== undefined &&
     fsSafePackageTreeHash(
@@ -563,74 +632,64 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
       fsSafePackageNativeTarget(),
       qualifiedWindowsBinding ? binding : undefined,
     ) === expected;
-  if (
-    !packageStillAttested ||
-    getFsSafeNativeConfig().mode === 'off' ||
-    !matchesWindowsNativeBinding(binding, modules) ||
-    windowsNativeMethodValues(binding).some((method, index) => method !== methods[index]) ||
-    (modules !== undefined && !windowsModuleEntriesCurrent(modules))
-  )
+
+  return (
+    packageStillAttested &&
+    getFsSafeNativeConfig().mode !== 'off' &&
+    matchesWindowsNativeBinding(binding, modules) &&
+    windowsCandidateUnchanged(candidate)
+  );
+}
+
+function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
+  if (!fsSafePackageAttested() || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
     return undefined;
+  const candidate = windowsBindingCandidate(fsSafePackageRoot);
+
+  if (!candidate || !windowsPackageCurrent(candidate)) return undefined;
+
   if (!qualifiedWindowsBinding) {
     // Only loaded module identities are retained; this does not attest current package bytes.
     try {
       const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot(), 'dist', 'native.js'));
       const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot(), fsSafePackageNativeTarget());
       const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
-      const jsEntry = moduleRequire.cache[jsKey];
-      const nativeEntry = moduleRequire.cache[nativeKey];
-      if (
-        Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value === getter &&
-        jsEntry?.exports === nativeModule &&
-        nativeEntry?.exports === binding
-      )
-        qualifiedWindowsModules = { jsKey, nativeKey, jsEntry, nativeEntry, exports: nativeModule, getter };
+      rememberWindowsModules(candidate, jsKey, nativeKey);
     } catch {
       // An unavailable cache identity denies read-only use without changing mutation qualification.
     }
   }
-  qualifiedWindowsBinding ??= binding;
-  qualifiedWindowsMethods ??= methods;
-  return binding;
+
+  return retainWindowsBinding(candidate);
 }
+
+/**
+ * Async mirror of loadWindowsNativeBinding for async consumers (tsuka-async G6).
+ * Shares the retained module-qualification state with the sync loader; the tree
+ * hash and module-identity checks read through the async surface.
+ */
 async function loadWindowsNativeBindingAttestation(
   root: string,
   nativeTarget: string,
 ): Promise<WindowsNativeBinding | undefined> {
   if (getFsSafeNativeConfig().mode === 'off') return undefined;
-  const modules = qualifiedWindowsModules;
+  const candidate = windowsBindingCandidate(() => root);
 
-  if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
-
-  const requiredNativeModule: unknown =
-    modules?.exports ?? moduleRequire(path.join(root, 'dist', 'native.js'));
-
-  const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
-    isRecordValue(value) &&
-    (!('getNativeBinding' in value) || value.getNativeBinding === undefined || isFunctionValue(value.getNativeBinding));
-
-  if (!isNativeModuleExports(requiredNativeModule)) return undefined;
-  const nativeModule = requiredNativeModule;
-  const getterValue: unknown = Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value;
-  const isNativeGetter = (value: unknown): value is QualifiedWindowsModules['getter'] => isFunctionValue(value);
-  const getter = modules?.getter ?? (isNativeGetter(getterValue) ? getterValue : undefined);
-
-  if (!isFunctionValue(getter)) return undefined;
-  const binding = getter.call(nativeModule);
-
-  if (!binding) return undefined;
-  const methods = windowsNativeMethodValues(binding);
-
-  if (methods.some((method) => !isFunctionValue(method))) return undefined;
-
-  if (
-    qualifiedWindowsBinding &&
-    (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
-  )
-    return undefined;
+  if (!candidate) return undefined;
+  const { binding, modules } = candidate;
 
   if (qualifiedWindowsBinding && !(await matchesWindowsNativeBindingAsync(binding, modules, root, nativeTarget)))
     return undefined;
+
+  return attestWindowsCandidateAsync(candidate, root, nativeTarget);
+}
+
+async function attestWindowsCandidateAsync(
+  candidate: WindowsBindingCandidate,
+  root: string,
+  nativeTarget: string,
+): Promise<WindowsNativeBinding | undefined> {
+  const { binding, modules } = candidate;
   const expected = fsSafePackageTreeSha256ByNativeTarget[nativeTarget];
 
   const packageStillAttested =
@@ -641,8 +700,7 @@ async function loadWindowsNativeBindingAttestation(
     !packageStillAttested ||
     getFsSafeNativeConfig().mode === 'off' ||
     !(await matchesWindowsNativeBindingAsync(binding, modules, root, nativeTarget)) ||
-    windowsNativeMethodValues(binding).some((method, index) => method !== methods[index]) ||
-    (modules !== undefined && !windowsModuleEntriesCurrent(modules))
+    !windowsCandidateUnchanged(candidate)
   )
     return undefined;
 
@@ -652,25 +710,15 @@ async function loadWindowsNativeBindingAttestation(
       const jsKey = moduleRequire.resolve(path.join(root, 'dist', 'native.js'));
       const nativeRoot = await resolveFsSafeNativePackageRootAsync(root, nativeTarget);
       const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
-      const jsEntry = moduleRequire.cache[jsKey];
-      const nativeEntry = moduleRequire.cache[nativeKey];
-
-      if (
-        Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value === getter &&
-        jsEntry?.exports === nativeModule &&
-        nativeEntry?.exports === binding
-      )
-        qualifiedWindowsModules = { jsKey, nativeKey, jsEntry, nativeEntry, exports: nativeModule, getter };
+      rememberWindowsModules(candidate, jsKey, nativeKey);
     } catch {
       // An unavailable cache identity denies read-only use without changing mutation qualification.
     }
   }
 
-  qualifiedWindowsBinding ??= binding;
-  qualifiedWindowsMethods ??= methods;
-
-  return binding;
+  return retainWindowsBinding(candidate);
 }
+
 ` +
   'function fail(message: string): never {\n  throw new Error(`safe repository access unavailable: ${message}`);\n}\n';
 
@@ -691,7 +739,7 @@ function recipeSyntax(value: unknown, references?: Set<Identifier>): unknown {
 
   if (!object(value)) return value;
 
-  if (isIdentifierNode(value) && qualificationBindings.has(value.name)) references?.add(value);
+  if (isIdentifierNode(value) && closedWindowsNames.has(value.name)) references?.add(value);
 
   return Object.fromEntries(
     Object.entries(value)
@@ -707,16 +755,13 @@ interface WindowsCacheCalls {
   readonly qualifiedRoot: CallExpression;
 }
 
-function windowsCacheCalls(
-  loader: FunctionDeclaration | undefined,
-  matcher: FunctionDeclaration | undefined,
-): WindowsCacheCalls | null {
-  const module = initializer(loader, 3);
+function windowsCacheCalls(functions: BoundaryDeclarations['functions']): WindowsCacheCalls | null {
+  const module = initializer(functions.get('windowsBindingCandidate'), 2);
   const load = module?.type === 'LogicalExpression' ? erased(module.right) : null;
-  const attested = initializer(loader, 18);
+  const attested = initializer(functions.get('windowsPackageCurrent'), 3);
 
-  const qualifiedRoot = initializer(matcher, 1);
-  const cache = loader?.body.body[20];
+  const qualifiedRoot = initializer(functions.get('matchesWindowsNativeBinding'), 1);
+  const cache = functions.get('loadWindowsNativeBinding')?.body.body[3];
 
   const attempt =
     cache?.type === 'IfStatement' && cache.consequent.type === 'BlockStatement' ? cache.consequent.body[0] : undefined;
@@ -808,10 +853,7 @@ function matchPinnedWindowsRecipe(
 
   if (expected.size !== references.length || references.some((node) => !expected.has(node))) return null;
 
-  return windowsCacheCalls(
-    actual.functions.get('loadWindowsNativeBinding'),
-    actual.functions.get('matchesWindowsNativeBinding'),
-  );
+  return windowsCacheCalls(actual.functions);
 }
 
 const root = call(id('fsSafePackageRoot')),
@@ -1051,7 +1093,7 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
     if (node.type === 'Identifier') {
       if (finiteCallees.has(node.name)) callReferences.push(node);
 
-      if (windowsRecipe && qualificationBindings.has(node.name)) qualificationReferences.push(node);
+      if (windowsRecipe && closedWindowsNames.has(node.name)) qualificationReferences.push(node);
     }
 
     recordDeclarationBindings(node, bind);
@@ -1575,7 +1617,7 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
     // shape, so a mutated argument stays unsealed exactly like the sync loaders.
     const pinnedLinuxLoad = functions.get('loadLinuxNativeBindingAttestation');
     const pinnedIdentity = functions.get('matchesAttestedNativeBindingAsync');
-    const pinnedWindowsLoad = functions.get('loadWindowsNativeBindingAttestation');
+    const pinnedWindowsLoad = functions.get('attestWindowsCandidateAsync');
 
     if (!pinnedLinuxLoad || !pinnedIdentity || !pinnedWindowsLoad) return new Set();
 
