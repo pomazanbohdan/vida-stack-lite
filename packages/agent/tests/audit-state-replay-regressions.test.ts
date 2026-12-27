@@ -1,4 +1,4 @@
-import { test, expect } from 'bun:test';
+import { test, expect, spyOn } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -158,6 +158,71 @@ test('exact reported observation retry survives lost ACK and wave advancement, w
     /observation retry differs from recorded terminal observation/,
   );
   expect(f.ledger.resume('test', 1)).toEqual(advanced);
+});
+
+test('an archived prewriter issue cannot settle or shadow its fresh issue', () => {
+  using f = fixture();
+
+  const request = parseSessionBridgeRequest({
+    ...f.request('1'),
+    stage_id: 'review_source_prewrite',
+    role: 'source-planner',
+  });
+
+  const pending = f.ledger.sync('test', 1, 'run-test', 'wave0', [request]);
+  const issued = f.ledger.issueWave('test', 1, pending.version);
+  const item = issued.state.items[0];
+
+  if (!item?.issue_id) throw new Error('missing fresh issuance');
+
+  const prior: SessionBridgeObservation = {
+    schema: 'VidaSessionObservation/v1',
+    action_id: request.action_id,
+    issue_id: '11111111-1111-4111-8111-111111111111',
+    agent_id: 'planner',
+    tool_call_ref: 'prior-call',
+    status: 'reported_failed',
+    summary: 'read failed',
+    output_digest: canonicalJsonDigest('read failed'),
+    evidence_refs: [],
+  };
+
+  const archive = { ...item, issue_id: prior.issue_id, observation: prior };
+
+  const lookup = spyOn(f.ledger.hostState, 'findArchivedReportedObservation').mockImplementation(
+    (work, attempt, value) => {
+      if (work !== 'test' || attempt !== 1 || canonicalJsonDigest(value) !== canonicalJsonDigest(prior))
+        throw new Error('archived failed prewriter report retry differs');
+
+      return archive;
+    },
+  );
+
+  try {
+    const fresh: SessionBridgeObservation = {
+      ...prior,
+      issue_id: item.issue_id,
+      tool_call_ref: 'fresh-call',
+      status: 'reported_complete',
+      summary: 'read succeeded',
+      output_digest: canonicalJsonDigest('read succeeded'),
+    };
+
+    expect(f.ledger.retrieveReportedObservation('test', 1, fresh)).toBeNull();
+    expect(f.ledger.report('test', 1, pending.version, prior)).toEqual(issued);
+    expect(f.ledger.resume('test', 1)).toEqual(issued);
+    const reported = f.ledger.report('test', 1, issued.version, fresh);
+    expect(reported.state.items[0]?.observation).toEqual(fresh);
+    expect(f.ledger.retrieveReportedObservation('test', 1, prior)).toEqual({ snapshot: reported, item: archive });
+    const advanced = f.ledger.sync('test', 1, 'run-test', 'wave1', [f.request('2', 1)]);
+    expect(f.ledger.report('test', 1, pending.version, prior)).toEqual(advanced);
+    expect(() => f.ledger.report('test', 1, advanced.version, { ...prior, agent_id: 'other' })).toThrow(
+      /retry differs/u,
+    );
+    expect(f.ledger.resume('test', 1)).toEqual(advanced);
+  } finally {
+    lookup.mockRestore();
+  }
 });
 
 test('null suspended step requires the authoritative Mastra success status', () => {

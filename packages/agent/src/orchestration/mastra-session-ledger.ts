@@ -2307,15 +2307,32 @@ export class MastraSessionLedger {
 
     if (!current) return null;
 
+    const item = this.#reportedItem(workId, attempt, current, observation, true);
+
+    return item ? { snapshot: current, item } : null;
+  }
+
+  #reportedItem(
+    workId: string,
+    attempt: number,
+    current: MastraSessionLedgerSnapshot,
+    observation: SessionBridgeObservation,
+    searchHistory: boolean,
+  ): MastraLedgerItem | null {
     const recorded = [...current.state.items, ...current.state.completed.flatMap((wave) => wave.items)].find(
-      (item) => item.request.action_id === observation.action_id && item.observation !== null,
+      (item) => item.request.action_id === observation.action_id,
     );
 
-    if (!recorded) {
-      const item = this.hostState.findArchivedReportedObservation(workId, attempt, observation);
+    if (recorded?.request.stage_id === 'review_source_prewrite') {
+      if (recorded.issue_id !== observation.issue_id) {
+        const archived = this.hostState.findArchivedReportedObservation(workId, attempt, observation);
 
-      return item ? { snapshot: current, item } : null;
-    }
+        if (archived) return archived;
+      } else if (!recorded.observation) return null;
+    } else if (!recorded?.observation && searchHistory)
+      return this.hostState.findArchivedReportedObservation(workId, attempt, observation);
+
+    if (!recorded?.observation) return null;
 
     requireState(
       recorded.issue_id === observation.issue_id &&
@@ -2324,7 +2341,7 @@ export class MastraSessionLedger {
     );
     this.#attachObservedPrewriterPreparation(workId, attempt, current, observation);
 
-    return { snapshot: current, item: recorded };
+    return recorded;
   }
 
   #attachObservedPrewriterPreparation(
@@ -2361,22 +2378,7 @@ export class MastraSessionLedger {
     requireState(observation.recovery_reason === undefined, 'Mastra session report cannot carry a recovery marker');
     const current = this.#read(workId, attempt);
 
-    const recorded =
-      current &&
-      [...current.state.items, ...current.state.completed.flatMap((wave) => wave.items)].find(
-        (item) => item.request.action_id === observation.action_id && item.observation !== null,
-      );
-
-    if (recorded) {
-      requireState(
-        recorded.issue_id === observation.issue_id &&
-          canonicalJsonDigest(recorded.observation) === canonicalJsonDigest(observation),
-        'Mastra session observation retry differs from recorded terminal observation',
-      );
-      this.#attachObservedPrewriterPreparation(workId, attempt, current!, observation);
-
-      return current!;
-    }
+    if (current && this.#reportedItem(workId, attempt, current, observation, false)) return current;
 
     requireState(
       current?.state.research_wave_exposure !== 'preparing',
