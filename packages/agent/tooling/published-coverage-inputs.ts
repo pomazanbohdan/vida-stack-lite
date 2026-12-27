@@ -220,6 +220,17 @@ export interface PublishedInputLists {
   readonly tests: readonly string[];
 }
 
+export function publishedSubjectPaths(
+  maintained: readonly string[],
+  published: readonly string[],
+  tools: readonly string[],
+): string[] {
+  const subjects = new Set(published);
+  const overlay = new Set(tools);
+
+  return maintained.filter((file) => subjects.has(file) || !overlay.has(file));
+}
+
 /** Compare already captured bytes; this neither reads the checkout nor hashes it again. */
 export function assertPublishedCoverageInputs(
   expected: PublishedInputLists,

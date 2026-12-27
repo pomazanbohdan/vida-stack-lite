@@ -535,6 +535,10 @@ records this baseline-only selection and fingerprints every published test
 input, including files outside the selected four. The CRAP gate verifies those
 bytes against `b549951`. This report supplies frozen baseline evidence; the
 current coverage gate accepts only the full current test set.
+Only the baseline selection separates declared tooling overlays absent from
+the published source list. Their bytes remain in the tool fingerprint.
+Published files used by the tools still count as subjects. An undeclared
+extra source, a missing subject or changed subject bytes invalidate capture.
 
 Select current coverage tests by supported test suffixes within the captured
 test tree. Resolve selection once into exact paths and hashes for the run;

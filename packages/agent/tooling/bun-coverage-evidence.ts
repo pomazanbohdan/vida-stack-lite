@@ -18,6 +18,7 @@ import {
   assertPublishedCoverageInputs,
   parsePublishedGitBatch,
   publishedFixtureIdentity,
+  publishedSubjectPaths,
 } from './published-coverage-inputs.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
@@ -1695,7 +1696,15 @@ async function captureQualityInputBase(
   const selectionMode = isStringValue(selection) ? selection : 'current';
   walkedPathCount = 0;
   const inventory = maintainedSourceInventory(root);
-  const maintainedSources = inventory.mutationSources;
+
+  const maintainedSources =
+    selectionMode === 'published-baseline-bun-native'
+      ? publishedSubjectPaths(
+          inventory.mutationSources,
+          capturePublishedBaselineContract(root).sources,
+          coverageToolInputs,
+        )
+      : inventory.mutationSources;
 
   if (!maintainedSources.length || maintainedSources.some((file) => !/^src\/.+\.ts$|^bin\/.+\.(?:mjs|ts)$/u.test(file)))
     throw new Error('Maintained coverage inventory is empty or contains an unsupported source path.');

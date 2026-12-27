@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import * as childApis from 'node:child_process';
 import { expect, test } from 'bun:test';
+import { coverageToolInputs } from '../tooling/bun-coverage-evidence.ts';
 import {
   assertPublishedCoverageInputs,
   parsePublishedGitBatch,
@@ -10,6 +11,7 @@ import {
   assertPublishedFixtureProcess,
   parsePublishedFixtureIdentity,
   publishedFixtureIdentity,
+  publishedSubjectPaths,
 } from '../tooling/published-coverage-inputs.ts';
 import { createFixtureChildObserver } from '../tooling/fixture-child-observation.ts';
 
@@ -120,11 +122,19 @@ function inputs() {
 
 test('published input binding accepts exact sets independently of order and current tooling bytes', () => {
   const actual = inputs();
-  actual.set('tooling/current.ts', Buffer.from('current quality tool bytes'));
+  const tool = 'src/contracts/check-primitives.ts';
+  actual.set(tool, Buffer.from('current quality tool bytes'));
+  const select = (files: string[]) => publishedSubjectPaths(files, paths.sources, [...coverageToolInputs, source]);
   expect(() =>
-    assertPublishedCoverageInputs(paths, { sources: [source], tests: [...paths.tests].reverse() }, inputs(), actual),
+    assertPublishedCoverageInputs(
+      paths,
+      { sources: select([tool, source]), tests: [...paths.tests].reverse() },
+      inputs(),
+      actual,
+    ),
   ).not.toThrow();
-  expect(actual.get('tooling/current.ts')?.toString()).toBe('current quality tool bytes');
+  expect(select([tool, 'src/unexpected.ts'])).toEqual(['src/unexpected.ts']);
+  expect(actual.get(tool)?.toString()).toBe('current quality tool bytes');
 });
 
 test.each([source, selectedTest, unselectedTest])('published input binding rejects changed bytes: %s', (file) => {
