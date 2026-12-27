@@ -27,6 +27,12 @@ Keep aggregate process budgets separate and preserve their cleanup/report
 allowance. The product operation target remains 2 seconds; neither test defaults
 nor exceptions change it. Do not shorten protocol quarantine to fit a test.
 
+Both `public repair CLI blocks restore without effects` cases in
+`tests/repair-cli-behavior.test.ts` have a 20 s budget. They check the
+in-process refusal, run the public CLI with its 15 s cap, then verify the
+selector, cutoff witness and absence of repair and database writes. The
+parent budget includes setup and the existing 250 ms cleanup reserve.
+
 `tests/consumer-clean-initialization-capture.test.ts` uses the default deadline
 on both platforms. Its fault injection verifies that an unavailable identity,
 a read-only refusal or a changed file or root stops capture without writes.

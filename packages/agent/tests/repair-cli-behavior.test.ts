@@ -135,6 +135,7 @@ for (const cutoffPresent of [false, true]) {
       if (cutoffBefore !== undefined) expect(readFileSync(cutoffPath)).toEqual(cutoffBefore);
       else expect(fs.existsSync(cutoffPath)).toBe(false);
     },
+    20_000,
   ]);
 }
 
