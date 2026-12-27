@@ -677,12 +677,14 @@ async function historicalSnapshotInputs(
 
   const sourceJson = canonicalJson(sources);
   const toolJson = canonicalJson(toolInputs);
+  // The producer fingerprints insertion order. Keep the validated wire order, including nested metadata.
+  const wireSelection = { ...selection, mode: selection.mode, tests: selectionTests } as const;
 
   if (
     sourceJson === undefined ||
     toolJson === undefined ||
     sourceFingerprint !== sha256(sourceJson) ||
-    testFingerprint !== testSelectionFingerprint(parsedSelection, testInputs) ||
+    testFingerprint !== testSelectionFingerprint(wireSelection, testInputs) ||
     toolFingerprint !== sha256(toolJson)
   )
     throw new Error('Historical coverage input fingerprints are invalid.');

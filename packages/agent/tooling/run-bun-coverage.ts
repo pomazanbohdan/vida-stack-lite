@@ -72,6 +72,7 @@ import { captureCoverageTestCases, prepareCoverageTestCases } from './coverage-t
 import {
   coverageEnvironmentSha256,
   coverageReviewEnvironmentSha256,
+  publishedLauncherBinding,
   qualityInputs,
   readBoundedInput,
   instrumentSource,
@@ -1297,8 +1298,7 @@ function coveragePhaseProducerObservation(
   };
 }
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outputRoot = path.join(root, 'coverage', 'bun-unified');
+const launcherRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promise<void> {
   // One command-entry allowance covers pin resolution, current typecheck,
@@ -1313,6 +1313,8 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
   if (args.length > 1) throw new Error('Bun coverage runner accepts one baseline selection flag.');
   const selectionMode = args.length ? 'published-baseline-bun-native' : 'current';
+  const root = selectionMode === 'current' ? launcherRoot : process.cwd();
+  const outputRoot = path.join(root, 'coverage', 'bun-unified');
 
   const fuzz =
     options.fuzzContour === undefined
@@ -1330,6 +1332,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
   if ((options.reviewCurrentInputs || options.prepareSdkInputs) && selectionMode !== 'current')
     throw new Error('Current input review callbacks are unsupported for historical coverage.');
+  const launcher = selectionMode === 'current' ? undefined : await publishedLauncherBinding(root, launcherRoot);
   const pinnedBun = await readBunPin(root);
 
   if (process.versions.bun !== pinnedBun) throw new Error(`Unified coverage requires Bun ${pinnedBun}.`);
@@ -2379,6 +2382,20 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       commandBudget.remaining();
     }
 
+    if (launcher) {
+      const live = await qualityInputs(root, [], 'published-baseline-bun-native');
+
+      if (
+        live.source_fingerprint !== lockedInputs.source_fingerprint ||
+        live.test_fingerprint !== lockedInputs.test_fingerprint ||
+        live.tool_fingerprint !== lockedInputs.tool_fingerprint ||
+        launcher !== (await publishedLauncherBinding(root, launcherRoot, lockedInputs))
+      )
+        throw new Error('Published coverage inputs or launcher changed during measurement.');
+      await writeContourOutput('stderr', 'Published coverage launcher ' + launcher + '\n');
+      commandBudget.remaining();
+    }
+
     await assertCoverageImageTestContext(imageContext, lockedInputs);
     const published = writeAtomic(finalPath, finalReport);
 
@@ -2612,8 +2629,8 @@ function isCoverageAdapter(value: unknown): value is { runCoverage: () => Promis
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   if (process.argv.slice(2).includes('--published-baseline=b549951')) await runBunCoverage();
-  else if (existsSync(path.resolve(root, '../../tooling/agent/run-coverage.ts'))) {
-    const adapter = path.resolve(root, '../../tooling/agent/run-coverage.ts');
+  else if (existsSync(path.resolve(launcherRoot, '../../tooling/agent/run-coverage.ts'))) {
+    const adapter = path.resolve(launcherRoot, '../../tooling/agent/run-coverage.ts');
     const adapterModule = await Promise.resolve<unknown>(import(pathToFileURL(adapter).href));
 
     if (!isCoverageAdapter(adapterModule)) throw new Error('Current coverage adapter entrypoint is missing.');

@@ -6,10 +6,36 @@ import { sha256 } from '../tooling/bun-coverage-evidence.ts';
 import { runCorrespondence } from './helpers/crap-correspondence-cli.ts';
 import { splitProofInputs, crossRoleProofInputs, reuseProofInputs } from './helpers/crap-correspondence-proofs.ts';
 import {
+  assertPublishedToolInputs,
   assertReviewedCurrentSourceBindings,
   latestScopedCrapBudgetRef,
   scopedCrapDispositionProof,
 } from '../tooling/crap-gate.ts';
+
+test('only declared measurement tools absent from the published package may supply overlay bytes', () => {
+  const check = (file: string, original: string | null, contract = false) => {
+    const entry = { path: file, sha256: sha256('overlay') };
+    assertPublishedToolInputs(
+      {
+        tool_inputs: [entry],
+        test_selection: {
+          mode: 'published-baseline-bun-native',
+          tests: [],
+          published_contract_inputs: contract ? [entry] : [],
+        },
+      },
+      () => original,
+    );
+  };
+
+  const tool = 'src/contracts/check-primitives.ts';
+  check(tool, null);
+  expect(() => check(tool, 'published')).toThrow(/differs from the selected commit/);
+  expect(() => check(tool, null, true)).toThrow(/differs from the selected commit/);
+  expect(() => check('schemas/unrelated.json', null)).toThrow(/differs from the selected commit/);
+  expect(() => check('tooling/unrelated.ts', null)).toThrow(/differs from the selected commit/);
+  expect(() => check('package.json', null)).toThrow(/differs from the selected commit/);
+});
 
 test('main-envelopes selects its latest registered reviewed CRAP budget', () => {
   expect(latestScopedCrapBudgetRef('main-envelopes', ['src/contracts/envelopes.ts'], {})).toBe(

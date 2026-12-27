@@ -14,7 +14,23 @@ import {
 import * as runBunCoverageModule from '../tooling/run-bun-coverage.ts';
 
 import { withPreload, serialPreload, assignedPreload } from './helpers/coverage-preload-fixture.ts';
+import { expectRunnerFailure, launchRunner, withRunnerCandidate, write } from './helpers/coverage-runner-fixture.ts';
 import { withPilot, type Pilot } from './helpers/coverage-preload-pilot.ts';
+
+test('published measurement refuses a foreign working directory before opening either coverage lock', async () => {
+  await withRunnerCandidate((root) => {
+    const subject = path.join(root, 'subject');
+    write(subject, '.bun-version', '0.0.1\n');
+
+    const result = launchRunner(subject, undefined, {}, ['--published-baseline=b549951'], {
+      entrypoint: '../tooling/run-bun-coverage.ts',
+    });
+
+    expectRunnerFailure(result, 'Published coverage requires the packages/agent directory');
+
+    for (const location of [subject, root]) expect(existsSync(path.join(location, 'coverage'))).toBe(false);
+  });
+});
 
 // Real captured preload, small generated subjects. This is lifecycle evidence,
 // not a full production coverage report or an admitted published baseline.

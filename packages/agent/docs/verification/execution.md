@@ -528,9 +528,16 @@ Run commands from `packages/agent`. Use the pinned launcher and frozen lockfile.
 
 The frozen `b549951` CRAP baseline uses the four-file Bun native coverage set
 declared by that commit's `test:coverage:pinned` command and
-`tooling/run-bun-native-coverage.mjs`. In an isolated checkout at exactly that
-commit with the current quality tooling overlaid, run
-`bun tooling/run-bun-coverage.ts --published-baseline=b549951`. The report
+`tooling/run-bun-native-coverage.mjs`. Use separate checkouts for the published
+package and the current committed launcher. Install each package's frozen
+dependencies. Mirror the launcher's declared coverage tools into the published
+package, preserving the published manifest, lock, Bun configuration, pin and
+subjects. From the published `packages/agent`, use its pinned Bun to run
+`bun "$CURRENT_AGENT/tooling/run-bun-coverage.ts" --published-baseline=b549951`,
+where `CURRENT_AGENT` is the absolute current package path. Retain the launcher
+commit and digest printed alongside the measurement. The runner checks its
+local import closure against Git and the mirrored tools before acquiring the
+lock and again before publishing. The report
 records this baseline-only selection and fingerprints every published test
 input, including files outside the selected four. The CRAP gate verifies those
 bytes against `b549951`. This report supplies frozen baseline evidence; the

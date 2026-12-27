@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import coverageApi from 'istanbul-lib-coverage';
 import { maintainedSourceInventory, selectMaintainedSourcePaths } from './maintained-source-inventory.js';
-import { canonicalTestSelection, sha256 } from './bun-coverage-evidence.ts';
+import { canonicalTestSelection, coverageToolInputs, sha256 } from './bun-coverage-evidence.ts';
 import { functionInventory } from './function-inventory.js';
 import { validateCoverageReport, validateHistoricalBaselineCoverageReport } from './bun-coverage-report-validator.js';
 import { baselineFunctionEvidenceForSource, exactFullCoverage, validateCoverageLocations } from './coverage-math.js';
@@ -913,6 +913,24 @@ export function scopedCrapDispositionProof(
 
 type VerifiedCoverage = Awaited<ReturnType<typeof validateCoverageReport>>;
 
+export function assertPublishedToolInputs(
+  inputs: Pick<VerifiedCoverage['inputs'], 'tool_inputs' | 'test_selection'>,
+  baselineSource: (path: string) => string | null,
+): void {
+  const published = new Set(inputs.test_selection.published_contract_inputs?.map((entry) => entry.path));
+
+  for (const entry of inputs.tool_inputs) {
+    const file = entry.path;
+    const source = baselineSource(file);
+
+    // The validator already bound the producer's overlay to its sealed snapshot and process receipts.
+    if (source === null && !published.has(file) && file.includes('/') && coverageToolInputs.includes(file)) continue;
+
+    if (source === null || sha256(Buffer.from(source, 'utf8')) !== entry.sha256)
+      throw new Error(`Published baseline tool input differs from the selected commit: ${file}`);
+  }
+}
+
 async function evaluateCrapGate(verified?: VerifiedCoverage) {
   const snapshotPath = process.env.VIDA_QUALITY_GIT_SNAPSHOT;
   const snapshotEnabled = !verified && Object.hasOwn(process.env, 'VIDA_QUALITY_GIT_SNAPSHOT');
@@ -1122,15 +1140,6 @@ async function evaluateCrapGate(verified?: VerifiedCoverage) {
       throw new Error('Published baseline test selection metadata differs from its bound inputs.');
   }
 
-  function isCurrentQualityTool(
-    file: string,
-    selection: import('./bun-coverage-evidence.ts').CoverageInputs['test_selection'],
-  ): boolean {
-    const published = selection.published_contract_inputs?.some((entry) => entry.path === file) ?? false;
-
-    return file.startsWith('tooling/') && !published;
-  }
-
   async function verifyPublishedCoverageInputs(
     report: PublishedCoverageReport,
     packageRoot: string,
@@ -1144,20 +1153,7 @@ async function evaluateCrapGate(verified?: VerifiedCoverage) {
     requireSameCoverageInput('test bytes', inputs.test_inputs, testDigests);
     verifyPublishedTestSelection(report, inputs);
 
-    for (const entry of inputs.tool_inputs) {
-      if (isCurrentQualityTool(entry.path, inputs.test_selection)) {
-        // The report validator already binds original producer tools to its
-        // manifest, run snapshot, and process receipts. Current semantic
-        // compatibility is established below by canonical map regeneration
-        // and exhaustive equality with frozen baseline CC/coverage/CRAP.
-        continue;
-      }
-
-      const source = baselineSource(entry.path);
-
-      if (source === null || sha256(Buffer.from(source, 'utf8')) !== entry.sha256)
-        throw new Error(`Published baseline tool input differs from the selected commit: ${entry.path}`);
-    }
+    assertPublishedToolInputs(inputs, baselineSource);
 
     for (const key of [
       'sources',

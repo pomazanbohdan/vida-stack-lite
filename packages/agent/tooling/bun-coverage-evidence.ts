@@ -667,10 +667,8 @@ function validatePublishedExecution(bytes: Map<string, Buffer>): void {
     throw new Error('Published Bun env/config contract is unsupported.');
 }
 
-function capturePublishedBaselineContract(root: string): PublishedContract {
-  const cached = publishedContracts.get(root);
-
-  if (cached) return cached;
+function assertPublishedCheckout(root: string): void {
+  if (!repositoryRootForPackage(root)) throw new Error('Published coverage requires the packages/agent directory.');
   const head = publishedGit(root, ['rev-parse', 'HEAD']).toString('utf8').trim();
 
   const resolved = publishedGit(root, [`rev-parse`, `${baselineRef}^{commit}`])
@@ -679,6 +677,90 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
 
   if (head !== baselineCommit || resolved !== baselineCommit)
     throw new Error('Published baseline Bun selection requires an isolated b549951 checkout.');
+}
+
+export async function publishedLauncherBinding(
+  root: string,
+  launcher: string,
+  captured?: CoverageInputs,
+): Promise<string> {
+  assertPublishedCheckout(root);
+
+  if (launcher === root || !repositoryRootForPackage(launcher))
+    throw new Error('Published coverage requires a separate current launcher checkout.');
+
+  for (const directory of [root, launcher]) {
+    const top = publishedGit(directory, ['rev-parse', '--show-toplevel']).toString('utf8').trimEnd();
+
+    if (path.resolve(top) !== repositoryRootForPackage(directory))
+      throw new Error('Coverage package is not at its Git checkout root.');
+  }
+
+  const inputs = await readQualityInputs(launcher, coverageToolInputs);
+  await captureRuntimeInputClosure(launcher, ['tooling/run-bun-coverage.ts'], [], [], inputs);
+  const files = [...inputs.keys()].sort();
+  const paths = files.map((file) => 'packages/agent/' + file);
+  const commit = publishedGit(launcher, ['rev-parse', 'HEAD']).toString('utf8').trim();
+  const tree = publishedGit(launcher, ['ls-tree', '-rz', commit, '--', ...paths]).toString('utf8');
+  const entries = publishedTreeEntries(tree);
+  const blobs = publishedBlobs(launcher, new Set([...entries.values()].map((entry) => entry.id)));
+
+  for (const [file, bytes] of inputs) {
+    const entry = entries.get(file);
+
+    if (!entry || !['100644', '100755'].includes(entry.mode) || !blobs.get(entry.id)?.equals(bytes))
+      throw new Error('Coverage launcher differs from its Git commit: ' + file);
+  }
+
+  const overlay = coverageToolInputs.filter((file) => file.includes('/'));
+  const live = await readQualityInputs(root, overlay);
+
+  for (const [file, bytes] of live) {
+    if (!inputs.get(file)?.equals(bytes) || (captured && !captured.input_bytes[file]?.equals(bytes)))
+      throw new Error('Published coverage tool differs from the current launcher: ' + file);
+  }
+
+  return JSON.stringify({ commit, sha256: sha256(JSON.stringify(qualityInputDigests(files, inputs))) });
+}
+
+function publishedTreeEntries(tree: string) {
+  const entries = new Map<string, { mode: string; id: string }>();
+
+  for (const record of tree.split('\0').filter(Boolean)) {
+    const match = /^([0-7]{6}) blob ([0-9a-f]{40})\tpackages\/agent\/([^\r\n]+)$/u.exec(record);
+    const mode = match?.[1];
+    const id = match?.[2];
+    const file = match?.[3];
+
+    if (!mode || !id || !file || !isSafeProjectionPath(file) || entries.has(file))
+      throw new Error('Published baseline input tree is malformed.');
+    entries.set(file, { mode, id });
+  }
+
+  if (entries.size > maxInputPaths) throw new Error('Published baseline input path limit exceeded.');
+
+  return entries;
+}
+
+function publishedBlobs(root: string, objectIds: Set<string>) {
+  const ids = [...objectIds];
+
+  return parsePublishedGitBatch(
+    publishedGit(root, ['cat-file', '--batch'], {
+      input: ids.map((id) => id + '\n').join(''),
+      maxBuffer: maxInputBytes + maxInputPaths * 80,
+    }),
+    ids,
+    maxInputFileBytes,
+    maxInputBytes,
+  );
+}
+
+function capturePublishedBaselineContract(root: string): PublishedContract {
+  const cached = publishedContracts.get(root);
+
+  if (cached) return cached;
+  assertPublishedCheckout(root);
 
   const bytes = new Map<string, Buffer>(
     baselineContractPaths.map((file): [string, Buffer] => [
@@ -723,20 +805,7 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
     ]),
   );
 
-  const entries = new Map<string, { mode: string; id: string }>();
-
-  for (const record of tree.split('\0').filter(Boolean)) {
-    const match = /^([0-7]{6}) blob ([0-9a-f]{40})\tpackages\/agent\/([^\r\n]+)$/u.exec(record);
-    const mode = match?.[1];
-    const id = match?.[2];
-    const file = match?.[3];
-
-    if (!mode || !id || !file || !isSafeProjectionPath(file) || entries.has(file))
-      throw new Error('Published baseline input tree is malformed.');
-    entries.set(file, { mode, id });
-  }
-
-  if (entries.size > maxInputPaths) throw new Error('Published baseline input path limit exceeded.');
+  const entries = publishedTreeEntries(tree);
 
   const sources = selectMaintainedSourcePaths(
     [...entries.keys()].filter((file) => /^src\/.+\.ts$|^bin\/.+\.mjs$/u.test(file)),
@@ -757,17 +826,7 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
     if (!bytes.has(file)) objectIds.add(entry.id);
   }
 
-  const ids = [...objectIds];
-
-  const blobs = parsePublishedGitBatch(
-    publishedGit(root, ['cat-file', '--batch'], {
-      input: ids.map((id) => id + '\n').join(''),
-      maxBuffer: maxInputBytes + maxInputPaths * 80,
-    }),
-    ids,
-    maxInputFileBytes,
-    maxInputBytes,
-  );
+  const blobs = publishedBlobs(root, objectIds);
 
   for (const file of inputs) {
     if (bytes.has(file)) continue;
@@ -1284,6 +1343,7 @@ function verifyPublishedBaselineInputs(
   inputBytes: Map<string, Buffer>,
   sources: readonly string[],
   tests: readonly string[],
+  resources: readonly string[],
 ): void {
   const contract = capturePublishedBaselineContract(root);
   assertPublishedCoverageInputs(
@@ -1293,7 +1353,8 @@ function verifyPublishedBaselineInputs(
     inputBytes,
   );
 
-  for (const file of baselineContractPaths) {
+  for (const file of [...baselineContractPaths, ...resources]) {
+    if (!contract.bytes.has(file) && coverageToolInputs.includes(file)) continue;
     const published = requiredPublishedBytes(contract.bytes, file);
     const actual = inputBytes.get(file);
 
@@ -1769,7 +1830,7 @@ async function captureQualityInputBase(
   const inputBytes = await readQualityInputs(root, allInputs);
 
   if (selectionMode === 'published-baseline-bun-native')
-    verifyPublishedBaselineInputs(root, inputBytes, sources, testInputsAll);
+    verifyPublishedBaselineInputs(root, inputBytes, sources, testInputsAll, contractInputs);
 
   const sdkBuilderEntrypoint =
     selectionMode === 'current' &&

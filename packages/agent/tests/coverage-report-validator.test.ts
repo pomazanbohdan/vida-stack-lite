@@ -212,7 +212,7 @@ function bindPublishedInputs(fixture: SyntheticFixture, providers: Providers) {
   const { inputs, report, manifest, child } = fixture;
   const { published, root, tests, tools } = preparePublishedInputs(fixture, providers);
   const run = text.parse(report.run_id);
-  const selection = { ...inputs.test_selection, mode, tests: syntheticHistoricalTests, published_fixture: published };
+  const selection = { mode, baseline_ref: 'b549951', tests: syntheticHistoricalTests, published_fixture: published };
   const file = `coverage/bun-unified/runs/${run}/processes/suite.junit.xml`;
   const target = path.join(fixture.root, file);
 
