@@ -359,46 +359,26 @@ interface ActivationUseSchemaReference {
   $schema?: string;
 }
 
+function journalTextSchema(maximum: number) {
+  return z
+    .string()
+    .max(maximum)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v));
+}
+
 const activationUseSchema = z.strictObject({
   $schema: z.string().optional(),
   schema: z.literal('InstructionActivationUse/v1'),
   use_id: z.string().regex(USE_ID),
-  work_item_id: z
-    .string()
-    .max(256)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
-  source_revision: z
-    .string()
-    .max(2048)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
-  scope_id: z
-    .string()
-    .max(512)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  work_item_id: journalTextSchema(256),
+  source_revision: journalTextSchema(2048),
+  scope_id: journalTextSchema(512),
   risk: z.enum(['low', 'medium', 'high']),
   phase: z.enum(ACTIVATION_PHASES),
-  lane: z
-    .string()
-    .max(128)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  lane: journalTextSchema(128),
   trigger: z.enum([...RESEARCH_ACTIVATION_TRIGGERS, ...DECISION_ACTIVATION_TRIGGERS]),
-  required_instruction_ids: z
-    .array(
-      z
-        .string()
-        .max(128)
-        .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
-    )
-    .max(64),
-  instruction_ids: z
-    .array(
-      z
-        .string()
-        .max(128)
-        .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
-    )
-    .min(1)
-    .max(64),
+  required_instruction_ids: z.array(journalTextSchema(128)).max(64),
+  instruction_ids: z.array(journalTextSchema(128)).min(1).max(64),
   registry_digest: z.string().regex(DIGEST),
   source_digests: z
     .array(
@@ -410,18 +390,9 @@ const activationUseSchema = z.strictObject({
     .min(1)
     .max(64),
   cache_status: z.enum(CACHE_STATUSES),
-  actor: z
-    .string()
-    .max(256)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
-  pointer: z
-    .string()
-    .max(512)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
-  timestamp: z
-    .string()
-    .max(64)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  actor: journalTextSchema(256),
+  pointer: journalTextSchema(512),
+  timestamp: journalTextSchema(64),
   digest: z.string().regex(DIGEST),
 });
 
@@ -435,6 +406,79 @@ function failActivationTextField(name: string, secret: boolean): never {
   fail(name + ' invalid');
 }
 
+function failedJournalFields(error: z.ZodError | undefined): ReadonlySet<string> | undefined {
+  return error && new Set(error.issues.map((issue) => String(issue.path[0])));
+}
+
+function validateActivationContext(value: JsonRecord, failed: ReadonlySet<string> | undefined) {
+  if (failed?.has('use_id')) fail('use_id invalid');
+  text(value.work_item_id, 'use work_item_id', 256);
+  text(value.source_revision, 'use source_revision', 2048);
+  text(value.scope_id, 'use scope_id', 512);
+
+  if (failed?.has('risk')) fail('use risk invalid');
+
+  if (failed?.has('phase')) fail('use phase invalid', 'GAP-INSTRUCTION-USE-001');
+  text(value.lane, 'use lane', 128);
+
+  if (failed?.has('trigger')) fail('use trigger invalid');
+}
+
+function activationInstructions(value: JsonRecord, failed: ReadonlySet<string> | undefined) {
+  if (failed?.has('required_instruction_ids')) fail('use required_instruction_ids invalid');
+
+  const required = strings(value.required_instruction_ids, 'use required_instruction_ids', 64, 0, 128);
+
+  for (const item of required) id(item, 'use required instruction_id');
+
+  if (failed?.has('instruction_ids')) fail('use instruction_ids invalid');
+  const selected = strings(value.instruction_ids, 'use instruction_ids', 64, 1, 128);
+
+  if (failed?.has('registry_digest')) fail('use registry_digest invalid');
+
+  return selected;
+}
+
+function validateActivationSources(value: CanonicalJsonValue | undefined, selected: readonly string[]) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 64) fail('use source_digests invalid');
+
+  const sources: readonly unknown[] = value;
+
+  for (let index = 0; index < sources.length; index++) {
+    if (!Object.hasOwn(sources, index)) fail('use source_digests invalid');
+  }
+
+  const ids = new Set<string>();
+
+  for (const item of sources) {
+    const source = asRecord(item, 'use source digest');
+    exactKeys(source, activationSourceKeys, 'use source digest');
+    const instructionId = id(source.instruction_id, 'use source instruction_id');
+    recordActivationSource(ids, selected, instructionId);
+    hash(source.source_sha256, 'use source_sha256');
+  }
+
+  return ids;
+}
+
+const activationSourceKeys = new Set(['instruction_id', 'source_sha256']);
+
+function recordActivationSource(ids: Set<string>, selected: readonly string[], instructionId: string) {
+  if (ids.has(instructionId)) fail('use source_digests contains duplicates');
+
+  if (!selected.includes(instructionId))
+    fail('use source_digests contains an unselected instruction', 'GAP-INSTRUCTION-USE-BINDING-001');
+  ids.add(instructionId);
+}
+
+function checkedActivationSources(sources: ActivationUse['source_digests'], selected: readonly string[]) {
+  const ids = new Set<string>();
+
+  for (const source of sources) recordActivationSource(ids, selected, source.instruction_id);
+
+  return ids;
+}
+
 export function validateActivationUse(input: CanonicalJsonValue | ActivationUse | undefined): ActivationUse {
   const value = asRecord(input, 'InstructionActivationUse');
 
@@ -443,142 +487,25 @@ export function validateActivationUse(input: CanonicalJsonValue | ActivationUse 
   optionalSchema(value.$schema, 'InstructionActivationUse');
 
   const parsed = activationUseSchema.safeParse(value);
+  const failed = failedJournalFields(parsed.error);
+  validateActivationContext(value, failed);
+  const selected = activationInstructions(value, failed);
 
-  if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+  // Invalid source entries need ordered diagnostics before later fields, including the digest.
+  const ids = parsed.success
+    ? checkedActivationSources(parsed.data.source_digests, selected)
+    : validateActivationSources(value.source_digests, selected);
 
-    // first issue by legacy field order maps to the legacy message and code
-    if (failed.has('use_id')) fail('use_id invalid');
+  if (ids.size !== selected.length) fail('use source_digests are incomplete', 'GAP-INSTRUCTION-USE-BINDING-001');
 
-    const workItemSecret = activationTextBasicValid(value.work_item_id, 256) && sensitiveMaterial(value.work_item_id);
-
-    if (failed.has('work_item_id') || workItemSecret) failActivationTextField('use work_item_id', workItemSecret);
-
-    const sourceRevisionSecret =
-      activationTextBasicValid(value.source_revision, 2048) && sensitiveMaterial(value.source_revision);
-
-    if (failed.has('source_revision') || sourceRevisionSecret)
-      failActivationTextField('use source_revision', sourceRevisionSecret);
-
-    const scopeIdSecret = activationTextBasicValid(value.scope_id, 512) && sensitiveMaterial(value.scope_id);
-
-    if (failed.has('scope_id') || scopeIdSecret) failActivationTextField('use scope_id', scopeIdSecret);
-
-    if (failed.has('risk')) fail('use risk invalid');
-
-    if (failed.has('phase')) fail('use phase invalid', 'GAP-INSTRUCTION-USE-001');
-
-    const laneSecret = activationTextBasicValid(value.lane, 128) && sensitiveMaterial(value.lane);
-
-    if (failed.has('lane') || laneSecret) failActivationTextField('use lane', laneSecret);
-
-    if (failed.has('trigger')) fail('use trigger invalid');
-
-    if (failed.has('required_instruction_ids')) fail('use required_instruction_ids invalid');
-
-    const requiredInstructionIds = strings(value.required_instruction_ids, 'use required_instruction_ids', 64, 0, 128);
-
-    requiredInstructionIds.forEach((item) => {
-      id(item, 'use required instruction_id');
-    });
-
-    if (failed.has('instruction_ids')) fail('use instruction_ids invalid');
-
-    const instructionIds = strings(value.instruction_ids, 'use instruction_ids', 64, 1, 128);
-
-    if (failed.has('registry_digest')) fail('use registry_digest invalid');
-
-    if (!Array.isArray(value.source_digests)) fail('use source_digests invalid');
-    const sourceDigestValues: readonly unknown[] = value.source_digests;
-
-    if (
-      sourceDigestValues.length < 1 ||
-      sourceDigestValues.length > 64 ||
-      Array.from({ length: sourceDigestValues.length }, (_, index) => index).some(
-        (index) => !Object.hasOwn(sourceDigestValues, index),
-      )
-    )
-      fail('use source_digests invalid');
-    const sourceIds = new Set<string>();
-
-    sourceDigestValues.forEach((item) => {
-      const source = asRecord(item, 'use source digest');
-      exactKeys(source, new Set(['instruction_id', 'source_sha256']), 'use source digest');
-      const instructionId = id(source.instruction_id, 'use source instruction_id');
-
-      if (sourceIds.has(instructionId)) fail('use source_digests contains duplicates');
-
-      if (!instructionIds.includes(instructionId))
-        fail('use source_digests contains an unselected instruction', 'GAP-INSTRUCTION-USE-BINDING-001');
-      sourceIds.add(instructionId);
-      hash(source.source_sha256, 'use source_sha256');
-    });
-
-    if (sourceIds.size !== instructionIds.length)
-      fail('use source_digests are incomplete', 'GAP-INSTRUCTION-USE-BINDING-001');
-
-    if (failed.has('cache_status')) fail('use cache_status invalid');
-
-    safeActor(value.actor, 'use actor');
-
-    safePointer(value.pointer, 'use pointer');
-
-    date(value.timestamp, 'use timestamp');
-
-    assertDigest(value, 'InstructionActivationUse');
-
-    // every schema issue maps above; this guard keeps the branch total
-    fail('InstructionActivationUse schema invalid');
-  }
-
-  const data = parsed.data;
-
-  // imperative checks the schema cannot express, in legacy field order
-  if (sensitiveMaterial(data.work_item_id))
-    fail('use work_item_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  if (sensitiveMaterial(data.source_revision))
-    fail('use source_revision contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  if (sensitiveMaterial(data.scope_id))
-    fail('use scope_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  if (sensitiveMaterial(data.lane)) fail('use lane contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  if (data.required_instruction_ids.some((item) => sensitiveMaterial(item)))
-    fail('use required_instruction_ids invalid');
-
-  if (new Set(data.required_instruction_ids).size !== data.required_instruction_ids.length)
-    fail('use required_instruction_ids contains duplicates');
-
-  data.required_instruction_ids.forEach((item) => {
-    id(item, 'use required instruction_id');
-  });
-
-  if (data.instruction_ids.some((item) => sensitiveMaterial(item))) fail('use instruction_ids invalid');
-
-  if (new Set(data.instruction_ids).size !== data.instruction_ids.length)
-    fail('use instruction_ids contains duplicates');
-
-  const sourceIds = new Set<string>();
-
-  for (const source of data.source_digests) {
-    if (sourceIds.has(source.instruction_id)) fail('use source_digests contains duplicates');
-
-    if (!data.instruction_ids.includes(source.instruction_id))
-      fail('use source_digests contains an unselected instruction', 'GAP-INSTRUCTION-USE-BINDING-001');
-
-    sourceIds.add(source.instruction_id);
-  }
-
-  if (sourceIds.size !== data.instruction_ids.length)
-    fail('use source_digests are incomplete', 'GAP-INSTRUCTION-USE-BINDING-001');
-
-  safeActor(data.actor, 'use actor');
-  safePointer(data.pointer, 'use pointer');
-  date(data.timestamp, 'use timestamp');
+  if (failed?.has('cache_status')) fail('use cache_status invalid');
+  safeActor(value.actor, 'use actor');
+  safePointer(value.pointer, 'use pointer');
+  date(value.timestamp, 'use timestamp');
   assertDigest(value, 'InstructionActivationUse');
 
+  if (!parsed.success) fail('InstructionActivationUse schema invalid');
+  const data = parsed.data;
   const schemaReference: ActivationUseSchemaReference = {};
 
   if (isStringValue(value.$schema)) schemaReference.$schema = value.$schema;
@@ -614,23 +541,23 @@ const observedBindingSchema = z.strictObject({
   issue_id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu),
   scope_id: z.string().regex(USE_ID),
   scope_digest: z.string().regex(DIGEST),
-  source_revision: z
-    .string()
-    .max(2048)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  source_revision: journalTextSchema(2048),
   source_scope_digest: z.string().regex(DIGEST),
   config_digest: z.string().regex(DIGEST),
   maintenance_generation: z.number().refine((n) => Number.isSafeInteger(n) && n >= 0),
   lease_ticket_id: z.string().regex(USE_ID),
-  lease_thread_id: z
-    .string()
-    .max(256)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  lease_thread_id: journalTextSchema(256),
   lease_generation: z.number().refine((n) => Number.isSafeInteger(n) && n >= 1),
 });
 
 function bindingTextBasicValid(value: unknown, maximum: number): value is string {
   return isStringValue(value) && value.trim().length > 0 && value.length <= maximum && !/[\r\n]/u.test(value);
+}
+
+function failObservedDigest(failed: ReadonlySet<string> | undefined, order: readonly string[]) {
+  const field = order.find((key) => failed?.has(key));
+
+  if (field) fail('observed ' + field + ' invalid');
 }
 
 export function validateObservedBinding(
@@ -645,61 +572,25 @@ export function validateObservedBinding(
     fail('observed binding shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
   const parsed = observedBindingSchema.safeParse(binding);
 
+  const failed = failedJournalFields(parsed.error);
+
+  if (failed?.has('work_id')) fail('observed work_id invalid');
+
+  if (failed?.has('run_id')) fail('observed run_id invalid');
+
+  if (failed?.has('scope_id')) fail('observed scope_id invalid');
+
+  if (failed?.has('lease_ticket_id')) fail('observed lease ticket_id invalid');
+  text(binding.lease_thread_id, 'observed lease thread_id', 256);
+  text(binding.source_revision, 'observed source_revision', 2048);
+
   if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
-
-    if (failed.has('work_id')) fail('observed work_id invalid');
-
-    if (failed.has('run_id')) fail('observed run_id invalid');
-
-    if (failed.has('scope_id')) fail('observed scope_id invalid');
-
-    if (failed.has('lease_ticket_id')) fail('observed lease ticket_id invalid');
-
-    if (
-      failed.has('lease_thread_id') ||
-      (bindingTextBasicValid(binding.lease_thread_id, 256) && sensitiveMaterial(binding.lease_thread_id))
-    )
-      fail(
-        bindingTextBasicValid(binding.lease_thread_id, 256)
-          ? 'observed lease thread_id contains sensitive material'
-          : 'observed lease thread_id invalid',
-        bindingTextBasicValid(binding.lease_thread_id, 256) ? 'GAP-RESEARCH-DECISION-PRIVACY-001' : undefined,
-      );
-
-    if (
-      failed.has('source_revision') ||
-      (bindingTextBasicValid(binding.source_revision, 2048) && sensitiveMaterial(binding.source_revision))
-    )
-      fail(
-        bindingTextBasicValid(binding.source_revision, 2048)
-          ? 'observed source_revision contains sensitive material'
-          : 'observed source_revision invalid',
-        bindingTextBasicValid(binding.source_revision, 2048) ? 'GAP-RESEARCH-DECISION-PRIVACY-001' : undefined,
-      );
-
-    if (
-      failed.has('attempt') ||
-      failed.has('maintenance_generation') ||
-      failed.has('lease_generation') ||
-      failed.has('issue_id')
-    )
+    if (['attempt', 'maintenance_generation', 'lease_generation', 'issue_id'].some((field) => failed?.has(field)))
       fail('observed binding is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 
-    if (failed.has('action_id')) fail('observed action_id invalid');
-
-    if (failed.has('scope_digest')) fail('observed scope_digest invalid');
-
-    if (failed.has('source_scope_digest')) fail('observed source_scope_digest invalid');
-
+    failObservedDigest(failed, ['action_id', 'scope_digest', 'source_scope_digest']);
     fail('observed config_digest invalid');
   }
-
-  if (sensitiveMaterial(parsed.data.lease_thread_id))
-    fail('observed lease thread_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  if (sensitiveMaterial(parsed.data.source_revision))
-    fail('observed source_revision contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
 
   return parsed.data;
 }
@@ -711,16 +602,10 @@ const observedRecordPlanSchema = z.strictObject({
   binding: z.unknown(),
   observation_digest: z.string().regex(DIGEST),
   result_digest: z.string().regex(DIGEST),
-  record_path: z
-    .string()
-    .max(512)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  record_path: journalTextSchema(512),
   record_pre_sha256: z.union([z.null(), z.string().regex(DIGEST)]),
   record_sha256: z.string().regex(DIGEST),
-  changelog_path: z
-    .string()
-    .max(512)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  changelog_path: journalTextSchema(512),
   changelog_pre_sha256: z.union([z.null(), z.string().regex(DIGEST)]),
   changelog_sha256: z.string().regex(DIGEST),
   before_digest: z.union([z.null(), z.string().regex(DIGEST)]),
@@ -746,24 +631,17 @@ export function validateObservedResearchRecordPlan(
   const parsed = observedRecordPlanSchema.safeParse(plan);
 
   if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
-
-    // first issue by legacy field order maps to the legacy message and code
-    if (failed.has('observation_digest')) fail('observed observation_digest invalid');
-
-    if (failed.has('result_digest')) fail('observed result_digest invalid');
-
-    if (failed.has('record_sha256')) fail('observed record_sha256 invalid');
-
-    if (failed.has('changelog_sha256')) fail('observed changelog_sha256 invalid');
-
-    if (failed.has('digest')) fail('observed digest invalid');
-
-    if (failed.has('record_pre_sha256')) fail('observed record_pre_sha256 invalid');
-
-    if (failed.has('changelog_pre_sha256')) fail('observed changelog_pre_sha256 invalid');
-
-    if (failed.has('before_digest')) fail('observed before_digest invalid');
+    const failed = failedJournalFields(parsed.error);
+    failObservedDigest(failed, [
+      'observation_digest',
+      'result_digest',
+      'record_sha256',
+      'changelog_sha256',
+      'digest',
+      'record_pre_sha256',
+      'changelog_pre_sha256',
+      'before_digest',
+    ]);
 
     // path text failures map through the same guards; the compound pointer checks re-invoke in legacy order
     safePointer(plan.record_path, 'observed research record path');
@@ -814,10 +692,7 @@ const activationWritePlanSchema = z.strictObject({
   schema: z.unknown(),
   binding: z.unknown(),
   use_digest: z.string().regex(DIGEST),
-  history_path: z
-    .string()
-    .max(512)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  history_path: journalTextSchema(512),
   history_pre_sha256: z.union([z.null(), z.string().regex(DIGEST)]),
   history_sha256: z.string().regex(DIGEST),
   digest: z.string().regex(DIGEST),
@@ -838,16 +713,10 @@ export function validateObservedActivationUseWritePlan(
   const parsed = activationWritePlanSchema.safeParse(plan);
 
   if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+    const failed = failedJournalFields(parsed.error);
+    failObservedDigest(failed, ['use_digest', 'history_sha256', 'digest']);
 
-    // first issue by legacy field order maps to the legacy message and code
-    if (failed.has('use_digest')) fail('observed use_digest invalid');
-
-    if (failed.has('history_sha256')) fail('observed history_sha256 invalid');
-
-    if (failed.has('digest')) fail('observed digest invalid');
-
-    if (failed.has('history_pre_sha256')) fail('observed history preimage invalid');
+    if (failed?.has('history_pre_sha256')) fail('observed history preimage invalid');
 
     // path text failures map through the same guard; the pointer checks re-invoke in legacy order
     safePointer(plan.history_path, 'observed activation history path');
@@ -1713,184 +1582,75 @@ function commonBindingsProjection(record: JsonRecord) {
   };
 }
 
-function commonBindingsTextFieldSchema(maximum: number) {
-  return z
-    .string()
-    .max(maximum)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v));
-}
-
-const commonBindingsIdListSchema = z.array(commonBindingsTextFieldSchema(512)).max(32);
+const commonBindingsIdListSchema = z.array(journalTextSchema(512)).max(32);
 
 const commonBindingsBaseSchema = z.strictObject({
-  work_item_id: commonBindingsTextFieldSchema(256),
-  source_revision: commonBindingsTextFieldSchema(2048),
-  scope_id: commonBindingsTextFieldSchema(512),
+  work_item_id: journalTextSchema(256),
+  source_revision: journalTextSchema(2048),
+  scope_id: journalTextSchema(512),
   // the question-stage fields are not checked at the false stage; the projection always carries the key set
   contour: z.unknown(),
-  topic: commonBindingsTextFieldSchema(512),
+  topic: journalTextSchema(512),
   objective: z.unknown(),
   question: z.unknown(),
   br_ids: commonBindingsIdListSchema,
   sr_ids: commonBindingsIdListSchema,
   ac_ids: commonBindingsIdListSchema,
   gap_ids: commonBindingsIdListSchema,
-  actor: commonBindingsTextFieldSchema(256),
-  pointer: commonBindingsTextFieldSchema(512),
-  created_at: commonBindingsTextFieldSchema(64),
-  updated_at: commonBindingsTextFieldSchema(64),
+  actor: journalTextSchema(256),
+  pointer: journalTextSchema(512),
+  created_at: journalTextSchema(64),
+  updated_at: journalTextSchema(64),
 });
 
 const commonBindingsQuestionSchema = z.strictObject({
-  work_item_id: commonBindingsTextFieldSchema(256),
-  source_revision: commonBindingsTextFieldSchema(2048),
-  scope_id: commonBindingsTextFieldSchema(512),
-  contour: commonBindingsTextFieldSchema(512),
-  topic: commonBindingsTextFieldSchema(512),
-  objective: commonBindingsTextFieldSchema(4096),
-  question: commonBindingsTextFieldSchema(4096),
-  br_ids: commonBindingsIdListSchema,
-  sr_ids: commonBindingsIdListSchema,
-  ac_ids: commonBindingsIdListSchema,
-  gap_ids: commonBindingsIdListSchema,
-  actor: commonBindingsTextFieldSchema(256),
-  pointer: commonBindingsTextFieldSchema(512),
-  created_at: commonBindingsTextFieldSchema(64),
-  updated_at: commonBindingsTextFieldSchema(64),
+  ...commonBindingsBaseSchema.shape,
+  contour: journalTextSchema(512),
+  objective: journalTextSchema(4096),
+  question: journalTextSchema(4096),
 });
 
-function failCommonBindingsTextField(name: string, secret: boolean): never {
-  if (secret) fail(name + ' contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  fail(name + ' invalid');
-}
-
-// the strict schema proved the own-field structure; the failure branch maps the first issue by legacy field
-// order and re-invokes the remaining delegates at their legacy positions; the success path re-invokes the
-// same delegates unchanged
-function validateCommonBindings(record: JsonRecord, includeQuestion: boolean): void {
-  const parsed = includeQuestion
-    ? commonBindingsQuestionSchema.safeParse(commonBindingsProjection(record))
-    : commonBindingsBaseSchema.safeParse(commonBindingsProjection(record));
-
-  if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
-
-    // first issue by legacy field order maps to the legacy message and code
-    if (failed.has('work_item_id')) fail('work_item_id invalid');
-
-    const workItemSecret = bindingTextBasicValid(record.work_item_id, 256) && sensitiveMaterial(record.work_item_id);
-
-    if (failed.has('work_item_id') || workItemSecret) failCommonBindingsTextField('work_item_id', workItemSecret);
-
-    if (failed.has('source_revision')) fail('source_revision invalid');
-
-    const sourceRevisionSecret =
-      bindingTextBasicValid(record.source_revision, 2048) && sensitiveMaterial(record.source_revision);
-
-    if (failed.has('source_revision') || sourceRevisionSecret)
-      failCommonBindingsTextField('source_revision', sourceRevisionSecret);
-
-    if (failed.has('scope_id')) fail('scope_id invalid');
-
-    const scopeIdSecret = bindingTextBasicValid(record.scope_id, 512) && sensitiveMaterial(record.scope_id);
-
-    if (failed.has('scope_id') || scopeIdSecret) failCommonBindingsTextField('scope_id', scopeIdSecret);
-
-    if (includeQuestion) {
-      if (failed.has('contour')) fail('contour invalid');
-
-      const contourSecret = bindingTextBasicValid(record.contour, 512) && sensitiveMaterial(record.contour);
-
-      if (failed.has('contour') || contourSecret) failCommonBindingsTextField('contour', contourSecret);
-
-      if (failed.has('topic')) fail('topic invalid');
-
-      const topicSecret = bindingTextBasicValid(record.topic, 512) && sensitiveMaterial(record.topic);
-
-      if (failed.has('topic') || topicSecret) failCommonBindingsTextField('topic', topicSecret);
-
-      if (failed.has('objective')) fail('objective invalid');
-
-      const objectiveSecret = bindingTextBasicValid(record.objective, 4096) && sensitiveMaterial(record.objective);
-
-      if (failed.has('objective') || objectiveSecret) failCommonBindingsTextField('objective', objectiveSecret);
-
-      if (failed.has('question')) fail('question invalid');
-
-      const questionSecret = bindingTextBasicValid(record.question, 4096) && sensitiveMaterial(record.question);
-
-      if (failed.has('question') || questionSecret) failCommonBindingsTextField('question', questionSecret);
-    } else {
-      if (failed.has('topic')) fail('topic invalid');
-
-      const topicSecret = bindingTextBasicValid(record.topic, 512) && sensitiveMaterial(record.topic);
-
-      if (failed.has('topic') || topicSecret) failCommonBindingsTextField('topic', topicSecret);
-    }
-
-    // the id-list privacy and duplicate checks re-invoke at their legacy positions; bound issues map above
-    if (failed.has('br_ids')) fail('br_ids invalid');
-    strings(record.br_ids, 'br_ids', 32, 0, 512);
-
-    if (failed.has('sr_ids')) fail('sr_ids invalid');
-    strings(record.sr_ids, 'sr_ids', 32, 0, 512);
-
-    if (failed.has('ac_ids')) fail('ac_ids invalid');
-    strings(record.ac_ids, 'ac_ids', 32, 0, 512);
-
-    if (failed.has('gap_ids')) fail('gap_ids invalid');
-    strings(record.gap_ids, 'gap_ids', 32, 0, 512);
-
-    if (failed.has('actor')) fail('actor invalid');
-    safeActor(record.actor);
-
-    if (failed.has('pointer')) fail('pointer invalid');
-    safePointer(record.pointer);
-
-    if (failed.has('created_at')) fail('created_at invalid');
-    const created = date(record.created_at, 'created_at');
-
-    if (failed.has('updated_at')) fail('updated_at invalid');
-    const updated = date(record.updated_at, 'updated_at');
-
-    const updatedTimestamp = rfc3339TimestampMilliseconds(updated);
-    const createdTimestamp = rfc3339TimestampMilliseconds(created);
-
-    if (updatedTimestamp === null || createdTimestamp === null || updatedTimestamp < createdTimestamp)
-      fail('updated_at precedes created_at');
-
-    // every schema issue maps above; this guard keeps the branch total
-    fail('common bindings shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  }
-
-  // the schema proved the own-field structure; the delegates re-invoke at their legacy positions
-  text(record.work_item_id, 'work_item_id', 256);
-  text(record.source_revision, 'source_revision', 2048);
-  text(record.scope_id, 'scope_id', 512);
-
-  if (includeQuestion) {
-    text(record.contour, 'contour', 512);
-    text(record.topic, 'topic', 512);
-    text(record.objective, 'objective', 4096);
-    text(record.question, 'question', 4096);
-  } else {
-    text(record.topic, 'topic', 512);
-  }
-
-  strings(record.br_ids, 'br_ids', 32, 0, 512);
-  strings(record.sr_ids, 'sr_ids', 32, 0, 512);
-  strings(record.ac_ids, 'ac_ids', 32, 0, 512);
-  strings(record.gap_ids, 'gap_ids', 32, 0, 512);
-  safeActor(record.actor);
-  safePointer(record.pointer);
-  const created = date(record.created_at, 'created_at');
-  const updated = date(record.updated_at, 'updated_at');
+function requireBindingChronology(created: string, updated: string): void {
   const updatedTimestamp = rfc3339TimestampMilliseconds(updated);
   const createdTimestamp = rfc3339TimestampMilliseconds(created);
 
   if (updatedTimestamp === null || createdTimestamp === null || updatedTimestamp < createdTimestamp)
     fail('updated_at precedes created_at');
+}
+
+function validateCommonBindings(record: JsonRecord, includeQuestion: boolean): void {
+  const schema = includeQuestion ? commonBindingsQuestionSchema : commonBindingsBaseSchema;
+  const parsed = schema.safeParse(commonBindingsProjection(record));
+  const failed = failedJournalFields(parsed.error);
+
+  // A privacy or duplicate error on an earlier field takes precedence over later schema issues.
+  const field = (name: keyof ReturnType<typeof commonBindingsProjection>) => {
+    if (failed?.has(name)) fail(name + ' invalid');
+
+    return record[name];
+  };
+
+  text(field('work_item_id'), 'work_item_id', 256);
+  text(field('source_revision'), 'source_revision', 2048);
+  text(field('scope_id'), 'scope_id', 512);
+
+  if (includeQuestion) text(field('contour'), 'contour', 512);
+  text(field('topic'), 'topic', 512);
+
+  if (includeQuestion) {
+    text(field('objective'), 'objective', 4096);
+    text(field('question'), 'question', 4096);
+  }
+
+  strings(field('br_ids'), 'br_ids', 32, 0, 512);
+  strings(field('sr_ids'), 'sr_ids', 32, 0, 512);
+  strings(field('ac_ids'), 'ac_ids', 32, 0, 512);
+  strings(field('gap_ids'), 'gap_ids', 32, 0, 512);
+  safeActor(field('actor'));
+  safePointer(field('pointer'));
+  requireBindingChronology(date(field('created_at'), 'created_at'), date(field('updated_at'), 'updated_at'));
+
+  if (!parsed.success) fail('common bindings shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 }
 
 // the pre-parse gates own the shape and the strict key set exactly as legacy runs them, and the live_check

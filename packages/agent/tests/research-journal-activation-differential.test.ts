@@ -142,6 +142,10 @@ describe('validateActivationUse legacy golden behaviors', () => {
       message: 'use scope_id contains sensitive material',
       code: 'GAP-RESEARCH-DECISION-PRIVACY-001',
     });
+    expect(failure({ work_item_id: SECRET, phase: 'invalid' })).toEqual({
+      message: 'use work_item_id contains sensitive material',
+      code: 'GAP-RESEARCH-DECISION-PRIVACY-001',
+    });
     expect(failure({ lane: SECRET })).toEqual({
       message: 'use lane contains sensitive material',
       code: 'GAP-RESEARCH-DECISION-PRIVACY-001',
@@ -279,20 +283,16 @@ describe('validateActivationUse legacy golden behaviors', () => {
   });
 
   test('source_digests errors in legacy order', () => {
-    expect(failure({ source_digests: 'x' })).toEqual({
-      message: 'use source_digests invalid',
-      code: 'GAP-RESEARCH-DECISION-001',
-    });
-    expect(failure({ source_digests: [] }).message).toBe('use source_digests invalid');
+    const sparse = [{ instruction_id: 'unselected', source_sha256: OTHER_HASH64 }];
+    sparse.length = 2;
+    const oversized = Array.from({ length: 65 }, (_, i) => ({ instruction_id: `id${i}`, source_sha256: OTHER_HASH64 }));
 
-    expect(
-      failure({
-        source_digests: Array.from({ length: 65 }, (_, i) => ({
-          instruction_id: `id${i}`,
-          source_sha256: OTHER_HASH64,
-        })),
-      }).message,
-    ).toBe('use source_digests invalid');
+    for (const source_digests of ['x', [], sparse, oversized]) {
+      expect(capture(() => validateActivationUse({ ...useBody(), source_digests }))).toEqual({
+        message: 'use source_digests invalid',
+        code: 'GAP-RESEARCH-DECISION-001',
+      });
+    }
 
     expect(failure({ source_digests: [5] })).toEqual({
       message: 'use source digest must be a plain object',
