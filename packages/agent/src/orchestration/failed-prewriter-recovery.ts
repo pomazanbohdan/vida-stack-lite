@@ -1,5 +1,5 @@
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import type { CoordinationLedger } from '../contracts/envelopes.js';
+import type { CoordinationClaim, CoordinationLedger, CoordinationTicket } from '../contracts/envelopes.js';
 import type { WorkState, WorkIdentity } from '../host-state-types.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseSessionBridgeObservation } from './mastra-session-bridge-contract.js';
@@ -10,10 +10,10 @@ export function failedPrewriterDecision(
   attempt: number,
   journal: MastraSessionLedgerState,
   ownership: {
-    previousTicket: CoordinationLedger['tickets'][number];
-    previousClaim: CoordinationLedger['claims'][number];
-    ticket: CoordinationLedger['tickets'][number];
-    claim: CoordinationLedger['claims'][number];
+    previousTicket: CoordinationTicket;
+    previousClaim: CoordinationClaim;
+    ticket: CoordinationTicket;
+    claim: CoordinationClaim;
   },
 ) {
   return (
@@ -27,8 +27,7 @@ function requireRecovery(condition: unknown, message: string): asserts condition
   if (!condition) throw new Error(`failed prewriter recovery: ${message}`);
 }
 
-/** Validate the finite known-failed readonly case. This neither writes nor grants rights. */
-export function validateFailedPrewriterRecoveryBasis(input: {
+interface RecoveryInput {
   readonly identity: WorkIdentity;
   readonly attempt: number;
   readonly work: WorkState;
@@ -37,7 +36,118 @@ export function validateFailedPrewriterRecoveryBasis(input: {
   readonly nativeSessionHandle: string;
   readonly now: number;
   readonly leaseState?: 'expired' | 'live';
-}): void {
+}
+
+const missingRecovery = 'missing matching expired owner recovery';
+
+function requireRecoveryEdge(
+  input: RecoveryInput,
+  ticket: CoordinationTicket,
+  originalId: string,
+  proof: CoordinationLedger['rebinds'],
+) {
+  const { identity, nativeSessionHandle, now, ledger } = input;
+  const edge = proof[0];
+  requireRecovery(
+    proof.length === 1 &&
+      edge?.previous_ticket_id === originalId &&
+      edge.work_id === identity.work_id &&
+      edge.thread_id === nativeSessionHandle &&
+      edge.decided_by === nativeSessionHandle &&
+      edge.created_at === ticket.created_at &&
+      Date.parse(ticket.created_at) <= now &&
+      isNumberValue(edge.to_ledger_revision) &&
+      edge.to_ledger_revision <= ledger.revision,
+    missingRecovery,
+  );
+
+  return edge;
+}
+
+function requirePreviousTicket(
+  input: RecoveryInput,
+  ticket: CoordinationTicket,
+  prior: CoordinationTicket | undefined,
+  resources: readonly string[],
+): asserts prior is CoordinationTicket {
+  const { identity, nativeSessionHandle } = input;
+  requireRecovery(
+    prior?.status === 'read_only' &&
+      prior.repository_id === identity.repository_id &&
+      same(prior.project_ids, identity.project_ids) &&
+      prior.integrations_digest === identity.integrations_digest &&
+      prior.thread_id === nativeSessionHandle &&
+      prior.work_id === identity.work_id &&
+      prior.source_revision === ticket.source_revision &&
+      same(prior.exclusive_resources, resources),
+    missingRecovery,
+  );
+}
+
+function requireRecoveredClaim(
+  input: RecoveryInput,
+  prior: CoordinationTicket,
+  retired: readonly CoordinationClaim[],
+  resources: readonly string[],
+) {
+  const { identity, nativeSessionHandle } = input;
+  requireRecovery(
+    retired.length === 1 &&
+      retired[0]?.status === 'recovered' &&
+      retired[0].thread_id === nativeSessionHandle &&
+      retired[0].work_id === identity.work_id &&
+      retired[0].generation === prior.generation &&
+      same(retired[0].resources, resources) &&
+      same(prior.claim_ids, [retired[0].claim_id]),
+    missingRecovery,
+  );
+
+  return retired[0];
+}
+
+function validateRecoveryOrigin(
+  input: RecoveryInput,
+  ticket: CoordinationTicket,
+  claim: CoordinationClaim,
+  originalId: string,
+  resources: readonly string[],
+): void {
+  if (input.leaseState !== 'live') {
+    requireRecovery(ticket.ticket_id === originalId, 'not the original admission ticket');
+
+    return;
+  }
+
+  const { identity, attempt, journal, ledger } = input;
+  const proof = ledger.rebinds.filter((entry) => entry.ticket_id === ticket.ticket_id);
+  const prior = ledger.tickets.find((entry) => entry.ticket_id === originalId);
+  const retired = ledger.claims.filter((entry) => entry.ticket_id === originalId);
+  const edge = requireRecoveryEdge(input, ticket, originalId, proof);
+  requireRecovery(
+    edge.previous_source_revision === ticket.source_revision &&
+      edge.source_revision === ticket.source_revision &&
+      same(edge.resources, resources) &&
+      same(edge.claimed_resources, resources),
+    missingRecovery,
+  );
+  requirePreviousTicket(input, ticket, prior, resources);
+  const previousClaim = requireRecoveredClaim(input, prior, retired, resources);
+  requireRecovery(
+    edge.decision_pointer ===
+      failedPrewriterDecision(identity, attempt, journal, {
+        previousTicket: prior,
+        previousClaim,
+        ticket,
+        claim,
+      }) &&
+      same(edge.retired_claim_ids, [previousClaim.claim_id]) &&
+      Date.parse(previousClaim.lease_expires_at) <= Date.parse(ticket.created_at),
+    missingRecovery,
+  );
+}
+
+/** Validate the finite known-failed readonly case. This neither writes nor grants rights. */
+export function validateFailedPrewriterRecoveryBasis(input: RecoveryInput): void {
   const { identity, attempt, work, ledger, journal, nativeSessionHandle, now } = input;
   requireRecovery(Number.isFinite(now), 'observation time invalid');
   requireRecovery(
@@ -89,52 +199,7 @@ export function validateFailedPrewriterRecoveryBasis(input: {
     'execution-only ticket or claim differs',
   );
 
-  if (input.leaseState === 'live') {
-    const proof = ledger.rebinds.filter((entry) => entry.ticket_id === ticket.ticket_id);
-    const edge = proof[0];
-    const prior = ledger.tickets.find((entry) => entry.ticket_id === originalId);
-    const retired = ledger.claims.filter((entry) => entry.ticket_id === originalId);
-    requireRecovery(
-      proof.length === 1 &&
-        edge?.previous_ticket_id === originalId &&
-        edge.work_id === identity.work_id &&
-        edge.thread_id === nativeSessionHandle &&
-        edge.decided_by === nativeSessionHandle &&
-        edge.created_at === ticket.created_at &&
-        Date.parse(ticket.created_at) <= now &&
-        isNumberValue(edge.to_ledger_revision) &&
-        edge.to_ledger_revision <= ledger.revision &&
-        edge.previous_source_revision === ticket.source_revision &&
-        edge.source_revision === ticket.source_revision &&
-        same(edge.resources, resources) &&
-        same(edge.claimed_resources, resources) &&
-        prior?.status === 'read_only' &&
-        prior.repository_id === identity.repository_id &&
-        same(prior.project_ids, identity.project_ids) &&
-        prior.integrations_digest === identity.integrations_digest &&
-        prior.thread_id === nativeSessionHandle &&
-        prior.work_id === identity.work_id &&
-        prior.source_revision === ticket.source_revision &&
-        same(prior.exclusive_resources, resources) &&
-        retired.length === 1 &&
-        retired[0]?.status === 'recovered' &&
-        retired[0].thread_id === nativeSessionHandle &&
-        retired[0].work_id === identity.work_id &&
-        retired[0].generation === prior.generation &&
-        same(retired[0].resources, resources) &&
-        same(prior.claim_ids, [retired[0].claim_id]) &&
-        edge.decision_pointer ===
-          failedPrewriterDecision(identity, attempt, journal, {
-            previousTicket: prior,
-            previousClaim: retired[0],
-            ticket,
-            claim: claims[0]!,
-          }) &&
-        same(edge.retired_claim_ids, [retired[0].claim_id]) &&
-        Date.parse(retired[0].lease_expires_at) <= Date.parse(edge.created_at),
-      'missing matching expired owner recovery',
-    );
-  } else requireRecovery(ticket.ticket_id === originalId, 'not the original admission ticket');
+  validateRecoveryOrigin(input, ticket, claims[0]!, originalId, resources);
 
   requireRecovery(
     !ledger.claims.some(

@@ -136,23 +136,40 @@ function rejectChangedOwner(
   review: Awaited<ReturnType<typeof failReview>>,
 ) {
   const { identity } = review;
-  const ledgerCopy = structuredClone(renewed.ledger);
-  const retired = ledgerCopy.claims.find((c) => c.status === 'recovered');
+  const { ledger } = renewed;
 
-  if (!retired) throw new Error('missing recovered claim');
-  Object.assign(retired, { renewed_at: new Date(Date.now() - 1000).toISOString() });
-  expect(() =>
-    validateFailedPrewriterRecoveryBasis({
-      identity,
-      attempt: 1,
-      work: renewed.work,
-      ledger: ledgerCopy,
-      journal: renewed.journal,
-      nativeSessionHandle: review.owner.nativeSessionHandle,
-      now: Date.now(),
-      leaseState: 'live',
-    }),
-  ).toThrow(/missing matching expired owner recovery/u);
+  const reject = (candidate: typeof ledger) => {
+    expect(() =>
+      validateFailedPrewriterRecoveryBasis({
+        identity,
+        attempt: 1,
+        work: renewed.work,
+        ledger: candidate,
+        journal: renewed.journal,
+        nativeSessionHandle: review.owner.nativeSessionHandle,
+        now: Date.now(),
+        leaseState: 'live',
+      }),
+    ).toThrow(/missing matching expired owner recovery/u);
+  };
+
+  const edge = ledger.rebinds.find((entry) => entry.ticket_id === renewed.work.lease?.ticket_id);
+
+  if (!edge) throw new Error('missing recovery edge');
+  reject({ ...ledger, rebinds: [...ledger.rebinds, edge] });
+  reject({ ...ledger, tickets: ledger.tickets.filter((ticket) => ticket.ticket_id !== edge.previous_ticket_id) });
+  reject({
+    ...ledger,
+    rebinds: ledger.rebinds.map((entry) => (entry === edge ? { ...entry, claimed_resources: [] } : entry)),
+  });
+  reject({
+    ...ledger,
+    claims: ledger.claims.map((claim) =>
+      claim.ticket_id === edge.previous_ticket_id && claim.status === 'recovered'
+        ? { ...claim, renewed_at: new Date(Date.parse(claim.renewed_at) + 1).toISOString() }
+        : claim,
+    ),
+  });
 }
 
 test('ordinary failed prewriter renews execution only and archives one wave before fresh issuance', async () => {
