@@ -295,16 +295,11 @@ function pathList(values: readonly string[], name: string): void {
   for (const value of values) requireLifecycle(safeWorkflowOwnedPath(value), `${name} contains an unsafe path`);
 }
 
-function validateReference(
+function validateReferenceAuthority(
   reference: LifecycleArtifactReference,
   work: LifecycleWorkState,
   admissionHistory: readonly LifecycleArtifactReference[],
 ): void {
-  requireLifecycle(reference.schema === 'LifecycleArtifactReference/v1', 'lifecycle reference schema invalid');
-  requireLifecycle(schemaPattern.test(reference.artifact_schema), 'lifecycle artifact schema must be current v1');
-  requireLifecycle(reference.record_id.trim().length > 0, 'lifecycle record id missing');
-  requireLifecycle(safeWorkflowOwnedPath(reference.path), 'lifecycle artifact path unsafe');
-  requireLifecycle(SHA256_HEX.test(reference.sha256), 'lifecycle artifact digest invalid');
   requireLifecycle(
     (reference.source_revision === work.lifecycle.source_revision ||
       (['implementation_scope', 'acceptance_manifest', 'execution_approval'].includes(reference.kind) &&
@@ -316,6 +311,49 @@ function validateReference(
     reference.ac_ids.length > 0 && reference.ac_ids.every((id) => work.binding.ac_ids.includes(id)),
     'lifecycle artifact acceptance binding exceeds current work',
   );
+}
+
+function validateCurrentReference(reference: LifecycleArtifactReference, lifecycle: LifecycleState): void {
+  if (fingerprintKinds.has(reference.kind))
+    requireLifecycle(
+      lifecycle.seal !== null && reference.implementation_fingerprint === lifecycle.seal.implementation_fingerprint,
+      `${reference.kind} does not bind the current seal`,
+    );
+
+  if (deliveryKinds.has(reference.kind))
+    requireLifecycle(
+      lifecycle.assurance.delivery_cycle_id !== null &&
+        reference.delivery_cycle_id === lifecycle.assurance.delivery_cycle_id,
+      `${reference.kind} does not bind the current delivery cycle`,
+    );
+
+  if (['execution_approval', 'correction_authorization'].includes(reference.kind))
+    requireLifecycle(reference.decision === 'approved', `${reference.kind} is not approved`);
+
+  if (
+    [
+      'documentation_validation',
+      'documentation_clear',
+      'validation_receipt',
+      'test_receipt',
+      'review_receipt',
+      'reverse_validation',
+    ].includes(reference.kind)
+  )
+    requireLifecycle(reference.decision === 'pass', `${reference.kind} did not pass`);
+}
+
+function validateReference(
+  reference: LifecycleArtifactReference,
+  work: LifecycleWorkState,
+  admissionHistory: readonly LifecycleArtifactReference[],
+): void {
+  requireLifecycle(reference.schema === 'LifecycleArtifactReference/v1', 'lifecycle reference schema invalid');
+  requireLifecycle(schemaPattern.test(reference.artifact_schema), 'lifecycle artifact schema must be current v1');
+  requireLifecycle(reference.record_id.trim().length > 0, 'lifecycle record id missing');
+  requireLifecycle(safeWorkflowOwnedPath(reference.path), 'lifecycle artifact path unsafe');
+  requireLifecycle(SHA256_HEX.test(reference.sha256), 'lifecycle artifact digest invalid');
+  validateReferenceAuthority(reference, work, admissionHistory);
   requireLifecycle(reference.generation === null || reference.generation >= 1, 'lifecycle artifact generation invalid');
   requireLifecycle(
     reference.implementation_fingerprint === null || SHA256_HEX.test(reference.implementation_fingerprint),
@@ -327,60 +365,17 @@ function validateReference(
     'lifecycle artifact principal invalid',
   );
 
-  if (reference.disposition === 'current' && fingerprintKinds.has(reference.kind))
-    requireLifecycle(
-      work.lifecycle.seal !== null &&
-        reference.implementation_fingerprint === work.lifecycle.seal.implementation_fingerprint,
-      `${reference.kind} does not bind the current seal`,
-    );
-
-  if (reference.disposition === 'current' && deliveryKinds.has(reference.kind))
-    requireLifecycle(
-      work.lifecycle.assurance.delivery_cycle_id !== null &&
-        reference.delivery_cycle_id === work.lifecycle.assurance.delivery_cycle_id,
-      `${reference.kind} does not bind the current delivery cycle`,
-    );
-
-  if (
-    reference.disposition === 'current' &&
-    ['execution_approval', 'correction_authorization'].includes(reference.kind)
-  )
-    requireLifecycle(reference.decision === 'approved', `${reference.kind} is not approved`);
-
-  if (
-    reference.disposition === 'current' &&
-    ['documentation_validation', 'documentation_clear', 'validation_receipt', 'test_receipt'].includes(reference.kind)
-  )
-    requireLifecycle(reference.decision === 'pass', `${reference.kind} did not pass`);
-
-  if (reference.disposition === 'current' && ['review_receipt', 'reverse_validation'].includes(reference.kind))
-    requireLifecycle(reference.decision === 'pass', `${reference.kind} did not pass`);
+  if (reference.disposition === 'current') validateCurrentReference(reference, work.lifecycle);
 }
 
-export function validateLifecycleAggregate(
-  work: LifecycleWorkState,
-  admissionHistory: readonly LifecycleArtifactReference[] = [],
-): LifecycleState {
-  assertCanonicalJsonValue(work.lifecycle, '$.lifecycle');
-  const lifecycle = work.lifecycle;
-  requireLifecycle(lifecycle.schema === 'LifecycleState/v1', 'lifecycle schema invalid');
-  requireLifecycle(lifecycle.revision === work.revision, 'lifecycle revision differs from work revision');
-  requireLifecycle(phases.includes(lifecycle.phase), 'lifecycle phase invalid');
-  requireLifecycle(lifecycle.source_revision === work.binding.work_source_revision, 'lifecycle source binding invalid');
-  requireLifecycle(lifecycle.next_action.trim().length > 0, 'lifecycle next action missing');
-  requireLifecycle(
-    lifecycle.config_binding.config_digest === work.binding.config_digest &&
-      lifecycle.config_binding.schema_digest === work.binding.schema_digest &&
-      lifecycle.config_binding.runtime_code_digest === work.binding.runtime_code_digest,
-    'lifecycle configuration binding differs from work authority',
-  );
-  requireLifecycle(lifecycle.scope.scope_id === work.binding.scope_id, 'lifecycle scope binding invalid');
+function validateLifecycleScope(lifecycle: LifecycleState, binding: LifecycleBinding): void {
+  requireLifecycle(lifecycle.scope.scope_id === binding.scope_id, 'lifecycle scope binding invalid');
   pathList(lifecycle.scope.allowed_paths, 'allowed paths');
   pathList(lifecycle.scope.fingerprint_paths, 'fingerprint paths');
   pathList(lifecycle.scope.implementation_paths, 'implementation paths');
   pathList(lifecycle.scope.documentation_paths, 'documentation paths');
   requireLifecycle(
-    sameStrings(lifecycle.scope.implementation_paths, work.binding.implementation_paths),
+    sameStrings(lifecycle.scope.implementation_paths, binding.implementation_paths),
     'lifecycle implementation paths differ from work authority',
   );
   requireLifecycle(
@@ -392,31 +387,13 @@ export function validateLifecycleAggregate(
   requireLifecycle(
     sameStrings(
       lifecycle.scope.allowed_paths.map((path) => 'file:' + path),
-      work.binding.allowed_resources.filter((resource) => resource.startsWith('file:')),
+      binding.allowed_resources.filter((resource) => resource.startsWith('file:')),
     ),
     'lifecycle allowed paths differ from file resource authority',
   );
+}
 
-  if (lifecycle.seal) {
-    requireLifecycle(lifecycle.seal.sealed_revision <= lifecycle.revision, 'lifecycle seal revision invalid');
-    requireLifecycle(Number.isFinite(Date.parse(lifecycle.seal.sealed_at)), 'lifecycle seal timestamp invalid');
-    requireLifecycle(SHA256_HEX.test(lifecycle.seal.implementation_fingerprint), 'lifecycle seal fingerprint invalid');
-  }
-
-  requireLifecycle(lifecycle.assurance.review_generation >= 0, 'review generation invalid');
-  requireLifecycle(lifecycle.assurance.correction_count >= 0, 'correction count invalid');
-  requireLifecycle(lifecycle.assurance.review_failure_count >= 0, 'review failure count invalid');
-
-  for (const reference of lifecycle.references) validateReference(reference, work, admissionHistory);
-  unique(
-    lifecycle.references.map((reference) => `${reference.kind}:${reference.record_id}`),
-    'lifecycle reference identity',
-  );
-  unique(
-    lifecycle.references.map((reference) => reference.path.toLowerCase()),
-    'lifecycle reference paths',
-  );
-
+function validateCurrentReferences(lifecycle: LifecycleState): void {
   for (const kind of singletonKinds)
     requireLifecycle(current(lifecycle, kind).length <= 1, `multiple current ${kind} references`);
 
@@ -434,21 +411,29 @@ export function validateLifecycleAggregate(
         `${kind} is not bound to the current review generation and seal`,
       );
   }
+}
 
+function requirePlanInputs(lifecycle: LifecycleState): void {
+  requireCurrent(lifecycle, 'source_plan', 'acceptance_manifest', 'implementation_scope');
+}
+
+function requireExecutionInputs(lifecycle: LifecycleState): void {
+  requireCurrent(
+    lifecycle,
+    'execution_approval',
+    'platform_knowledge',
+    'implementation_policy',
+    'change_impact_pre',
+    'documentation_validation',
+  );
+}
+
+function validatePhaseRequirements(lifecycle: LifecycleState): void {
   const phaseIndex = phases.indexOf(lifecycle.phase);
 
-  if (phaseIndex >= phases.indexOf('PLAN'))
-    requireCurrent(lifecycle, 'source_plan', 'acceptance_manifest', 'implementation_scope');
+  if (phaseIndex >= phases.indexOf('PLAN')) requirePlanInputs(lifecycle);
 
-  if (phaseIndex >= phases.indexOf('EXECUTE'))
-    requireCurrent(
-      lifecycle,
-      'execution_approval',
-      'platform_knowledge',
-      'implementation_policy',
-      'change_impact_pre',
-      'documentation_validation',
-    );
+  if (phaseIndex >= phases.indexOf('EXECUTE')) requireExecutionInputs(lifecycle);
 
   if (phaseIndex >= phases.indexOf('VERIFY')) {
     requireLifecycle(lifecycle.seal !== null, 'sealed lifecycle state required');
@@ -478,60 +463,78 @@ export function validateLifecycleAggregate(
       );
     }
   }
+}
+
+export function validateLifecycleAggregate(
+  work: LifecycleWorkState,
+  admissionHistory: readonly LifecycleArtifactReference[] = [],
+): LifecycleState {
+  assertCanonicalJsonValue(work.lifecycle, '$.lifecycle');
+  const lifecycle = work.lifecycle;
+  requireLifecycle(lifecycle.schema === 'LifecycleState/v1', 'lifecycle schema invalid');
+  requireLifecycle(lifecycle.revision === work.revision, 'lifecycle revision differs from work revision');
+  requireLifecycle(phases.includes(lifecycle.phase), 'lifecycle phase invalid');
+  requireLifecycle(lifecycle.source_revision === work.binding.work_source_revision, 'lifecycle source binding invalid');
+  requireLifecycle(lifecycle.next_action.trim().length > 0, 'lifecycle next action missing');
+  requireLifecycle(
+    lifecycle.config_binding.config_digest === work.binding.config_digest &&
+      lifecycle.config_binding.schema_digest === work.binding.schema_digest &&
+      lifecycle.config_binding.runtime_code_digest === work.binding.runtime_code_digest,
+    'lifecycle configuration binding differs from work authority',
+  );
+  validateLifecycleScope(lifecycle, work.binding);
+
+  if (lifecycle.seal) {
+    requireLifecycle(lifecycle.seal.sealed_revision <= lifecycle.revision, 'lifecycle seal revision invalid');
+    requireLifecycle(Number.isFinite(Date.parse(lifecycle.seal.sealed_at)), 'lifecycle seal timestamp invalid');
+    requireLifecycle(SHA256_HEX.test(lifecycle.seal.implementation_fingerprint), 'lifecycle seal fingerprint invalid');
+  }
+
+  requireLifecycle(lifecycle.assurance.review_generation >= 0, 'review generation invalid');
+  requireLifecycle(lifecycle.assurance.correction_count >= 0, 'correction count invalid');
+  requireLifecycle(lifecycle.assurance.review_failure_count >= 0, 'review failure count invalid');
+
+  for (const reference of lifecycle.references) validateReference(reference, work, admissionHistory);
+  unique(
+    lifecycle.references.map((reference) => `${reference.kind}:${reference.record_id}`),
+    'lifecycle reference identity',
+  );
+  unique(
+    lifecycle.references.map((reference) => reference.path.toLowerCase()),
+    'lifecycle reference paths',
+  );
+
+  validateCurrentReferences(lifecycle);
+  validatePhaseRequirements(lifecycle);
 
   return lifecycle;
 }
 
-export function transitionLifecycleState<T extends LifecycleWorkState>(
-  work: T,
-  target: LifecyclePhase,
-  nextAction: string,
-  documentationContext?: DocumentationVerificationContext,
-  admissionHistory: readonly LifecycleArtifactReference[] = [],
-): T {
-  validateLifecycleAggregate(work, admissionHistory);
-  const before = work.lifecycle;
-  requireLifecycle(before.phase !== 'COMPLETE', 'completed lifecycle is immutable');
-  requireLifecycle(legalTransitions.has(`${before.phase}:${target}`), 'illegal lifecycle transition');
-  requireLifecycle(nextAction.trim().length > 0, 'next lifecycle action missing');
-  let references = [...before.references];
-  let seal = before.seal;
-  let assurance = before.assurance;
+function validateWriterCorrectionTarget(before: LifecycleState, target: LifecyclePhase): boolean {
+  if (target !== before.phase || (before.phase !== 'EXECUTE' && before.phase !== 'PLAN')) return false;
 
-  if (target === 'PLAN') requireCurrent(before, 'source_plan', 'acceptance_manifest', 'implementation_scope');
-  // A2b writer correction: the pre-writer frontier is PLAN (the EXECUTE
-  // transition normally happens only in final-assurance preparation, after
-  // its prerequisite stack is appended). The typed writer shape therefore
-  // stays in the frontier phase (PLAN->PLAN, or EXECUTE->EXECUTE when the
-  // frontier already is EXECUTE) and increments only the correction count;
-  // final preparation appends prerequisites and seals exactly as today.
-
-  const writerCorrectionRefs =
-    target === before.phase &&
-    (before.phase === 'EXECUTE' || before.phase === 'PLAN') &&
+  requireLifecycle(
     before.seal === null &&
-    hasCurrentRecord(
-      before,
-      'correction_authorization',
-      `correction_authorization-${before.assurance.correction_count + 1}`,
-    ) &&
-    hasCurrentRecord(before, 'feedback_consumption', `feedback_consumption-${before.assurance.correction_count + 1}`);
+      hasCurrentRecord(
+        before,
+        'correction_authorization',
+        `correction_authorization-${before.assurance.correction_count + 1}`,
+      ) &&
+      hasCurrentRecord(before, 'feedback_consumption', `feedback_consumption-${before.assurance.correction_count + 1}`),
+    'writer correction requires the exact next-generation correction references',
+  );
 
-  if (target === before.phase && (before.phase === 'EXECUTE' || before.phase === 'PLAN'))
-    requireLifecycle(
-      writerCorrectionRefs,
-      'writer correction requires the exact next-generation correction references',
-    );
+  return true;
+}
 
-  if (target === 'EXECUTE' && before.phase === 'PLAN')
-    requireCurrent(
-      before,
-      'execution_approval',
-      'platform_knowledge',
-      'implementation_policy',
-      'change_impact_pre',
-      'documentation_validation',
-    );
+function validateTransitionTarget(
+  work: LifecycleWorkState,
+  target: LifecyclePhase,
+  documentationContext?: DocumentationVerificationContext,
+): void {
+  const before = work.lifecycle;
+
+  if (target === 'EXECUTE' && before.phase === 'PLAN') requireExecutionInputs(before);
 
   if (target === 'VERIFY') {
     requireLifecycle(before.seal !== null && before.seal.sealed_revision === work.revision, 'current seal required');
@@ -561,37 +564,48 @@ export function transitionLifecycleState<T extends LifecycleWorkState>(
       );
     }
   }
+}
 
-  if (writerCorrectionRefs) {
-    // A2b writer correction: the Host authorize middle state carries the exact
-    // next-generation correction references. Only that typed shape may move
-    // within the pre-writer frontier phase (generation increment without a
-    // review-generation bump); an ordinary update never reaches this branch.
-    references = references.map((reference) => {
-      if (reference.disposition !== 'current') return reference;
+function correctedReference(reference: LifecycleArtifactReference): LifecycleArtifactReference {
+  if (reference.disposition !== 'current') return reference;
 
-      if (reference.kind === 'feedback_consumption') return { ...reference, disposition: 'consumed' as const };
+  if (reference.kind === 'feedback_consumption') return { ...reference, disposition: 'consumed' };
 
-      if (reference.kind === 'correction_authorization' || correctionInvalidates.has(reference.kind))
-        return { ...reference, disposition: 'retired' as const };
+  if (reference.kind === 'correction_authorization' || correctionInvalidates.has(reference.kind))
+    return { ...reference, disposition: 'retired' };
 
-      return reference;
-    });
+  return reference;
+}
+
+export function transitionLifecycleState<T extends LifecycleWorkState>(
+  work: T,
+  target: LifecyclePhase,
+  nextAction: string,
+  documentationContext?: DocumentationVerificationContext,
+  admissionHistory: readonly LifecycleArtifactReference[] = [],
+): T {
+  validateLifecycleAggregate(work, admissionHistory);
+  const before = work.lifecycle;
+  requireLifecycle(before.phase !== 'COMPLETE', 'completed lifecycle is immutable');
+  requireLifecycle(legalTransitions.has(`${before.phase}:${target}`), 'illegal lifecycle transition');
+  requireLifecycle(nextAction.trim().length > 0, 'next lifecycle action missing');
+  let references = [...before.references];
+  let seal = before.seal;
+  let assurance = before.assurance;
+
+  if (target === 'PLAN') requirePlanInputs(before);
+  const writerCorrection = validateWriterCorrectionTarget(before, target);
+  validateTransitionTarget(work, target, documentationContext);
+
+  if (writerCorrection) {
+    // A writer correction stays in PLAN or EXECUTE without starting a new review.
+    references = references.map(correctedReference);
     assurance = { ...assurance, correction_count: assurance.correction_count + 1 };
   }
 
   if (target === 'EXECUTE' && (before.phase === 'VERIFY' || before.phase === 'DELIVERY')) {
     requireCurrent(before, 'correction_authorization', 'feedback_consumption');
-    references = references.map((reference) => {
-      if (reference.disposition !== 'current') return reference;
-
-      if (reference.kind === 'feedback_consumption') return { ...reference, disposition: 'consumed' as const };
-
-      if (reference.kind === 'correction_authorization' || correctionInvalidates.has(reference.kind))
-        return { ...reference, disposition: 'retired' as const };
-
-      return reference;
-    });
+    references = references.map(correctedReference);
     seal = null;
     assurance = {
       ...assurance,
@@ -794,6 +808,22 @@ const prerequisiteSupersedeKinds = new Set<LifecycleArtifactKind>([
   'documentation_validation',
 ]);
 
+function canRetirePrerequisite(
+  reference: LifecycleArtifactReference,
+  next: LifecycleArtifactReference,
+  nextDigest: string,
+  after: readonly LifecycleArtifactReference[],
+): boolean {
+  // Only disposition may change, with exactly one current successor of the same kind.
+  return (
+    prerequisiteSupersedeKinds.has(reference.kind) &&
+    reference.disposition === 'current' &&
+    next.disposition === 'retired' &&
+    canonicalJsonDigest({ ...reference, disposition: 'retired' }) === nextDigest &&
+    after.filter((candidate) => candidate.kind === reference.kind && candidate.disposition === 'current').length === 1
+  );
+}
+
 /** Preserve retained references while ordinary lifecycle admission validates new ones. */
 export function validateLifecycleReferencePreservation(
   before: readonly LifecycleArtifactReference[],
@@ -807,28 +837,21 @@ export function validateLifecycleReferencePreservation(
     const next = afterReferences.get(`${reference.kind}:${reference.record_id}`);
     requireLifecycle(next !== undefined, 'lifecycle references are append-only');
 
-    if (canonicalJsonDigest(reference) !== canonicalJsonDigest(next)) {
-      // Successor-joined preparation supersede (typed by the Host lineage
-      // gate): a prior current prerequisite may retire only when a fresh
-      // current replacement of the same singleton kind is present and no
-      // other field changes. Default-deny preserves append-only otherwise.
-      const supersedeAllowed =
-        options?.allowPrerequisiteSupersede === true &&
-        prerequisiteSupersedeKinds.has(reference.kind) &&
-        reference.disposition === 'current' &&
-        next.disposition === 'retired' &&
-        canonicalJsonDigest({ ...reference, disposition: 'retired' }) === canonicalJsonDigest(next) &&
-        after.filter((candidate) => candidate.kind === reference.kind && candidate.disposition === 'current').length ===
-          1;
+    const priorDigest = canonicalJsonDigest(reference);
+    const nextDigest = canonicalJsonDigest(next);
 
-      requireLifecycle(
-        supersedeAllowed ||
-          (reference.kind === 'feedback_consumption' &&
-            reference.disposition === 'current' &&
-            next.disposition === 'consumed' &&
-            canonicalJsonDigest({ ...reference, disposition: 'consumed' }) === canonicalJsonDigest(next)),
-        'lifecycle reference replacement or invalidation requires a typed operation',
-      );
-    }
+    if (priorDigest === nextDigest) continue;
+
+    const supersedeAllowed =
+      options?.allowPrerequisiteSupersede === true && canRetirePrerequisite(reference, next, nextDigest, after);
+
+    requireLifecycle(
+      supersedeAllowed ||
+        (reference.kind === 'feedback_consumption' &&
+          reference.disposition === 'current' &&
+          next.disposition === 'consumed' &&
+          canonicalJsonDigest({ ...reference, disposition: 'consumed' }) === nextDigest),
+      'lifecycle reference replacement or invalidation requires a typed operation',
+    );
   }
 }
