@@ -310,46 +310,62 @@ function validIdentity(value: unknown): value is WorkIdentity {
 function validCoordinationTicket(value: unknown): value is CoordinationTicket {
   if (!exactDataProperties(value, coordinationTicketKeys)) return false;
 
-  return (
-    value.schema === 'CoordinationTicket/v1' &&
+  const validTicketIdentity = () =>
     schemaText(value.ticket_id) &&
     schemaText(value.repository_id) &&
     stringList(value.project_ids) &&
     hash(value.integrations_digest) &&
     schemaText(value.work_id) &&
     schemaText(value.thread_id) &&
-    schemaText(value.source_revision) &&
-    positiveSafeInteger(value.generation) &&
-    positiveSafeInteger(value.sequence) &&
-    stringList(value.contour_keys) &&
-    stringList(value.exclusive_resources) &&
-    (value.status === 'queued' ||
-      value.status === 'active' ||
-      value.status === 'ready_for_handoff' ||
-      value.status === 'released' ||
-      value.status === 'read_only' ||
-      value.status === 'blocked') &&
+    schemaText(value.source_revision);
+
+  const validTicketStatus = () =>
+    value.status === 'queued' ||
+    value.status === 'active' ||
+    value.status === 'ready_for_handoff' ||
+    value.status === 'released' ||
+    value.status === 'read_only' ||
+    value.status === 'blocked';
+
+  const validTicketClaims = () =>
     stringList(value.claim_ids) &&
     (value.expires_at === null || timestamp(value.expires_at)) &&
     stringList(value.active_resources) &&
     stringList(value.blocked_resources) &&
-    timestamp(value.created_at)
+    timestamp(value.created_at);
+
+  return (
+    value.schema === 'CoordinationTicket/v1' &&
+    validTicketIdentity() &&
+    positiveSafeInteger(value.generation) &&
+    positiveSafeInteger(value.sequence) &&
+    stringList(value.contour_keys) &&
+    stringList(value.exclusive_resources) &&
+    validTicketStatus() &&
+    validTicketClaims()
   );
 }
 
 function validCoordinationClaim(value: unknown): value is CoordinationClaim {
   if (!exactDataProperties(value, coordinationClaimKeys)) return false;
 
-  return (
-    value.schema === 'WorkstreamClaim/v1' &&
+  const validClaimIdentity = () =>
     schemaText(value.claim_id) &&
     schemaText(value.ticket_id) &&
     schemaText(value.work_id) &&
     schemaText(value.thread_id) &&
-    positiveSafeInteger(value.generation) &&
+    positiveSafeInteger(value.generation);
+
+  const validClaimStatus = () => {
+    return value.status === 'active' || value.status === 'released' || value.status === 'recovered';
+  };
+
+  return (
+    value.schema === 'WorkstreamClaim/v1' &&
+    validClaimIdentity() &&
     stringList(value.resources) &&
     timestamp(value.lease_expires_at) &&
-    (value.status === 'active' || value.status === 'released' || value.status === 'recovered') &&
+    validClaimStatus() &&
     (value.status !== 'active' || value.resources.length > 0) &&
     timestamp(value.created_at) &&
     timestamp(value.renewed_at)
@@ -470,8 +486,9 @@ function recoveryExecutionTicketMatches(
 ): ticket is CoordinationTicket {
   const resource = `execution:${request.identity.work_id}`;
 
-  return (
-    isPlainRecord(ticket) &&
+  if (!isPlainRecord(ticket)) return false;
+
+  const executionTicketAuthorityMatches = () =>
     ticket.schema === 'CoordinationTicket/v1' &&
     ticket.repository_id === request.identity.repository_id &&
     same(ticket.project_ids, request.identity.project_ids, coordinationComponentJson) &&
@@ -479,7 +496,10 @@ function recoveryExecutionTicketMatches(
     ticket.work_id === request.identity.work_id &&
     ticket.thread_id === request.nativeSessionHandle &&
     ticket.source_revision === source.source_revision &&
-    same(ticket.contour_keys, source.contour_keys, coordinationComponentJson) &&
+    same(ticket.contour_keys, source.contour_keys, coordinationComponentJson);
+
+  return (
+    executionTicketAuthorityMatches() &&
     same(ticket.exclusive_resources, [resource]) &&
     Array.isArray(ticket.claim_ids) &&
     ticket.claim_ids.length === 1 &&
@@ -869,34 +889,43 @@ type RecoveryRequestFields = Omit<CompletedSourceReportRecoveryRequest, 'nextJou
 function validRecoveryRequestFields(value: unknown): value is RecoveryRequestFields {
   if (!exactDataProperties(value, requestKeys)) return false;
 
-  return (
-    value.schema === 'CompletedSourceReportRecoveryRequest/v1' &&
+  const validRecoveryAttempt = () =>
     validIdentity(value.identity) &&
     positiveSafeInteger(value.attempt) &&
     isBoundedText(value.actionId, 256) &&
     isBoundedText(value.issueId, 256) &&
     isBoundedText(value.hostAttemptId, 256) &&
     isBoundedText(value.nativeSessionHandle, 256) &&
-    positiveSafeInteger(value.leaseGeneration) &&
+    positiveSafeInteger(value.leaseGeneration);
+
+  const validRecoveryVersions = () =>
     stateVersion(value.expectedWork) &&
     stateVersion(value.expectedLedger) &&
     stateVersion(value.expectedJournal) &&
-    nonNegativeSafeInteger(value.expectedMaintenanceGeneration) &&
+    nonNegativeSafeInteger(value.expectedMaintenanceGeneration);
+
+  const validRecoveryContinuation = () =>
     isBoundedText(value.initialContinuationId, 256) &&
     hash(value.initialContinuationRequestDigest) &&
     ((value.frontierReceiptId === null && value.frontierRequestDigest === null) ||
-      (isBoundedText(value.frontierReceiptId, 256) && hash(value.frontierRequestDigest))) &&
+      (isBoundedText(value.frontierReceiptId, 256) && hash(value.frontierRequestDigest)));
+
+  const validRecoverySource = () =>
     hash(value.sourceReservationDigest) &&
     hash(value.originalSourceAuthorizationDigest) &&
     hash(value.originalSourceScopeDigest) &&
-    hash(value.evolvedJournalSourceScopeDigest) &&
+    hash(value.evolvedJournalSourceScopeDigest);
+
+  const validRecoveryReport = () =>
     isBoundedText(value.reportId, 256) &&
     hash(value.reportDigest) &&
     hash(value.sourceDiffDigest) &&
     sourcePaths(value.reportSourcePaths) &&
     isBoundedText(value.sourceSnapshotRef, 2048) &&
     isBoundedText(value.sourceDiffRef, 2048) &&
-    sourcePaths(value.changedPaths) &&
+    sourcePaths(value.changedPaths);
+
+  const validRecoveryRuntimeInputs = () =>
     hash(value.oldRuntimeCodeDigest) &&
     runtimePaths(value.oldRuntimeCodePaths) &&
     hash(value.currentRuntimeCodeDigest) &&
@@ -906,12 +935,24 @@ function validRecoveryRequestFields(value: unknown): value is RecoveryRequestFie
     isBoundedText(value.oldInstallRef, 2048) &&
     isBoundedText(value.currentManifestRef, 2048) &&
     hash(value.currentManifestDigest) &&
-    isBoundedText(value.currentInstallRef, 2048) &&
+    isBoundedText(value.currentInstallRef, 2048);
+
+  const validRecoveryUpdateProof = () =>
     isBoundedText(value.systemUpdateRef, 2048) &&
     isBoundedText(value.systemUpdateOperationId, 256) &&
     hash(value.nativeSelfAttestationDigest) &&
     isBoundedText(value.terminalCallerObservationRef, 2048) &&
-    isBoundedText(value.terminalCommandReceiptRef, 2048)
+    isBoundedText(value.terminalCommandReceiptRef, 2048);
+
+  return (
+    value.schema === 'CompletedSourceReportRecoveryRequest/v1' &&
+    validRecoveryAttempt() &&
+    validRecoveryVersions() &&
+    validRecoveryContinuation() &&
+    validRecoverySource() &&
+    validRecoveryReport() &&
+    validRecoveryRuntimeInputs() &&
+    validRecoveryUpdateProof()
   );
 }
 
@@ -921,29 +962,23 @@ function validVerifiedCurrent(
 ): value is CompletedSourceReportRecoveryVerifiedCurrent {
   if (!exactDataProperties(value, verifiedKeys)) return false;
 
-  const terminalValue = value.terminal;
-  const sourceValue = value.source;
-  const oldRuntimeValue = value.oldRuntime;
-  const currentRuntimeValue = value.currentRuntime;
-  const systemUpdateValue = value.systemUpdate;
+  const terminal = value.terminal;
+  const source = value.source;
+  const oldRuntime = value.oldRuntime;
+  const currentRuntime = value.currentRuntime;
+  const systemUpdate = value.systemUpdate;
 
   if (
-    !exactDataProperties(terminalValue, terminalKeys) ||
-    !exactDataProperties(sourceValue, sourceKeys) ||
-    !exactDataProperties(oldRuntimeValue, runtimeKeys) ||
-    !exactDataProperties(currentRuntimeValue, runtimeKeys) ||
-    !exactDataProperties(systemUpdateValue, systemUpdateKeys)
+    !exactDataProperties(terminal, terminalKeys) ||
+    !exactDataProperties(source, sourceKeys) ||
+    !exactDataProperties(oldRuntime, runtimeKeys) ||
+    !exactDataProperties(currentRuntime, runtimeKeys) ||
+    !exactDataProperties(systemUpdate, systemUpdateKeys) ||
+    value.schema !== 'CompletedSourceReportRecoveryVerifiedCurrent/v1'
   )
     return false;
 
-  const terminal = terminalValue;
-  const source = sourceValue;
-  const oldRuntime = oldRuntimeValue;
-  const currentRuntime = currentRuntimeValue;
-  const systemUpdate = systemUpdateValue;
-
-  return (
-    value.schema === 'CompletedSourceReportRecoveryVerifiedCurrent/v1' &&
+  const terminalOwnerMatches = () =>
     isBoundedText(terminal.ownerId, 256) &&
     isBoundedText(terminal.ownerThreadId, 256) &&
     terminal.nativeSessionHandle === request.nativeSessionHandle &&
@@ -951,7 +986,9 @@ function validVerifiedCurrent(
     terminal.actionId === request.actionId &&
     terminal.issueId === request.issueId &&
     terminal.hostAttemptId === request.hostAttemptId &&
-    terminal.leaseGeneration === request.leaseGeneration &&
+    terminal.leaseGeneration === request.leaseGeneration;
+
+  const terminalReportMatches = () =>
     terminal.quiescent === true &&
     terminal.outcome === 'reported_complete' &&
     terminal.callerObservationRef === request.terminalCallerObservationRef &&
@@ -959,28 +996,40 @@ function validVerifiedCurrent(
     terminal.reportId === request.reportId &&
     terminal.reportDigest === request.reportDigest &&
     terminal.sourceDiffDigest === request.sourceDiffDigest &&
-    same(terminal.reportSourcePaths, request.reportSourcePaths) &&
+    same(terminal.reportSourcePaths, request.reportSourcePaths);
+
+  const sourceEvidenceMatches = () =>
     source.reservationDigest === request.sourceReservationDigest &&
     source.authorizationDigest === request.originalSourceAuthorizationDigest &&
     source.originalScopeDigest === request.originalSourceScopeDigest &&
     source.evolvedScopeDigest === request.evolvedJournalSourceScopeDigest &&
     source.snapshotRef === request.sourceSnapshotRef &&
     source.diffRef === request.sourceDiffRef &&
-    same(source.changedPaths, request.changedPaths) &&
+    same(source.changedPaths, request.changedPaths);
+
+  const oldRuntimeMatches = () =>
     oldRuntime.codeDigest === request.oldRuntimeCodeDigest &&
     same(oldRuntime.codePaths, request.oldRuntimeCodePaths) &&
     oldRuntime.manifestRef === request.oldManifestRef &&
     oldRuntime.manifestDigest === request.oldManifestDigest &&
-    oldRuntime.installRef === request.oldInstallRef &&
+    oldRuntime.installRef === request.oldInstallRef;
+
+  const currentRuntimeMatches = () =>
     currentRuntime.codeDigest === request.currentRuntimeCodeDigest &&
     same(currentRuntime.codePaths, request.currentRuntimeCodePaths) &&
     currentRuntime.manifestRef === request.currentManifestRef &&
     currentRuntime.manifestDigest === request.currentManifestDigest &&
-    currentRuntime.installRef === request.currentInstallRef &&
+    currentRuntime.installRef === request.currentInstallRef;
+
+  const updateEvidenceMatches = () =>
     systemUpdate.ref === request.systemUpdateRef &&
     systemUpdate.operationId === request.systemUpdateOperationId &&
-    value.nativeSelfAttestationDigest === request.nativeSelfAttestationDigest
-  );
+    value.nativeSelfAttestationDigest === request.nativeSelfAttestationDigest;
+
+  const reportMatches = () => terminalOwnerMatches() && terminalReportMatches() && sourceEvidenceMatches();
+  const runtimeMatches = () => oldRuntimeMatches() && currentRuntimeMatches() && updateEvidenceMatches();
+
+  return reportMatches() && runtimeMatches();
 }
 
 export function validateCompletedSourceReportRecoveryRequest(value: unknown): CompletedSourceReportRecoveryRequest {
@@ -1399,40 +1448,45 @@ function validCompletedSourceReportRecoveryReceipt(
 ): value is CompletedSourceReportRecoveryReceipt {
   if (!exactDataProperties(value, receiptKeys)) return false;
 
-  const identityValue = value.identity;
-  const workVersionValue = value.work_version;
-  const ledgerVersionValue = value.ledger_version;
-  const journalVersionValue = value.journal_version;
+  const identity = value.identity;
+  const work = value.work_version;
+  const ledger = value.ledger_version;
+  const journal = value.journal_version;
 
-  if (
-    !validIdentity(identityValue) ||
-    !positiveSafeInteger(value.attempt) ||
-    !hash(value.request_digest) ||
-    !hash(value.record_digest) ||
-    !stateVersion(workVersionValue) ||
-    !stateVersion(ledgerVersionValue) ||
-    !stateVersion(journalVersionValue) ||
-    !nonNegativeSafeInteger(value.maintenance_generation)
-  )
-    return false;
-
-  return (
+  const receiptIdentityMatches = () =>
     value.schema === 'CompletedSourceReportRecoveryReceipt/v1' &&
-    same(identityValue, record.identity) &&
+    same(identity, record.identity) &&
     value.attempt === record.attempt &&
     value.action_id === record.request.actionId &&
     value.issue_id === record.request.issueId &&
     value.report_id === record.request.reportId &&
     value.request_digest === record.request_digest &&
-    value.record_digest === sha256Hex(completedSourceReportRecoveryRecordJson(record)) &&
-    same(workVersionValue, record.work_version) &&
-    same(ledgerVersionValue, record.successor_ledger_version) &&
-    same(journalVersionValue, record.journal_version) &&
+    value.record_digest === sha256Hex(completedSourceReportRecoveryRecordJson(record));
+
+  const receiptOutcomeMatches = () =>
     value.maintenance_generation === record.request.expectedMaintenanceGeneration &&
     value.status === 'completed_report_recovered' &&
     value.source_write_rights === false &&
     value.runtime_acceptance === false &&
-    same(value.record, record)
+    same(value.record, record);
+
+  const validVersions = () =>
+    validIdentity(identity) &&
+    positiveSafeInteger(value.attempt) &&
+    hash(value.request_digest) &&
+    hash(value.record_digest) &&
+    stateVersion(work) &&
+    stateVersion(ledger) &&
+    stateVersion(journal) &&
+    nonNegativeSafeInteger(value.maintenance_generation);
+
+  return (
+    validVersions() &&
+    receiptIdentityMatches() &&
+    same(work, record.work_version) &&
+    same(ledger, record.successor_ledger_version) &&
+    same(journal, record.journal_version) &&
+    receiptOutcomeMatches()
   );
 }
 
@@ -1470,6 +1524,22 @@ export function readCompletedSourceReportRecoveryReceiptRecord(
   return validateCompletedSourceReportRecoveryReceipt(value);
 }
 
+function acceptedWriterItem(
+  work: WorkState,
+  item: MastraSessionLedgerState['items'][number],
+  receipt: CompletedSourceReportRecoveryReceipt,
+): boolean {
+  return Boolean(
+    item.issue_id === receipt.issue_id &&
+    item.request.action_id === receipt.action_id &&
+    item.host_reservation &&
+    same(item.host_reservation, receipt.record.original_reservation) &&
+    item.observation?.status === 'reported_complete' &&
+    item.observation.host_attempt_id === receipt.record.request.hostAttemptId &&
+    completedSourceJournalObservationMatches(work, item),
+  );
+}
+
 /** Recognize only the exact durably accepted writer wave; this grants no new issue. */
 export function isAcceptedCompletedSourceWave(
   work: WorkState,
@@ -1483,13 +1553,7 @@ export function isAcceptedCompletedSourceWave(
     journal.research_wave_exposure === undefined &&
     journal.items.length === 1 &&
     item &&
-    item.issue_id === receipt.issue_id &&
-    item.request.action_id === receipt.action_id &&
-    item.host_reservation &&
-    same(item.host_reservation, receipt.record.original_reservation) &&
-    item.observation?.status === 'reported_complete' &&
-    item.observation.host_attempt_id === receipt.record.request.hostAttemptId &&
-    completedSourceJournalObservationMatches(work, item),
+    acceptedWriterItem(work, item, receipt),
   );
 }
 

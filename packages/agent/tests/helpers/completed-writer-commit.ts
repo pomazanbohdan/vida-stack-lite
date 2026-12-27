@@ -11,7 +11,12 @@ import {
 import { admitLocalSessionWork } from '../../src/orchestration/local-work-admission.ts';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
-import { completedSourceReportRecoveryReceiptJson } from '../../src/orchestration/completed-source-report-recovery.ts';
+import {
+  completedSourceReportRecoveryReceiptJson,
+  validateCompletedSourceReportRecoveryRecord,
+  validateCompletedSourceReportRecoveryVerifiedCurrent,
+  type CompletedSourceReportRecoveryRecord,
+} from '../../src/orchestration/completed-source-report-recovery.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { type HostStateStore, type WorkState } from '../../src/host-state.ts';
 import {
@@ -29,6 +34,35 @@ import {
 } from './host-state-test-shared.ts';
 
 import type { CompletedWriter } from './completed-writer-host.ts';
+
+function rejectChangedRuntimePaths(record: CompletedSourceReportRecoveryRecord) {
+  const paths = [...record.request.oldRuntimeCodePaths];
+  const request = { ...record.request, oldRuntimeCodePaths: paths };
+  const verified = record.verified_current;
+  const verifiedCurrent = { ...verified, oldRuntime: { ...verified.oldRuntime, codePaths: paths } };
+
+  const isRecordKey = (key: PropertyKey): key is keyof CompletedSourceReportRecoveryRecord =>
+    Object.hasOwn(record, key);
+
+  const changing = new Proxy(
+    { ...record, request, verified_current: verifiedCurrent },
+    {
+      get(target, key) {
+        if (key === 'verified_current') {
+          paths[0] = '../outside';
+          target.request_digest = canonicalJsonDigest(request);
+        }
+
+        return isRecordKey(key) ? target[key] : undefined;
+      },
+    },
+  );
+
+  expect(() => validateCompletedSourceReportRecoveryRecord(changing)).toThrow('request fields or bounds invalid');
+  expect(() => validateCompletedSourceReportRecoveryVerifiedCurrent(null, request)).toThrow(
+    'request fields or bounds invalid',
+  );
+}
 
 function commitAndCheckHistory(writer: CompletedWriter) {
   const { f, issued, sourceBefore, host, db, before, sourceAfter, observation, controlledEndpoint, recovery } = writer;
@@ -52,6 +86,7 @@ function commitAndCheckHistory(writer: CompletedWriter) {
   expect(readFixtureHostRows(db)).toEqual(persistedBefore);
   setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
   const receipt = host.commitCompletedSourceReportRecovery(recovery.request, recovery.verifyCurrent);
+  rejectChangedRuntimePaths(receipt.record);
   const after = initialSourceState(f);
 
   const persistedRows = () => {
