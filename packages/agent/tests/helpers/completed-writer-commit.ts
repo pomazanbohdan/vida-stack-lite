@@ -10,6 +10,8 @@ import {
 } from './initial-source-work-fixture.ts';
 import { admitLocalSessionWork } from '../../src/orchestration/local-work-admission.ts';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
+import { completedSourceReportRecoveryReceiptJson } from '../../src/orchestration/completed-source-report-recovery.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { type HostStateStore, type WorkState } from '../../src/host-state.ts';
 import {
@@ -118,6 +120,22 @@ function commitAndCheckHistory(writer: CompletedWriter) {
   }
 
   expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 2)).toBeNull();
+
+  const updateReceipt = db.query(
+    'UPDATE agent_host_completed_source_report_recovery SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
+  );
+
+  const substitute = (payload: string) =>
+    updateReceipt.run(payload, sha256Hex(payload), host.workspaceId, f.identity.work_id).changes;
+
+  try {
+    expect(substitute(completedSourceReportRecoveryReceiptJson({ ...receipt, runtime_acceptance: true }))).toBe(1);
+    expect(() => host.readHostStateSnapshot(f.identity)).toThrow('outer receipt differs from its immutable record');
+  } finally {
+    expect(substitute(completedSourceReportRecoveryReceiptJson(receipt))).toBe(1);
+  }
+
+  expect(persistedRows()).toEqual(retainedRows);
 
   const initialHistory = db.query<{ payload: string; digest: string }, [string, string]>(
     'SELECT payload,digest FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=1',

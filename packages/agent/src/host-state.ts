@@ -4544,7 +4544,8 @@ function checkedStoredWork(
     }
 
     if (record.kind === 'completed-source-report-recovery') {
-      const receipt = validateCompletedSourceReportRecoveryReceipt(record.receipt),
+      // The history reader validated the stored receipt. Check its join to this Work snapshot.
+      const receipt = record.receipt,
         transition = receipt.record,
         request = transition.request,
         original = transition.prior_work,
