@@ -2938,49 +2938,44 @@ Source writes, delivery execution and Runtime acceptance retain their
 separate checks. On an unobserved result, inspect current Host and assurance
 readback before retry. Stale versions deny reapplication.
 
-`run --recover-failed-prewriter-owner true` restores only the expired original
-owner of a configured-frontier read-only prewriter wave. Its `inspect` and
-`apply` modes use a strict `FailedPrewriterOwnerRecoveryRequest/v1`, current
-Work/Ledger/Journal and maintenance versions, retained human permission and
-the original protected intake. Every current reviewer must have an exact
-terminal `reported_failed` observation. Unknown outcomes, reservations,
-research effects, started writers and overlapping FIFO claims deny recovery.
-One existing Host transaction retains the full accepted file/resource set,
-creates a fresh ticket and claim, and advances the three state versions.
-It preserves Source/runtime/configuration bindings, original continuation
-bytes, completed history and all failed request/result bodies. It issues no
-reviewer, resets no workflow and grants no Source execution or acceptance.
-Correcting the failed wave remains a separate supported operation.
+### Recovery of an ordinary failed prewriter wave
 
-`run --transition-failed-prewriter true` provides that correction with
-`FailedPrewriterTransitionInput/v1` and `FailedPrewriterTransitionRequest/v1`.
-Inspect binds the original receipt, current Work/Ledger/Journal and maintenance
-versions, original human scope and a verified native/Source endpoint. Apply
-rechecks current Source, configuration and ProjectContext before one existing
-Host transaction. Only exact terminal failed read-only prewriters qualify.
-The actual original Mastra run must still match its suspended beforeimage.
+`run --recover-failed-prewriter-owner true` restores the expired original
+execution owner of an ordinary admitted task. Inspect and apply bind the
+protected intake, retained human Source permission, exact workspace, project
+set, native session, attempt, Work, Ledger, Journal and maintenance versions.
+Require active implementation in unsealed INTAKE with no writer attempt.
+The original ticket and claim cover only execution of this Work.
+Every current item must be an issued read-only `review_source_prewrite`
+request with a matching terminal `reported_failed` observation. Missing,
+mixed or unknown outcomes, reservations, research effects, overlapping owners
+and earlier conflicting queued tickets deny recovery.
 
-The transaction archives the failed wave in a distinct strict
-`FailedPrewriterRecoveryReceipt/v1`, leaves the original continuation receipt
-unchanged, updates current Source/runtime binding and reacquires the full
-resource set with normal FIFO checks. It derives fresh read-only requests from
-the current scope and keeps the original completed prefix. Caller data grants
-no Source capability or acceptance. Status and exact retry read the recorded
-result without reissuing effects; an old report can match only its exact archive.
-The engine, packet and admission readers use an explicit original/recovery
-view. All fresh prewriters must complete before the existing developer suffix
-can resume. Existing active v1 artifacts are not rewritten or reinterpreted.
-The session producer keeps the original run identity and reads its current scope
-from the validated recovery view. It compares the current journal wave with the
-requests returned by the verified engine reader. The immutable original receipt
-does not supply the current scope or corrected reviewer cohort.
-Scope and Acceptance retain their accepted contract revision. The packet and
-preflight readers resolve that revision from the same validated original/recovery
-view, matching current Work, contracts, attempt, run and completed prefix. Trusted
-policy contexts retain this view only in memory and recheck it after awaits.
-New requests, preparation observations and Source permissions still bind current
-Source. An unrelated or stale contract revision denies; this changes no artifact
-format and grants no Source authority.
+Verify the suspended Mastra run, step, complete prefix and current requests
+against the Journal. Source, runtime, configuration, project context, scope
+and accepted contracts must still match admission. No configuration transition,
+installation change or delivered-work continuation is part of this operation.
+Under the producer fence, repeat verification and replace only the expired
+execution ticket and claim in one Host transaction. Advance the three state
+versions and retain the failed Journal payload. Bind the owner recovery to
+this failed wave and the exact predecessor and successor ownership records.
+
+`run --transition-failed-prewriter true` requires that owner recovery and its
+live successor lease. A live lease alone is insufficient. Inspect binds the
+same evidence and current versions. Apply repeats the checks under the Host
+fence and archives the failed wave once per attempt before resetting its
+issuance and results in the same transaction. Preserve the logical requests
+and action IDs from the suspended engine, completed prefix and execution
+owner. The next normal dispatch assigns fresh issue IDs. No operation here
+issues a writer, changes Source, grants file rights or establishes acceptance.
+
+Status and exact retries return the recorded result without reissuing effects.
+Match reports by action and issue together. Only the exact archived body can
+acknowledge an old issue, even after a fresh report or workflow advancement.
+An old observation cannot satisfy a fresh issue. All required fresh prewriters
+must pass before the ordinary writer path can proceed. No legacy recovery
+reader or conversion of retained historical records is authorized by this change.
+
 The failed-wave recovery receipt stores complete immutable v1 components. Its
 serializer canonicalizes each component within ordinary node and byte limits,
 including the component's depth inside the envelope. The recovery receipt and
@@ -4131,12 +4126,8 @@ the transition cannot replace the successor's runtime endpoint. All configured
 Host, packet and engine readers carry this receipt boundary; filtering out old
 history without validating it is forbidden.
 
-A supported failed-prewriter Source recovery separates two code-history segments.
-Validate earlier adoptions against its exact prior Work and later adoptions
-against its successor. The recovery revision cannot also be a code adoption.
-Host, admission, packet and engine readers carry the same retained history.
-The recovery changes no original receipt, approval or accepted result. Missing
-or altered history denies; a caller-provided code digest is not a bridge.
+Ordinary failed-prewriter recovery preserves the admitted runtime code and
+does not create a code adoption or bridge between code-history segments.
 
 Before adoption, `refresh` retargets the SAME prepared plan under its original
 repair ID. It requires the prior request ID. Only the current runtime inventory,
