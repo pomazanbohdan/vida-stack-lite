@@ -140,7 +140,7 @@ function junitCases(xml: string): readonly CaseOutcome[] {
   return cases;
 }
 
-/** Cross-shard proof: same case inventory everywhere, no case executed twice. */
+/** Name shards require identical inventories and exactly one execution per registration. */
 export function shardCoverageFailures(file: string, reports: readonly (readonly CaseOutcome[])[]): string[] {
   const inventory = (cases: readonly CaseOutcome[]): string =>
     cases
@@ -148,7 +148,7 @@ export function shardCoverageFailures(file: string, reports: readonly (readonly 
       .sort()
       .join('\n');
 
-  const executed = new Map<string, number>();
+  const executed = new Set<string>();
   const listed = new Map<string, number>();
   const failures: string[] = [];
   const [first] = reports;
@@ -160,11 +160,21 @@ export function shardCoverageFailures(file: string, reports: readonly (readonly 
 
   for (const entry of first) listed.set(entry.id, (listed.get(entry.id) ?? 0) + 1);
 
-  for (const report of reports)
-    for (const entry of report) if (entry.executed) executed.set(entry.id, (executed.get(entry.id) ?? 0) + 1);
+  for (const report of reports) {
+    const runs = new Map<string, number>();
 
-  for (const [id, count] of executed)
-    if (count > (listed.get(id) ?? 0)) failures.push(`${file}: case executed in more than one shard: ${id}`);
+    for (const entry of report) if (entry.executed) runs.set(entry.id, (runs.get(entry.id) ?? 0) + 1);
+
+    for (const [id, count] of runs) {
+      if (executed.has(id)) failures.push(`${file}: case executed in more than one shard: ${id}`);
+      else if (count !== listed.get(id)) failures.push(`${file}: incomplete registration group: ${id}`);
+
+      executed.add(id);
+    }
+  }
+
+  for (const id of listed.keys())
+    if (!executed.has(id)) failures.push(`${file}: case missing from shard execution: ${id}`);
 
   return failures;
 }

@@ -100,8 +100,8 @@ Each name shard runs in a separate process.
 of the longest files and the exclusive list. Exclusive files run alone first
 because their case deadlines are close to their idle duration. Add a file there
 when it fails only under load. A name shard repeats the file's hooks. The last
-shard selects every unlisted case, and the JUnit reports must show each case
-executed at most once.
+shard selects every unlisted case. JUnit must show exactly one execution per
+registered case across the shards. Keep suites with platform skips unsharded.
 
 Cases without an explicit deadline get 30 seconds, up from 5 in the serial phase
 scripts. Explicit case and hook deadlines are unchanged. The pool uses at most 8

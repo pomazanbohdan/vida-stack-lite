@@ -419,7 +419,9 @@
         "strict stopped capture releases its own rights after separately evidenced readonly drift",
         "A2b gen-N: a second writer authorization after generation 1 is fenced",
         "A2b owned artifacts: parent replacement between create and cleanup surfaces unresolved drift and preserves the originals",
-        "direct stopped Source capture succeeds without synthesis proposal fields"
+        "direct stopped Source capture succeeds without synthesis proposal fields",
+        "exact stopped capture retry permits disjoint progress but rejects later overlapping active and released rights",
+        "public stopped capture preserves failure, rolls back all fields and DDL, then retries without new rights"
       ],
       [
         "A2b F1 chain: recorded zero-change capture reacquires, authorizes PLAN->PLAN, corrective writer changes bytes, downstream validators pass",
@@ -430,7 +432,9 @@
         "A2b cross-config --correct denies precommit before successor commit at both moments, raw DB unchanged",
         "strict stopped capture refuses disguised out-of-scope writer drift without effects",
         "A2b F3b control: recorded partial failure stays denied and fenced with no correction generation files",
-        "strict stopped capture rejects incomplete terminal and foreign external proofs atomically"
+        "strict stopped capture rejects incomplete terminal and foreign external proofs atomically",
+        "A2b FIFO overlap denies reacquisition at the reacquisition boundary, work remains suspended without a ticket",
+        "A2b late conflicting artifact bytes inserted during projection deny and restore this invocation files"
       ]
     ],
     "tests/release-retarget-state.test.ts": [

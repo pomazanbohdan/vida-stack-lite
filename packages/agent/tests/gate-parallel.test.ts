@@ -109,6 +109,18 @@ test('shard reports are rejected when a case runs twice or inventories differ', 
   const skipped = { id: 'case', executed: false };
 
   expect(shardCoverageFailures('file', [[ran], [skipped]])).toEqual([]);
+  expect(shardCoverageFailures('file', [[skipped], [skipped]])).toEqual([
+    'file: case missing from shard execution: case',
+  ]);
+
+  const partial = [ran, skipped];
+  const absent = [skipped, skipped];
+
+  expect(shardCoverageFailures('file', [partial, absent])).toEqual(['file: incomplete registration group: case']);
+  expect(shardCoverageFailures('file', [partial, partial])).toContain(
+    'file: case executed in more than one shard: case',
+  );
+  expect(shardCoverageFailures('file', [[ran, ran], absent])).toEqual([]);
   expect(shardCoverageFailures('file', [[ran], [ran]])).toEqual(['file: case executed in more than one shard: case']);
   expect(shardCoverageFailures('file', [[ran], []])).toEqual(['file: shards reported different case inventories']);
 });
