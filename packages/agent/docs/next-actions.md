@@ -168,7 +168,13 @@ Host зафіксував збій та звільнив оренду без н�
 корекцію покоління 1 і новий `issue_id` дали змогу змінити один файл.
 Обидва валідатори й тестувальник підтвердили результат. Mastra повернула
 `success`, Journal досяг ревізії 21. Host залишився в `PLAN` з активною орендою.
-Закриття Host і приймання користувачем не підтверджені.
+У `report6` та `final-inspect` збіглися ревізія й digest Journal. На момент
+інспекції Host не вимагав recovery. Для переходу `PLAN → EXECUTE → VERIFY`
+потрібна [підготовка фінальної перевірки](../src/orchestration/final-assurance.ts#L1731).
+За чинної оренди [run --prepare-assurance](../bin/run.ts#L7546) звіряє версію
+Journal. Після спливу оренди діє [окрема процедура](system-specification.md#final-assurance-preparation-for-an-expired-terminal-attempt).
+На актуальній поставці перевірити підготовку, незалежні звіти й перехід
+до `DELIVERY`. Закриття Host і приймання користувачем не підтверджені.
 Докази збережено в `.agent/work/vida-a2b2-r43/WORK.md`.
 
 **A2b.1 · повний прогін `7afc20c20`.** На Windows 414 файлів пройшли за
