@@ -911,6 +911,23 @@ export function scopedCrapDispositionProof(
   return result;
 }
 
+export function matchesBudgetDelta<T>(
+  actual: ReadonlySet<string>,
+  retained: ReadonlySet<string>,
+  plan: ReadonlyMap<string, T>,
+): boolean {
+  let count = 0;
+
+  for (const id of actual) {
+    if (retained.has(id)) continue;
+
+    if (!plan.has(id)) return false;
+    count += 1;
+  }
+
+  return count === plan.size;
+}
+
 type VerifiedCoverage = Awaited<ReturnType<typeof validateCoverageReport>>;
 
 export function assertPublishedToolInputs(
@@ -2002,17 +2019,9 @@ async function evaluateCrapGate(verified?: VerifiedCoverage) {
   const currentSourceSet = new Set(sources);
   const baselineSourceSet = new Set(baseSources);
 
-  const addedSources = [...currentSourceSet]
-    .filter((file) => !baselineSourceSet.has(file))
-    .sort((left, right) => left.localeCompare(right));
-
-  const missingSources = [...baselineSourceSet]
-    .filter((file) => !currentSourceSet.has(file))
-    .sort((left, right) => left.localeCompare(right));
-
   if (
-    JSON.stringify(addedSources) !== JSON.stringify([...plan.newSources.keys()].sort()) ||
-    JSON.stringify(missingSources) !== JSON.stringify([...plan.removedSources.keys()].sort())
+    !matchesBudgetDelta(currentSourceSet, baselineSourceSet, plan.newSources) ||
+    !matchesBudgetDelta(baselineSourceSet, currentSourceSet, plan.removedSources)
   )
     throw new Error('Maintained source additions/removals do not match the reviewed budget plan.');
 
@@ -2068,21 +2077,10 @@ async function evaluateCrapGate(verified?: VerifiedCoverage) {
       throw new Error(`Function correspondence names a missing current function: ${budget.current_identity}`);
   }
 
-  const newIds = [...currentIds]
-    .filter((identity) => !retainedCurrentIds.has(identity))
-    .sort((left, right) => left.localeCompare(right));
-
-  const removedIds = [...baselineIds]
-    .filter((identity) => !retainedBaselineIds.has(identity))
-    .sort((left, right) => left.localeCompare(right));
-
-  const plannedNew = [...plan.newFunctions.keys()].sort();
-  const plannedRemoved = [...plan.removed.keys()].sort();
-
-  if (JSON.stringify(newIds) !== JSON.stringify(plannedNew))
+  if (!matchesBudgetDelta(currentIds, retainedCurrentIds, plan.newFunctions))
     throw new Error('New AST functions do not exactly match reviewed budget-plan identities.');
 
-  if (JSON.stringify(removedIds) !== JSON.stringify(plannedRemoved))
+  if (!matchesBudgetDelta(baselineIds, retainedBaselineIds, plan.removed))
     throw new Error('Missing AST functions do not exactly match reviewed removal dispositions.');
 
   if (plan.baselineByCurrent.size !== plan.baselineFunctions.size)

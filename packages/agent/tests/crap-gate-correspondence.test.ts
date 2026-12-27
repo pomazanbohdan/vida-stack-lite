@@ -9,8 +9,22 @@ import {
   assertPublishedToolInputs,
   assertReviewedCurrentSourceBindings,
   latestScopedCrapBudgetRef,
+  matchesBudgetDelta,
   scopedCrapDispositionProof,
 } from '../tooling/crap-gate.ts';
+
+test('budget deltas match exact identities independently of insertion order and locale', () => {
+  const a = 'requireCompletedSnapshotObservations';
+  const b = 'requireCompleteHostSnapshot';
+  const actual = new Set([a, 'kept', b]);
+  const retained = new Set(['kept', 'other']);
+  const matches = (...ids: string[]) => matchesBudgetDelta(actual, retained, new Map(ids.map((id) => [id, 1])));
+
+  expect(matches(b, a)).toBe(true);
+  expect(matches(a, 'kept')).toBe(false);
+  expect(matches(a)).toBe(false);
+  expect(matches(a, b, 'other')).toBe(false);
+});
 
 test('only declared measurement tools absent from the published package may supply overlay bytes', () => {
   const check = (file: string, original: string | null, contract = false) => {
