@@ -1591,20 +1591,6 @@
       "count": 1
     }
   },
-  "tests/stopped-source-capture.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 5
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
-    }
-  },
   "tests/synthetic-coverage-fixture.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
