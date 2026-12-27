@@ -34,7 +34,7 @@ export function readRuntimePackageSourceResourceBytes(
   label: string,
   maxBytes = MAX_RUNTIME_PACKAGE_RESOURCE_BYTES,
 ): Buffer {
-  canonicalPaths([target]);
+  requireCanonicalPath(target);
   requireSnapshot(
     Number.isSafeInteger(maxBytes) && maxBytes > 0 && maxBytes <= MAX_RUNTIME_PACKAGE_RESOURCE_BYTES,
     'runtime package resource byte limit is invalid',
@@ -110,30 +110,26 @@ export interface IssuedScopedSourceSnapshot extends ScopedSourceSnapshot {
   readonly entries: readonly IssuedScopedSourceEntry[];
 }
 
-const persistedScopePathPattern = /^[A-Za-z]:/;
+function isCanonicalPath(value: string): boolean {
+  if (!value.length || value.length > 512 || /^[A-Za-z]:/.test(value)) return false;
 
-function validPersistedScopeText(value: string): boolean {
-  return (
-    value.length > 0 &&
-    value.length <= 512 &&
-    !value.includes('\\') &&
-    !value.startsWith('/') &&
-    !value.endsWith('/') &&
-    !persistedScopePathPattern.test(value) &&
-    !Array.from(value).some((character) => {
-      const code = character.charCodeAt(0);
+  for (let index = 0; index < value.length; index++) {
+    if (value.charCodeAt(index) < 32) return false;
+  }
 
-      return code < 32 || code === 127;
-    })
+  return !value.includes('\\') && !/(?:^|\/)\.{0,2}(?:\/|$)/.test(value);
+}
+
+function requireCanonicalPath(value: string): void {
+  requireSnapshot(
+    isStringValue(value) && isCanonicalPath(value),
+    'scoped source path is not canonical repository-relative',
   );
 }
 
 function validPersistedScopePath(value: unknown, prior: string | undefined): value is string {
   return (
-    isStringValue(value) &&
-    validPersistedScopeText(value) &&
-    value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
-    (prior === undefined || prior < value)
+    isStringValue(value) && isCanonicalPath(value) && !value.includes('\x7f') && (prior === undefined || prior < value)
   );
 }
 
@@ -227,7 +223,7 @@ export function snapshotRuntimeManifestSources(
       value.inputs.length <= 2048,
     'runtime manifest inputs are invalid',
   );
-  canonicalPaths([bundlePath]);
+  requireCanonicalPath(bundlePath);
   const inputs = new Map<string, { bytes: number; sha256: string }>();
 
   for (const input of value.inputs) {
@@ -244,7 +240,7 @@ export function snapshotRuntimeManifestSources(
         SHA256_HEX.test(sha256),
       'runtime manifest input shape is invalid',
     );
-    canonicalPaths([path]);
+    requireCanonicalPath(path);
     requireSnapshot(!inputs.has(path), 'runtime manifest input paths contain duplicates');
     inputs.set(path, { bytes, sha256 });
   }
@@ -334,7 +330,7 @@ export function runtimeEndpointSourceTargets(
   target: ScopedSourceSnapshot,
   installed: ScopedSourceSnapshot,
 ): readonly ScopedSourceEntry[] {
-  canonicalPaths([bundlePath]);
+  requireCanonicalPath(bundlePath);
   requireSnapshot(
     target.digest === installed.digest && compareRuntimeEndpointSnapshots(target, installed).length === 0,
     'runtime target differs from the installed package',
@@ -445,22 +441,12 @@ function canonicalPaths(paths: readonly string[]): readonly string[] {
     'scoped source paths must be a nonempty bounded list',
   );
   const result = [...paths].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
-  requireSnapshot(
-    result.every(
-      (value) =>
-        isStringValue(value) &&
-        value.length > 0 &&
-        value.length <= 512 &&
-        !value.includes('\\') &&
-        !value.startsWith('/') &&
-        !value.endsWith('/') &&
-        !/^[A-Za-z]:/.test(value) &&
-        !Array.from(value).some((character) => character.charCodeAt(0) < 32) &&
-        value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
-    ),
-    'scoped source path is not canonical repository-relative',
-  );
-  requireSnapshot(new Set(result).size === result.length, 'scoped source paths contain duplicates');
+
+  for (const value of result) requireCanonicalPath(value);
+
+  for (let index = 1; index < result.length; index++) {
+    requireSnapshot(result[index] !== result[index - 1], 'scoped source paths contain duplicates');
+  }
 
   return result;
 }
