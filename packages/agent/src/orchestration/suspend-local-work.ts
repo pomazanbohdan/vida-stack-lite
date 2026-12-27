@@ -12,7 +12,13 @@ import type { DocumentationVerificationContext } from '../lifecycle/lifecycle-st
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { terminalReleaseId } from '../contracts/terminal-owner-release-request.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
-import { type AgentRuntimeConfig, loadRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
+import {
+  type AgentRuntimeConfig,
+  type WorkflowStage,
+  type AgentRoleProfile,
+  loadRuntimeConfig,
+  runtimeConfigDigest,
+} from '../config/runtime-config.js';
 import {
   configuredReadonlyAssignment,
   lifecyclePreparationObservationSchema,
@@ -57,6 +63,10 @@ type SuspensionInput = {
 type ConfiguredSuspensionInput = SuspensionInput & { readonly config: AgentRuntimeConfig };
 
 export function suspendLocalWork(input: SuspensionInput): HostStateSnapshot {
+  return suspendLocalWorkCore(input, deliverySuspensionOptions(input));
+}
+
+function deliverySuspensionOptions(input: SuspensionInput): SuspensionOptions {
   if (input.config !== undefined) {
     const configured: ConfiguredSuspensionInput = { ...input, config: input.config },
       failedDelivery = settledDeliveryFailureItem(configured);
@@ -81,11 +91,11 @@ export function suspendLocalWork(input: SuspensionInput): HostStateSnapshot {
         requireSettledDeliveryFailure(configured, work, ledger, failedDelivery);
       }
 
-      return suspendLocalWorkCore(input, { capturedHost: current.host, settledDeliveryFailure: expired });
+      return { capturedHost: current.host, settledDeliveryFailure: expired };
     }
   }
 
-  return suspendLocalWorkCore(input);
+  return {};
 }
 
 export type CompletedSourceWorkflowSuspensionInput = SuspensionInput & {
@@ -135,11 +145,7 @@ export function inspectTerminalOwnerWork(
   return releaseTerminalOwner(input, requestDigest, true);
 }
 
-function releaseTerminalOwner(
-  input: TerminalOwnerSuspensionInput,
-  requestDigest: string,
-  inspectOnly: boolean,
-): HostStateSnapshot {
+function readTerminalOwner(input: TerminalOwnerSuspensionInput, requestDigest: string) {
   const current = input.store.readWorkSessionSnapshot(input.identity, input.journal.state.attempt),
     work = current.host.work,
     state = input.journal.state,
@@ -161,32 +167,46 @@ function releaseTerminalOwner(
       work.binding.config_digest === runtimeConfigDigest(input.config),
     'terminal owner configuration or work binding differs',
   );
+
+  return { host: current.host, work, items };
+}
+
+function requireCompletedOwner(input: TerminalOwnerSuspensionInput, work: WorkState, host: HostStateSnapshot) {
+  requireCompletedSourceWorkflow(input, work);
+  requireSuspension(
+    !input.journal.state.corrective_execution &&
+      work.execution.assignment_attempts.length > 0 &&
+      work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed'),
+    'completed Source owner has unsettled assignment history',
+  );
+
+  if (work.lease) {
+    const ticket = host.ledger?.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
+    requireSuspension(
+      ticket?.expires_at &&
+        Date.parse(ticket.expires_at) <= Date.now() &&
+        sameCoordinationStrings(ticket.exclusive_resources, [`execution:${input.identity.work_id}`]),
+      'completed Source owner requires the exact expired execution ticket',
+    );
+  }
+}
+
+function releaseTerminalOwner(
+  input: TerminalOwnerSuspensionInput,
+  requestDigest: string,
+  inspectOnly: boolean,
+): HostStateSnapshot {
+  const { host, work, items } = readTerminalOwner(input, requestDigest);
   let correctiveExecution: CorrectiveExecution | undefined;
 
   if (input.kind === 'corrective_source_frontier') {
     correctiveExecution = requireCorrectiveTerminalFrontier(input, work, items);
   } else if (input.kind === 'ordinary_completed_writer_failed_test') {
-    requireOrdinaryFailedTest(input, work, current.host);
+    requireOrdinaryFailedTest(input, work, host);
   } else if (input.kind === 'observed_terminal_readonly') {
     requireObservedTerminalReadonly(input, work, items);
   } else {
-    requireCompletedSourceWorkflow(input, work);
-    requireSuspension(
-      !state.corrective_execution &&
-        work.execution.assignment_attempts.length > 0 &&
-        work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed'),
-      'completed Source owner has unsettled assignment history',
-    );
-
-    if (work.lease) {
-      const ticket = current.host.ledger?.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
-      requireSuspension(
-        ticket?.expires_at &&
-          Date.parse(ticket.expires_at) <= Date.now() &&
-          sameCoordinationStrings(ticket.exclusive_resources, [`execution:${input.identity.work_id}`]),
-        'completed Source owner requires the exact expired execution ticket',
-      );
-    }
+    requireCompletedOwner(input, work, host);
   }
 
   const terminalOwner: TerminalOwnerCoreBinding = {
@@ -203,22 +223,18 @@ function releaseTerminalOwner(
     Object.assign(terminalOwner, { verifiedCurrentSource: input.verifiedCurrentSource });
 
   return suspendLocalWorkCore(input, {
-    capturedHost: current.host,
+    capturedHost: host,
     inspectOnly,
     terminalOwner,
   });
 }
 
-function requireOrdinaryFailedTest(
-  input: TerminalOwnerSuspensionInput,
-  work: WorkState,
-  host: HostStateSnapshot,
-): void {
-  const state = input.journal.state,
-    { observed, inert } = settledSessionItems(state),
-    tester = state.items[0],
-    source = input.verifiedCurrentSource;
+const failedTesterFrontier = 'ordinary failed tester frontier, configuration or Source effects differ';
+const failedTesterAction = 'ordinary failed tester action or observation differs';
 
+function requireFailedTester(input: TerminalOwnerSuspensionInput) {
+  const state = input.journal.state;
+  const tester = state.items[0];
   requireSuspension(
     input.journal.resume_status === 'ready_to_resume' &&
       state.step_id !== null &&
@@ -228,8 +244,22 @@ function requireOrdinaryFailedTest(
       tester.observation &&
       tester.observation.status === 'reported_failed' &&
       input.terminalIssue?.action_id === tester.request.action_id &&
-      input.terminalIssue.issue_id === tester.issue_id &&
-      !state.corrective_execution &&
+      input.terminalIssue.issue_id === tester.issue_id,
+    failedTesterFrontier,
+  );
+
+  return { tester, observation: tester.observation };
+}
+
+function requireFailedTesterSource(
+  input: TerminalOwnerSuspensionInput,
+  work: WorkState,
+  inert: readonly SettledWorkflowItem[],
+) {
+  const state = input.journal.state;
+  const source = input.verifiedCurrentSource;
+  requireSuspension(
+    !state.corrective_execution &&
       work.lifecycle.assurance.correction_count === 0 &&
       inert.length === 0 &&
       state.source_scope &&
@@ -238,51 +268,87 @@ function requireOrdinaryFailedTest(
         work.binding.config_digest &&
       work.execution.assignment_attempts.length === 1 &&
       work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed'),
-    'ordinary failed tester frontier, configuration or Source effects differ',
+    failedTesterFrontier,
   );
   compareScopedSourceSnapshots(state.source_scope, source);
 
+  return source;
+}
+
+function requireTesterAssignment(input: TerminalOwnerSuspensionInput, work: WorkState, tester: SettledWorkflowItem) {
   const stage = input.config.workflows[work.binding.workflow_id]?.stages.find(
     (entry) => entry.id === tester.request.stage_id,
   );
 
   const assignment = stage?.assignments[tester.request.assignment_index],
     profile = assignment && input.config.agents.profiles[assignment.profile],
-    tools = profile && input.config.agents.tool_policies[profile.tools_policy],
-    engine = input.engineSnapshot;
+    tools = profile && input.config.agents.tool_policies[profile.tools_policy];
 
   requireSuspension(
     stage?.kind === 'test' &&
       stage.assignments.length === 1 &&
       assignment?.role === tester.request.role &&
       profile?.mutation_scope === 'none' &&
-      tools?.source_write === false &&
-      engine?.run_id === state.run_id &&
+      tools?.source_write === false,
+    failedTesterAction,
+  );
+}
+
+function requireTesterEngine(input: TerminalOwnerSuspensionInput, tester: SettledWorkflowItem) {
+  const state = input.journal.state,
+    engine = input.engineSnapshot;
+
+  requireSuspension(
+    engine?.run_id === state.run_id &&
       engine.status === 'suspended' &&
       engine.step_id === state.step_id &&
       engine.requests.length === 1 &&
-      canonicalJsonDigest(engine.requests[0]) === canonicalJsonDigest(tester.request) &&
-      parseObservedTesterVerdict(tester.observation).status === 'fail' &&
-      observed.length > 1 &&
-      observed.at(-1) === tester &&
-      new Set(observed.map((item) => item.request.action_id)).size === observed.length &&
-      observed.every(
-        (item) =>
-          item.issue_id !== null &&
-          item.observation !== null &&
-          !item.research_activation &&
-          !item.research_normalization &&
-          !item.request.corrective_execution &&
-          item.request.run_id === state.run_id &&
-          item.request.workflow_id === work.binding.workflow_id &&
-          item.request.config_digest === work.binding.config_digest &&
-          item.request.scope_digest === work.binding.work_source_revision &&
-          item.observation.action_id === item.request.action_id &&
-          item.observation.issue_id === item.issue_id &&
-          item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
-      ),
-    'ordinary failed tester action or observation differs',
+      canonicalJsonDigest(engine.requests[0]) === canonicalJsonDigest(tester.request),
+    failedTesterAction,
   );
+
+  return engine;
+}
+
+function matchesObservationIdentity(
+  item: SettledWorkflowItem,
+  observation: NonNullable<SettledWorkflowItem['observation']>,
+) {
+  return observation.action_id === item.request.action_id && observation.issue_id === item.issue_id;
+}
+
+function matchesOrdinaryObservation(
+  item: SettledWorkflowItem,
+  work: WorkState,
+  runId: string,
+): item is SettledWorkflowItem & { observation: NonNullable<SettledWorkflowItem['observation']> } {
+  return (
+    item.issue_id !== null &&
+    item.observation !== null &&
+    !item.research_activation &&
+    !item.research_normalization &&
+    !item.request.corrective_execution &&
+    matchesWorkflowRequest(item.request, work, runId) &&
+    item.request.scope_digest === work.binding.work_source_revision &&
+    matchesObservationIdentity(item, item.observation)
+  );
+}
+
+function matchesWorkflowRequest(request: SettledWorkflowItem['request'], work: WorkState, runId: string) {
+  return (
+    request.run_id === runId &&
+    request.workflow_id === work.binding.workflow_id &&
+    request.config_digest === work.binding.config_digest
+  );
+}
+
+function requireTesterPredecessors(
+  input: TerminalOwnerSuspensionInput,
+  work: WorkState,
+  tester: SettledWorkflowItem,
+  observed: readonly SettledWorkflowItem[],
+  engine: SessionBridgeSnapshot,
+) {
   const predecessors = observed.filter((item) => item !== tester);
   requireSuspension(
     canonicalJsonDigest(engine.observations) === canonicalJsonDigest(predecessors.map((item) => item.observation)),
@@ -298,37 +364,66 @@ function requireOrdinaryFailedTest(
       predecessors.filter((item) => item.host_reservation).length === 1,
     'ordinary failed tester predecessors differ',
   );
-
-  if (work.lease) {
-    const ticket = host.ledger?.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
-    requireSuspension(
-      ticket?.expires_at &&
-        Date.parse(ticket.expires_at) <= Date.now() &&
-        host.ledger?.tickets.filter((entry) => entry.work_id === input.identity.work_id && entry.status === 'active')
-          .length === 1 &&
-        host.ledger.claims.filter((entry) => entry.work_id === input.identity.work_id && entry.status === 'active')
-          .length === 1 &&
-        sameCoordinationStrings(ticket.exclusive_resources, [`execution:${input.identity.work_id}`]),
-      'ordinary failed tester requires the exact expired execution ticket',
-    );
-    requireSuspension(
-      input.store.snapshotHistoricalTaskSourceSources({
-        identity: input.identity,
-        threadId: input.nativeSessionHandle,
-        canonicalHostRoot: input.documentationContext.repository_root,
-        paths: source.entries.map((entry) => entry.path),
-        attempt: state.attempt,
-      }).digest === source.digest,
-      'ordinary failed tester current Source differs from inspected binding',
-    );
-  }
 }
 
-function requireCorrectiveTerminalFrontier(
+function requireExpiredTesterLease(
   input: TerminalOwnerSuspensionInput,
   work: WorkState,
-  items: readonly SettledWorkflowItem[],
-): CorrectiveExecution {
+  host: HostStateSnapshot,
+  source: ScopedSourceSnapshot,
+) {
+  const ticket = host.ledger?.tickets.find((entry) => entry.ticket_id === work.lease?.ticket_id);
+  requireSuspension(
+    ticket?.expires_at &&
+      Date.parse(ticket.expires_at) <= Date.now() &&
+      host.ledger?.tickets.filter((entry) => entry.work_id === input.identity.work_id && entry.status === 'active')
+        .length === 1 &&
+      host.ledger.claims.filter((entry) => entry.work_id === input.identity.work_id && entry.status === 'active')
+        .length === 1 &&
+      sameCoordinationStrings(ticket.exclusive_resources, [`execution:${input.identity.work_id}`]),
+    'ordinary failed tester requires the exact expired execution ticket',
+  );
+  requireSuspension(
+    input.store.snapshotHistoricalTaskSourceSources({
+      identity: input.identity,
+      threadId: input.nativeSessionHandle,
+      canonicalHostRoot: input.documentationContext.repository_root,
+      paths: source.entries.map((entry) => entry.path),
+      attempt: input.journal.state.attempt,
+    }).digest === source.digest,
+    'ordinary failed tester current Source differs from inspected binding',
+  );
+}
+
+function requireOrdinaryFailedTest(
+  input: TerminalOwnerSuspensionInput,
+  work: WorkState,
+  host: HostStateSnapshot,
+): void {
+  const state = input.journal.state;
+  const { observed, inert } = settledSessionItems(state);
+  const { tester, observation } = requireFailedTester(input);
+  const source = requireFailedTesterSource(input, work, inert);
+  requireTesterAssignment(input, work, tester);
+  const engine = requireTesterEngine(input, tester);
+  requireSuspension(
+    parseObservedTesterVerdict(observation).status === 'fail' &&
+      observed.length > 1 &&
+      observed.at(-1) === tester &&
+      new Set(observed.map((item) => item.request.action_id)).size === observed.length &&
+      observed.every(
+        (item) =>
+          matchesOrdinaryObservation(item, work, state.run_id) &&
+          item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
+      ),
+    failedTesterAction,
+  );
+  requireTesterPredecessors(input, work, tester, observed, engine);
+
+  if (work.lease) requireExpiredTesterLease(input, work, host, source);
+}
+
+function requireCorrectiveAuthority(input: TerminalOwnerSuspensionInput, work: WorkState) {
   const state = input.journal.state,
     execution = state.corrective_execution;
 
@@ -353,6 +448,10 @@ function requireCorrectiveTerminalFrontier(
     'corrective authority, persisted frontier or Source effects are unsettled',
   );
 
+  return { execution, engine: input.engineSnapshot };
+}
+
+function correctiveStages(input: TerminalOwnerSuspensionInput, work: WorkState, execution: CorrectiveExecution) {
   const workflow = input.config.workflows[work.binding.workflow_id],
     stages = execution.stage_ids.map((stageId) => workflow?.stages.find((stage) => stage.id === stageId));
 
@@ -366,6 +465,66 @@ function requireCorrectiveTerminalFrontier(
       stages.filter((stage) => stage?.kind === 'test').length === 1,
     'corrective stage subset differs from the configured develop/validate/test frontier',
   );
+
+  return stages;
+}
+
+function matchesCorrectiveRequest(
+  request: SettledWorkflowItem['request'],
+  work: WorkState,
+  execution: CorrectiveExecution,
+  runId: string,
+  role: string,
+) {
+  return (
+    matchesWorkflowRequest(request, work, runId) &&
+    request.corrective_execution !== undefined &&
+    canonicalJsonDigest(request.corrective_execution) === canonicalJsonDigest(execution) &&
+    request.role === role
+  );
+}
+
+function matchesCorrectiveVerdict(stage: WorkflowStage, observation: NonNullable<SettledWorkflowItem['observation']>) {
+  if (stage.kind === 'validate')
+    return observation.status === 'reported_complete' && parseObservedValidatorVerdict(observation).verdict === 'pass';
+
+  return (
+    stage.kind === 'test' &&
+    ['reported_complete', 'reported_failed'].includes(observation.status) &&
+    ((parseObservedTesterVerdict(observation).status === 'pass' && observation.status === 'reported_complete') ||
+      (parseObservedTesterVerdict(observation).status === 'fail' && observation.status === 'reported_failed'))
+  );
+}
+
+function matchesCorrectiveOutcome(
+  stage: WorkflowStage,
+  work: WorkState,
+  item: SettledWorkflowItem,
+  observation: NonNullable<SettledWorkflowItem['observation']>,
+  profile: AgentRoleProfile | undefined,
+  policy: AgentRuntimeConfig['agents']['tool_policies'][string] | undefined,
+) {
+  if (stage.kind === 'develop')
+    return Boolean(
+      profile?.mutation_scope === 'repository_source' &&
+      item.host_reservation &&
+      observation.status === 'reported_complete' &&
+      completedSourceJournalObservationMatches(work, item),
+    );
+
+  if (item.host_reservation || profile?.mutation_scope !== 'none' || policy?.source_write !== false) return false;
+
+  return matchesCorrectiveVerdict(stage, observation);
+}
+
+function requireCorrectiveAssignments(
+  input: TerminalOwnerSuspensionInput,
+  work: WorkState,
+  execution: CorrectiveExecution,
+  stages: readonly (WorkflowStage | undefined)[],
+  items: readonly SettledWorkflowItem[],
+) {
+  const state = input.journal.state;
 
   const expected = stages.flatMap((stage) =>
     stage!.assignments.map((assignment, assignmentIndex) => ({ stage: stage!, assignment, assignmentIndex })),
@@ -387,61 +546,54 @@ function requireCorrectiveTerminalFrontier(
           observation = item.observation;
 
         if (
-          request.run_id !== state.run_id ||
-          request.workflow_id !== work.binding.workflow_id ||
-          request.config_digest !== work.binding.config_digest ||
-          request.corrective_execution === undefined ||
-          canonicalJsonDigest(request.corrective_execution) !== canonicalJsonDigest(execution) ||
-          request.role !== assignment.role ||
+          !matchesCorrectiveRequest(request, work, execution, state.run_id, assignment.role) ||
           !item.issue_id ||
           !observation ||
-          observation.action_id !== request.action_id ||
-          observation.issue_id !== item.issue_id ||
+          !matchesObservationIdentity(item, observation) ||
           item.research_activation ||
           item.research_normalization
         )
           return false;
 
-        if (stage.kind === 'develop')
-          return Boolean(
-            profile?.mutation_scope === 'repository_source' &&
-            item.host_reservation &&
-            observation.status === 'reported_complete' &&
-            completedSourceJournalObservationMatches(work, item),
-          );
-
-        if (item.host_reservation || profile?.mutation_scope !== 'none' || policy?.source_write !== false) return false;
-
-        if (stage.kind === 'validate')
-          return (
-            observation.status === 'reported_complete' && parseObservedValidatorVerdict(observation).verdict === 'pass'
-          );
-
-        return (
-          stage.kind === 'test' &&
-          ['reported_complete', 'reported_failed'].includes(observation.status) &&
-          ((parseObservedTesterVerdict(observation).status === 'pass' && observation.status === 'reported_complete') ||
-            (parseObservedTesterVerdict(observation).status === 'fail' && observation.status === 'reported_failed'))
-        );
+        return matchesCorrectiveOutcome(stage, work, item, observation, profile, policy);
       }),
     'corrective Source assignments or typed Code/test outcomes differ',
   );
+}
+
+function matchesCorrectiveEngine(
+  engine: SessionBridgeSnapshot,
+  tester: SettledWorkflowItem,
+  observation: NonNullable<SettledWorkflowItem['observation']>,
+  observations: readonly SettledWorkflowItem['observation'][],
+) {
+  return engine.status === 'success'
+    ? engine.step_id === null &&
+        engine.requests.length === 0 &&
+        observation.status === 'reported_complete' &&
+        canonicalJsonDigest(engine.observations) === canonicalJsonDigest(observations)
+    : engine.status === 'suspended' &&
+        engine.step_id !== null &&
+        engine.requests.length === 1 &&
+        observation.status === 'reported_failed' &&
+        canonicalJsonDigest(engine.requests[0]) === canonicalJsonDigest(tester.request) &&
+        canonicalJsonDigest(engine.observations) ===
+          canonicalJsonDigest(observations.filter((entry) => entry !== observation));
+}
+
+function requireCorrectiveTerminalFrontier(
+  input: TerminalOwnerSuspensionInput,
+  work: WorkState,
+  items: readonly SettledWorkflowItem[],
+): CorrectiveExecution {
+  const { execution, engine } = requireCorrectiveAuthority(input, work);
+  const stages = correctiveStages(input, work, execution);
+  requireCorrectiveAssignments(input, work, execution, stages, items);
   const tester = items.find((item) => stages.find((stage) => stage?.kind === 'test')?.id === item.request.stage_id);
   requireSuspension(tester?.observation, 'corrective terminal tester observation is missing');
   const observations = items.map((item) => item.observation);
   requireSuspension(
-    input.engineSnapshot.status === 'success'
-      ? input.engineSnapshot.step_id === null &&
-          input.engineSnapshot.requests.length === 0 &&
-          tester.observation.status === 'reported_complete' &&
-          canonicalJsonDigest(input.engineSnapshot.observations) === canonicalJsonDigest(observations)
-      : input.engineSnapshot.status === 'suspended' &&
-          input.engineSnapshot.step_id !== null &&
-          input.engineSnapshot.requests.length === 1 &&
-          tester.observation.status === 'reported_failed' &&
-          canonicalJsonDigest(input.engineSnapshot.requests[0]) === canonicalJsonDigest(tester.request) &&
-          canonicalJsonDigest(input.engineSnapshot.observations) ===
-            canonicalJsonDigest(observations.filter((observation) => observation !== tester.observation)),
+    matchesCorrectiveEngine(engine, tester, tester.observation, observations),
     'corrective engine requests or observations differ from the terminal journal',
   );
 
@@ -518,15 +670,11 @@ function settledDeliveryFailureItem(input: ConfiguredSuspensionInput): SettledWo
   return deliveries.length === 1 ? deliveries[0]! : null;
 }
 
-/** Release only the expired owner of a settled workflow whose exact configured delivery declined.
- * This grants no lease renewal, delivery instruction, source right or task acceptance.
- */
-function requireSettledDeliveryFailure(
-  input: ConfiguredSuspensionInput,
-  work: WorkState,
-  ledger: HostStateSnapshot['ledger'],
-  delivery: SettledWorkflowItem,
-): void {
+const deliveryJournalMismatch = 'settled delivery failure journal, scope or lifecycle is not frozen terminal';
+const deliveryMismatch = 'settled delivery failure is not the exact persisted declined delivery';
+const deliveryLeaseMismatch = 'settled delivery failure owner is not the exact expired ticket and claim';
+
+function requireDeliveryJournal(input: ConfiguredSuspensionInput, work: WorkState, delivery: SettledWorkflowItem) {
   const state = input.journal.state,
     { observed, inert } = settledSessionItems(state);
 
@@ -538,21 +686,17 @@ function requireSettledDeliveryFailure(
       observed.length > 0 &&
       observed.at(-1) === delivery &&
       new Set(observed.map((item) => item.request.action_id)).size === observed.length &&
-      observed.every(
-        (item) =>
-          item.issue_id !== null &&
-          item.observation !== null &&
-          !item.research_activation &&
-          !item.research_normalization &&
-          !item.request.corrective_execution &&
-          item.request.run_id === state.run_id &&
-          item.request.workflow_id === work.binding.workflow_id &&
-          item.request.config_digest === work.binding.config_digest &&
-          item.request.scope_digest === work.binding.work_source_revision &&
-          item.observation.action_id === item.request.action_id &&
-          item.observation.issue_id === item.issue_id,
-      ) &&
-      !state.corrective_execution &&
+      observed.every((item) => matchesOrdinaryObservation(item, work, state.run_id)),
+    deliveryJournalMismatch,
+  );
+
+  return observed;
+}
+
+function requireDeliveryLifecycle(input: ConfiguredSuspensionInput, work: WorkState) {
+  const state = input.journal.state;
+  requireSuspension(
+    !state.corrective_execution &&
       state.source_scope !== undefined &&
       state.source_scope !== null &&
       state.source_scope.digest !== work.binding.work_source_revision &&
@@ -561,8 +705,16 @@ function requireSettledDeliveryFailure(
       work.lifecycle.assurance.delivery_cycle_id === null &&
       work.execution.assignment_attempts.length > 0 &&
       work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed'),
-    'settled delivery failure journal, scope or lifecycle is not frozen terminal',
+    deliveryJournalMismatch,
   );
+}
+
+function requireDeliveryPredecessors(
+  input: ConfiguredSuspensionInput,
+  work: WorkState,
+  delivery: SettledWorkflowItem,
+  observed: readonly SettledWorkflowItem[],
+) {
   const kinds = observed.map((item) => (item === delivery ? 'deliver' : completedWorkflowItemKind(input, work, item)));
   const writers = observed.filter((item) => item.host_reservation);
   requireSuspension(
@@ -574,7 +726,9 @@ function requireSettledDeliveryFailure(
       kinds[observed.indexOf(writers[0]!)] === 'develop',
     'settled delivery failure lacks its unique declined delivery and accepted writer/test predecessors',
   );
+}
 
+function requireDeclinedDelivery(input: ConfiguredSuspensionInput, delivery: SettledWorkflowItem) {
   const request = delivery.request,
     observation = delivery.observation,
     stage = input.config.workflows[request.workflow_id]?.stages.find((entry) => entry.id === request.stage_id),
@@ -585,23 +739,26 @@ function requireSettledDeliveryFailure(
     stage?.kind === 'deliver' &&
       assignment?.role === request.role &&
       profile?.mutation_scope === 'none' &&
-      input.config.agents.tool_policies[profile.tools_policy]?.source_write === false &&
-      !delivery.host_reservation &&
+      input.config.agents.tool_policies[profile.tools_policy]?.source_write === false,
+    deliveryMismatch,
+  );
+  requireSuspension(
+    !delivery.host_reservation &&
       delivery.issue_id !== null &&
       observation !== null &&
       observation.status === 'reported_failed' &&
-      observation.action_id === request.action_id &&
-      observation.issue_id === delivery.issue_id &&
+      matchesObservationIdentity(delivery, observation) &&
       observation.output_digest === canonicalJsonDigest(observation.summary),
-    'settled delivery failure is not the exact persisted declined delivery',
+    deliveryMismatch,
   );
-  const lease = work.lease;
-  requireSuspension(lease !== null, 'settled delivery failure has no owner lease');
+}
 
-  const ticket = ledger?.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
-    claims = (ledger?.claims ?? []).filter((entry) => entry.ticket_id === lease.ticket_id && entry.status === 'active'),
-    resources = [...(ticket?.exclusive_resources ?? [])].sort();
-
+function requireDeliveryTicket(
+  input: ConfiguredSuspensionInput,
+  work: WorkState,
+  lease: NonNullable<WorkState['lease']>,
+  ticket: CoordinationTicket | undefined,
+): asserts ticket is CoordinationTicket {
   requireSuspension(
     ticket?.status === 'active' &&
       ticket.thread_id === input.nativeSessionHandle &&
@@ -612,22 +769,52 @@ function requireSettledDeliveryFailure(
       ticket.integrations_digest === input.identity.integrations_digest &&
       ticket.source_revision === work.binding.work_source_revision &&
       ticket.expires_at !== null &&
-      Date.parse(ticket.expires_at) <= Date.now() &&
-      claims.length === 1 &&
+      Date.parse(ticket.expires_at) <= Date.now(),
+    deliveryLeaseMismatch,
+  );
+}
+
+function requireDeliveryLease(input: ConfiguredSuspensionInput, work: WorkState, ledger: CoordinationLedger) {
+  const lease = work.lease;
+  requireSuspension(lease !== null, 'settled delivery failure has no owner lease');
+
+  const ticket = ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
+    claims = ledger.claims.filter((entry) => entry.ticket_id === lease.ticket_id && entry.status === 'active'),
+    resources = [...(ticket?.exclusive_resources ?? [])].sort();
+
+  requireDeliveryTicket(input, work, lease, ticket);
+  requireSuspension(
+    claims.length === 1 &&
       claims[0]!.thread_id === input.nativeSessionHandle &&
       claims[0]!.work_id === input.identity.work_id &&
       claims[0]!.generation === lease.generation &&
       claims[0]!.lease_expires_at === ticket.expires_at &&
       Date.parse(claims[0]!.lease_expires_at) <= Date.now() &&
       sameCoordinationStrings([...claims[0]!.resources].sort(), resources) &&
-      !(ledger?.claims ?? []).some(
+      !ledger.claims.some(
         (other) =>
           other.ticket_id !== lease.ticket_id &&
           other.status === 'active' &&
           other.resources.some((resource) => resources.includes(resource)),
       ),
-    'settled delivery failure owner is not the exact expired ticket and claim',
+    deliveryLeaseMismatch,
   );
+}
+
+/** Release only the expired owner of a settled workflow whose exact configured delivery declined.
+ * This grants no lease renewal, delivery instruction, source right or task acceptance.
+ */
+function requireSettledDeliveryFailure(
+  input: ConfiguredSuspensionInput,
+  work: WorkState,
+  ledger: CoordinationLedger,
+  delivery: SettledWorkflowItem,
+): void {
+  const observed = requireDeliveryJournal(input, work, delivery);
+  requireDeliveryLifecycle(input, work);
+  requireDeliveryPredecessors(input, work, delivery, observed);
+  requireDeclinedDelivery(input, delivery);
+  requireDeliveryLease(input, work, ledger);
 }
 
 type SettledWorkflowItem = MastraSessionLedgerSnapshot['state']['items'][number];
@@ -939,6 +1126,50 @@ function requireReadonlyBookkeeping(
   }
 }
 
+function matchesSynthesisCapture(
+  target: SettledWorkflowItem,
+  capture: HistoricalTerminalSynthesisCaptureInput['capture'],
+  stage: WorkflowStage | undefined,
+) {
+  return (
+    target.request.action_id === capture.actionId &&
+    target.issue_id === capture.issueId &&
+    target.request.stage_id === 'synthesize_task' &&
+    stage?.kind === 'synthesize' &&
+    stage.produces.includes('ResearchSynthesis/v1') &&
+    target.research_activation &&
+    !target.research_normalization &&
+    !target.host_reservation
+  );
+}
+
+function requireSynthesisCandidate(input: HistoricalSuspensionInput, work: WorkState) {
+  const state = input.journal.state;
+  const capture = input.capture;
+  requireSuspension(capture, 'historical terminal synthesis capture is missing');
+
+  const items = [...state.items, ...state.completed.flatMap((wave) => wave.items)],
+    pending = items.filter((item) => item.issue_id !== null && item.observation === null),
+    target = pending[0],
+    stage =
+      target &&
+      input.config.workflows[target.request.workflow_id]?.stages.find((entry) => entry.id === target.request.stage_id);
+
+  requireSuspension(
+    pending.length === 1 &&
+      target &&
+      matchesSynthesisCapture(target, capture, stage) &&
+      state.source_scope?.digest === work.binding.work_source_revision &&
+      items
+        .filter((item) => item !== target)
+        .every((item) => item.issue_id !== null && item.observation?.status === 'reported_complete') &&
+      work.execution.assignment_attempts.length === 0,
+    'historical synthesis candidate is not one known-terminal unaccepted readonly action',
+  );
+
+  return capture;
+}
+
 function requireHistoricalPredicate(
   input: HistoricalSuspensionInput,
   inspectOnly = false,
@@ -1167,36 +1398,7 @@ function requireHistoricalPredicate(
       );
     else if (input.predicate === 'completed_readonly') requireCompletedReadonly(input);
     else if (input.predicate === 'terminal_synthesis_unaccepted') {
-      const capture = input.capture;
-      requireSuspension(capture, 'historical terminal synthesis capture is missing');
-
-      const items = [...state.items, ...state.completed.flatMap((wave) => wave.items)],
-        pending = items.filter((item) => item.issue_id !== null && item.observation === null),
-        target = pending[0],
-        stage =
-          target &&
-          input.config.workflows[target.request.workflow_id]?.stages.find(
-            (entry) => entry.id === target.request.stage_id,
-          );
-
-      requireSuspension(
-        pending.length === 1 &&
-          target &&
-          target.request.action_id === capture.actionId &&
-          target.issue_id === capture.issueId &&
-          target.request.stage_id === 'synthesize_task' &&
-          stage?.kind === 'synthesize' &&
-          stage.produces.includes('ResearchSynthesis/v1') &&
-          target.research_activation &&
-          !target.research_normalization &&
-          !target.host_reservation &&
-          state.source_scope?.digest === work.binding.work_source_revision &&
-          items
-            .filter((item) => item !== target)
-            .every((item) => item.issue_id !== null && item.observation?.status === 'reported_complete') &&
-          work.execution.assignment_attempts.length === 0,
-        'historical synthesis candidate is not one known-terminal unaccepted readonly action',
-      );
+      const capture = requireSynthesisCandidate(input, work);
       requireReadonlyBookkeeping(input, host, capture);
     } else
       requireSuspension(
