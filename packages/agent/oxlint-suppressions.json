@@ -1022,14 +1022,6 @@
       "count": 2
     }
   },
-  "tests/bun/host-state.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/bun/ordinary-terminal-code-adoption.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
