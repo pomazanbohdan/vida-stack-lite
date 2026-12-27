@@ -310,7 +310,7 @@ const denyStaleSource = async () => {
 };
 
 const denyControllerDrift = async () => {
-  const { f, input, call } = recoveryFixture();
+  const { f, input, call } = recoveryFixture({ fullSource: true });
 
   const prepared = await call('prepare'),
     resumed = { ...input, request: prepared.request };

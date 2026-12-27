@@ -12,6 +12,7 @@ import {
   profileEffectArgs,
   profileOperation,
   profilePlanArgs,
+  recoveryFixture,
   registerRuntimeConfigFixtureCleanup,
   requiredCliString,
   sha,
@@ -34,6 +35,22 @@ const foreignSelector = json({
 });
 
 const timeout = 30_000;
+
+test(
+  'historical recovery rejects byte-only schema drift before beginning the reserved review',
+  () =>
+    withRuntimeConfigFixtureCase(async () => {
+      const { f, input, call } = recoveryFixture();
+      const { request } = await call('prepare');
+      const before = databaseState(f);
+      const schema = f.bundle + '/schemas/agent-runtime-config.v1.schema.json';
+      f.put(schema, readFileSync(path.join(f.root, schema), 'utf8') + '\n');
+
+      await expectRejection(call('begin', { ...input, request }), /request changed/);
+      expect(databaseState(f)).toEqual(before);
+    }, timeout),
+  timeout,
+);
 
 const driftCases = [
   ['source bytes', 'packages/agent/bin/run.ts', '// changed Source', /bundle differs from the approved profile plan/],

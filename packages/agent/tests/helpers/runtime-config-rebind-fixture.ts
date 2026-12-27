@@ -47,7 +47,7 @@ import {
 } from '../../src/orchestration/scoped-source-snapshot.ts';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
 import { compileDevelopmentWorkflow } from '../../src/orchestration/workflow-plan.ts';
-import { runtimeExecutableInventory } from '../../tooling/maintained-source-inventory.ts';
+import { maintainedSourceInventory, runtimeExecutableInventory } from '../../tooling/maintained-source-inventory.ts';
 import type { AgentRuntimeConfig } from '../../src/config/runtime-config.ts';
 import { validateRuntimeInitializationReceipt } from '../../src/config/runtime-initialization-receipt-validation.ts';
 import type { RuntimeInitializationReceipt } from '../../src/config/initialization-record.ts';
@@ -180,7 +180,8 @@ function resetSourceCorrectionNativeRuntime(): void {
   }
 }
 
-export const source = process.env.VIDA_CONFIG_REBIND_TEST_BUNDLE ?? path.resolve(import.meta.dirname, '../..');
+const externalBundle = process.env.VIDA_CONFIG_REBIND_TEST_BUNDLE;
+export const source = externalBundle ?? path.resolve(import.meta.dirname, '../..');
 
 type RuntimeFixture = {
   root: string;
@@ -195,6 +196,7 @@ type RuntimeFixture = {
 type HistoricalFixture = ReturnType<typeof historicalFixture>;
 
 type RecoveryFixtureOptions = {
+  fullSource?: boolean;
   configuredContext?: boolean;
   markerlessExcerpt?: boolean;
   aggregateContext?: boolean;
@@ -1228,20 +1230,13 @@ export function expectMissingFixtureContextRead(error: unknown, label: string, e
   }
 }
 
-export function recoveryFixture({
-  configuredContext = false,
-  markerlessExcerpt = false,
-  aggregateContext = false,
-}: {
-  configuredContext?: boolean;
-  markerlessExcerpt?: boolean;
-  aggregateContext?: boolean;
-} = {}): RecoveryFixtureResult {
-  const { f, request, state, configuredContexts } = historicalFixture('unknown_readonly', {
-    configuredContext,
-    markerlessExcerpt,
-    aggregateContext,
-  });
+export function recoveryFixture(
+  options: Pick<
+    RecoveryFixtureOptions,
+    'configuredContext' | 'markerlessExcerpt' | 'aggregateContext' | 'fullSource'
+  > = {},
+): RecoveryFixtureResult {
+  const { f, request, state, configuredContexts } = historicalFixture('unknown_readonly', options);
 
   const input: RecoveryReviewInput = {
     identity: request.identity,
@@ -1557,10 +1552,26 @@ export function defaultProfileConfig() {
   );
 }
 
+// Historical records bind real source bytes. The CLI runs from the executing package.
+function historicalSourceFiles() {
+  const { publicBinSources, bunCoverageSources } = maintainedSourceInventory(source);
+
+  return [
+    'package.json',
+    'tooling/maintained-source-inventory.ts',
+    ...publicBinSources,
+    ...bunCoverageSources,
+    'schemas/runtime-initialization.v1.schema.json',
+    'schemas/agent-runtime-config.v1.schema.json',
+    'schemas/work-state.v1.schema.json',
+    'schemas/coordination-ledger.v1.schema.json',
+  ];
+}
+
 export function fixture({
   sourceMode = false,
   extraProject = false,
-}: { sourceMode?: boolean; extraProject?: boolean } = {}): RuntimeFixture {
+}: { sourceMode?: boolean | 'historical'; extraProject?: boolean } = {}): RuntimeFixture {
   const fixtureRoot = process.env.VIDA_CONFIG_REBIND_FIXTURE_ROOT ?? tmpdir();
   const root = mkdtempSync(path.join(fixtureRoot, 'fixture-'));
   fixtureRoots.push(root);
@@ -1609,7 +1620,12 @@ export function fixture({
 
     const directories = new Set<string>();
 
-    for (const file of runtimeExecutableInventory(source)) {
+    const files =
+      sourceMode === 'historical' && externalBundle === undefined
+        ? historicalSourceFiles()
+        : runtimeExecutableInventory(source);
+
+    for (const file of files) {
       const target = path.join(root, bundle, file);
       const parent = path.dirname(target);
 
@@ -3290,9 +3306,10 @@ export function historicalFixture(
     aggregateContext = false,
     officialDocs = false,
     includeExecutionResource = false,
+    fullSource = false,
   }: RecoveryFixtureOptions = {},
 ): HistoricalFixtureResult {
-  const f = fixture({ sourceMode: true });
+  const f = fixture({ sourceMode: fullSource ? true : 'historical' });
   const extraContextIds = aggregateContext ? ['aggregate-context-one', 'aggregate-context-two'] : [];
 
   if (predicate === 'unknown_readonly' && !officialDocs) {
