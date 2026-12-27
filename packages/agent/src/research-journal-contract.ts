@@ -2425,6 +2425,24 @@ function instructionSelectors(item: JsonRecord, failed: ReadonlySet<string> | un
   return { triggers, phases, lanes };
 }
 
+function checkedInstructionContent(item: JsonRecord, sourceDigest: string, summaryDigest: string): string {
+  const content = text(item.content, 'instruction content', 65_536);
+
+  if (Buffer.byteLength(content, 'utf8') > Number(item.max_bytes))
+    fail('instruction content exceeds max_bytes', 'GAP-INSTRUCTION-SOURCE-BOUND-001');
+
+  if (content.includes('/vida-'))
+    fail('instruction content contains forbidden command alias', 'GAP-INSTRUCTION-REGISTRY-SECURITY-001');
+
+  if (sha256(content) !== sourceDigest) fail('instruction source digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
+
+  const summaryHash = content.length <= 512 ? sourceDigest : sha256(content.slice(0, 512));
+
+  if (summaryHash !== summaryDigest) fail('instruction summary digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
+
+  return content;
+}
+
 function validateInstructionEntry(value: CanonicalJsonValue): ResearchDecisionInstruction {
   const item = asRecord(value, 'instruction');
 
@@ -2454,19 +2472,7 @@ function validateInstructionEntry(value: CanonicalJsonValue): ResearchDecisionIn
 
   const privacy = enumValue(item.privacy, ['public', 'internal', 'sensitive_redacted'], 'instruction privacy');
   const status = enumValue(item.status, ['active', 'disabled'], 'instruction status');
-  const content = text(item.content, 'instruction content', 65_536);
-
-  if (Buffer.byteLength(content, 'utf8') > Number(item.max_bytes))
-    fail('instruction content exceeds max_bytes', 'GAP-INSTRUCTION-SOURCE-BOUND-001');
-
-  if (content.includes('/vida-'))
-    fail('instruction content contains forbidden command alias', 'GAP-INSTRUCTION-REGISTRY-SECURITY-001');
-
-  if (sha256(content) !== sourceDigest) fail('instruction source digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
-
-  const summaryHash = content.length <= 512 ? sourceDigest : sha256(content.slice(0, 512));
-
-  if (summaryHash !== summaryDigest) fail('instruction summary digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
+  const content = checkedInstructionContent(item, sourceDigest, summaryDigest);
 
   if (!parsed.success) fail('instruction entry shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 

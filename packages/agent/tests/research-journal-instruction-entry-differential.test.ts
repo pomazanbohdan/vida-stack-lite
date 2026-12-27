@@ -283,18 +283,30 @@ describe('validateInstructionEntry entry own-field gates (via the registry publi
       }),
     ).toEqual({ message: 'instruction content exceeds max_bytes', code: SOURCE_BOUND });
 
-    // the boundary itself passes: byteLength exactly max_bytes
-    const content = 'x'.repeat(1024);
+    const prefix = 'ї'.repeat(511) + 'x';
+    const content = prefix + 'y';
 
-    const out = entrySuccess((row) => {
-      row.content = content;
-      row.max_bytes = 1024;
-      row.source_sha256 = sha256(content);
-      row.summary_sha256 = sha256(content.slice(0, 512));
-    });
+    expect(
+      entryFailure((row) => {
+        row.content = content + 'z';
+        row.max_bytes = 1024;
+      }),
+    ).toEqual({ message: 'instruction content exceeds max_bytes', code: SOURCE_BOUND });
 
-    expect(out.instructions[0]?.max_bytes).toBe(1024);
-    expect(out.instructions[0]?.content).toBe(content);
+    for (const [input, summary] of [
+      [content, prefix],
+      ['x'.repeat(1024), 'x'.repeat(512)],
+    ] as const) {
+      const out = entrySuccess((row) => {
+        row.content = input;
+        row.max_bytes = 1024;
+        row.source_sha256 = sha256(input);
+        row.summary_sha256 = sha256(summary);
+      });
+
+      expect(out.instructions[0]?.max_bytes).toBe(1024);
+      expect(out.instructions[0]?.content).toBe(input);
+    }
   });
 
   test('forbidden command alias fires ahead of the digest gates', () => {
