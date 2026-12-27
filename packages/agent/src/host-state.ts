@@ -1694,6 +1694,463 @@ function validSourcePresenceEntry(entry: StoppedSourceCandidatePresenceEntry): b
   );
 }
 
+type StoppedCaptureInput = Omit<
+  Parameters<HostStateStore['captureStoppedSourceObservation']>[0],
+  'verifyCurrent' | 'fault'
+>;
+
+type StoppedObservation = NonNullable<StoppedCaptureInput['observation']>;
+
+type StoppedReservation = NonNullable<MastraLedgerItem['host_reservation']>;
+
+type StoppedTerminalInventory = StoppedSourceDriftCandidate['terminal_inventory'];
+
+function validStoppedActor(actor: StoppedTerminalInventory['actors'][number]): boolean {
+  return (
+    isPlainRecord(actor) &&
+    hasExactSourceCandidateKeys(actor, ['actor_id', 'changed_paths', 'in_scope_paths']) &&
+    isStringValue(actor.actor_id) &&
+    isStringArray(actor.changed_paths) &&
+    isStringArray(actor.in_scope_paths)
+  );
+}
+
+function validStoppedTerminal(inventory: StoppedTerminalInventory): boolean {
+  return (
+    isPlainRecord(inventory) &&
+    hasExactSourceCandidateKeys(inventory, ['actors', 'entries', 'schema']) &&
+    inventory.schema === 'StoppedSourceTerminalActorInventory/v1' &&
+    Array.isArray(inventory.entries) &&
+    inventory.entries.every((entry: StoppedSourceCandidatePresenceEntry) => validSourcePresenceEntry(entry)) &&
+    Array.isArray(inventory.actors) &&
+    inventory.actors.length > 0 &&
+    inventory.actors.every(validStoppedActor) &&
+    new Set(inventory.actors.map((actor: { readonly actor_id: string }) => actor.actor_id)).size ===
+      inventory.actors.length
+  );
+}
+
+function validStoppedExternalChange(change: StoppedSourceDriftCandidate['external_changes'][number]): boolean {
+  return (
+    isPlainRecord(change) &&
+    hasExactSourceCandidateKeys(change, [
+      'actor_id',
+      'before',
+      'current',
+      'event_ref',
+      'observed_at',
+      'path',
+      'terminal',
+    ]) &&
+    isStringValue(change.path) &&
+    isStringValue(change.actor_id) &&
+    isStringValue(change.event_ref) &&
+    isStringValue(change.observed_at) &&
+    Number.isFinite(Date.parse(change.observed_at)) &&
+    [change.before, change.terminal, change.current].every((entry) => validSourcePresenceEntry(entry))
+  );
+}
+
+function validateStoppedDriftEvidence(drift: StoppedSourceDriftCandidate): void {
+  requireState(
+    isStringValue(drift.source_io_ended_at) &&
+      Number.isFinite(Date.parse(drift.source_io_ended_at)) &&
+      validStoppedTerminal(drift.terminal_inventory) &&
+      Array.isArray(drift.external_changes) &&
+      drift.external_changes.every(validStoppedExternalChange),
+    'stopped-source drift evidence invalid',
+  );
+}
+
+function validateStoppedCandidate(candidate: StoppedCaptureInput['candidateSnapshot']): void {
+  requireState(
+    (candidate?.schema === 'UnverifiedSourceSnapshot/v1' ||
+      candidate?.schema === 'StoppedSourceCandidatePresence/v1' ||
+      candidate?.schema === 'StoppedSourceDriftCandidate/v1') &&
+      Array.isArray(candidate.entries),
+    'unverified candidate inventory required',
+  );
+
+  if (candidate.schema === 'UnverifiedSourceSnapshot/v1') return;
+  requireState(
+    isPlainRecord(candidate) &&
+      hasExactSourceCandidateKeys(candidate, [
+        'entries',
+        'schema',
+        ...(candidate.schema === 'StoppedSourceDriftCandidate/v1'
+          ? ['external_changes', 'source_io_ended_at', 'terminal_inventory']
+          : []),
+      ]) &&
+      candidate.entries.every(validSourcePresenceEntry),
+    'presence candidate inventory invalid',
+  );
+
+  if (candidate.schema === 'StoppedSourceDriftCandidate/v1') validateStoppedDriftEvidence(candidate);
+}
+
+function stoppedCaptureObservation(input: StoppedCaptureInput, verifyCurrent: () => void) {
+  requireState(
+    input.attempt > 0 && Number.isSafeInteger(input.attempt) && isFunctionValue(verifyCurrent),
+    'stopped-source capture input invalid',
+  );
+  requireState(
+    input.terminalEvidence?.schema === 'StoppedSourceTerminalEvidence/v1' &&
+      input.terminalEvidence.terminal === 'partial_stopped' &&
+      [
+        input.terminalEvidence.native_actor,
+        input.terminalEvidence.observation_ref,
+        input.terminalEvidence.owner_decision_ref,
+      ].every((value) => isStringValue(value) && value.trim().length > 0),
+    'actual attributable stopped-source terminal evidence required',
+  );
+
+  return stoppedPartialObservation(input.observation);
+}
+
+function stoppedPartialObservation(observation: StoppedCaptureInput['observation']) {
+  if (
+    !(
+      observation?.schema === 'VidaSessionObservation/v1' &&
+      observation.status === 'reported_failed' &&
+      observation.host_attempt_id &&
+      observation.output_digest === canonicalJsonDigest(observation.summary) &&
+      Array.isArray(observation.changed_paths) &&
+      Array.isArray(observation.evidence_refs)
+    )
+  )
+    throw new HostStateError('stopped-source partial observation required');
+
+  return observation;
+}
+
+function stoppedCaptureOwner(before: HostStateSnapshot, input: StoppedCaptureInput) {
+  const { work, ledger } = before;
+  matchesExpected(before.workVersion, input.expectedWork);
+  matchesExpected(before.ledgerVersion, input.expectedLedger);
+
+  if (!(work && ledger && work.execution.status === 'active' && work.lease?.thread_id === input.nativeSessionHandle))
+    throw new HostStateError('stopped-source original owner differs');
+
+  return { work, ledger, lease: work.lease };
+}
+
+function stoppedCaptureTicket(ledger: CoordinationLedger, lease: NonNullable<WorkState['lease']>) {
+  const ticket = ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
+    claims = ledger.claims.filter((entry) => entry.ticket_id === lease.ticket_id && entry.status === 'active');
+
+  requireState(
+    ticket?.status === 'active' &&
+      ticket.thread_id === lease.thread_id &&
+      ticket.generation === lease.generation &&
+      claims.length === 1 &&
+      claims[0]!.generation === lease.generation &&
+      claims[0]!.thread_id === lease.thread_id &&
+      ticket.exclusive_resources.some((resource) => resource.startsWith('file:')),
+    'stopped-source original rights differ',
+  );
+
+  return ticket;
+}
+
+function stoppedCaptureJournal(
+  row: ReturnType<typeof readWorkspaceMastraSqlRow>,
+  input: StoppedCaptureInput,
+  work: WorkState,
+) {
+  if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
+    throw new HostStateError('stopped-source journal CAS differs');
+  const state = parseMastraSessionLedgerState(row.value);
+  requireState(
+    canonicalJsonDigest(state) === row.digest &&
+      state.work_id === input.identity.work_id &&
+      state.attempt === input.attempt &&
+      state.run_id === work.execution.run_id,
+    'stopped-source journal identity differs',
+  );
+
+  return { state, row };
+}
+
+function stoppedIssuedReservation(
+  state: MastraSessionLedgerState,
+  input: StoppedCaptureInput,
+  observation: StoppedObservation,
+  lease: NonNullable<WorkState['lease']>,
+) {
+  const item = state.items.find((entry) => entry.request.action_id === observation.action_id),
+    reservation = item?.host_reservation;
+
+  if (
+    !(
+      item &&
+      item.issue_id === observation.issue_id &&
+      reservation &&
+      sameJson(reservation.receipt.identity, input.identity) &&
+      sameJson(reservation.receipt.attempt.lease, lease) &&
+      reservation.receipt.attempt.attempt_id === observation.host_attempt_id
+    )
+  )
+    throw new HostStateError('stopped-source exact issued reservation required');
+
+  return { item, reservation };
+}
+
+function stoppedRecordedFailure(item: MastraLedgerItem, input: StoppedCaptureInput, observation: StoppedObservation) {
+  const recordedFailure = item.observation !== null;
+
+  if (recordedFailure) {
+    requireState(
+      sameJson(item.observation, observation) &&
+        observation.changed_paths?.length === 0 &&
+        input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1' &&
+        input.candidateSnapshot.external_changes.length === 0,
+      'stopped-source recorded failure requires the exact observation and complete zero-effect proof',
+    );
+  } else {
+    requireState(
+      observation.evidence_refs.includes(input.terminalEvidence.observation_ref),
+      'stopped-source partial observation required',
+    );
+  }
+
+  return recordedFailure;
+}
+
+function stoppedInvocationMatches(reservation: StoppedReservation, work: WorkState): boolean {
+  return (
+    reservation.approvalAction === 'source.write' &&
+    reservation.invocation.profile.mutation_scope === 'repository_source' &&
+    reservation.invocation.profile.egress_policy === 'none' &&
+    sameJson(reservation.invocation.workContext.binding, work.binding) &&
+    reservation.request.workItemId === work.binding.lifecycle_work_id &&
+    reservation.request.configDigest === work.binding.config_digest &&
+    reservation.request.workflowId === work.binding.workflow_id &&
+    reservation.request.teamId === work.binding.team_id
+  );
+}
+
+function stoppedAssignmentMatches(reservation: StoppedReservation, item: MastraLedgerItem): boolean {
+  return (
+    reservation.request.stageId === item.request.stage_id &&
+    reservation.request.assignmentIndex === item.request.assignment_index &&
+    reservation.receipt.attempt.request_digest === reservation.requestDigest &&
+    reservation.receipt.attempt.stage_id === item.request.stage_id &&
+    reservation.receipt.attempt.assignment_index === item.request.assignment_index
+  );
+}
+
+function validateStoppedInvocation(
+  reservation: StoppedReservation,
+  item: MastraLedgerItem,
+  work: WorkState,
+  state: MastraSessionLedgerState,
+  input: StoppedCaptureInput,
+  observation: StoppedObservation,
+): void {
+  requireState(
+    stoppedInvocationMatches(reservation, work) &&
+      stoppedAssignmentMatches(reservation, item) &&
+      item.request.config_digest === work.binding.config_digest &&
+      item.request.scope_digest === state.source_scope?.digest &&
+      state.source_scope?.digest === work.binding.work_source_revision &&
+      input.terminalEvidence.native_actor === observation.agent_id,
+    'stopped-source protected original invocation binding differs',
+  );
+  requireState(
+    state.items.every(
+      (entry) =>
+        entry === item ||
+        (entry.issue_id === null &&
+          entry.observation === null &&
+          !entry.host_reservation &&
+          !entry.research_activation &&
+          !entry.research_normalization),
+    ),
+    'other issued outcome remains pending',
+  );
+  requireState(
+    work.execution.assignment_attempts.every(
+      (entry) => entry.attempt_id === observation.host_attempt_id || ['completed', 'no_effect'].includes(entry.status),
+    ),
+    'another Host effect remains unresolved',
+  );
+}
+
+type StoppedOriginalLookup = (path: string) => ScopedSourceSnapshot['entries'][number] | undefined;
+
+function canIndexStoppedPaths(entries: readonly unknown[]): boolean {
+  return Array.isArray(entries) && !entries.includes(null) && !entries.includes(undefined);
+}
+
+function stoppedPathLookup<T extends { readonly path: string }>(entries: readonly T[]) {
+  // Preserve find's first match and error order for malformed persisted inventories.
+  if (!canIndexStoppedPaths(entries)) return (path: string) => entries.find((entry) => entry.path === path);
+  const byPath = new Map<string, T>();
+
+  for (const entry of entries) {
+    if (!byPath.has(entry.path)) byPath.set(entry.path, entry);
+  }
+
+  return (path: string) => byPath.get(path);
+}
+
+function stoppedPresenceChanges(
+  entries: readonly StoppedSourceCandidatePresenceEntry[],
+  originalAt: StoppedOriginalLookup,
+  missingPath: string,
+): string[] {
+  return entries
+    .flatMap((entry) => {
+      const old = originalAt(entry.path);
+
+      if (!old) throw new HostStateError(missingPath);
+
+      const changed =
+        entry.presence === 'present'
+          ? !old.exists || old.bytes !== entry.size || old.sha256 !== entry.sha256
+          : old.exists;
+
+      return changed ? [entry.path] : [];
+    })
+    .sort();
+}
+
+function stoppedCandidateChanges(
+  candidateSnapshot: StoppedCaptureInput['candidateSnapshot'],
+  originalAt: StoppedOriginalLookup,
+): string[] {
+  if (candidateSnapshot.schema !== 'UnverifiedSourceSnapshot/v1')
+    return stoppedPresenceChanges(
+      candidateSnapshot.entries,
+      originalAt,
+      'candidate inventory path differs from original scope',
+    );
+
+  return candidateSnapshot.entries
+    .flatMap((entry) => {
+      const old = originalAt(entry.path);
+
+      if (!(old && hashPattern.test(entry.sha256) && Number.isSafeInteger(entry.size) && entry.size >= 0))
+        throw new HostStateError('candidate inventory invalid');
+
+      return old.sha256 !== entry.sha256 ? [entry.path] : [];
+    })
+    .sort();
+}
+
+function stoppedExternalChangesMatch(
+  drift: StoppedSourceDriftCandidate,
+  originalAt: StoppedOriginalLookup,
+  currentAt: (path: string) => StoppedSourceCandidatePresenceEntry | undefined,
+  work: WorkState,
+  external: string[],
+  allPaths: string[],
+): boolean {
+  const actors = drift.terminal_inventory.actors;
+
+  return (
+    sameJson(drift.entries.map((entry) => entry.path).sort(), allPaths) &&
+    sameJson(drift.external_changes.map((entry) => entry.path).sort(), external) &&
+    new Set(drift.external_changes.map((entry) => entry.path)).size === external.length &&
+    drift.external_changes.every((change) => {
+      const old = originalAt(change.path),
+        terminal = stoppedOriginalPresence(change.path, old),
+        current = currentAt(change.path);
+
+      return (
+        old !== undefined &&
+        !work.binding.implementation_paths.includes(change.path) &&
+        !actors.some((actor) => actor.actor_id === change.actor_id) &&
+        Date.parse(change.observed_at) > Date.parse(drift.source_io_ended_at) &&
+        sameJson(change.before, terminal) &&
+        sameJson(change.terminal, terminal) &&
+        current !== undefined &&
+        sameJson(change.current, current)
+      );
+    })
+  );
+}
+
+function stoppedOriginalPresence(path: string, old: ScopedSourceSnapshot['entries'][number] | undefined) {
+  return { path, presence: old?.exists ? 'present' : 'absent', sha256: old?.sha256 ?? null, size: old?.bytes ?? null };
+}
+
+function validateStoppedChanges(
+  candidateSnapshot: StoppedCaptureInput['candidateSnapshot'],
+  original: ScopedSourceSnapshot,
+  work: WorkState,
+  observation: StoppedObservation,
+): void {
+  requireState(
+    candidateSnapshot.entries.length === original.entries.length &&
+      new Set(candidateSnapshot.entries.map((entry) => entry.path)).size === original.entries.length,
+    'candidate inventory incomplete or duplicated',
+  );
+
+  const originalAt = stoppedPathLookup(original.entries);
+  const changes = stoppedCandidateChanges(candidateSnapshot, originalAt);
+
+  if (candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1') {
+    const drift = candidateSnapshot,
+      currentAt = stoppedPathLookup(drift.entries),
+      terminalEntries = drift.terminal_inventory.entries,
+      terminalChanged = stoppedPresenceChanges(
+        terminalEntries,
+        originalAt,
+        'terminal inventory path differs from original scope',
+      ),
+      writable = terminalChanged.filter((value) => work.binding.implementation_paths.includes(value)).sort(),
+      external = changes.filter((value) => !work.binding.implementation_paths.includes(value)).sort(),
+      actors = drift.terminal_inventory.actors,
+      actorChanged = [...new Set(actors.flatMap((actor) => actor.changed_paths))].sort(),
+      allPaths = original.entries.map((entry) => entry.path).sort();
+
+    requireState(
+      sameJson(terminalEntries.map((entry) => entry.path).sort(), allPaths) &&
+        terminalChanged.every((value) => work.binding.implementation_paths.includes(value)) &&
+        terminalEntries.every((entry) => {
+          const old = originalAt(entry.path),
+            current = currentAt(entry.path);
+
+          return work.binding.implementation_paths.includes(entry.path)
+            ? sameJson(entry, current)
+            : old !== undefined &&
+                (entry.presence === 'present'
+                  ? old.exists && old.bytes === entry.size && old.sha256 === entry.sha256
+                  : !old.exists);
+        }) &&
+        actors.some((actor) => actor.actor_id === observation.agent_id) &&
+        actors.every(
+          (actor) =>
+            sameJson([...actor.in_scope_paths].sort(), [...work.binding.implementation_paths].sort()) &&
+            new Set(actor.changed_paths).size === actor.changed_paths.length &&
+            actor.changed_paths.every((value) => work.binding.implementation_paths.includes(value)),
+        ) &&
+        stoppedActorChangesMatch(actorChanged, writable, observation) &&
+        stoppedExternalChangesMatch(drift, originalAt, currentAt, work, external, allPaths),
+      'stopped-source owned or external changes differ from complete terminal proof',
+    );
+  } else {
+    requireState(
+      changes.every((value) => work.binding.implementation_paths.includes(value)) &&
+        sameJson(changes, [...observation.changed_paths!].sort()),
+      'candidate change outside original scope or observation differs',
+    );
+  }
+}
+
+function stoppedActorChangesMatch(
+  actorChanged: string[],
+  writable: string[],
+  observation: StoppedObservation,
+): boolean {
+  return (
+    actorChanged.length === writable.length &&
+    sameJson(actorChanged, writable) &&
+    sameJson(writable, [...observation.changed_paths!].sort())
+  );
+}
+
 function historicalCapturedPendingRequestMatches(
   item: MastraLedgerItem,
   work: WorkState,
@@ -20789,6 +21246,78 @@ export class HostStateStore {
       });
     }).immediate();
   }
+  #retryStoppedSourceCapture(
+    existing: { payload: string; digest: string },
+    request: StoppedCaptureInput,
+    requestDigest: string,
+    observation: StoppedObservation,
+    presenceCandidate: boolean,
+    verifyCurrent: () => void,
+  ): HostStateSnapshot {
+    const record = decodeStoppedSourceCaptureRetryRecord(
+      existing.payload,
+      existing.digest,
+      requestDigest,
+      presenceCandidate,
+      request,
+      request.candidateSnapshot,
+    );
+
+    requireSynchronousVerification(verifyCurrent(), 'stopped Source proof must finish synchronously');
+    const current = this.#read(request.identity);
+    requireState(
+      current.work?.lease === null &&
+        current.work.execution.status === 'suspended' &&
+        sameJson(current.workVersion, record.work_version),
+      'stopped-source capture retry follows dependent work write',
+    );
+
+    const journal = readWorkspaceMastraSqlRow(
+      this.#database,
+      this.#workspaceId,
+      request.identity.work_id,
+      request.attempt,
+    );
+
+    if (!(journal && sameJson({ revision: journal.revision, digest: journal.digest }, record.captured_journal_version)))
+      throw new HostStateError('stopped-source capture retry follows journal change');
+
+    requireState(current.ledger !== null, 'stopped-source capture retry missing ledger');
+
+    const archived = readStoppedReleaseLedger(
+      this.#database,
+      this.#workspaceId,
+      {
+        identity: { ...request.identity, project_ids: [...request.identity.project_ids] },
+        attempt: request.attempt,
+        run_id: current.work.execution.run_id!,
+        work_version: current.workVersion!,
+        journal_version: { revision: journal.revision, digest: journal.digest },
+      },
+      observation.action_id,
+      existing.digest,
+    );
+
+    const segment = archived ?? current.ledger;
+    const { ticket: releasedTicket, before } = stoppedSourceRelease(segment, record, observation.action_id);
+    const resources = releasedTicket.exclusive_resources;
+    const oldClaims = new Set(before.claims.map((entry) => entry.claim_id));
+    requireState(
+      !segment.claims.some(
+        (entry) =>
+          entry.resources.some((resource) => resources.includes(resource)) &&
+          (entry.status === 'active' || !oldClaims.has(entry.claim_id)),
+      ),
+      'stopped-source capture retry follows newer scope grant',
+    );
+
+    if (archived)
+      assertStoppedReleaseContinuity(this.#database, this.#workspaceId, archived, current.ledger, resources);
+    // Other disjoint work may advance shared coordination without reviving this old invocation.
+
+    return current;
+  }
+
   /** Capture a stopped SOURCE invocation; failed work is terminal, never accepted. Releases no other owner and grants no rights. */
   captureStoppedSourceObservation(callerInput: {
     identity: WorkIdentity;
@@ -20819,112 +21348,10 @@ export class HostStateStore {
       // Keep every decision and receipt field bound to the request image across callbacks.
       input = request;
 
-    requireState(
-      input.attempt > 0 && Number.isSafeInteger(input.attempt) && isFunctionValue(verifyCurrent),
-      'stopped-source capture input invalid',
-    );
-    requireState(
-      input.terminalEvidence?.schema === 'StoppedSourceTerminalEvidence/v1' &&
-        input.terminalEvidence.terminal === 'partial_stopped' &&
-        [
-          input.terminalEvidence.native_actor,
-          input.terminalEvidence.observation_ref,
-          input.terminalEvidence.owner_decision_ref,
-        ].every((value) => isStringValue(value) && value.trim().length > 0),
-      'actual attributable stopped-source terminal evidence required',
-    );
-    const observation = input.observation;
-
-    if (
-      !(
-        observation?.schema === 'VidaSessionObservation/v1' &&
-        observation.status === 'reported_failed' &&
-        observation.host_attempt_id &&
-        observation.output_digest === canonicalJsonDigest(observation.summary) &&
-        Array.isArray(observation.changed_paths) &&
-        Array.isArray(observation.evidence_refs)
-      )
-    )
-      throw new HostStateError('stopped-source partial observation required');
-    requireState(
-      (input.candidateSnapshot?.schema === 'UnverifiedSourceSnapshot/v1' ||
-        input.candidateSnapshot?.schema === 'StoppedSourceCandidatePresence/v1' ||
-        input.candidateSnapshot?.schema === 'StoppedSourceDriftCandidate/v1') &&
-        Array.isArray(input.candidateSnapshot.entries),
-      'unverified candidate inventory required',
-    );
-    const presenceCandidate = input.candidateSnapshot.schema !== 'UnverifiedSourceSnapshot/v1';
+    const observation = stoppedCaptureObservation(input, verifyCurrent);
     const candidateSnapshot = input.candidateSnapshot;
-
-    if (
-      candidateSnapshot.schema === 'StoppedSourceCandidatePresence/v1' ||
-      candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1'
-    ) {
-      const candidate = candidateSnapshot;
-      requireState(
-        isPlainRecord(candidate) &&
-          hasExactSourceCandidateKeys(candidate, [
-            'entries',
-            'schema',
-            ...(candidate.schema === 'StoppedSourceDriftCandidate/v1'
-              ? ['external_changes', 'source_io_ended_at', 'terminal_inventory']
-              : []),
-          ]) &&
-          candidate.entries.every((entry) => validSourcePresenceEntry(entry)),
-        'presence candidate inventory invalid',
-      );
-
-      if (candidate.schema === 'StoppedSourceDriftCandidate/v1') {
-        const drift = candidate;
-        requireState(
-          isStringValue(drift.source_io_ended_at) &&
-            Number.isFinite(Date.parse(drift.source_io_ended_at)) &&
-            isPlainRecord(drift.terminal_inventory) &&
-            hasExactSourceCandidateKeys(drift.terminal_inventory, ['actors', 'entries', 'schema']) &&
-            drift.terminal_inventory.schema === 'StoppedSourceTerminalActorInventory/v1' &&
-            Array.isArray(drift.terminal_inventory.entries) &&
-            drift.terminal_inventory.entries.every((entry: StoppedSourceCandidatePresenceEntry) =>
-              validSourcePresenceEntry(entry),
-            ) &&
-            Array.isArray(drift.terminal_inventory.actors) &&
-            drift.terminal_inventory.actors.length > 0 &&
-            drift.terminal_inventory.actors.every(
-              (actor) =>
-                isPlainRecord(actor) &&
-                hasExactSourceCandidateKeys(actor, ['actor_id', 'changed_paths', 'in_scope_paths']) &&
-                isStringValue(actor.actor_id) &&
-                Array.isArray(actor.changed_paths) &&
-                actor.changed_paths.every((value) => isStringValue(value)) &&
-                Array.isArray(actor.in_scope_paths) &&
-                actor.in_scope_paths.every((value) => isStringValue(value)),
-            ) &&
-            new Set(drift.terminal_inventory.actors.map((actor: { readonly actor_id: string }) => actor.actor_id))
-              .size === drift.terminal_inventory.actors.length &&
-            Array.isArray(drift.external_changes) &&
-            drift.external_changes.every(
-              (change: StoppedSourceDriftCandidate['external_changes'][number]) =>
-                isPlainRecord(change) &&
-                hasExactSourceCandidateKeys(change, [
-                  'actor_id',
-                  'before',
-                  'current',
-                  'event_ref',
-                  'observed_at',
-                  'path',
-                  'terminal',
-                ]) &&
-                isStringValue(change.path) &&
-                isStringValue(change.actor_id) &&
-                isStringValue(change.event_ref) &&
-                isStringValue(change.observed_at) &&
-                Number.isFinite(Date.parse(change.observed_at)) &&
-                [change.before, change.terminal, change.current].every((entry) => validSourcePresenceEntry(entry)),
-            ),
-          'stopped-source drift evidence invalid',
-        );
-      }
-    }
-
+    validateStoppedCandidate(candidateSnapshot);
+    const presenceCandidate = candidateSnapshot.schema !== 'UnverifiedSourceSnapshot/v1';
     const requestDigest = sha256Hex(sourceCaptureRequestJson(request));
 
     return this.#transactionWithProducerFence(() => {
@@ -20939,296 +21366,30 @@ export class HostStateStore {
         )
         .get(this.#workspaceId, input.identity.work_id, input.attempt, observation.action_id);
 
-      if (existing) {
-        const record = decodeStoppedSourceCaptureRetryRecord(
-          existing.payload,
-          existing.digest,
-          requestDigest,
-          presenceCandidate,
+      if (existing)
+        return this.#retryStoppedSourceCapture(
+          existing,
           request,
-          input.candidateSnapshot,
+          requestDigest,
+          observation,
+          presenceCandidate,
+          verifyCurrent,
         );
 
-        requireSynchronousVerification(verifyCurrent(), 'stopped Source proof must finish synchronously');
-        const current = this.#read(input.identity);
-        requireState(
-          current.work?.lease === null &&
-            current.work.execution.status === 'suspended' &&
-            sameJson(current.workVersion, record.work_version),
-          'stopped-source capture retry follows dependent work write',
-        );
+      const before = this.#read(input.identity);
+      const { work, ledger, lease } = stoppedCaptureOwner(before, input);
+      const ticket = stoppedCaptureTicket(ledger, lease);
 
-        const journal = readWorkspaceMastraSqlRow(
-          this.#database,
-          this.#workspaceId,
-          input.identity.work_id,
-          input.attempt,
-        );
-
-        if (
-          !(
-            journal && sameJson({ revision: journal.revision, digest: journal.digest }, record.captured_journal_version)
-          )
-        )
-          throw new HostStateError('stopped-source capture retry follows journal change');
-
-        requireState(current.ledger !== null, 'stopped-source capture retry missing ledger');
-
-        const archived = readStoppedReleaseLedger(
-          this.#database,
-          this.#workspaceId,
-          {
-            identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
-            attempt: input.attempt,
-            run_id: current.work.execution.run_id!,
-            work_version: current.workVersion!,
-            journal_version: { revision: journal.revision, digest: journal.digest },
-          },
-          observation.action_id,
-          existing.digest,
-        );
-
-        const segment = archived ?? current.ledger;
-        const { ticket: releasedTicket, before } = stoppedSourceRelease(segment, record, observation.action_id);
-        const resources = releasedTicket.exclusive_resources;
-        const oldClaims = new Set(before.claims.map((entry) => entry.claim_id));
-        requireState(
-          !segment.claims.some(
-            (entry) =>
-              entry.resources.some((resource) => resources.includes(resource)) &&
-              (entry.status === 'active' || !oldClaims.has(entry.claim_id)),
-          ),
-          'stopped-source capture retry follows newer scope grant',
-        );
-
-        if (archived)
-          assertStoppedReleaseContinuity(this.#database, this.#workspaceId, archived, current.ledger, resources);
-        // Other disjoint work may advance shared coordination without reviving this old invocation.
-
-        return current;
-      }
-
-      const before = this.#read(input.identity),
-        work = before.work,
-        ledger = before.ledger;
-
-      matchesExpected(before.workVersion, input.expectedWork);
-      matchesExpected(before.ledgerVersion, input.expectedLedger);
-
-      if (
-        !(work && ledger && work.execution.status === 'active' && work.lease?.thread_id === input.nativeSessionHandle)
-      )
-        throw new HostStateError('stopped-source original owner differs');
-
-      const lease = work.lease,
-        ticket = ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
-        claims = ledger.claims.filter((entry) => entry.ticket_id === lease.ticket_id && entry.status === 'active');
-
-      requireState(
-        ticket?.status === 'active' &&
-          ticket.thread_id === lease.thread_id &&
-          ticket.generation === lease.generation &&
-          claims.length === 1 &&
-          claims[0]!.generation === lease.generation &&
-          claims[0]!.thread_id === lease.thread_id &&
-          ticket.exclusive_resources.some((resource) => resource.startsWith('file:')),
-        'stopped-source original rights differ',
-      );
-      const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
-
-      if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
-        throw new HostStateError('stopped-source journal CAS differs');
-      const state = parseMastraSessionLedgerState(row.value);
-      requireState(
-        canonicalJsonDigest(state) === row.digest &&
-          state.work_id === input.identity.work_id &&
-          state.attempt === input.attempt &&
-          state.run_id === work.execution.run_id,
-        'stopped-source journal identity differs',
+      const { state, row } = stoppedCaptureJournal(
+        readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt),
+        input,
+        work,
       );
 
-      const item = state.items.find((entry) => entry.request.action_id === observation.action_id),
-        reservation = item?.host_reservation;
-
-      if (
-        !(
-          item &&
-          item.issue_id === observation.issue_id &&
-          reservation &&
-          sameJson(reservation.receipt.identity, input.identity) &&
-          sameJson(reservation.receipt.attempt.lease, lease) &&
-          reservation.receipt.attempt.attempt_id === observation.host_attempt_id
-        )
-      )
-        throw new HostStateError('stopped-source exact issued reservation required');
-      const recordedFailure = item.observation !== null;
-
-      if (recordedFailure) {
-        requireState(
-          sameJson(item.observation, observation) &&
-            observation.changed_paths?.length === 0 &&
-            input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1' &&
-            input.candidateSnapshot.external_changes.length === 0,
-          'stopped-source recorded failure requires the exact observation and complete zero-effect proof',
-        );
-      } else {
-        requireState(
-          observation.evidence_refs.includes(input.terminalEvidence.observation_ref),
-          'stopped-source partial observation required',
-        );
-      }
-
-      requireState(
-        reservation.approvalAction === 'source.write' &&
-          reservation.invocation.profile.mutation_scope === 'repository_source' &&
-          reservation.invocation.profile.egress_policy === 'none' &&
-          sameJson(reservation.invocation.workContext.binding, work.binding) &&
-          reservation.request.workItemId === work.binding.lifecycle_work_id &&
-          reservation.request.configDigest === work.binding.config_digest &&
-          reservation.request.workflowId === work.binding.workflow_id &&
-          reservation.request.teamId === work.binding.team_id &&
-          reservation.request.stageId === item.request.stage_id &&
-          reservation.request.assignmentIndex === item.request.assignment_index &&
-          reservation.receipt.attempt.request_digest === reservation.requestDigest &&
-          reservation.receipt.attempt.stage_id === item.request.stage_id &&
-          reservation.receipt.attempt.assignment_index === item.request.assignment_index &&
-          item.request.config_digest === work.binding.config_digest &&
-          item.request.scope_digest === state.source_scope?.digest &&
-          state.source_scope?.digest === work.binding.work_source_revision &&
-          input.terminalEvidence.native_actor === observation.agent_id,
-        'stopped-source protected original invocation binding differs',
-      );
-      requireState(
-        state.items.every(
-          (entry) =>
-            entry === item ||
-            (entry.issue_id === null &&
-              entry.observation === null &&
-              !entry.host_reservation &&
-              !entry.research_activation &&
-              !entry.research_normalization),
-        ),
-        'other issued outcome remains pending',
-      );
-      requireState(
-        work.execution.assignment_attempts.every(
-          (entry) =>
-            entry.attempt_id === observation.host_attempt_id || ['completed', 'no_effect'].includes(entry.status),
-        ),
-        'another Host effect remains unresolved',
-      );
-      const original = state.source_scope!;
-      requireState(
-        input.candidateSnapshot.entries.length === original.entries.length &&
-          new Set(input.candidateSnapshot.entries.map((entry) => entry.path)).size === original.entries.length,
-        'candidate inventory incomplete or duplicated',
-      );
-
-      const changes =
-        candidateSnapshot.schema === 'StoppedSourceCandidatePresence/v1' ||
-        candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1'
-          ? candidateSnapshot.entries
-              .filter((entry) => {
-                const old = original.entries.find((source) => source.path === entry.path);
-
-                if (!old) throw new HostStateError('candidate inventory path differs from original scope');
-
-                return entry.presence === 'present'
-                  ? !old.exists || old.bytes !== entry.size || old.sha256 !== entry.sha256
-                  : old.exists;
-              })
-              .map((entry) => entry.path)
-              .sort()
-          : candidateSnapshot.entries
-              .filter((entry) => {
-                const old = original.entries.find((source) => source.path === entry.path);
-
-                if (!(old && hashPattern.test(entry.sha256) && Number.isSafeInteger(entry.size) && entry.size >= 0))
-                  throw new HostStateError('candidate inventory invalid');
-
-                return old.sha256 !== entry.sha256;
-              })
-              .map((entry) => entry.path)
-              .sort();
-
-      if (candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1') {
-        const drift = candidateSnapshot,
-          terminalEntries = drift.terminal_inventory.entries,
-          terminalChanged = terminalEntries
-            .filter((entry) => {
-              const old = original.entries.find((source) => source.path === entry.path);
-
-              if (!old) throw new HostStateError('terminal inventory path differs from original scope');
-
-              return entry.presence === 'present'
-                ? !old.exists || old.bytes !== entry.size || old.sha256 !== entry.sha256
-                : old.exists;
-            })
-            .map((entry) => entry.path)
-            .sort(),
-          writable = terminalChanged.filter((value) => work.binding.implementation_paths.includes(value)).sort(),
-          external = changes.filter((value) => !work.binding.implementation_paths.includes(value)).sort(),
-          actors = drift.terminal_inventory.actors,
-          actorChanged = [...new Set(actors.flatMap((actor) => actor.changed_paths))].sort(),
-          allPaths = original.entries.map((entry) => entry.path).sort();
-
-        requireState(
-          sameJson(terminalEntries.map((entry) => entry.path).sort(), allPaths) &&
-            terminalChanged.every((value) => work.binding.implementation_paths.includes(value)) &&
-            terminalEntries.every((entry) => {
-              const old = original.entries.find((source) => source.path === entry.path),
-                current = drift.entries.find((source) => source.path === entry.path);
-
-              return work.binding.implementation_paths.includes(entry.path)
-                ? sameJson(entry, current)
-                : old !== undefined &&
-                    (entry.presence === 'present'
-                      ? old.exists && old.bytes === entry.size && old.sha256 === entry.sha256
-                      : !old.exists);
-            }) &&
-            actors.some((actor) => actor.actor_id === observation.agent_id) &&
-            actors.every(
-              (actor) =>
-                sameJson([...actor.in_scope_paths].sort(), [...work.binding.implementation_paths].sort()) &&
-                new Set(actor.changed_paths).size === actor.changed_paths.length &&
-                actor.changed_paths.every((value) => work.binding.implementation_paths.includes(value)),
-            ) &&
-            actorChanged.length === writable.length &&
-            sameJson(actorChanged, writable) &&
-            sameJson(writable, [...observation.changed_paths!].sort()) &&
-            sameJson(drift.entries.map((entry) => entry.path).sort(), allPaths) &&
-            sameJson(drift.external_changes.map((entry) => entry.path).sort(), external) &&
-            new Set(drift.external_changes.map((entry) => entry.path)).size === external.length &&
-            drift.external_changes.every((change) => {
-              const old = original.entries.find((entry) => entry.path === change.path),
-                terminal = {
-                  path: change.path,
-                  presence: old?.exists ? 'present' : 'absent',
-                  sha256: old?.sha256 ?? null,
-                  size: old?.bytes ?? null,
-                },
-                current = drift.entries.find((entry) => entry.path === change.path);
-
-              return (
-                old !== undefined &&
-                !work.binding.implementation_paths.includes(change.path) &&
-                !actors.some((actor) => actor.actor_id === change.actor_id) &&
-                Date.parse(change.observed_at) > Date.parse(drift.source_io_ended_at) &&
-                sameJson(change.before, terminal) &&
-                sameJson(change.terminal, terminal) &&
-                current !== undefined &&
-                sameJson(change.current, current)
-              );
-            }),
-          'stopped-source owned or external changes differ from complete terminal proof',
-        );
-      } else {
-        requireState(
-          changes.every((value) => work.binding.implementation_paths.includes(value)) &&
-            sameJson(changes, [...observation.changed_paths!].sort()),
-          'candidate change outside original scope or observation differs',
-        );
-      }
+      const { item, reservation } = stoppedIssuedReservation(state, input, observation, lease);
+      const recordedFailure = stoppedRecordedFailure(item, input, observation);
+      validateStoppedInvocation(reservation, item, work, state, input, observation);
+      validateStoppedChanges(candidateSnapshot, state.source_scope!, work, observation);
 
       requireSynchronousVerification(verifyCurrent(), 'stopped Source proof must finish synchronously');
       const authorization = reservation.authorization;
