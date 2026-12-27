@@ -1,6 +1,6 @@
 # Runtime next actions
 
-Owner: repository maintainers. Updated: 2026-12-26.
+Owner: repository maintainers. Updated: 2026-12-27.
 Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
@@ -131,6 +131,10 @@ rollover на тестовій БД без видачі прав.
 2. Звільнене блокування покоління 4, ревізія 8, належить завершеній зміні
    профілю `ConfigRebindOperation/v1`. На копії збіглися digest плану, повна
    прив’язка блокування й перевірка токена. Квитанції rollover немає.
+   На окремій тестовій БД після штатної зміни профілю перевірено обидва
+   варіанти першого rollover — з оригінальною квитанцією блокування та без неї.
+   Host відхилив і попередню перевірку, і захоплення блокування. Вміст БД,
+   лічильник змін SQLite й байти операції залишилися незмінними.
    Потрібна процедура першої архівації після звичайного обслуговування
    зі збереженням доказів останньої операції.
    Якщо незавершений rollover залишився без чинного блокування, Host
