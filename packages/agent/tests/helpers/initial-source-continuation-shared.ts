@@ -13,6 +13,7 @@ import {
   workRunId,
   completeHostState,
   currentJournal,
+  continuationSnapshot,
   continuationState,
   changeOneAcceptedDocument,
   currentProof,
@@ -786,7 +787,7 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
     await withInitialWork(async (f) => {
       holdExpiredOwnerClockForFixture(f);
       const { args } = await prepareInitialSourceWaveOne(f, false);
-      let stateVersion = continuationState(f).journalVersion;
+      let stateVersion = currentJournal(f).version;
 
       const prewriterIssue = requireRecord(
         await runAgent([...args, ...expectedRunVersion(stateVersion), '--issue-wave', 'true']),
@@ -799,8 +800,10 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
       stateVersion = requireStateVersion(prewriterIssue.state_version, 'prewriter state_version');
 
       for (const [index, action] of prewriterActions.entries()) {
-        const work = continuationState(f).work;
-        const journal = currentJournal(f);
+        const {
+          host: { work },
+          journal,
+        } = continuationSnapshot(f);
 
         const kind =
           action.request.role === 'source-planner'
@@ -1187,9 +1190,8 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
 
       // These injected endpoint proofs exercise Host consistency only, not native qualification.
 
-      const codeFixtureRequest = (nextCode: string, label: string) => {
-        const current = continuationState(f),
-          previous = hostStore(f).readQualifiedRuntimeCodeContinuations(f.identity, 1).at(-1)?.request;
+      const codeFixtureRequest = (current: ReturnType<typeof continuationState>, nextCode: string, label: string) => {
+        const previous = hostStore(f).readQualifiedRuntimeCodeContinuations(f.identity, 1).at(-1)?.request;
 
         return validateQualifiedRuntimeCodeContinuationRequest({
           schema: 'QualifiedRuntimeCodeContinuationRequest/v1',
@@ -1200,7 +1202,7 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
           expectedWork: current.workVersion,
           expectedLedger: current.ledgerVersion,
           expectedJournal: current.journalVersion,
-          expectedMaintenanceGeneration: hostStore(f).readHostStateSnapshot(f.identity).maintenanceGeneration,
+          expectedMaintenanceGeneration: current.maintenanceGeneration,
           originalSourceScopeDigest: sourceBefore.digest,
           journalSourceScopeDigest: sourceAfter.digest,
           oldRuntimeCodeDigest: current.work.binding.runtime_code_digest,
@@ -1230,7 +1232,7 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
       const codeFixtureProof = qualifiedRuntimeCodeEndpointFixture;
 
       const beforeCodeAdoption = continuationState(f),
-        codeRequest = codeFixtureRequest(canonicalJsonDigest('fixture-next-code'), 'next-code');
+        codeRequest = codeFixtureRequest(beforeCodeAdoption, canonicalJsonDigest('fixture-next-code'), 'next-code');
 
       if (!verifyRecovery) {
         holdExpiredOwnerClockForFixture(f);
@@ -1595,11 +1597,11 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         historyDatabase.close(true);
       }
 
-      const firstCodeHost = hostStore(f).readHostStateSnapshot(f.identity);
+      const firstCode = continuationSnapshot(f);
       expect(
         validateCompletedSourceReportRecoveryCurrentWorkJoin(
-          firstCodeHost,
-          currentJournal(f),
+          firstCode.host,
+          firstCode.journal,
           initialReceipt,
           null,
           recovery,
@@ -1616,17 +1618,23 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
             runId: workRunId(afterCodeAdoption.work),
           },
           initialReceipt,
-          currentJournal(f),
-          firstCodeHost,
+          firstCode.journal,
+          firstCode.host,
           null,
           recovery,
         ).status,
       ).toBe('suspended');
-      const retainedRuntime = codeFixtureRequest(request.currentRuntimeCodeDigest, 'restored-source-code');
+
+      const retainedRuntime = codeFixtureRequest(
+        firstCode.state,
+        request.currentRuntimeCodeDigest,
+        'restored-source-code',
+      );
+
       adopt(retainedRuntime);
       const adoptedState = continuationState(f);
-      expect(hostStore(f).readQualifiedRuntimeCodeContinuations(f.identity, 1)).toHaveLength(2);
       const codeHistory = hostStore(f).readQualifiedRuntimeCodeContinuations(f.identity, 1);
+      expect(codeHistory).toHaveLength(2);
       expect(projectQualifiedRuntimeCodeAncestor(adoptedState.work, codeHistory).binding.runtime_code_digest).toBe(
         codeRequest.oldRuntimeCodeDigest,
       );
@@ -1644,7 +1652,6 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
       expect(adoptedState.journal).toEqual(beforeCodeAdoption.journal);
       expect(adoptedState.ledger).toEqual(beforeCodeAdoption.ledger);
       expect(hostStore(f).readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toEqual(recovery);
-      const beforeExpiredRecovery = continuationState(f);
       holdExpiredOwnerClockForFixture(f);
 
       const expiredRecoveryArgs = [
@@ -1657,7 +1664,7 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         executionLease.thread_id,
         '--lease-generation',
         String(executionLease.generation),
-        ...expectedRunVersion(beforeExpiredRecovery.journalVersion),
+        ...expectedRunVersion(adoptedState.journalVersion),
       ];
 
       let expiredRecoveryValue: unknown;
@@ -1699,7 +1706,7 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
       const verifiedSchemaBytes = verifiedSchemaReads[0];
 
       if (!verifiedSchemaBytes) throw new Error('Expired recovery schema bytes were not observed');
-      expect(sha256(verifiedSchemaBytes)).toBe(beforeExpiredRecovery.work.binding.schema_digest);
+      expect(sha256(verifiedSchemaBytes)).toBe(adoptedState.work.binding.schema_digest);
       expect(rawSchemaReads).toBe(0);
       expect(snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents)).toEqual(sourceAfter);
 
@@ -1712,8 +1719,7 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
       expect(expiredRecoveryResult.attempt).toBe(1);
       const inspectedLease = requireRecord(expiredRecoveryResult.lease, 'recovered execution-only lease');
 
-      let afterExpiredRecovery = continuationState(f),
-        currentHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity)),
+      const afterExpiredRecovery = continuationState(f),
         currentRecovery = hostStore(f).readCompletedSourceReportRecoveryReceipt(f.identity, 1),
         currentLease = workLease(afterExpiredRecovery.work),
         currentTicket = afterExpiredRecovery.ledger.tickets.find(
@@ -1739,10 +1745,10 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         expired: false,
       });
       expect(afterExpiredRecovery.journalVersion).toEqual({
-        revision: beforeExpiredRecovery.journalVersion.revision + 1,
-        digest: beforeExpiredRecovery.journalVersion.digest,
+        revision: adoptedState.journalVersion.revision + 1,
+        digest: adoptedState.journalVersion.digest,
       });
-      expect(afterExpiredRecovery.journal).toEqual(beforeExpiredRecovery.journal);
+      expect(afterExpiredRecovery.journal).toEqual(adoptedState.journal);
       expect({
         attempt: afterExpiredRecovery.journal.attempt,
         evolved: afterExpiredRecovery.journal.source_scope?.digest,
@@ -1776,15 +1782,13 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         claim: afterExpiredRecovery.ledger.claims.find((claim) => claim.ticket_id === executionLease.ticket_id)?.status,
       }).toEqual({ ticket: 'read_only', claim: 'recovered' });
       const resumedFollowup = requireRecord(await runAgent(args), 'recovered Source report engine resume');
-      expect(resumedFollowup.mastra_run_id).toBe(beforeExpiredRecovery.journal.run_id);
+      expect(resumedFollowup.mastra_run_id).toBe(adoptedState.journal.run_id);
       expect(parseIssuedActions(resumedFollowup.issued_actions, 'resume issued actions')).toHaveLength(0);
-      afterExpiredRecovery = continuationState(f);
-      expect(afterExpiredRecovery.journal.items.every((item) => item.issue_id === null && !item.host_reservation)).toBe(
-        true,
-      );
+      let latest = continuationSnapshot(f);
+      expect(latest.state.journal.items.every((item) => item.issue_id === null && !item.host_reservation)).toBe(true);
 
       for (const transition of [2, 3]) {
-        const prior = continuationState(f);
+        const prior = latest.state;
         const priorLease = workLease(prior.work);
         holdExpiredOwnerClockForFixture(f);
 
@@ -1812,8 +1816,9 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         });
 
         expect(recovered.workVersion?.revision).toBe(prior.workVersion.revision + 1);
+        latest = continuationSnapshot(f);
         expect(
-          continuationState(f).ledger.rebinds.filter(
+          latest.state.ledger.rebinds.filter(
             (entry) =>
               entry.work_id === f.identity.work_id &&
               Number(entry.to_ledger_revision) > recovery.record.successor_ledger_version.revision,
@@ -1821,8 +1826,8 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         ).toHaveLength(transition);
         expect(
           validateCompletedSourceReportRecoveryCurrentWorkJoin(
-            completeHostState(hostStore(f).readHostStateSnapshot(f.identity)),
-            currentJournal(f),
+            latest.host,
+            latest.journal,
             initialReceipt,
             null,
             recovery,
@@ -1830,9 +1835,8 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         ).toEqual(recovery);
       }
 
-      afterExpiredRecovery = continuationState(f);
-      currentHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
-      currentLease = workLease(afterExpiredRecovery.work);
+      const { state: renewed, host: currentHost, journal: renewedJournal } = latest;
+      const renewedLease = workLease(renewed.work);
 
       const verifiers: readonly (() => Promise<void> | boolean)[] = [
         () => Promise.resolve(),
@@ -1849,24 +1853,24 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         } = {
           identity: f.identity,
           attempt: 1,
-          nativeSessionHandle: currentLease.thread_id,
-          generation: currentLease.generation,
-          expectedWork: afterExpiredRecovery.workVersion,
-          expectedLedger: afterExpiredRecovery.ledgerVersion,
-          expectedJournal: afterExpiredRecovery.journalVersion,
-          expectedMaintenanceGeneration: afterExpiredRecovery.maintenanceGeneration,
+          nativeSessionHandle: renewedLease.thread_id,
+          generation: renewedLease.generation,
+          expectedWork: renewed.workVersion,
+          expectedLedger: renewed.ledgerVersion,
+          expectedJournal: renewed.journalVersion,
+          expectedMaintenanceGeneration: renewed.maintenanceGeneration,
           verifyCurrent: verifier,
         };
 
         expect(() => hostStore(f).renewActiveLocalLease(malformedInput)).toThrow(/synchronously/);
-        expect(continuationState(f)).toEqual(afterExpiredRecovery);
+        expect(continuationState(f)).toEqual(renewed);
       }
 
       await Promise.resolve();
       expect(
         validateCompletedSourceReportRecoveryCurrentWorkJoin(
           currentHost,
-          { version: afterExpiredRecovery.journalVersion, state: afterExpiredRecovery.journal },
+          renewedJournal,
           initialReceipt,
           null,
           recovery,
@@ -1891,7 +1895,7 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         expect(() =>
           validateCompletedSourceReportRecoveryCurrentWorkJoin(
             { ...currentHost, ledger: alteredLedger },
-            { version: afterExpiredRecovery.journalVersion, state: afterExpiredRecovery.journal },
+            renewedJournal,
             initialReceipt,
             null,
             recovery,
@@ -1900,7 +1904,7 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
       }
 
       const readonlyFollowup = requireRecord(
-        await runAgent([...args, ...expectedRunVersion(afterExpiredRecovery.journalVersion), '--issue-wave', 'true']),
+        await runAgent([...args, ...expectedRunVersion(renewed.journalVersion), '--issue-wave', 'true']),
         'readonly Initial Source follow-up issue',
       );
 
@@ -1908,25 +1912,23 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
       expect(followupActions).toHaveLength(2);
       expect(followupActions.every((action) => action.request.stage_id === 'validate_focused')).toBe(true);
       const followupJournal = currentJournal(f);
+      const referenceHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
       expect(followupJournal.state.source_scope?.digest).toBe(sourceAfter.digest);
       expect(followupJournal.state.items).toHaveLength(2);
       expect(followupJournal.state.items.every((item) => item.host_reservation === undefined)).toBe(true);
       expect(followupJournal.state.items.every((item) => item.request.stage_id === 'validate_focused')).toBe(true);
       expect(followupActions.every((action) => action.request.action_id !== writer.request.action_id)).toBe(true);
       expect(
-        continuationState(f).ledger.claims.some(
+        referenceHost.ledger.claims.some(
           (claim) => claim.status === 'active' && claim.resources.some((resource) => resource.startsWith('file:')),
         ),
       ).toBe(false);
-      expect(continuationState(f).work.lease).toEqual(currentLease);
+      expect(referenceHost.work.lease).toEqual(renewedLease);
       expect(
-        continuationState(f).work.execution.assignment_attempts.find(
-          (attempt) => attempt.attempt_id === writerAttemptId,
-        ),
+        referenceHost.work.execution.assignment_attempts.find((attempt) => attempt.attempt_id === writerAttemptId),
       ).toEqual(completedAttempt);
       // Reader consistency: lifecycle admission owns validation of any appended proof.
       // The public final-assurance fixture separately exercises that real admission.
-      const referenceHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
       const retainedReferences = referenceHost.work.lifecycle.references;
       const reference = retainedReferences[0];
 

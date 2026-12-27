@@ -723,10 +723,14 @@ export function currentJournal(f: InitialWorkFixture): MastraSessionLedgerSnapsh
 }
 
 export function continuationState(f: InitialWorkFixture): InitialSourceContinuationState {
+  return continuationSnapshot(f).state;
+}
+
+export function continuationSnapshot(f: InitialWorkFixture) {
   const host = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
   const journal = currentJournal(f);
 
-  return {
+  const state: InitialSourceContinuationState = {
     work: host.work,
     ledger: host.ledger,
     journal: journal.state,
@@ -735,6 +739,8 @@ export function continuationState(f: InitialWorkFixture): InitialSourceContinuat
     journalVersion: journal.version,
     maintenanceGeneration: host.maintenanceGeneration,
   };
+
+  return { host, journal, state };
 }
 
 export function appendAcceptedDocument(f: InitialWorkFixture): void {
