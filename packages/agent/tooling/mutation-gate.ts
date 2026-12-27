@@ -626,7 +626,9 @@ async function runMutationGate(): Promise<void> {
     );
   const pendingPartitions = selectedPartitions.filter((partition) => partition.environment === 'pending');
 
-  if (pendingPartitions.length && !('mapOnly' in selection && selection.mapOnly))
+  const mapOnly = selection.scope === 'full' && selection.mapOnly;
+
+  if (pendingPartitions.length && !mapOnly)
     throw new Error(
       `Mutation qualification is pending focused behavior tests: ${JSON.stringify(pendingPartitions.map(({ name, sources, intendedTests }) => ({ name, sources, intendedTests })))}`,
     );
@@ -645,7 +647,19 @@ async function runMutationGate(): Promise<void> {
     throw new Error('Mutation evidence directory must be a regular directory.');
   const reportDirectory = await mkdtemp(path.join(evidenceRoot, `mutation-evidence-${runId}-`));
   const mutationTools = mutationToolInputs;
-  const inputs = await qualityInputs(root, mutationTools);
+
+  const inputs = await qualityInputs(
+    root,
+    mutationTools,
+    'current',
+    mapOnly
+      ? async (input) => {
+          const { ensureSdkCoverageInputsForTests } = await import('../../../tooling/agent/sdk-coverage-readiness.ts');
+          await ensureSdkCoverageInputsForTests(input);
+        }
+      : undefined,
+  );
+
   const perTestCapture = selection.scope === 'partition-pilot' ? selection.perTestCapture : undefined;
 
   const sourceBindings = new Map(
@@ -682,7 +696,7 @@ async function runMutationGate(): Promise<void> {
     zeroMutantSources,
   );
 
-  if ('mapOnly' in selection && selection.mapOnly) {
+  if (mapOnly) {
     const artifact = writeMutationMapArtifact(reportDirectory, 'global-mutant-map.json', initialMap);
     process.stdout.write(
       JSON.stringify({

@@ -5,7 +5,10 @@
 ### Per-test mutant coverage capture
 
 `bun run mutation:map` captures the current global Source/partition index without
-running tests or generating mutants. Its `MutationMapInventory/v1` output binds
+running tests or generating mutants. Before fingerprinting, it verifies the SDK
+test inputs in `dist` and prepares missing or stale outputs from the captured
+sources. No separate package build is needed. Plain `--inventory` skips SDK
+preparation. The map's `MutationMapInventory/v1` output binds
 the exclusive `global-mutant-map.json` artifact and all current input hashes.
 An inventory has zero generated universes, not zero mutants: pending, omitted
 and unobserved assignments keep `mutant_count:null`. The index includes every
