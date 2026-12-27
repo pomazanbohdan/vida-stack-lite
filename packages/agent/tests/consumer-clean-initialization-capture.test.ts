@@ -311,6 +311,29 @@ test('refuses mismatched clean-init bindings and occupied history without writin
   });
 });
 
+type Access = ReturnType<typeof safeRepositoryAccess.requireSafeRepositoryAccess>;
+
+function expectNativeRefusal(
+  request: ReturnType<typeof captureRequest>,
+  message: string,
+  modify: (access: Access) => Access,
+): void {
+  const requireAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
+
+  const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((directory) => {
+    const access = requireAccess(directory);
+
+    return access.repository_root === request.projectRoot ? modify(access) : access;
+  });
+
+  try {
+    expect(() => captureConsumerCleanInitializationV2(request)).toThrow(message);
+    expectNoInitializationEffects(request.projectRoot);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 test(
   'refuses unavailable or changed native capture observations without effects',
   async () => {
@@ -329,36 +352,26 @@ test(
         const configBefore = readFileSync(configPath);
         const managedPath = path.join(root, 'AGENTS.md');
         const managedBefore = readFileSync(managedPath);
-        const requireAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
-
-        type Access = ReturnType<typeof requireAccess>;
-
-        function expectRefusal(message: string, modify: (access: Access) => Access): void {
-          const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((directory) => {
-            const access = requireAccess(directory);
-
-            return access.repository_root === root ? modify(access) : access;
-          });
-
-          try {
-            expect(() => captureConsumerCleanInitializationV2(request)).toThrow(message);
-            expectNoInitializationEffects(root);
-          } finally {
-            spy.mockRestore();
-          }
-        }
+        const expectRefusal = expectNativeRefusal.bind(null, request);
 
         expectRefusal('native verified single-file capture is unavailable', (owner) => {
-          const { observeFileIdentity: _identity, ...withoutIdentity } = owner;
+          const { observeFileIdentity: _identity, observeReadOnlyFileIdentity: _readOnly, ...withoutIdentity } = owner;
 
           return withoutIdentity;
         });
 
+        expectRefusal('read-only identity denied', (owner) => ({
+          ...owner,
+          observeReadOnlyFileIdentity() {
+            throw new Error('read-only identity denied');
+          },
+        }));
+
         let fileObservations = 0;
         expectRefusal('file identity or parent changed during capture', (owner) => ({
           ...owner,
-          observeFileIdentity(target, label) {
-            const observe = owner.observeFileIdentity;
+          observeReadOnlyFileIdentity(target, label) {
+            const observe = owner.observeReadOnlyFileIdentity ?? owner.observeFileIdentity;
 
             if (!observe) throw new Error('fixture file identity capability is missing');
             const identity = observe(target, label);

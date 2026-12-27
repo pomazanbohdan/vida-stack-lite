@@ -60,7 +60,7 @@ function exactPathExists(
 }
 
 function fileObservation(root: string, relative: string, access: ReturnType<typeof requireSafeRepositoryAccess>) {
-  const identify = access.observeFileIdentity;
+  const identify = access.observeReadOnlyFileIdentity ?? access.observeFileIdentity;
   const capture = access.readVerifiedCaptureBytes;
 
   if (!identify || !capture) fail('native verified single-file capture is unavailable');
