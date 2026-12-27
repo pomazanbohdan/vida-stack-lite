@@ -4661,6 +4661,140 @@ function taskSourceResourcePendingPreparation(database: Database, receipt?: Task
   return taskSourceResourcePreparedProof(receipt, row);
 }
 
+interface TerminalJournalTransition {
+  readonly actionId: string;
+  readonly next: MastraSessionLedgerState;
+  readonly verifyCurrent: () => void;
+  readonly stoppedSource?: boolean;
+}
+
+function livePredecessorTicket(
+  ticket: CoordinationTicket | undefined,
+  lease: NonNullable<WorkState['lease']>,
+): ticket is CoordinationTicket {
+  return (
+    ticket?.status === 'active' &&
+    ticket.thread_id === lease.thread_id &&
+    ticket.generation === lease.generation &&
+    ticket.expires_at !== null &&
+    timestamp(ticket.expires_at) > Date.now()
+  );
+}
+
+function livePredecessorClaim(
+  predecessorClaims: readonly CoordinationClaim[],
+  predecessorTicket: CoordinationTicket,
+  predecessorLease: NonNullable<WorkState['lease']>,
+  before: HostStateSnapshot,
+): boolean {
+  return (
+    predecessorClaims.length === 1 &&
+    predecessorTicket.claim_ids.includes(predecessorClaims[0]!.claim_id) &&
+    predecessorClaims[0]!.work_id === before.work!.binding.lifecycle_work_id &&
+    predecessorClaims[0]!.thread_id === predecessorLease.thread_id &&
+    predecessorClaims[0]!.generation === predecessorLease.generation &&
+    sameCoordinationStrings(predecessorClaims[0]!.resources, predecessorTicket.active_resources) &&
+    timestamp(predecessorClaims[0]!.lease_expires_at) > Date.now()
+  );
+}
+
+function assertSourceWriterPromotion(before: HostStateSnapshot, work: WorkState, ledger: CoordinationLedger): void {
+  const predecessorLease = before.work?.lease;
+
+  const predecessorTicket = before.ledger?.tickets.find((ticket) => ticket.ticket_id === predecessorLease?.ticket_id);
+
+  const successorTicket = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease?.ticket_id);
+
+  if (
+    predecessorLease &&
+    successorTicket?.status === 'active' &&
+    successorTicket.active_resources.some((resource) => resource.startsWith('file:')) &&
+    (successorTicket.ticket_id !== predecessorLease.ticket_id ||
+      successorTicket.active_resources.some((resource) => !predecessorTicket?.active_resources.includes(resource)))
+  ) {
+    const predecessorClaims = before.ledger!.claims.filter(
+      (claim) => claim.ticket_id === predecessorTicket?.ticket_id && claim.status === 'active',
+    );
+
+    requireState(
+      livePredecessorTicket(predecessorTicket, predecessorLease) &&
+        livePredecessorClaim(predecessorClaims, predecessorTicket, predecessorLease, before),
+      'source writer promotion requires live predecessor ticket and claim',
+    );
+  }
+}
+
+function terminalJournalItem(state: MastraSessionLedgerState, actionId: string) {
+  const matches = (item: MastraLedgerItem) => item.request.action_id === actionId;
+  const current = state.items.find(matches);
+
+  if (current) return current;
+
+  for (const wave of state.completed) {
+    const completed = wave.items.find(matches);
+
+    if (completed) return completed;
+  }
+
+  return undefined;
+}
+
+function matchesTerminalResult(
+  completed: AssignmentAttempt | undefined,
+  retainedObservation: SessionBridgeObservation | null,
+): boolean {
+  return (
+    retainedObservation !== null &&
+    completed?.status === 'completed' &&
+    completed.result_digest === canonicalJsonDigest(retainedObservation) &&
+    sameJson(completed.result, retainedObservation)
+  );
+}
+
+function assertTerminalJournalTransition(
+  before: HostStateSnapshot,
+  state: MastraSessionLedgerState,
+  terminalJournal: TerminalJournalTransition,
+): void {
+  const oldItem = terminalJournalItem(state, terminalJournal.actionId);
+  const nextItem = terminalJournalItem(terminalJournal.next, terminalJournal.actionId);
+
+  const completed = before.work?.execution.assignment_attempts.find(
+      (attempt) => attempt.attempt_id === oldItem?.host_reservation?.receipt.attempt.attempt_id,
+    ),
+    retainedObservation = nextItem?.observation ? sessionJournalRetainedObservation(nextItem.observation) : null;
+
+  if (
+    !(
+      oldItem &&
+      nextItem?.observation?.status === (terminalJournal.stoppedSource ? 'reported_failed' : 'reported_complete') &&
+      oldItem.host_reservation &&
+      oldItem.issue_id === nextItem.observation.issue_id &&
+      nextItem.observation.host_attempt_id === completed?.attempt_id &&
+      matchesTerminalResult(completed, retainedObservation) &&
+      sameJson(terminalJournal.next, terminalJournalProjection(state, terminalJournal, nextItem.observation))
+    )
+  )
+    throw new HostStateError('terminal writer journal transition differs from completed host outcome');
+  requireSynchronousVerification(terminalJournal.verifyCurrent(), 'terminal Source proof must finish synchronously');
+}
+
+function terminalJournalProjection(
+  state: MastraSessionLedgerState,
+  terminalJournal: TerminalJournalTransition,
+  observation: SessionBridgeObservation,
+) {
+  const update = (item: MastraLedgerItem) =>
+    item.request.action_id === terminalJournal.actionId ? { ...item, observation } : item;
+
+  return {
+    ...state,
+    source_scope: terminalJournal.stoppedSource ? state.source_scope : terminalJournal.next.source_scope,
+    items: state.items.map(update),
+    completed: state.completed.map((wave) => ({ ...wave, items: wave.items.map(update) })),
+  };
+}
+
 function assertTaskSourceResourceCommit(
   receipt: TaskSourceResourceTransitionReceipt | undefined,
   operation: ReturnType<typeof taskSourceResourcePendingPreparation>,
@@ -25373,12 +25507,7 @@ export class HostStateStore {
   }
   #commitHostState(
     input: Parameters<HostStateStore['compareAndSwapHostState']>[0],
-    terminalJournal?: {
-      readonly actionId: string;
-      readonly next: MastraSessionLedgerState;
-      readonly verifyCurrent: () => void;
-      readonly stoppedSource?: boolean;
-    },
+    terminalJournal?: TerminalJournalTransition,
     transactionMode?: 'producer-fenced',
     taskSourceResourceAdditions: readonly string[] = [],
     sourceReportRecoveryProjection?: {
@@ -25423,41 +25552,7 @@ export class HostStateStore {
       this.#assertMaintenanceGeneration(data.expectedMaintenanceGeneration, before.maintenanceGeneration);
       matchesExpected(before.workVersion, data.expectedWork);
       matchesExpected(before.ledgerVersion, data.expectedLedger);
-      const predecessorLease = before.work?.lease;
-
-      const predecessorTicket = before.ledger?.tickets.find(
-        (ticket) => ticket.ticket_id === predecessorLease?.ticket_id,
-      );
-
-      const successorTicket = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease?.ticket_id);
-
-      if (
-        predecessorLease &&
-        successorTicket?.status === 'active' &&
-        successorTicket.active_resources.some((resource) => resource.startsWith('file:')) &&
-        (successorTicket.ticket_id !== predecessorLease.ticket_id ||
-          successorTicket.active_resources.some((resource) => !predecessorTicket?.active_resources.includes(resource)))
-      ) {
-        const predecessorClaims = before.ledger!.claims.filter(
-          (claim) => claim.ticket_id === predecessorTicket?.ticket_id && claim.status === 'active',
-        );
-
-        requireState(
-          predecessorTicket?.status === 'active' &&
-            predecessorTicket.thread_id === predecessorLease.thread_id &&
-            predecessorTicket.generation === predecessorLease.generation &&
-            predecessorTicket.expires_at !== null &&
-            timestamp(predecessorTicket.expires_at) > Date.now() &&
-            predecessorClaims.length === 1 &&
-            predecessorTicket.claim_ids.includes(predecessorClaims[0]!.claim_id) &&
-            predecessorClaims[0]!.work_id === before.work!.binding.lifecycle_work_id &&
-            predecessorClaims[0]!.thread_id === predecessorLease.thread_id &&
-            predecessorClaims[0]!.generation === predecessorLease.generation &&
-            sameCoordinationStrings(predecessorClaims[0]!.resources, predecessorTicket.active_resources) &&
-            timestamp(predecessorClaims[0]!.lease_expires_at) > Date.now(),
-          'source writer promotion requires live predecessor ticket and claim',
-        );
-      }
+      assertSourceWriterPromotion(before, work, ledger);
 
       if (expectedSessionJournal) {
         const journal = readWorkspaceMastraSqlRow(
@@ -25476,62 +25571,8 @@ export class HostStateStore {
         )
           throw new HostStateError('session journal CAS changed');
 
-        if (terminalJournal) {
-          const state = parseMastraSessionLedgerState(journal.value);
-
-          const oldItem = [...state.items, ...state.completed.flatMap((wave) => wave.items)].find(
-            (item) => item.request.action_id === terminalJournal.actionId,
-          );
-
-          const nextItem = [
-            ...terminalJournal.next.items,
-            ...terminalJournal.next.completed.flatMap((wave) => wave.items),
-          ].find((item) => item.request.action_id === terminalJournal.actionId);
-
-          const completed = before.work?.execution.assignment_attempts.find(
-              (attempt) => attempt.attempt_id === oldItem?.host_reservation?.receipt.attempt.attempt_id,
-            ),
-            retainedObservation = nextItem?.observation
-              ? sessionJournalRetainedObservation(nextItem.observation)
-              : null;
-
-          if (
-            !(
-              oldItem &&
-              nextItem?.observation?.status ===
-                (terminalJournal.stoppedSource ? 'reported_failed' : 'reported_complete') &&
-              oldItem.host_reservation &&
-              oldItem.issue_id === nextItem.observation.issue_id &&
-              nextItem.observation.host_attempt_id === completed?.attempt_id &&
-              retainedObservation !== null &&
-              completed?.status === 'completed' &&
-              completed.result_digest === canonicalJsonDigest(retainedObservation) &&
-              sameJson(completed.result, retainedObservation) &&
-              sameJson(terminalJournal.next, {
-                ...state,
-                source_scope: terminalJournal.stoppedSource ? state.source_scope : terminalJournal.next.source_scope,
-                items: state.items.map((item) =>
-                  item.request.action_id === terminalJournal.actionId
-                    ? { ...item, observation: nextItem.observation }
-                    : item,
-                ),
-                completed: state.completed.map((wave) => ({
-                  ...wave,
-                  items: wave.items.map((item) =>
-                    item.request.action_id === terminalJournal.actionId
-                      ? { ...item, observation: nextItem.observation }
-                      : item,
-                  ),
-                })),
-              })
-            )
-          )
-            throw new HostStateError('terminal writer journal transition differs from completed host outcome');
-          requireSynchronousVerification(
-            terminalJournal.verifyCurrent(),
-            'terminal Source proof must finish synchronously',
-          );
-        }
+        if (terminalJournal)
+          assertTerminalJournalTransition(before, parseMastraSessionLedgerState(journal.value), terminalJournal);
       }
 
       if (sourceReportRecoveryProjection) {
