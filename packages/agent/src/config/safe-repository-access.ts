@@ -790,17 +790,26 @@ async function matchesWindowsNativeBindingAsync(
   return path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey && windowsModuleEntriesCurrent(modules);
 }
 
+function windowsNativeUnavailable(): boolean {
+  return !fsSafePackageAttested() || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off';
+}
+
+function windowsLiveIdentityChanged(
+  binding: WindowsNativeBinding,
+  modules: QualifiedWindowsModules,
+  expectedMethods: readonly WindowsNativeMethodValue[],
+): boolean {
+  return (
+    windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
+    !windowsModuleEntriesCurrent(modules) ||
+    getFsSafeNativeConfig().mode === 'off'
+  );
+}
+
 function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
   const expectedMethods = qualifiedWindowsMethods;
 
-  if (
-    !fsSafePackageAttested() ||
-    process.platform !== 'win32' ||
-    getFsSafeNativeConfig().mode === 'off' ||
-    !qualifiedWindowsBinding ||
-    !expectedMethods ||
-    !qualifiedWindowsModules
-  )
+  if (windowsNativeUnavailable() || !qualifiedWindowsBinding || !expectedMethods || !qualifiedWindowsModules)
     return undefined;
   const modules = qualifiedWindowsModules;
 
@@ -809,17 +818,10 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
 
   if (!binding || binding !== qualifiedWindowsBinding) return undefined;
 
-  if (
-    windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
-    !windowsModuleEntriesCurrent(modules) ||
-    getFsSafeNativeConfig().mode === 'off' ||
-    windowsNativeMethodValues(binding).some((method, index) => method !== expectedMethods[index]) ||
-    !windowsModuleEntriesCurrent(modules) ||
-    getFsSafeNativeConfig().mode === 'off'
-  )
-    return undefined;
+  if (windowsLiveIdentityChanged(binding, modules, expectedMethods)) return undefined;
 
-  return binding;
+  // Recheck the same identities after the first pass reads the live configuration.
+  return windowsLiveIdentityChanged(binding, modules, expectedMethods) ? undefined : binding;
 }
 
 // Sync consumers (config reads, initialization, repair) reach fs-safe without passing
@@ -933,24 +935,26 @@ function windowsPackageCurrent(candidate: WindowsBindingCandidate): boolean {
   );
 }
 
+function rememberWindowsModulesSync(candidate: WindowsBindingCandidate): void {
+  if (qualifiedWindowsBinding) return;
+
+  // Only loaded module identities are retained; this does not attest current package bytes.
+  try {
+    const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot(), 'dist', 'native.js'));
+    const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot(), fsSafePackageNativeTarget());
+    const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
+    rememberWindowsModules(candidate, jsKey, nativeKey);
+  } catch {
+    // An unavailable cache identity denies read-only use without changing mutation qualification.
+  }
+}
+
 function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
-  if (!fsSafePackageAttested() || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
-    return undefined;
+  if (windowsNativeUnavailable()) return undefined;
   const candidate = windowsBindingCandidate(fsSafePackageRoot);
 
   if (!candidate || !windowsPackageCurrent(candidate)) return undefined;
-
-  if (!qualifiedWindowsBinding) {
-    // Only loaded module identities are retained; this does not attest current package bytes.
-    try {
-      const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot(), 'dist', 'native.js'));
-      const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot(), fsSafePackageNativeTarget());
-      const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
-      rememberWindowsModules(candidate, jsKey, nativeKey);
-    } catch {
-      // An unavailable cache identity denies read-only use without changing mutation qualification.
-    }
-  }
+  rememberWindowsModulesSync(candidate);
 
   return retainWindowsBinding(candidate);
 }

@@ -106,6 +106,18 @@ export const nativeDenials: readonly [string, string, string, number][] = [
     'binding[key]',
     1,
   ],
+  [
+    'missing second Windows live identity check',
+    'return windowsLiveIdentityChanged(binding, modules, expectedMethods) ? undefined : binding;',
+    'return binding;',
+    1,
+  ],
+  [
+    'replaced Windows first qualification guard',
+    'if (qualifiedWindowsBinding) return;',
+    'if (!qualifiedWindowsBinding) return;',
+    1,
+  ],
   ['changed source of the qualified Windows binding getter', 'modules?.getter ??', '', 1],
   [
     'missing Windows cache check before mutation',
@@ -209,6 +221,9 @@ const protectedSuffixes = [
 export const nativeAdditions = [
   ['sealed native admission refuses an external qualification-state reference', 'void qualifiedWindowsBinding;\n'],
   ...[
+    'windowsNativeUnavailable',
+    'windowsLiveIdentityChanged',
+    'rememberWindowsModulesSync',
     'windowsCandidateMethods',
     'windowsBindingCandidate',
     'windowsCandidateUnchanged',
