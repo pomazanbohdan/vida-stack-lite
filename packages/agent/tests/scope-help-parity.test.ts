@@ -367,6 +367,10 @@ test('native run option details retain unique contracts and isolate each returne
     default: 'not supplied',
   });
   expect(first.find((option) => option.name === '--project')).toMatchObject({ repeatable: true });
+  expect(first.filter((option) => option.repeatable).map((option) => option.name)).toEqual([
+    '--project',
+    '--scope-path',
+  ]);
   const task = first.find((option) => option.name === '--task-source-operation');
   expect(task).toMatchObject({
     type: 'enum',

@@ -253,7 +253,11 @@ describe('vida-agent run entrypoint fast checks', () => {
       ['--issue-wave', 'true', '--expected-revision', '9007199254740992', '--expected-digest', 'a'.repeat(64)],
       ['--expected-revision', '2'],
       ['--expected-digest', 'a'.repeat(64)],
+      [...renewal, ...state, ...owner, '--rebind-current-bundle', 'true'],
+      ['--recover-expired-lease', 'true', ...state, ...owner],
+      [...recovery, ...renewal, ...state, ...owner],
       ...[recovery, renewal].flatMap((mode) => [
+        [...mode, ...state, '--native-session-handle', 'fixture-owner', '--lease-generation', '01'],
         [...mode, ...state, '--native-session-handle', 'fixture-owner'],
         [...mode, ...state, '--native-session-handle', 'fixture-owner', '--lease-generation', '9007199254740992'],
         [...mode, ...state, '--native-session-handle', 'owner\n', '--lease-generation', '1'],

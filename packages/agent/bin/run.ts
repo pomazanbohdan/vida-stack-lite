@@ -23,7 +23,7 @@ import type {
   TerminalOwnerSuspension,
 } from '../src/contracts/terminal-owner-release-request.ts';
 import {
-  runRepeatedOptions,
+  runRepeatedOptionFields,
   runScalarOptionFields,
   runRequiredFields,
   runChangingFields,
@@ -2616,154 +2616,169 @@ function requireOption(value: unknown, flag: string) {
   return value;
 }
 
-/** @param {string[]} args @returns {ParsedRunOptions} */
-function parseArgs(args: string[]): ParsedRunOptions {
-  const allowed = new Set<string>([...Object.keys(runScalarOptionFields), ...runRepeatedOptions]);
-  /** @type {RunOptionValues} */
+function invalidRunArguments(): never {
+  fail(
+    'GAP-VIDA-RUN-CLI-001',
+    'Usage: run.mjs --project-root ABSOLUTE_PATH --repository ID --project ID --work-path RELATIVE_PATH --work-id ID --attempt NUMBER --scope-digest SHA256 --team ID --kind KIND --intent INTENT --workflow WORKFLOW_ID [--recover-expired-lease true --native-session-handle HANDLE --lease-generation NUMBER --expected-revision NUMBER --expected-digest SHA256]',
+  );
+}
+
+function collectRunOptions(args: string[]): RunOptionValues {
   const values: RunOptionValues = { projects: [], scope_paths: [] };
 
   for (let index = 0; index < args.length; index += 2) {
     const key = runOptionKey(args[index]);
     const value = args[index + 1];
-    const field = runScalarFieldFor(key);
 
-    if (!allowed.has(key) || !isNonEmptyString(value) || (field !== undefined && Object.hasOwn(values, field)))
-      fail(
-        'GAP-VIDA-RUN-CLI-001',
-        'Usage: run.mjs --project-root ABSOLUTE_PATH --repository ID --project ID --work-path RELATIVE_PATH --work-id ID --attempt NUMBER --scope-digest SHA256 --team ID --kind KIND --intent INTENT --workflow WORKFLOW_ID [--recover-expired-lease true --native-session-handle HANDLE --lease-generation NUMBER --expected-revision NUMBER --expected-digest SHA256]',
-      );
+    if (!isNonEmptyString(value)) invalidRunArguments();
 
-    if (key === '--project') values.projects.push(value);
-    else if (key === '--scope-path') values.scope_paths.push(value);
+    const repeated = Object.hasOwn(runRepeatedOptionFields, key) ? runRepeatedOptionFields[key] : undefined;
+
+    if (repeated) values[repeated].push(value);
     else {
-      if (field === undefined) fail('GAP-VIDA-RUN-CLI-001', 'Unsupported launcher option.');
+      const field = runScalarFieldFor(key);
+
+      if (field === undefined || Object.hasOwn(values, field)) invalidRunArguments();
       values[field] = key === '--project-root' && path.isAbsolute(value) ? path.resolve(value) : value;
     }
   }
 
-  if (values.task_source_operation !== undefined || values.task_source_request !== undefined) {
-    const unrelated = Object.keys(values).filter(
-      (key) =>
-        ![
-          'projects',
-          'scope_paths',
-          'project_root',
-          'task_source_operation',
-          'task_source_request',
-          'task_source_report',
-        ].includes(key),
+  return values;
+}
+
+function taskSourceOptionsFor(values: RunOptionValues): TaskSourceRunOptions {
+  const unrelated = Object.keys(values).some(
+    (key) =>
+      ![
+        'projects',
+        'scope_paths',
+        'project_root',
+        'task_source_operation',
+        'task_source_request',
+        'task_source_report',
+      ].includes(key),
+  );
+
+  const projectRoot = values.project_root;
+  const operation = values.task_source_operation;
+  const request = values.task_source_request;
+
+  if (
+    unrelated ||
+    values.projects.length > 0 ||
+    values.scope_paths.length > 0 ||
+    !projectRoot ||
+    isNonCanonicalAbsolutePath(projectRoot) ||
+    !isTaskSourceOperation(operation) ||
+    !request ||
+    (operation === 'report') !== Boolean(values.task_source_report)
+  )
+    fail(
+      'GAP-VIDA-RUN-CLI-001',
+      'Task source operations require --project-root ABSOLUTE_PATH, --task-source-operation prepare|inspect|issue|report|recover and --task-source-request RELATIVE_PATH; report also requires --task-source-report RELATIVE_PATH.',
     );
 
-    const projectRoot = values.project_root;
-    const operation = values.task_source_operation;
-    const request = values.task_source_request;
+  const taskSourceOptions = {
+    project_root: projectRoot,
+    task_source_operation: operation,
+    task_source_request: request,
+  };
 
-    if (
-      unrelated.length > 0 ||
-      values.projects.length > 0 ||
-      values.scope_paths.length > 0 ||
-      !projectRoot ||
-      !path.isAbsolute(projectRoot) ||
-      path.resolve(projectRoot) !== projectRoot ||
-      !isTaskSourceOperation(operation) ||
-      !request ||
-      (operation === 'report' ? !values.task_source_report : values.task_source_report !== undefined)
-    )
-      fail(
-        'GAP-VIDA-RUN-CLI-001',
-        'Task source operations require --project-root ABSOLUTE_PATH, --task-source-operation prepare|inspect|issue|report|recover and --task-source-request RELATIVE_PATH; report also requires --task-source-report RELATIVE_PATH.',
-      );
+  if (values.task_source_report) Object.assign(taskSourceOptions, { task_source_report: values.task_source_report });
 
-    const taskSourceOptions = {
-      project_root: projectRoot,
-      task_source_operation: operation,
-      task_source_request: request,
-    };
+  return Object.freeze(taskSourceOptions);
+}
 
-    if (values.task_source_report) Object.assign(taskSourceOptions, { task_source_report: values.task_source_report });
+function positiveRunInteger(value: string | undefined): boolean {
+  return /^[1-9][0-9]*$/.test(value ?? '') && Number.isSafeInteger(Number(value));
+}
 
-    return Object.freeze(taskSourceOptions);
-  }
+function validLeaseOptions(values: RunOptionValues): boolean {
+  const {
+    recover_expired_lease: recover,
+    renew_lease: renew,
+    rebind_current_bundle: rebind,
+    native_session_handle: handle,
+    lease_generation: generation,
+  } = values;
 
-  const requiredPresent = runRequiredFields.map((field) => values[field]);
+  if (recover ? rebind !== 'true' : rebind !== undefined) return false;
 
-  const deriveScope =
-    values.scope_paths.length > 0 &&
-    !values.recover_expired_lease &&
-    !values.renew_lease &&
-    !values.issue_wave &&
-    !values.report &&
-    !values.reconcile &&
-    !values.inspect &&
-    !values.continuation &&
-    !values.export_staged_witness;
+  const lease = recover ?? renew;
 
-  if (requiredPresent.some((value) => !value) || values.projects.length < 1 || (!values.scope_digest && !deriveScope))
-    fail('GAP-VIDA-RUN-CLI-001', 'All launcher arguments are required.');
-  const projectRoot = requireOption(values.project_root, '--project-root');
-  const repository = requireOption(values.repository, '--repository');
-  const workId = requireOption(values.work_id, '--work-id');
-  const attempt = requireOption(values.attempt, '--attempt');
-  const changing = runChangingFields.some((field) => Boolean(values[field]));
+  if (lease === undefined) return !handle && !generation;
+
+  return (
+    lease === 'true' &&
+    positiveRunInteger(generation) &&
+    isNonEmptyString(handle) &&
+    handle.length <= 256 &&
+    !/\p{Cc}/u.test(handle)
+  );
+}
+
+function validExpectedState(values: RunOptionValues, changing: boolean): boolean {
+  if (!changing) return !values.expected_revision && !values.expected_digest;
+
+  return positiveRunInteger(values.expected_revision) && SHA256_HEX.test(values.expected_digest ?? '');
+}
+
+function validWitnessExport(values: RunOptionValues, changing: boolean, exporting: boolean): boolean {
+  if (!exporting) return true;
+
+  return (
+    !changing &&
+    !values.intake &&
+    values.scope_paths.length === 0 &&
+    /^[a-z0-9][a-z0-9._-]{0,79}$/.test(values.export_staged_witness ?? '') &&
+    SHA256_HEX.test(values.payload_manifest_sha256 ?? '')
+  );
+}
+
+function validRunInputs(values: RunOptionValues, changing: boolean): boolean {
+  if (values.intake && (changing || isNonCanonicalAbsolutePath(values.intake))) return false;
+
+  if (values.continuation && (!values.intake || isNonCanonicalAbsolutePath(values.continuation))) return false;
+
+  return ![values.report, values.correct, values.prepare_assurance, values.reconcile]
+    .filter(isString)
+    .some(isNonCanonicalAbsolutePath);
+}
+
+function validInspection(values: RunOptionValues, changing: boolean, exporting: boolean): boolean {
+  return (
+    !values.inspect ||
+    (values.inspect === 'true' &&
+      !changing &&
+      !values.intake &&
+      !values.continuation &&
+      !exporting &&
+      values.scope_paths.length === 0)
+  );
+}
+
+function validateRunMode(values: RunOptionValues): void {
+  const changes = runChangingFields.filter((field) => Boolean(values[field])).length;
+  const changing = changes > 0;
   const exporting = Boolean(values.export_staged_witness || values.payload_manifest_sha256);
 
   if (
-    runChangingFields.filter((field) => Boolean(values[field])).length > 1 ||
-    (values.issue_wave && values.issue_wave !== 'true') ||
-    (values.recover_expired_lease &&
-      (values.recover_expired_lease !== 'true' ||
-        values.rebind_current_bundle !== 'true' ||
-        !values.native_session_handle ||
-        !/^[1-9][0-9]*$/.test(values.lease_generation ?? '') ||
-        !Number.isSafeInteger(Number(values.lease_generation)) ||
-        values.native_session_handle.length > 256 ||
-        /\p{Cc}/u.test(values.native_session_handle))) ||
-    (!values.recover_expired_lease &&
-      !values.renew_lease &&
-      (values.native_session_handle || values.lease_generation)) ||
-    (!values.recover_expired_lease && values.rebind_current_bundle) ||
-    (values.renew_lease &&
-      (values.renew_lease !== 'true' ||
-        !values.native_session_handle ||
-        !/^[1-9][0-9]*$/.test(values.lease_generation ?? '') ||
-        !Number.isSafeInteger(Number(values.lease_generation)) ||
-        values.native_session_handle.length > 256 ||
-        /\p{Cc}/u.test(values.native_session_handle))) ||
-    changing !== Boolean(values.expected_revision && values.expected_digest) ||
-    (!changing && (values.expected_revision || values.expected_digest)) ||
-    (changing &&
-      (!/^[1-9][0-9]*$/.test(values.expected_revision ?? '') ||
-        !Number.isSafeInteger(Number(values.expected_revision)) ||
-        !SHA256_HEX.test(values.expected_digest ?? ''))) ||
-    [values.report, values.correct, values.prepare_assurance, values.reconcile]
-      .filter(isString)
-      .some(isNonCanonicalAbsolutePath) ||
-    (exporting &&
-      (changing ||
-        values.intake ||
-        values.scope_paths.length > 0 ||
-        !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(values.export_staged_witness ?? '') ||
-        !SHA256_HEX.test(values.payload_manifest_sha256 ?? ''))) ||
-    (values.intake && (changing || !path.isAbsolute(values.intake) || path.resolve(values.intake) !== values.intake)) ||
-    (values.continuation &&
-      (changing ||
-        !values.intake ||
-        !path.isAbsolute(values.continuation) ||
-        path.resolve(values.continuation) !== values.continuation)) ||
-    (values.inspect &&
-      (values.inspect !== 'true' ||
-        changing ||
-        values.intake ||
-        values.continuation ||
-        exporting ||
-        values.scope_paths.length > 0))
+    changes > 1 ||
+    (values.issue_wave !== undefined && values.issue_wave !== 'true') ||
+    !validLeaseOptions(values) ||
+    !validExpectedState(values, changing) ||
+    !validWitnessExport(values, changing, exporting) ||
+    !validRunInputs(values, changing) ||
+    !validInspection(values, changing, exporting)
   )
     fail(
       'GAP-VIDA-RUN-CLI-001',
       'Mutation modes require one mode and an exact expected state version; renewal also requires the current owner and lease generation.',
     );
+}
 
-  if (!path.isAbsolute(projectRoot) || path.resolve(projectRoot) !== projectRoot)
+function validateRunRoot(projectRoot: string): void {
+  if (isNonCanonicalAbsolutePath(projectRoot))
     fail('GAP-VIDA-RUN-CLI-002', 'The project root must be one canonical absolute path.');
   let identity;
 
@@ -2776,15 +2791,51 @@ function parseArgs(args: string[]): ParsedRunOptions {
     if (nodeErrorCode(error)?.startsWith('GAP-VIDA-RUN-')) throw error;
     fail('GAP-VIDA-RUN-CLI-004', 'The project root must be an existing canonical directory.');
   }
+}
+
+function requireRunInputs(values: RunOptionValues): void {
+  const deriveScope =
+    values.scope_paths.length > 0 &&
+    ![
+      values.recover_expired_lease,
+      values.renew_lease,
+      values.issue_wave,
+      values.report,
+      values.reconcile,
+      values.inspect,
+      values.continuation,
+      values.export_staged_witness,
+    ].some(Boolean);
+
+  if (
+    runRequiredFields.some((field) => !values[field]) ||
+    !values.projects.length ||
+    (!values.scope_digest && !deriveScope)
+  )
+    fail('GAP-VIDA-RUN-CLI-001', 'All launcher arguments are required.');
+}
+
+function parseArgs(args: string[]): ParsedRunOptions {
+  const values = collectRunOptions(args);
+
+  if (values.task_source_operation !== undefined || values.task_source_request !== undefined)
+    return taskSourceOptionsFor(values);
+
+  requireRunInputs(values);
+  const projectRoot = requireOption(values.project_root, '--project-root');
+  const repository = requireOption(values.repository, '--repository');
+  const workId = requireOption(values.work_id, '--work-id');
+  const attempt = requireOption(values.attempt, '--attempt');
+  validateRunMode(values);
+  validateRunRoot(projectRoot);
 
   if (![repository, ...values.projects].every((value) => /^[a-z0-9][a-z0-9-]{0,127}$/.test(value)))
     fail('GAP-VIDA-RUN-CLI-003', 'Repository and project must be valid lowercase identifiers.');
 
   if (
     !/^[a-z0-9][a-z0-9-]{0,127}$/.test(workId) ||
-    !/^[1-9][0-9]*$/.test(attempt) ||
-    !Number.isSafeInteger(Number(attempt)) ||
-    (values.scope_digest ? !SHA256_HEX.test(values.scope_digest) : !deriveScope)
+    !positiveRunInteger(attempt) ||
+    (values.scope_digest !== undefined && !SHA256_HEX.test(values.scope_digest))
   )
     fail('GAP-VIDA-RUN-CLI-003', 'Work attempt and scope must be valid explicit identifiers.');
   values.projects = [...new Set(values.projects)].sort();

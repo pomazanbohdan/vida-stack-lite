@@ -65,7 +65,12 @@ export const runScalarOptionFields: Readonly<Record<string, RunScalarOptionField
   '--task-source-report': 'task_source_report',
 });
 
-export const runRepeatedOptions = freezeCliDeclaration(['--project', '--scope-path']);
+export const runRepeatedOptionFields: Readonly<Record<string, 'projects' | 'scope_paths'>> = freezeCliDeclaration({
+  '--project': 'projects',
+  '--scope-path': 'scope_paths',
+});
+
+export const runRepeatedOptions = freezeCliDeclaration(Object.keys(runRepeatedOptionFields));
 export const runTaskSourceOperations = freezeCliDeclaration(['prepare', 'inspect', 'issue', 'report', 'recover']);
 
 // The selector argv is consumed by run.mjs. These describe the delegated argv
@@ -337,7 +342,10 @@ export function runOptionDetails() {
       arity: 1,
       ...(runOptionDetailsByField[field] ?? { type: 'string' }),
     })),
-    { name: '--project', arity: 1, ...runOptionDetailsByField.projects },
-    { name: '--scope-path', arity: 1, ...runOptionDetailsByField.scope_paths },
+    ...Object.entries(runRepeatedOptionFields).map(([name, field]) => ({
+      name,
+      arity: 1,
+      ...runOptionDetailsByField[field],
+    })),
   ];
 }
