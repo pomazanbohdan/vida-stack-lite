@@ -81,6 +81,8 @@ export const migrationCases = {
 
     if (!forgedMigration?.rebind_receipt) throw new Error('accepted migration receipt fixture is missing');
     forgedMigration.rebind_receipt.decision_pointer = 'WORK.md#forged';
+    expect(() => commitHostState(forged)).toThrow('migration rebind receipt differs from lineage');
+    expect(store.readHostStateSnapshot(identity)).toEqual(accepted);
     forgedMigration.rebind_receipt.rebind_id = canonicalJsonDigest({
       identity,
       migration_id: migration.migration_id,

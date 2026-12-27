@@ -322,6 +322,7 @@ import {
 import type {
   AssignmentAttempt,
   ContractReference,
+  CoordinationTicketMigrationLineage,
   HostStateSnapshot,
   HostWorkSessionSnapshot,
   InitialSourceBindingCheckpoint,
@@ -3284,6 +3285,75 @@ type StoredWorkHistoryReadCache = Map<string, StoredWorkHistory> & {
   availableTables?: ReadonlySet<string>;
 };
 
+function migrationRebindId({
+  identity,
+  migration_id,
+  source_sha256,
+  principal,
+  decision_pointer,
+}: Pick<
+  MigrationRebindReceipt,
+  'identity' | 'migration_id' | 'source_sha256' | 'principal' | 'decision_pointer'
+>): string {
+  return canonicalJsonDigest({ identity, migration_id, source_sha256, principal, decision_pointer });
+}
+
+function validateMigrationRun(work: WorkState, migration: WorkMigrationLineage): void {
+  if (migration.rebind_status === 'pending')
+    requireState(
+      migration.continuation_run_id === null &&
+        work.execution.run_id === null &&
+        work.execution.status === 'suspended' &&
+        work.lease === null &&
+        work.execution.assignment_attempts.length === 0,
+      'pending migration cannot execute',
+    );
+  else
+    requireState(
+      isStringValue(work.execution.run_id) &&
+        work.execution.run_id.length > 0 &&
+        migration.rebind_receipt?.issued_run_id === work.execution.run_id,
+      'accepted migration requires a host-issued run',
+    );
+}
+
+function validateMigrationTicket(migration: CoordinationTicketMigrationLineage): void {
+  requireState(
+    migration.original_run_id === null &&
+      migration.source_ticket.ticket_id.length > 0 &&
+      migration.source_ticket.thread_id.length > 0 &&
+      migration.source_ticket.generation >= 1 &&
+      migration.source_ticket.contour_keys.length > 0 &&
+      migration.source_ticket.exclusive_resources.length > 0,
+    'coordination ticket migration lineage is incomplete',
+  );
+}
+
+function validateMigrationLineage(work: WorkState, migration: WorkMigrationLineage): void {
+  const { binding } = work;
+  requireState(
+    migration.source_work_id === binding.lifecycle_work_id &&
+      migration.source_revision === binding.work_source_revision &&
+      migration.continuation_run_id === work.execution.run_id &&
+      migration.migration_id === workMigrationId(migration),
+    'migration lineage identity invalid',
+  );
+
+  if (migration.source_schema === 'CoordinationTicket/v1') validateMigrationTicket(migration);
+  validateMigrationRun(work, migration);
+  const receipt = migration.rebind_receipt;
+
+  if (receipt)
+    requireState(
+      identityKey(receipt.identity) === identityKey(workIdentity(work)) &&
+        receipt.source_sha256 === migration.source_sha256 &&
+        receipt.migration_id === migration.migration_id &&
+        receipt.issued_run_id === migration.continuation_run_id &&
+        receipt.rebind_id === migrationRebindId(receipt),
+      'migration rebind receipt differs from lineage',
+    );
+}
+
 function checkedWork(
   value: unknown,
   historicalBindings: ReadonlyMap<string, WorkState['binding']>,
@@ -3314,62 +3384,8 @@ function checkedWork(
 
   validateLifecycleAggregate(work, admissionHistory.references);
 
-  if (work.migration) {
-    const migration = work.migration;
-    requireState(
-      migration.source_work_id === binding.lifecycle_work_id &&
-        migration.source_revision === binding.work_source_revision &&
-        migration.continuation_run_id === work.execution.run_id &&
-        migration.migration_id === workMigrationId(migration),
-      'migration lineage identity invalid',
-    );
-
-    if (migration.source_schema === 'CoordinationTicket/v1')
-      requireState(
-        migration.original_run_id === null &&
-          migration.source_ticket.ticket_id.length > 0 &&
-          migration.source_ticket.thread_id.length > 0 &&
-          migration.source_ticket.generation >= 1 &&
-          migration.source_ticket.contour_keys.length > 0 &&
-          migration.source_ticket.exclusive_resources.length > 0,
-        'coordination ticket migration lineage is incomplete',
-      );
-
-    if (migration.rebind_status === 'pending')
-      requireState(
-        migration.continuation_run_id === null &&
-          work.execution.run_id === null &&
-          work.execution.status === 'suspended' &&
-          work.lease === null &&
-          work.execution.assignment_attempts.length === 0,
-        'pending migration cannot execute',
-      );
-    else
-      requireState(
-        isStringValue(work.execution.run_id) &&
-          work.execution.run_id.length > 0 &&
-          migration.rebind_receipt?.issued_run_id === work.execution.run_id,
-        'accepted migration requires a host-issued run',
-      );
-
-    if (migration.rebind_receipt)
-      requireState(
-        identityKey(migration.rebind_receipt.identity) === identityKey(workIdentity(work)) &&
-          migration.rebind_receipt.source_sha256 === migration.source_sha256 &&
-          migration.rebind_receipt.migration_id === migration.migration_id &&
-          migration.rebind_receipt.issued_run_id === migration.continuation_run_id &&
-          migration.rebind_receipt.rebind_id ===
-            canonicalJsonDigest({
-              identity: migration.rebind_receipt.identity,
-              migration_id: migration.migration_id,
-              source_sha256: migration.source_sha256,
-              principal: migration.rebind_receipt.principal,
-              decision_pointer: migration.rebind_receipt.decision_pointer,
-            }),
-        'migration rebind receipt differs from lineage',
-      );
-  } else
-    requireState(isStringValue(work.execution.run_id) && work.execution.run_id.length > 0, 'run identity required');
+  if (work.migration) validateMigrationLineage(work, work.migration);
+  else requireState(isStringValue(work.execution.run_id) && work.execution.run_id.length > 0, 'run identity required');
   requireState(binding.implementation_paths.every(safeWorkflowOwnedPath), 'implementation path is unsafe');
   unique(
     binding.implementation_paths.map((path) => path.toLowerCase()),
@@ -15461,20 +15477,18 @@ export class HostStateStore {
     if (!(migration && migration.source_sha256 === input.sourceSha256 && migration.migration_id === input.migrationId))
       throw new HostStateError('migration rebind source binding invalid');
 
-    const expected: MigrationRebindAuthorization = {
-      schema: 'MigrationRebind/v1',
-      rebind_id: canonicalJsonDigest({
-        identity: input.identity,
-        migration_id: input.migrationId,
-        source_sha256: input.sourceSha256,
-        principal: this.migrationRebindPrincipal!,
-        decision_pointer: input.decisionPointer,
-      }),
+    const binding = {
       identity: input.identity,
       principal: this.migrationRebindPrincipal!,
       decision_pointer: input.decisionPointer,
       source_sha256: input.sourceSha256,
       migration_id: input.migrationId,
+    };
+
+    const expected: MigrationRebindAuthorization = {
+      schema: 'MigrationRebind/v1',
+      rebind_id: migrationRebindId(binding),
+      ...binding,
     };
 
     if (migration.rebind_status === 'accepted') {
