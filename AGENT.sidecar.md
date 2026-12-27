@@ -73,13 +73,12 @@ remain mandatory. Mutation requires authority. Existing failures remain visible.
 
 ### Final-state-only development
 
-The owner authorizes removal of legacy code, superseded schemas and backward
-compatibility layers. Migrate remaining callers and verify the current path.
-This permission excludes deletion of workspace data and retained evidence.
-
-One active schema and reader. Before changing persisted artifacts, a temporary
-bundle-owned atomic repair has an owner, exact beforeimage, recovery and removal
-condition. Activation retires the repair, old reader and fallback.
+For version zero, build and verify one current path from clean initialization.
+The owner authorizes recreating generated state and removing obsolete code,
+schemas, migrations, revision readers and compatibility tests. Update current
+callers together. Preserve user data and retained evidence. Never transfer old
+permissions into a fresh workspace. Current CAS revisions, leases, recovery
+and replay checks still protect active work.
 
 Vex owns discovery, ast-grep structural rules. Index hits require current
 source verification. Empty results cannot prove absence. Windows ast-index

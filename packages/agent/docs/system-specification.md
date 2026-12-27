@@ -19,8 +19,8 @@ and does not impose a fixed line limit.
 Operational context uses compact projections with typed work, attempt, operation
 and state-version IDs. Consumers retrieve the exact evidence when needed. Large
 durable receipt bodies retain their integrity and are not routine prompt context.
-Existing v1 artifacts keep their format until a qualified artifact-repair path
-permits change. There is one owner for each maintained rule and specification.
+Preserve retained evidence in its original format. There is one owner for
+each maintained rule and specification.
 
 Maintained handwritten program Source, including CLI/bootstrap, development
 tooling, tests and helpers, uses TypeScript. Existing JavaScript is migration
@@ -199,7 +199,7 @@ child execution and pre-commit expansion do not block the current bug delivery.
 | Plan evolution   | Freeze the base plan and record validated expansion/branch decisions. Restart preserves decisions and custody. Expansion cannot rewrite issued bodies, original attempts or prior outcomes.                                                                                                                               |
 | Failure recovery | Correct known-failed read-only work through supported same-attempt operations, retaining exact reports and beforeimages. UNKNOWN effects are never automatically reissued. A source-writing action whose adapter dispatch path cannot prove a single dispatch is UNKNOWN. HostState retains ownership, policy and CAS authority. |
 | Completion       | Select Source, research, artifact or deployment completion by the task's declared outcome. Verified product Source-only completion need not deploy. VIDA self-development still updates the whole qualified runtime before dependent effects. Work completion, installation and human Runtime acceptance remain distinct. |
-| Compatibility    | Final-state-only. Do not create transitional v2/v3 successors or long-lived legacy readers. A temporary bundle-owned repair tool may migrate existing active artifacts to the one final schema; ship it before the change, record its removal condition, and delete it and the old reader/schema/fallback after migration. Preserve exact repair evidence and current authorization/CAS boundaries. Reuse existing libraries and storage owners. |
+| Compatibility    | Version zero targets clean initialization and one current format. See [final-state-only evolution](#final-state-only-evolution). |
 
 Acceptance covers conditional producer reachability, required inputs and joins,
 restart, child admission and parent results, loop exit/no-progress/exhaustion,
@@ -211,16 +211,14 @@ integration or token/ROI benchmark lane is implied by this engine scope.
 
 ### Final-state-only evolution
 
-New behavior targets one final state. Transitional v2/v3 schemas, dual-read
-paths and long-lived legacy support are not added. Existing artifacts may be
-migrated once by a temporary bundle-owned repair operation with exact
-beforeimage, authorization, CAS and recovery; after activation, remove the
-repair tool and the superseded readers/schemas/fallbacks. If a fresher
-successor or replacement exists, delete the legacy path instead of preserving
-it. Migration evidence stays with the work record; it does not become a second
-production reader. This policy governs new evolution. Existing current-v1
-operational contracts remain in force until their final-state repair/adoption
-is qualified; they are not retroactively invalidated by this policy.
+Version zero supports one current schema and reader per artifact. Recreate
+generated state from current inputs in a clean workspace. Remove obsolete
+migrations, readers for past revisions, fallbacks and their exclusive tests
+with their last callers. Old workspace conversion is outside release criteria.
+Keep original user files and retained evidence intact. A new workspace derives
+its own identity and obtains fresh authority. Preserve current-operation CAS,
+leases, crash recovery, exact retries and protection against concurrent writes.
+These checks apply throughout the lifetime of the current workspace.
 
 ## Initialized project layout and upgrades
 
@@ -369,13 +367,11 @@ JSON/YAML keeps the `Type/vN` convention. Markdown uses a small YAML frontmatter
 with `schema`, stable `id` and `revision`. Schema version describes the format;
 revision describes the content. The runtime package version is separate.
 Schema definitions retain explicit `$schema` dialect and versioned `$id` values.
-Existing valid v1 records need no duplicate version field or cosmetic renaming. Legacy local Markdown instructions have an explicit frontmatter migration reader. Structured local instruction files migrate only when a reader recognizes their exact schema and version; unsupported formats fail with a path-specific action while preserving owner bytes.
+Use current instruction formats. Unsupported formats fail with a path-specific
+action while preserving owner bytes. Clean initialization requires no registry
+of past schemas or upgrade operations.
 
-One bundle-owned upgrade entry and migration registry extend the existing repair
-and maintenance owner. A migration declares its exact supported input and output
-versions, dependencies and affected files. The operation inspects once, freezes
-a plan, records its intent and beforeimages, prepares and validates outputs, then
-activates them under the maintenance fence. Initial intent publication uses the
+Initial intent publication uses the
 pinned, attested `@openclaw/fs-safe` `Root.create()` no-replace operation. It exposes
 the complete frozen intent or no target on a successful publication, within the
 provider's declared containment profile. Linux uses the attested native
