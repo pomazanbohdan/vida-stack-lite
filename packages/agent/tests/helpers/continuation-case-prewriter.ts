@@ -172,7 +172,12 @@ function populateSharedPrewriterLedger(
   bindFrontierContractReferences(input);
 }
 
-const failedWave = async (extraTickets: number) => {
+type ReplayFixture = {
+  prepare: (field: string | null) => string[];
+  expectUnchanged: () => void;
+};
+
+const failedWave = async (extraTickets: number, checkRetries: (fixture: ReplayFixture) => void) => {
   const hostFixture = configuredFrontierRepairHostRoot('normal');
   const { root, config, workspaceId, input } = hostFixture;
   populateSharedPrewriterLedger(input, extraTickets);
@@ -517,12 +522,22 @@ const failedWave = async (extraTickets: number) => {
     expectStoredState(after, afterJournal);
   }
 
+  const prepare = (field: string | null) => {
+    const change = field === null ? {} : { [field]: 'foreign' };
+    writeFileSync(path.join(root, requestPath), canonicalJson({ ...recordedInput, request, ...change }));
+
+    return transitionArgs('apply');
+  };
+
   writeFileSync(
     path.join(root, requestPath),
     canonicalJson({ ...recordedInput, request: { ...request, recovery_id: 'foreign' } }),
   );
   expect(() => transitionFailedPrewriter(transitionArgs('apply'))).toThrow(/recorded recovery intent differs/);
   expectStoredState(after, afterJournal);
+
+  if (extraTickets === 0) checkRetries({ prepare, expectUnchanged: () => expectStoredState(after, afterJournal) });
+
   writeFileSync(path.join(root, requestPath), canonicalJson(recordedInput));
 
   const dispatched: unknown = await runAgent(['--transition-failed-prewriter', 'true', ...transitionArgs('status')]);

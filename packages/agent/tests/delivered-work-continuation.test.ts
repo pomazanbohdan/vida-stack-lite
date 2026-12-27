@@ -1,4 +1,7 @@
-import { afterEach, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
+import fc from 'fast-check';
+import { transitionFailedPrewriter } from '../bin/transition-failed-prewriter.ts';
+import { assertProperty } from './helpers/assert-property.js';
 import { cleanupContinuationFixtures } from './helpers/delivered-work-continuation-fixture.ts';
 import { depth } from './helpers/continuation-case-checks.ts';
 import { failedWave, ownerRecovery, recoveryBasis } from './helpers/continuation-case-prewriter.ts';
@@ -55,7 +58,37 @@ test('canonical envelope depth keeps exact ordinary component node and byte budg
 
 test.each([0, 12])(
   'failed prewriter transition preserves the failed wave and original receipt while binding fresh current Source reviewers [shared ledger %i]',
-  failedWave,
+  (tickets) =>
+    failedWave(tickets, (fixture) => {
+      const fields = [
+        'sourceTransitionId',
+        'parentManifestRef',
+        'successorManifestRef',
+        'systemUpdateRef',
+        'sourceCorrectionRef',
+        null,
+      ];
+
+      assertProperty(
+        fc.property(fc.shuffledSubarray(fields, { minLength: fields.length }), (order) => {
+          const commands = order.map((field): fc.Command<{ status: string }, typeof fixture> => ({
+            check: () => true,
+            toString: () => field ?? 'exact retry',
+            run(model, real) {
+              const args = real.prepare(field);
+              const apply = () => transitionFailedPrewriter(args);
+
+              if (field === null) expect(apply()).toMatchObject({ status: model.status, effects_reissued: false });
+              else expect(apply).toThrow(/recorded recovery intent differs/);
+              real.expectUnchanged();
+            },
+          }));
+
+          fc.modelRun(() => ({ model: { status: 'failed_prewriter_transition_recorded' }, real: fixture }), commands);
+        }),
+        { seed: 20261227, numRuns: 1 },
+      );
+    }),
   90_000,
 );
 

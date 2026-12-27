@@ -111,6 +111,20 @@ interface TransitionInput {
   request?: unknown;
 }
 
+function matchesRecordedApply(input: TransitionInput, request: FailedPrewriterTransitionRequest): boolean {
+  const { operation_id, transition } = request.sourceTransition;
+
+  return (
+    transition.schema === 'ConfiguredRuntimeEndpointTransition/v1' &&
+    input.sourceTransitionId === operation_id &&
+    input.parentManifestRef === transition.parent_manifest_ref &&
+    input.successorManifestRef === transition.successor_manifest_ref &&
+    input.systemUpdateRef === transition.system_update_ref &&
+    input.sourceCorrectionRef === transition.source_correction_ref &&
+    same(input.request, request)
+  );
+}
+
 /** @param {readonly string[]} args @returns {TransitionOptions} */
 function transitionOptions(args: readonly string[]): TransitionOptions {
   requireTransition(args.length === 6, 'mode, root and input are required');
@@ -279,7 +293,7 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
       requireTransition(
         recorded.request.recovery_id === input.recovery_id &&
           recorded.request.nativeSessionHandle === input.nativeSessionHandle &&
-          (inspecting || same(input.request, recorded.request)),
+          (inspecting || matchesRecordedApply(input, recorded.request)),
         'recorded recovery intent differs',
       );
 
