@@ -647,6 +647,11 @@ bind their actual bytes to the caller's persisted digest. A declared supported
 provider missing verified capture fails qualification; unsupported providers keep
 the original semantic assertions with an explicit qualification gap.
 
+Local installed-layout rebind fixtures copy the four schemas used by the
+historical fixture from the executing package into each fresh root. Keep
+full Source inventory and external bundle selection independent of this
+subset. A case exercising another installed schema needs its real bytes.
+
 Shared fixture helpers export an explicit hook-registration function; each test
 file calls it once in its own top-level or owning suite scope. With
 `--no-isolate`, imported modules are cached across files: a module-level

@@ -1552,6 +1552,13 @@ export function defaultProfileConfig() {
   );
 }
 
+const rebindSchemas = [
+  'schemas/runtime-initialization.v1.schema.json',
+  'schemas/agent-runtime-config.v1.schema.json',
+  'schemas/work-state.v1.schema.json',
+  'schemas/coordination-ledger.v1.schema.json',
+];
+
 // Historical records bind real source bytes. The CLI runs from the executing package.
 function historicalSourceFiles() {
   const { publicBinSources, bunCoverageSources } = maintainedSourceInventory(source);
@@ -1561,10 +1568,7 @@ function historicalSourceFiles() {
     'tooling/maintained-source-inventory.ts',
     ...publicBinSources,
     ...bunCoverageSources,
-    'schemas/runtime-initialization.v1.schema.json',
-    'schemas/agent-runtime-config.v1.schema.json',
-    'schemas/work-state.v1.schema.json',
-    'schemas/coordination-ledger.v1.schema.json',
+    ...rebindSchemas,
   ];
 }
 
@@ -1638,11 +1642,13 @@ export function fixture({
     }
   } else {
     put(bundle + '/package.json', readFileSync(path.join(source, 'package.json')));
+
+    if (externalBundle === undefined) {
+      for (const file of rebindSchemas) put(bundle + '/' + file, readFileSync(path.join(source, file)));
+    } else cpSync(path.join(source, 'schemas'), path.join(root, bundle, 'schemas'), { recursive: true });
   }
 
   yaml = normalizeExecutor(yaml);
-
-  if (!sourceMode) cpSync(path.join(source, 'schemas'), path.join(root, bundle, 'schemas'), { recursive: true });
 
   if (extraProject) {
     const values = parseRuntimeConfigYaml(yaml);
