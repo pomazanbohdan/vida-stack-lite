@@ -229,7 +229,7 @@ function assertReported(snapshot: MastraSessionLedgerSnapshot, observation: Sess
     item.issue_id !== observation.issue_id ||
     canonicalJsonDigest(item.observation) !== canonicalJsonDigest(observation)
   )
-    throw new Error('Public prewriter report was not synchronized exactly');
+    throw new Error('Prewriter report was not synchronized exactly');
 }
 
 async function reportPrewriterAction(
@@ -388,6 +388,7 @@ export async function runPrewriterFixtureInProcess(
     });
 
   assertPrewriterActions(actions);
+  assertJournalMatchesActions(actions, currentSnapshot(input));
   let report = prewriterIssue;
 
   const observations = tracePhase
@@ -401,8 +402,13 @@ export async function runPrewriterFixtureInProcess(
       );
 
   const reportObservations = () => {
-    for (const observation of observations)
+    for (const observation of observations) {
+      const revision = report.version.revision;
       report = producer.ledger.report(input.workId, input.attempt, report.version, observation, producer.source);
+
+      if (report.version.revision <= revision) throw new Error('Prewriter report did not advance the journal');
+      assertReported(report, observation);
+    }
   };
 
   if (tracePhase) await tracePhase('prewriter-reports', reportObservations);
@@ -423,6 +429,8 @@ export async function runPrewriterFixtureInProcess(
 
   if (!prepared.state.items.some((item) => item.request.stage_id === 'develop_task'))
     throw new Error('In-process preparation fixture did not reach the configured writer stage');
+
+  for (const observation of observations) assertReported(prepared, observation);
 
   return prepared;
 }

@@ -1038,162 +1038,10 @@ async function withPairProvider(
           assert.equal(installed.path_command, locations.path_command);
           assert.deepEqual(readFileSync(locations.path_command), nativeExecutableBytes);
           assert.deepEqual(releaseLocal.verifyPairedNativeInstallBinding(value.root, operation), installBinding);
-          const installedManifest = path.join(locations.installed_root, 'package.json');
-          const verifyReceipt = () => releaseLocal.verifyInstalledReleaseReceipt(value.root, installed);
-
-          const installedManifestBefore = readFileSync(installedManifest);
-
-          try {
-            writeFileSync(installedManifest, Buffer.concat([installedManifestBefore, Buffer.from(' ')]));
-            assert.throws(verifyReceipt, /release tree differs/);
-            const successfulFile = path.join(value.root, successful);
-            const heldSuccessful = path.join(value.root, '.tmp/held-successful-release.json');
-            const journalBeforeRecovery = read(value.root, folder + '/release.json');
-            renameSync(successfulFile, heldSuccessful);
-
-            try {
-              await assert.rejects(
-                releaseLocal.prepareRelease(value.root),
-                /Completed publication must be reconciled against installed bytes/,
-              );
-              assert.equal(existsSync(successfulFile), false);
-              assert.deepEqual(read(value.root, folder + '/release.json'), journalBeforeRecovery);
-            } finally {
-              renameSync(heldSuccessful, successfulFile);
-            }
-          } finally {
-            writeFileSync(installedManifest, installedManifestBefore);
-          }
-
-          const extraDirectory = path.join(locations.installed_root, 'unexpected-directory');
-          mkdirSync(extraDirectory);
-
-          try {
-            assert.throws(verifyReceipt, /unknown directory/);
-          } finally {
-            rmdirSync(extraDirectory);
-          }
-
-          const extraLink = path.join(locations.installed_root, 'unexpected-linked-directory');
-          symlinkSync(path.join(value.root, '.tmp'), extraLink, process.platform === 'win32' ? 'junction' : 'dir');
-
-          try {
-            assert.throws(verifyReceipt, /linked entry/);
-          } finally {
-            nodeFs.unlinkSync(extraLink);
-          }
-
-          const heldManifest = path.join(value.root, '.tmp/held-installed-manifest');
-          renameSync(installedManifest, heldManifest);
-
-          try {
-            assert.throws(verifyReceipt);
-          } finally {
-            renameSync(heldManifest, installedManifest);
-          }
-
-          const retainedMarker = path.join(value.root, base, 'qualification.json');
-          const markerBytes = readFileSync(retainedMarker);
-
-          try {
-            writeFileSync(retainedMarker, 'changed qualification');
-            assert.throws(verifyReceipt);
-          } finally {
-            writeFileSync(retainedMarker, markerBytes);
-          }
-
-          releaseLocal.verifyInstalledReleaseReceipt(value.root, installed);
-          let installCalls = 0;
-
-          const expectBlockedInstall = async (journal: Buffer, executable: Buffer, reason?: RegExp) => {
-            const attempt = executeRelease({
-              root: value.root,
-              operation,
-              qualify: verifyLocalReleaseAssurance,
-              env,
-              command: async () => {
-                installCalls++;
-                throw Error('unexpected install');
-              },
-            });
-
-            if (reason) await assert.rejects(attempt, reason);
-            else await assert.rejects(attempt);
-            assert.equal(installCalls, 0);
-            assert.deepEqual(read(value.root, folder + '/release.json'), journal);
-            assert.deepEqual(readFileSync(locations.path_command), executable);
-          };
-
-          const formationFile = path.join(value.root, '.agent/work/agent-local-release/formed.json');
-          const formationBefore = readFileSync(formationFile);
-          const journalBeforeFormationDrift = read(value.root, folder + '/release.json');
-          writeFileSync(
-            formationFile,
-            json({ ...JSON.parse(formationBefore.toString('utf8')), digest: 'e'.repeat(64) }),
-          );
-
-          try {
-            await expectBlockedInstall(journalBeforeFormationDrift, nativeExecutableBytes);
-          } finally {
-            writeFileSync(formationFile, formationBefore);
-          }
-
-          const qualificationDir = path.join(value.root, folder, 'publication-qualification');
-          const heldQualificationDir = path.join(value.root, '.tmp/held-publication-qualification');
-          renameSync(qualificationDir, heldQualificationDir);
-
-          try {
-            assert.throws(() => releaseLocal.verifyPairedNativeInstallBinding(value.root, operation));
-            const plan = path.join(value.root, folder, 'retarget/plan.json');
-            const heldPlan = path.join(value.root, '.tmp/held-qualification-retarget-plan.json');
-            renameSync(plan, heldPlan);
-
-            try {
-              assert.throws(
-                () => releaseLocal.verifyPairedNativeInstallBinding(value.root, operation),
-                /Retarget attribution missing/,
-              );
-            } finally {
-              renameSync(heldPlan, plan);
-            }
-          } finally {
-            renameSync(heldQualificationDir, qualificationDir);
-          }
-
-          const retargetDir = path.join(value.root, folder, 'retarget');
-          const heldRetargetDir = path.join(value.root, '.tmp/held-publication-retarget');
-          const journalBeforeLoss = read(value.root, folder + '/release.json');
-          const executableBeforeLoss = readFileSync(locations.path_command);
-          renameSync(qualificationDir, heldQualificationDir);
-          renameSync(retargetDir, heldRetargetDir);
-
-          installCalls = 0;
-
-          try {
-            await expectBlockedInstall(
-              journalBeforeLoss,
-              executableBeforeLoss,
-              /Qualified installation custody missing/,
-            );
-
-            const { install_basis: _lostBasis, ...unbound } = releaseState(
-              path.join(value.root, folder, 'release.json'),
-            );
-
-            write(value.root, folder + '/release.json', unbound);
-            const lostJournal = read(value.root, folder + '/release.json');
-
-            try {
-              await expectBlockedInstall(lostJournal, executableBeforeLoss, /Install basis is unavailable/);
-            } finally {
-              writeFileSync(path.join(value.root, folder, 'release.json'), journalBeforeLoss);
-            }
-          } finally {
-            renameSync(heldRetargetDir, retargetDir);
-            renameSync(heldQualificationDir, qualificationDir);
-          }
 
           if (onReady) {
+            releaseLocal.verifyInstalledReleaseReceipt(value.root, installed);
+
             try {
               await onReady({
                 root: value.root,
@@ -1213,6 +1061,162 @@ async function withPairProvider(
               throw error;
             }
           } else {
+            // The full publication case owns destructive receipt and installation probes.
+            const installedManifest = path.join(locations.installed_root, 'package.json');
+            const verifyReceipt = () => releaseLocal.verifyInstalledReleaseReceipt(value.root, installed);
+
+            const installedManifestBefore = readFileSync(installedManifest);
+
+            try {
+              writeFileSync(installedManifest, Buffer.concat([installedManifestBefore, Buffer.from(' ')]));
+              assert.throws(verifyReceipt, /release tree differs/);
+              const successfulFile = path.join(value.root, successful);
+              const heldSuccessful = path.join(value.root, '.tmp/held-successful-release.json');
+              const journalBeforeRecovery = read(value.root, folder + '/release.json');
+              renameSync(successfulFile, heldSuccessful);
+
+              try {
+                await assert.rejects(
+                  releaseLocal.prepareRelease(value.root),
+                  /Completed publication must be reconciled against installed bytes/,
+                );
+                assert.equal(existsSync(successfulFile), false);
+                assert.deepEqual(read(value.root, folder + '/release.json'), journalBeforeRecovery);
+              } finally {
+                renameSync(heldSuccessful, successfulFile);
+              }
+            } finally {
+              writeFileSync(installedManifest, installedManifestBefore);
+            }
+
+            const extraDirectory = path.join(locations.installed_root, 'unexpected-directory');
+            mkdirSync(extraDirectory);
+
+            try {
+              assert.throws(verifyReceipt, /unknown directory/);
+            } finally {
+              rmdirSync(extraDirectory);
+            }
+
+            const extraLink = path.join(locations.installed_root, 'unexpected-linked-directory');
+            symlinkSync(path.join(value.root, '.tmp'), extraLink, process.platform === 'win32' ? 'junction' : 'dir');
+
+            try {
+              assert.throws(verifyReceipt, /linked entry/);
+            } finally {
+              nodeFs.unlinkSync(extraLink);
+            }
+
+            const heldManifest = path.join(value.root, '.tmp/held-installed-manifest');
+            renameSync(installedManifest, heldManifest);
+
+            try {
+              assert.throws(verifyReceipt);
+            } finally {
+              renameSync(heldManifest, installedManifest);
+            }
+
+            const retainedMarker = path.join(value.root, base, 'qualification.json');
+            const markerBytes = readFileSync(retainedMarker);
+
+            try {
+              writeFileSync(retainedMarker, 'changed qualification');
+              assert.throws(verifyReceipt);
+            } finally {
+              writeFileSync(retainedMarker, markerBytes);
+            }
+
+            releaseLocal.verifyInstalledReleaseReceipt(value.root, installed);
+            let installCalls = 0;
+
+            const expectBlockedInstall = async (journal: Buffer, executable: Buffer, reason?: RegExp) => {
+              const attempt = executeRelease({
+                root: value.root,
+                operation,
+                qualify: verifyLocalReleaseAssurance,
+                env,
+                command: async () => {
+                  installCalls++;
+                  throw Error('unexpected install');
+                },
+              });
+
+              if (reason) await assert.rejects(attempt, reason);
+              else await assert.rejects(attempt);
+              assert.equal(installCalls, 0);
+              assert.deepEqual(read(value.root, folder + '/release.json'), journal);
+              assert.deepEqual(readFileSync(locations.path_command), executable);
+            };
+
+            const formationFile = path.join(value.root, '.agent/work/agent-local-release/formed.json');
+            const formationBefore = readFileSync(formationFile);
+            const journalBeforeFormationDrift = read(value.root, folder + '/release.json');
+            writeFileSync(
+              formationFile,
+              json({ ...JSON.parse(formationBefore.toString('utf8')), digest: 'e'.repeat(64) }),
+            );
+
+            try {
+              await expectBlockedInstall(journalBeforeFormationDrift, nativeExecutableBytes);
+            } finally {
+              writeFileSync(formationFile, formationBefore);
+            }
+
+            const qualificationDir = path.join(value.root, folder, 'publication-qualification');
+            const heldQualificationDir = path.join(value.root, '.tmp/held-publication-qualification');
+            renameSync(qualificationDir, heldQualificationDir);
+
+            try {
+              assert.throws(() => releaseLocal.verifyPairedNativeInstallBinding(value.root, operation));
+              const plan = path.join(value.root, folder, 'retarget/plan.json');
+              const heldPlan = path.join(value.root, '.tmp/held-qualification-retarget-plan.json');
+              renameSync(plan, heldPlan);
+
+              try {
+                assert.throws(
+                  () => releaseLocal.verifyPairedNativeInstallBinding(value.root, operation),
+                  /Retarget attribution missing/,
+                );
+              } finally {
+                renameSync(heldPlan, plan);
+              }
+            } finally {
+              renameSync(heldQualificationDir, qualificationDir);
+            }
+
+            const retargetDir = path.join(value.root, folder, 'retarget');
+            const heldRetargetDir = path.join(value.root, '.tmp/held-publication-retarget');
+            const journalBeforeLoss = read(value.root, folder + '/release.json');
+            const executableBeforeLoss = readFileSync(locations.path_command);
+            renameSync(qualificationDir, heldQualificationDir);
+            renameSync(retargetDir, heldRetargetDir);
+
+            installCalls = 0;
+
+            try {
+              await expectBlockedInstall(
+                journalBeforeLoss,
+                executableBeforeLoss,
+                /Qualified installation custody missing/,
+              );
+
+              const { install_basis: _lostBasis, ...unbound } = releaseState(
+                path.join(value.root, folder, 'release.json'),
+              );
+
+              write(value.root, folder + '/release.json', unbound);
+              const lostJournal = read(value.root, folder + '/release.json');
+
+              try {
+                await expectBlockedInstall(lostJournal, executableBeforeLoss, /Install basis is unavailable/);
+              } finally {
+                writeFileSync(path.join(value.root, folder, 'release.json'), journalBeforeLoss);
+              }
+            } finally {
+              renameSync(heldRetargetDir, retargetDir);
+              renameSync(heldQualificationDir, qualificationDir);
+            }
+
             const oldGhToken = process.env.GH_TOKEN;
             const beforeOfflineFetch = globalThis.fetch;
             delete process.env.GITHUB_TOKEN;

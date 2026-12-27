@@ -253,7 +253,7 @@ const denyHistoricalDrift = async (change: string) => {
 };
 
 const blockPreparation = async () => {
-  const f = fixture({ sourceMode: true });
+  const f = fixture({ sourceMode: 'historical' });
   f.put('baseline.yaml', f.oldYaml);
   const { identity } = seedState(f, { lease: true });
   f.put('agent-runtime.config.v1.yaml', f.target);

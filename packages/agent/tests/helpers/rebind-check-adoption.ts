@@ -192,7 +192,7 @@ const rejectSubstitution = async () => {
 };
 
 const preserveMultipleProjects = async () => {
-  const f = fixture({ sourceMode: true, extraProject: true });
+  const f = fixture({ sourceMode: 'historical', extraProject: true });
   const baseline = parseRuntimeConfigYaml(f.oldYaml);
   const target = parseRuntimeConfigYaml(f.target);
   const before = databaseState(f);

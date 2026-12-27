@@ -192,7 +192,10 @@ earlier cleanup cannot be treated as retained evidence or reconstructed proof.
 Stopped-source writer setup reuses the existing in-process preparation helper
 with the real Ledger, Bridge, admission and Source snapshot. Keep its public
 writer issue and capture calls, and keep readonly fixtures at synthesis-only
-setup. Register acquired setup handles immediately; on failure attempt every
+setup. Each later writer uses its own Bridge and Source. Check the issued
+requests against the synchronized journal, require each report to advance
+the revision, and compare the complete observations again after resume.
+Register acquired setup handles immediately; on failure attempt every
 close in reverse order and preserve the original cause, including thrown undefined.
 The native in-memory SQLite control proves constructor cleanup ownership only;
 it is not a real bridge fault or persistence-recovery proof. Independent suspended
@@ -651,6 +654,12 @@ Local installed-layout rebind fixtures copy the four schemas used by the
 historical fixture from the executing package into each fresh root. Keep
 full Source inventory and external bundle selection independent of this
 subset. A case exercising another installed schema needs its real bytes.
+Profile and retained-asset cases that exercise specific files can use the
+historical Source subset. Full Source setup still covers the executable
+inventory, the retained transition reader and the initial delivery case.
+The full paired release publication case owns the destructive install and
+receipt probes. Callback cases verify a real install and its receipt before
+testing their own mutations.
 Rebind seed setup rereads both schemas and validates both records before
 inserting rows. It keeps one compiled validator pair keyed by the decoded
 schema texts. A WorkState change invalidates both validators because the

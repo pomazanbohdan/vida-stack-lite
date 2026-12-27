@@ -1784,7 +1784,7 @@ export function fixture({
 }
 
 export function deliveryFixture() {
-  const f = fixture({ sourceMode: true });
+  const f = fixture({ sourceMode: 'historical' });
   f.put('accepted-baseline.yaml', f.oldYaml);
   f.put('agent-runtime.config.v1.yaml', f.target);
 
@@ -2106,8 +2106,8 @@ function sourceCorrectionExternalReport(
 }
 
 /** Seed a retired operation's afterimages for the current retained-record reader. */
-export async function retainedSourceCorrectionFixture(assetBytes?: Buffer) {
-  const f = fixture({ sourceMode: true });
+export async function retainedSourceCorrectionFixture(sourceMode: true | 'historical' = true, assetBytes?: Buffer) {
+  const f = fixture({ sourceMode });
   const rootConfig = 'agent-runtime.config.v1.yaml';
   const receiptPath = '.agent/runtime-initialization.v1.json';
   const operationId = 'retained-source-transition';

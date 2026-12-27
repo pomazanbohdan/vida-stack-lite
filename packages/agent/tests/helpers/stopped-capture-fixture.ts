@@ -22,8 +22,7 @@ import { bindControlledRuntimeInitialization } from './controlled-runtime-initia
 import {
   runPreparationFixtureInProcess,
   runSynthesisFixtureInProcess,
-  runTaskSynthesisPublicActions,
-  runSourcePrewriterPublicActions,
+  runPrewriterFixtureInProcess,
 } from './public-prewriter-fixture.ts';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 import {
@@ -634,10 +633,11 @@ async function buildFixture(
         work: required(next.admitted.host.work, 'Later public fixture work'),
       };
 
+    const producer = { ledger, bridge: nextBridge, source: next.source };
     markPhase?.('later-writer:' + id + ':task-synthesis');
-    let nextJournal = await runTaskSynthesisPublicActions(nextPublicFixture);
+    await runSynthesisFixtureInProcess(nextPublicFixture, producer);
     markPhase?.('later-writer:' + id + ':source-prewriter');
-    nextJournal = await runSourcePrewriterPublicActions(nextPublicFixture);
+    let nextJournal = await runPrewriterFixtureInProcess(nextPublicFixture, producer);
     markPhase?.('later-writer:' + id + ':issue-wave');
     await publicRun([
       ...nextPublicFixture.args,

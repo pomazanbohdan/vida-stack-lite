@@ -11,7 +11,6 @@ import {
   checkedFixtureInitializationReceipt,
   configureProfile,
   databaseState,
-  deliveryFixture,
   fence,
   fixture,
   json,
@@ -35,7 +34,7 @@ import {
 } from './rebind-check-profile.ts';
 
 const followAdoption = async () => {
-  const f = deliveryFixture();
+  const f = fixture({ sourceMode: 'historical' });
   const baseline = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.oldYaml));
   const target = withoutPrewriterTemplateDelta(parseRuntimeConfigYaml(f.target));
   const template = parseRuntimeConfigYaml(f.target);
@@ -101,7 +100,7 @@ const followAdoption = async () => {
 
 const preserveSource = async (change: string) => {
   await withRuntimeConfigFixtureCase(async () => {
-    const f = fixture({ sourceMode: true });
+    const f = fixture({ sourceMode: 'historical' });
     const approval = await approveProfilePlan(f.root);
     await expectRejection(
       interruptProfileEffect(f.root, 'apply', approval, 'yaml_published'),

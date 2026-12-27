@@ -47,7 +47,7 @@ const retainedAssetTimeout = 60_000;
 const streamRetainedAsset = () =>
   withRuntimeConfigFixtureCase(async () => {
     const assetBytes = Buffer.alloc(64 * 1024 * 1024 + 1, 0x5a);
-    const retained = await retainedSourceCorrectionFixture(assetBytes);
+    const retained = await retainedSourceCorrectionFixture('historical', assetBytes);
     const { f, assetPath, custodyPath, archivedBytes, read, completion } = retained;
     const before = databaseState(f);
     const absoluteAsset = path.join(f.root, assetPath);
@@ -91,7 +91,7 @@ const streamRetainedAsset = () =>
 
 const preserveSourceFailures = async (_label: string, bodyError: Error | undefined) => {
   await withRuntimeConfigFixtureCase(async () => {
-    const retained = await retainedSourceCorrectionFixture();
+    const retained = await retainedSourceCorrectionFixture('historical');
     const before = databaseState(retained.f);
     const target = path.join(retained.f.root, retained.custodyPath);
     expectCloseRegression(await runWithReadAndCloseErrors(retained, target, bodyError), bodyError);
@@ -102,7 +102,7 @@ const preserveSourceFailures = async (_label: string, bodyError: Error | undefin
 
 const preserveAssetFailures = async (_label: string, bodyError: Error | undefined) => {
   await withRuntimeConfigFixtureCase(async () => {
-    const retained = await retainedSourceCorrectionFixture();
+    const retained = await retainedSourceCorrectionFixture('historical');
     const before = databaseState(retained.f);
     const target = path.join(retained.f.root, retained.assetPath);
     expectCloseRegression(await runWithReadAndCloseErrors(retained, target, bodyError), bodyError);
@@ -112,7 +112,7 @@ const preserveAssetFailures = async (_label: string, bodyError: Error | undefine
 };
 
 const denyChangedBeforeimages = async () => {
-  const retained = await retainedSourceCorrectionFixture();
+  const retained = await retainedSourceCorrectionFixture('historical');
   const { f, archived, archivedBytes, custodyPath, request, read, writeSidecar } = retained;
   const before = databaseState(f);
   const first = requiredElement(archived.beforeimages, 0, 'retained Source beforeimage');
@@ -152,7 +152,7 @@ const surviveHostProgress = async () => {
     report,
     request,
     writeSidecar,
-  } = await retainedSourceCorrectionFixture();
+  } = await retainedSourceCorrectionFixture('historical');
 
   const before = databaseState(f);
   const operation = readFileSync(path.join(f.root, operationPath));
