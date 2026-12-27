@@ -1052,11 +1052,6 @@
       "count": 1
     }
   },
-  "tests/coverage-cli-child.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 8
-    }
-  },
   "tests/coverage-math.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
@@ -1558,14 +1553,6 @@
   "tests/synthetic-coverage-fixture.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
-    }
-  },
-  "tests/task-source-binding-operations.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 7
     }
   },
   "tests/windows-readonly-metadata.test.ts": {
