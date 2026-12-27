@@ -9,19 +9,19 @@ import type { CanonicalJsonObject as JsonObject } from '../src/contracts/canonic
 import type { StateVersion } from '../src/host-state.ts';
 import { loadRuntimeConfig, type FlowIntent, type WorkItemKind } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { snapshotDeclaredSources, snapshotRuntimePackageSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import * as run from './helpers/run-entrypoint-test-support.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
+const bundlePath = 'tools/agents';
+const bundleDirs = ['src', 'dist', 'bin', 'tooling', 'schemas', 'instructions', 'templates'];
+const copiedEntries = [...bundleDirs, 'package.json', 'TESTING.md', 'bun.lock', '.bun-version'];
 const ordinaryDescribe = process.env.AGENT_RUNTIME_MUTATION_PART === 'bun' ? describe.skip : describe;
 const v8CoverageMode = process.env.AGENT_RUNTIME_V8_COVERAGE === '1';
 const liveInstallTest = v8CoverageMode ? test.skip : test;
 
 const phaseBudget = executionBudget(undefined, 30_000);
-
-const bundleDirs = ['src', 'dist', 'bin', 'tooling', 'schemas', 'instructions', 'templates'];
-const copiedEntries = [...bundleDirs, 'package.json', 'TESTING.md', 'bun.lock', '.bun-version'];
 
 function timing(stage: string, started: number) {
   process.stderr.write(JSON.stringify({ stage, elapsed_ms: performance.now() - started }) + '\n');
@@ -45,12 +45,13 @@ function copiedPackageBinding(bundle: string): string {
         .map((file) => path.posix.join(entry, file.replaceAll(path.sep, '/')))
         .filter((file) => fs.lstatSync(path.join(bundle, file)).isFile());
     })
-    .sort();
+    .sort()
+    .map((file) => bundlePath + '/' + file);
 
   const snapshots = [];
 
   for (let index = 0; index < files.length; index += 512)
-    snapshots.push(snapshotDeclaredSources(access, files.slice(index, index + 512)));
+    snapshots.push(snapshotRuntimePackageSources(access, bundlePath, files.slice(index, index + 512)));
 
   return canonicalJsonDigest(snapshots);
 }
@@ -66,7 +67,7 @@ function recoveryBundle(): string {
 
   const started = performance.now();
   sharedRecoveryRoot = fs.mkdtempSync(path.join(tmpdir(), 'vida-recovery-package-'));
-  sharedRecoveryBundle = path.join(sharedRecoveryRoot, 'tools', 'agents');
+  sharedRecoveryBundle = path.join(sharedRecoveryRoot, bundlePath);
   fs.mkdirSync(sharedRecoveryBundle, { recursive: true });
 
   for (const entry of copiedEntries)
@@ -174,7 +175,7 @@ function writeIntake(workDir: string, route: Route, revision: string) {
 
 function initialize(root: string, route: Route, budget: ReturnType<typeof executionBudget>) {
   const bundle = recoveryBundle();
-  fs.mkdirSync(path.join(root, 'tools', 'agents'), { recursive: true });
+  fs.mkdirSync(path.join(root, bundlePath), { recursive: true });
   const externalConfig = path.join(root, 'source-config.yaml');
   fs.writeFileSync(
     externalConfig,
@@ -222,7 +223,7 @@ function initialize(root: string, route: Route, budget: ReturnType<typeof execut
   writeIntake(workDir, route, source.digest);
 
   const args = Object.entries({
-    'work-path': 'tools/agents',
+    'work-path': bundlePath,
     'work-id': 'session-work',
     attempt: '1',
     'scope-digest': source.digest,
