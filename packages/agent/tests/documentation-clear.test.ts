@@ -1,3 +1,4 @@
+import { withRetainedRoot } from './helpers/retained-root.ts';
 import { expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -466,10 +467,7 @@ test('CLEAR command parser rejects malformed invocations and accepts a complete 
 
   for (const [args, message] of malformedCases) await expectRejection(runDocumentationClear(args), message);
 
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-clear-cli-direct-'));
-  let completed = false;
-
-  try {
+  await withRetainedRoot('vida-clear-cli-direct-', 'Retained failed direct CLEAR command fixture: ', async (root) => {
     writeDocument(root, 'cli-direct', 'Current document\n', 'cli-clear');
     const args = cliArgs(root, 'baseline', 'cli-clear');
     const result = await expectAsyncReturned(() => runDocumentationClear(args));
@@ -478,9 +476,5 @@ test('CLEAR command parser rejects malformed invocations and accepts a complete 
       path: '.agent/work/cli-clear/documentation-baseline-0001.v1.json',
     });
     expect(existsSync(path.join(root, '.agent/work/cli-clear/documentation-baseline-0001.v1.json'))).toBe(true);
-    completed = true;
-  } finally {
-    if (completed) rmSync(root, { recursive: true, force: true });
-    else console.error(`Retained failed direct CLEAR command fixture: ${root}`);
-  }
+  });
 });

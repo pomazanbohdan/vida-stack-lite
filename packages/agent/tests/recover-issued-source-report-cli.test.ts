@@ -1,3 +1,4 @@
+import { withRetainedRoot } from './helpers/retained-root.ts';
 import { expect, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
@@ -48,10 +49,7 @@ const commands = [
 ];
 
 test('issued Source recovery CLI refuses switched and malformed envelopes before effects', async () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-issued-recovery-refusal-'));
-  let complete = false;
-
-  try {
+  await withRetainedRoot('vida-issued-recovery-refusal-', 'Retained failed recovery fixture: ', async (root) => {
     const base = commands[0]!.base;
     const apply = { ...base, ...applyVersions, expectedMaintenanceGeneration: 1 };
     const invalidOwner = 'request shape or owner invalid';
@@ -120,12 +118,7 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
       expect(readdirSync(root).sort()).toEqual(before);
       expect(readFileSync(path.join(root, 'request.json'), 'utf8')).toBe(bytes);
     }
-
-    complete = true;
-  } finally {
-    if (complete) rmSync(root, { recursive: true, force: true });
-    else console.error(`Retained failed recovery fixture: ${root}`);
-  }
+  });
 });
 
 const refused = [

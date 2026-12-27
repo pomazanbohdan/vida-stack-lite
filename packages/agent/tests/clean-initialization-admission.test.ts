@@ -1,6 +1,6 @@
+import { withRetainedRoot } from './helpers/retained-root.ts';
 import { expect, test } from 'bun:test';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { lstatSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   assertCleanInitializationHostAdmission as assertHost,
@@ -457,26 +457,23 @@ test('effect locks refuse forged and expired proofs without effects', async () =
 });
 
 test('ordinary initializeProject refuses executorModel before any project file effects', async () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'clean-init-executor-model-'));
-  let passed = false;
+  await withRetainedRoot(
+    'clean-init-executor-model-',
+    'Retained failed clean-init executor-model fixture: ',
+    async (root) => {
+      const entriesBefore = readdirSync(root).sort();
 
-  try {
-    const entriesBefore = readdirSync(root).sort();
+      const request = {
+        projectRoot: root,
+        repository: 'clean-init-executor-boundary',
+        projectMappings: ['executor-boundary=.'],
+        executorModel: 'swe-2-flash-medium',
+      };
 
-    const request = {
-      projectRoot: root,
-      repository: 'clean-init-executor-boundary',
-      projectMappings: ['executor-boundary=.'],
-      executorModel: 'swe-2-flash-medium',
-    };
-
-    const failure = await rejectionReason(initializeProject(request));
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure).toMatchObject({ message: 'Executor model requires a witnessed clean initialization' });
-    expect(readdirSync(root).sort()).toEqual(entriesBefore);
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.error('Retained failed clean-init executor-model fixture: ' + root);
-  }
+      const failure = await rejectionReason(initializeProject(request));
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).toMatchObject({ message: 'Executor model requires a witnessed clean initialization' });
+      expect(readdirSync(root).sort()).toEqual(entriesBefore);
+    },
+  );
 });
