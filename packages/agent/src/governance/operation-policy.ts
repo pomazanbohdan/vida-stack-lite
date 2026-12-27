@@ -50,6 +50,17 @@ function parseJsonRecord(value: unknown): Record<string, CanonicalJsonValue> {
   return value as Record<string, CanonicalJsonValue>;
 }
 
+function operationToolPolicyFrom(candidate: CanonicalJsonValue): OperationToolPolicy {
+  if (!isPlainRecord(candidate)) throw new Error('governance operation policy is invalid');
+  const sideEffect = candidate.side_effect;
+  const idempotent = candidate.idempotent;
+
+  if ((sideEffect !== 'read' && sideEffect !== 'write') || !isBooleanValue(idempotent))
+    throw new Error('governance operation policy is invalid');
+
+  return { side_effect: sideEffect, idempotent };
+}
+
 function operationPolicyFrom(value: unknown): OperationPolicy {
   const record = parseJsonRecord(value);
   const maxCallsPerTool = record.maxCallsPerTool;
@@ -74,14 +85,7 @@ function operationPolicyFrom(value: unknown): OperationPolicy {
   const toolEntries: Array<[string, OperationToolPolicy]> = [];
 
   for (const [tool, candidate] of Object.entries(tools)) {
-    if (!isPlainRecord(candidate)) throw new Error('governance operation policy is invalid');
-    const sideEffect = candidate.side_effect;
-    const idempotent = candidate.idempotent;
-
-    if ((sideEffect !== 'read' && sideEffect !== 'write') || !isBooleanValue(idempotent))
-      throw new Error('governance operation policy is invalid');
-
-    toolEntries.push([tool, { side_effect: sideEffect, idempotent }]);
+    toolEntries.push([tool, operationToolPolicyFrom(candidate)]);
   }
 
   return {
