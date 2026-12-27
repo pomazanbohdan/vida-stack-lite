@@ -99,7 +99,7 @@ export function phaseTestFiles(script: string): string[] {
 }
 
 /** Split one gate file list into dedicated-process groups plus the shared pool. */
-export function isolationPlan(files: readonly string[]): readonly IsolationGroup[] {
+export function isolationPlan(files: readonly string[], mode: 'gate' | 'targeted' = 'gate'): readonly IsolationGroup[] {
   const seen = new Set<string>();
 
   for (const file of files) {
@@ -110,16 +110,15 @@ export function isolationPlan(files: readonly string[]): readonly IsolationGroup
     seen.add(file);
   }
 
-  const listed = new Set(files);
-  const pair = interferenceCanaryPair.filter((file) => listed.has(file));
+  const pair = interferenceCanaryPair.every((file) => seen.has(file)) ? interferenceCanaryPair : [];
 
-  if (pair.length > 0 && pair.length < interferenceCanaryPair.length)
+  if (mode === 'gate' && !pair.length && interferenceCanaryPair.some((file) => seen.has(file)))
     throw new Error('gate-isolation: the interference canary pair must be listed as a whole');
 
-  const family = rebindIsolationFamily.filter((file) => listed.has(file));
+  const family = rebindIsolationFamily.filter((file) => seen.has(file));
   const groups: IsolationGroup[] = [];
 
-  if (pair.length === interferenceCanaryPair.length) groups.push({ kind: 'canary-pair', files: pair });
+  if (pair.length) groups.push({ kind: 'canary-pair', files: pair });
 
   for (const file of family) {
     if (!pair.includes(file)) groups.push({ kind: 'isolated-file', files: [file] });
@@ -139,10 +138,15 @@ export function isolationPlan(files: readonly string[]): readonly IsolationGroup
 
 // Only literal file lists can use the gate runner without losing Bun options.
 export function targetedIsolationPlan(args: readonly string[], files = selectedGateFiles(args)) {
-  if (!files || files.length !== args.length || !interferenceCanaryPair.every((file) => files.includes(file)))
+  if (
+    !files ||
+    files.length !== args.length ||
+    files.length < 2 ||
+    !files.some((file) => rebindIsolationFamily.includes(file))
+  )
     return undefined;
 
-  return isolationPlan(files);
+  return isolationPlan(files, 'targeted');
 }
 
 async function runGroup(gate: string, group: IsolationGroup, index: number, total: number): Promise<number> {

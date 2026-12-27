@@ -74,6 +74,16 @@ test('the ordered interference canary pair is registered polluter-first for the 
   const reverse = [...interferenceCanaryPair].reverse().map((file) => './' + file);
   assert.deepEqual(targetedIsolationPlan(reverse), [pair]);
   assert.equal(targetedIsolationPlan(reverse.slice(1)), undefined);
+  const neighbor = 'tests/first-profile-operation.test.ts';
+
+  for (const member of interferenceCanaryPair) {
+    assert.deepEqual(targetedIsolationPlan([neighbor, member]), [
+      { kind: 'isolated-file', files: [member] },
+      { kind: 'shared-pool', files: [neighbor] },
+    ]);
+    assert.throws(() => isolationPlan([neighbor, member]), /listed as a whole/);
+  }
+
   assert.equal(targetedIsolationPlan([...reverse, '-t', 'profile']), undefined);
   assert.equal(targetedIsolationPlan([...reverse, '--randomize']), undefined);
   assert.deepEqual(

@@ -95,7 +95,9 @@ Check that the intended cases actually ran.
 
 To reproduce the interference check, run `bun run test:targeted tests/runtime-config-rebind.test.ts tests/runtime-config-rebind-delivery.test.ts`.
 When a literal file list includes both suites, the runner executes rebind before
-delivery in one process and isolates the remaining groups. Filters and explicit
+delivery in one process and isolates the remaining groups. In a mixed literal
+list with only one member of the pair, that suite runs in a dedicated process.
+The runner never adds an unrequested partner. Filters and explicit
 Bun options retain Bun's selection and ordering behavior.
 
 `test` runs the current typecheck and then the [runner](tooling/gate-parallel.ts).
