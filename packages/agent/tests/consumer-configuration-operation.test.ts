@@ -52,18 +52,49 @@ async function parseReceipt(text: string) {
 const slot = '.agent/runtime-initialization.pending.v1.json';
 const config = 'agent-runtime.config.v1.yaml';
 
-async function fixture() {
+const inputs = ['AGENTS.md', 'AGENT.sidecar.md', config, 'docs/agent-instructions/documentation-policy.v1.json'];
+
+async function workspaceFixture() {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-config-operation-')));
   console.info('Retained consumer fixture: ' + root);
 
   for (const name of ['one', 'two']) await mkdir(path.join(root, name));
   const request = { projectRoot: root, repository: 'example', projectMappings: ['one=one'] };
+
+  return { root, request, desired: { ...request, projectMappings: ['one=one', 'two=two'] } };
+}
+
+async function fixture() {
+  const { root, request, desired } = await workspaceFixture();
   await initializeProjectFromBundle(request, packageRoot);
   const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
   const receipt = await readFile(receiptPath);
   await rm(receiptPath);
 
-  return { root, receipt, receiptPath, request, desired: { ...request, projectMappings: ['one=one', 'two=two'] } };
+  return { root, receipt, receiptPath, request, desired };
+}
+
+async function readIntegrationInputs() {
+  const { root } = await fixture();
+
+  return Promise.all(inputs.map(async (name) => ({ name, text: await readFile(path.join(root, name), 'utf8') })));
+}
+
+let integrationInputs: ReturnType<typeof readIntegrationInputs> | undefined;
+
+async function withoutReceipt() {
+  const files = await (integrationInputs ??= readIntegrationInputs());
+  const workspace = await workspaceFixture();
+
+  await mkdir(path.join(workspace.root, '.agent'));
+
+  for (const { name, text } of files) {
+    const file = path.join(workspace.root, name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, text);
+  }
+
+  return workspace;
 }
 
 async function intent(root: string, desired: Awaited<ReturnType<typeof fixture>>['desired'], executorModel?: string) {
@@ -122,7 +153,7 @@ test('old pending and stale binding deny before config effects', async () => {
 }, 30000);
 
 test('recovers after config CAS and retains intent on archive collision', async () => {
-  const { root, desired } = await fixture();
+  const { root, desired } = await withoutReceipt();
   const { captured } = await intent(root, desired);
   await writeFile(path.join(root, config), captured.targetConfig);
   const archive = archivePath(root, captured.plan.operation_id);
@@ -140,7 +171,7 @@ test('recovers after config CAS and retains intent on archive collision', async 
 }, 30000);
 
 test('target mutation, foreign identity and mixed outputs fence recovery', async () => {
-  const { root, desired } = await fixture();
+  const { root, desired } = await withoutReceipt();
   const { journal } = await intent(root, desired);
   await expectRejection(resumeConsumerConfiguration(desired, 'foreign'), /identity/i);
   await writeFile(path.join(root, slot), JSON.stringify({ ...journal, target: encoded('forged') }));
@@ -152,7 +183,7 @@ test('target mutation, foreign identity and mixed outputs fence recovery', async
 }, 30000);
 
 test('applies a bound plan and archives the completed intent', async () => {
-  const { root, desired } = await fixture();
+  const { root, desired } = await withoutReceipt();
   const captured = captureConsumerConfiguration(desired);
   expect(await applyConsumerConfiguration(desired, captured.plan.binding, captured.plan.operation_id)).toEqual(
     completed(captured.plan.operation_id),
@@ -187,9 +218,8 @@ test('applies a bound plan and archives the completed intent', async () => {
 }, 30000);
 
 test('configures existing inputs when the coordination namespace is absent', async () => {
-  const { root, desired } = await fixture();
+  const { root, desired } = await withoutReceipt();
   await rm(path.join(root, '.agent'), { recursive: true });
-  const inputs = ['AGENTS.md', 'AGENT.sidecar.md', config, 'docs/agent-instructions/documentation-policy.v1.json'];
   const stale = planConsumerConfiguration(desired);
   await writeFile(path.join(root, config), (await readFile(path.join(root, config), 'utf8')) + '\n');
   const before = await Promise.all(inputs.map((name) => readFile(path.join(root, name))));
@@ -411,7 +441,7 @@ test('interrupted executor model operation resumes only with the exact model', a
 }, 60000);
 
 test('executor model plan refuses substitution, unchanged values, anchors and conflicting inputs', async () => {
-  const { root, request } = await fixture();
+  const { root, request } = await withoutReceipt();
   const before = await readFile(path.join(root, config), 'utf8');
   const currentModel = /executor:\s*\r?\n\s+model: ([^\s#]+)/.exec(before)![1]!;
   const planA = planConsumerConfiguration(request, EXECUTOR_MODEL);
@@ -436,7 +466,7 @@ test('executor model plan refuses substitution, unchanged values, anchors and co
 }, 60000);
 
 test('executor model capture preserves a custom runtime path byte-exactly', async () => {
-  const { root, request } = await fixture();
+  const { root, request } = await withoutReceipt();
   const configPath = path.join(root, config);
   const before = await readFile(configPath, 'utf8');
   const custom = before.replace(/instruction_root: ([^\s#]+)/, 'instruction_root: $1-custom');
