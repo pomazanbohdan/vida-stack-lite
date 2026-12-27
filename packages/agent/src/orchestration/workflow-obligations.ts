@@ -1,4 +1,5 @@
 import { isPlainRecord } from '../contracts/canonical-json-core.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 import { RuntimeConfigError } from '../config/runtime-config-error-boundary.js';
 import type { CompletionProfile, EffectClass } from '../config/execution-catalog.js';
 import type { WorkflowLifecycleRisk } from './workflow-plan.js';
@@ -279,7 +280,7 @@ const GATE_CONTRACTS = new Set<WorkflowObligationGate>(GATE_ORDER);
 
 interface GraphIndex {
   readonly stages: readonly WorkflowObligationStage[];
-  readonly dependencies: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly producers: ReadonlyMap<string, readonly WorkflowObligationStage[]>;
   readonly dependents: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
@@ -308,8 +309,22 @@ function dependencyMaps(stages: readonly WorkflowObligationStage[]) {
   return { dependencies, dependents };
 }
 
-function acyclicReady(dependencies: ReadonlyMap<string, ReadonlySet<string>>): string[] {
-  return [...dependencies].flatMap(([id, stageDependencies]) => (stageDependencies.size === 0 ? [id] : []));
+function artifactProducers(stages: readonly WorkflowObligationStage[]) {
+  const producers = new Map<string, WorkflowObligationStage[]>();
+
+  for (const stage of stages) {
+    if (!Array.isArray(stage.produces)) refuse('Workflow stage ' + stage.id + ' requires a produces array.');
+
+    for (const artifact of stage.produces) {
+      if (!isStringValue(artifact)) refuse('Workflow stage ' + stage.id + ' requires a string artifact name.');
+      const entries = producers.get(artifact);
+
+      if (!entries) producers.set(artifact, [stage]);
+      else if (entries.at(-1) !== stage) entries.push(stage);
+    }
+  }
+
+  return producers;
 }
 
 function releaseDependents(
@@ -330,8 +345,15 @@ function assertAcyclic(
   dependencies: ReadonlyMap<string, ReadonlySet<string>>,
   dependents: ReadonlyMap<string, ReadonlySet<string>>,
 ): void {
-  const remaining = new Map([...dependencies].map(([id, stageDependencies]) => [id, stageDependencies.size]));
-  const ready = acyclicReady(dependencies);
+  const remaining = new Map<string, number>();
+  const ready: string[] = [];
+
+  for (const [id, required] of dependencies) {
+    remaining.set(id, required.size);
+
+    if (!required.size) ready.push(id);
+  }
+
   let visited = 0;
 
   while (ready.length > 0) {
@@ -352,32 +374,31 @@ function buildGraphIndex(stages: readonly WorkflowObligationStage[]): GraphIndex
   const { dependencies, dependents } = dependencyMaps(stages);
   assertAcyclic(dependencies, dependents);
 
-  return { stages, dependencies, dependents };
+  return { stages, producers: artifactProducers(stages), dependents };
 }
 
-function reachableSet(index: GraphIndex, from: string): Set<string> {
+function reaches(index: GraphIndex, from: string, to: string): boolean {
+  if (from === to || index.dependents.get(from)!.has(to)) return true;
   const seen = new Set<string>([from]);
   const pending = [from];
 
   while (pending.length > 0) {
     const current = pending.pop()!;
-    const unseen = [...index.dependents.get(current)!].filter((id) => !seen.has(id));
 
-    for (const id of unseen) {
+    for (const id of index.dependents.get(current)!) {
+      if (id === to) return true;
+
+      if (seen.has(id)) continue;
       seen.add(id);
       pending.push(id);
     }
   }
 
-  return seen;
+  return false;
 }
 
-function reaches(index: GraphIndex, from: string, to: string): boolean {
-  return reachableSet(index, from).has(to);
-}
-
-function producerStages(index: GraphIndex, artifact: string): WorkflowObligationStage[] {
-  return index.stages.filter((stage) => stage.produces.includes(artifact));
+function producerStages(index: GraphIndex, artifact: string): readonly WorkflowObligationStage[] {
+  return index.producers.get(artifact) ?? [];
 }
 
 function assertProducedArtifact(index: GraphIndex, stage: WorkflowObligationStage, artifact: string): void {
