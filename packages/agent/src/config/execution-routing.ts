@@ -417,12 +417,14 @@ function assertClassEffect(
 
   if (!Array.isArray(allowedClasses) || !allowedClasses.includes(String(roleClass)))
     refuse('Workflow role class is incompatible with its stage.');
-  const required = task.required_effects;
-  const allowed = role.allowed_effects;
 
-  for (const effect of required)
-    if (!EFFECTS.has(effect) || !allowed.includes(effect))
+  for (const effect of task.required_effects) {
+    if (!EFFECTS.has(effect) || !role.allowed_effects.includes(effect) || role.prohibited_effects?.includes(effect))
       refuse('Workflow role does not allow a required task effect.');
+
+    if (effect === 'source_write' && profile.mutation_scope !== 'repository_source')
+      refuse('Workflow profile mutation scope does not permit Source writes.');
+  }
 }
 
 function assertMultiProductScope(selections: readonly Selection[], productIds: readonly string[]): void {

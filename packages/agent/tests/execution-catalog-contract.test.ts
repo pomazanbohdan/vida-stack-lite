@@ -365,6 +365,26 @@ test('catalog-t01-enforce-scope-and-class-checks', () => {
   const badClass = makeInput();
   badClass.components.package.roles.entries.developer!.actor_class = 'analyst';
   expect(() => resolveExecutionRoute(routeInput(parsed(badClass)))).toThrow(/class/);
+
+  const restricted = makeInput();
+  const { profiles, roles, tasks } = restricted.components.package;
+  const developer = roles.entries.developer!;
+  const task = tasks.entries['implementation-task']!;
+  const resolve = () => resolveExecutionRoute(routeInput(parsed(restricted)));
+
+  developer.prohibited_effects = ['delivery_execute'];
+  expect(resolve().route_id).toBe('standard');
+  developer.prohibited_effects = ['source_write'];
+  expect(resolve).toThrow(/required task effect/);
+  developer.prohibited_effects = ['test_execute'];
+  task.required_effects = ['source_write', 'test_execute'];
+  expect(resolve).toThrow(/required task effect/);
+
+  profiles.entries['standard-profile']!.mutation_scope = 'none';
+  task.required_effects = ['read', 'source_write'];
+  expect(resolve).toThrow(/mutation scope/);
+  task.required_effects = ['read'];
+  expect(resolve().route_id).toBe('standard');
 });
 
 test('catalog-t01-keep-resolved-route-level-team-digest-stable-on-restart', () => {
