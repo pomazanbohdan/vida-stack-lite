@@ -10,6 +10,7 @@ import { assertNoActiveCutoverMaintenance, run } from '../bin/run.ts';
 import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
+import { parseCliCommandResult } from '../tooling/coverage-cli-child-boundary.ts';
 import { initializeProject } from '../bin/init.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { parseJsonUnknown, requireRecord } from './helpers/run-entrypoint-test-support.ts';
@@ -49,6 +50,10 @@ describe('vida-agent run entrypoint fast checks', () => {
       syntax: cliCommandContracts.run.syntax,
     });
     expect(help.options).toEqual(runOptionDetails());
+    expect(() => parseCliCommandResult(help)).not.toThrow();
+
+    for (const options of [{}, [1]])
+      expect(() => parseCliCommandResult({ ...help, options })).toThrow('CLI command result is malformed.');
   });
 
   test('unknown public child result retains the shared uninitialized fixture at cleanup', () => {

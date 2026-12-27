@@ -171,7 +171,7 @@ interface CliCommandResultProof {
   readonly commands?: readonly string[];
   readonly command?: string;
   readonly syntax?: string;
-  readonly options?: CanonicalJsonObject;
+  readonly options?: readonly CanonicalJsonObject[];
 }
 
 /** Named carrier for the per-source Istanbul counter map returned by cliCoverageChildMaps. */
@@ -1645,7 +1645,7 @@ type SchemaAcceptedCommandResult = {
   readonly commands?: readonly string[];
   readonly command?: string;
   readonly syntax?: string;
-  readonly options?: CanonicalJsonObject;
+  readonly options?: readonly CanonicalJsonObject[];
 };
 
 // oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.

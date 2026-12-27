@@ -164,7 +164,7 @@
         "commands": { "type": "array", "items": { "type": "string" } },
         "command": { "type": "string" },
         "syntax": { "type": "string" },
-        "options": { "type": "object" }
+        "options": { "type": "array", "items": { "type": "object" } }
       }
     }
   }
