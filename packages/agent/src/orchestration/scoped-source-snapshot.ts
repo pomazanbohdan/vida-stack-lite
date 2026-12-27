@@ -133,7 +133,7 @@ function validPersistedScopePath(value: unknown, prior: string | undefined): val
   );
 }
 
-function validPersistedScopeBytes(value: unknown): value is number {
+export function validPersistedScopeBytes(value: unknown): value is number {
   return isNumberValue(value) && Number.isSafeInteger(value) && value >= 0;
 }
 

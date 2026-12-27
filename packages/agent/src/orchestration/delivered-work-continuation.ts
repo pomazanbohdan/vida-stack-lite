@@ -23,6 +23,7 @@ import { configuredContextForStage } from './configured-context.js';
 import { type SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import {
   parseScopedSourceSnapshot,
+  validPersistedScopeBytes,
   type ScopedSourceChange,
   type ScopedSourceEntry,
   type ScopedSourceSnapshot,
@@ -35,8 +36,8 @@ import type {
   DeliveredWorkContinuationAuthorization,
   DeliveredWorkContinuationRequest,
 } from './mastra-session-ledger.js';
-import type { MaintenanceFence } from './maintenance-fence.js';
-import { maintenanceIdPattern } from './host-state-error.js';
+import { checkedMaintenanceFence, type MaintenanceFence } from './maintenance-fence.js';
+import { HostStateError } from './host-state-error.js';
 import {
   hasExactKeys,
   isBooleanValue,
@@ -328,17 +329,19 @@ function parseDigest(value: unknown): string | null {
 }
 
 // Boundary: raw record field (unknown); validated by this parser.
-function parseIdentifier(value: unknown): string | null {
-  return isStringValue(value) && identifierPattern.test(value) ? value : null;
+function parseIdentifier(value: unknown, domain: 'endpoint' | 'work' = 'endpoint'): string | null {
+  if (!isStringValue(value)) return null;
+
+  return (domain === 'work' ? value.length > 0 : identifierPattern.test(value)) ? value : null;
 }
 
 // Boundary: raw record field (unknown); validated by this parser.
-function parseIdentifiers(value: unknown, maximum: number): readonly string[] | null {
-  if (!Array.isArray(value) || value.length === 0 || value.length > maximum) return null;
+function parseIdentifiers(value: unknown, domain: 'endpoint' | 'work'): readonly string[] | null {
+  if (!Array.isArray(value) || value.length === 0 || (domain === 'endpoint' && value.length > 64)) return null;
   const identifiers: string[] = [];
 
   for (const candidate of value) {
-    const identifier = parseIdentifier(candidate),
+    const identifier = parseIdentifier(candidate, domain),
       previous = identifiers.at(-1);
 
     if (identifier === null || (previous !== undefined && previous >= identifier)) return null;
@@ -353,20 +356,17 @@ function parsePath(value: unknown): string | null {
   return isStringValue(value) && pathPattern.test(value) ? value : null;
 }
 
+function parseRelativePath(path: string | null): string | null {
+  if (path === null || path.startsWith('/') || /^[A-Za-z]:/.test(path)) return null;
+
+  return path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') ? path : null;
+}
+
 // Boundary: raw record field (unknown); validated by this parser.
 function parseRelativeReference(value: unknown): string | null {
-  if (
-    !isStringValue(value) ||
-    value.length > 512 ||
-    !pathPattern.test(value) ||
-    value.startsWith('/') ||
-    /^[A-Za-z]:/.test(value) ||
-    /\p{Cc}/u.test(value) ||
-    !value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
-  )
-    return null;
+  const path = parseRelativePath(parsePath(value));
 
-  return value;
+  return path !== null && path.length <= 512 && !/\p{Cc}/u.test(path) ? path : null;
 }
 
 // Boundary: raw record field (unknown); validated by this parser.
@@ -386,59 +386,43 @@ function validScope(value: ScopedSourceSnapshot | null | undefined): value is Sc
 function parseScopedSourceEntry(value: unknown, path: string): ScopedSourceEntry | null {
   if (!hasExactKeys(value, ['path', 'exists', 'bytes', 'sha256'])) return null;
 
-  const entryPath = value.path,
-    exists = value.exists,
-    bytes = value.bytes,
-    sha256 = value.sha256;
+  if (value.path !== path) return null;
 
-  if (entryPath !== path || !isBooleanValue(exists)) return null;
+  if (value.exists === false && value.bytes === null && value.sha256 === null)
+    return { path, exists: false, bytes: null, sha256: null };
 
-  if (exists) {
-    if (
-      !isNumberValue(bytes) ||
-      !Number.isSafeInteger(bytes) ||
-      bytes < 0 ||
-      !isStringValue(sha256) ||
-      !SHA256_HEX.test(sha256)
-    )
-      return null;
+  const bytes = value.bytes,
+    sha256 = parseDigest(value.sha256);
 
-    return { path, exists: true, bytes, sha256 };
-  }
+  if (value.exists !== true || !validPersistedScopeBytes(bytes) || sha256 === null) return null;
 
-  return bytes === null && sha256 === null ? { path, exists: false, bytes: null, sha256: null } : null;
+  return { path, exists: true, bytes, sha256 };
+}
+
+function sourceChangeKind(before: ScopedSourceEntry, after: ScopedSourceEntry): ScopedSourceChange['kind'] | null {
+  if (!before.exists) return after.exists ? 'appeared' : null;
+
+  if (!after.exists) return 'disappeared';
+
+  return before.bytes !== after.bytes || before.sha256 !== after.sha256 ? 'changed' : null;
 }
 
 // Boundary: raw canonical change data; validated by this parser (feeds hasExactKeys).
 function parseScopedSourceChange(value: unknown): ScopedSourceChange | null {
   if (!hasExactKeys(value, ['path', 'kind', 'before', 'after'])) return null;
 
-  const path = value.path,
-    kind = value.kind;
+  const path = parseRelativePath(parsePath(value.path));
 
-  if (
-    !isStringValue(path) ||
-    !pathPattern.test(path) ||
-    path.startsWith('/') ||
-    /^[A-Za-z]:/.test(path) ||
-    !path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') ||
-    (kind !== 'changed' && kind !== 'appeared' && kind !== 'disappeared')
-  )
-    return null;
+  if (path === null) return null;
 
   const before = parseScopedSourceEntry(value.before, path),
     after = parseScopedSourceEntry(value.after, path);
 
   if (before === null || after === null) return null;
 
-  const kindMatches =
-    kind === 'appeared'
-      ? !before.exists && after.exists
-      : kind === 'disappeared'
-        ? before.exists && !after.exists
-        : before.exists && after.exists && (before.bytes !== after.bytes || before.sha256 !== after.sha256);
+  const kind = sourceChangeKind(before, after);
 
-  return kindMatches ? { path, kind, before, after } : null;
+  return kind !== null && kind === value.kind ? { path, kind, before, after } : null;
 }
 
 // Boundary: mixed callers — typed bridge changes (validateCurrentSourceScopeBridge)
@@ -469,31 +453,12 @@ function parseScopedSourceChanges(value: unknown): readonly ScopedSourceChange[]
 function parseWorkIdentity(value: unknown): WorkIdentity | null {
   if (!hasExactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return null;
 
-  const repositoryId = value.repository_id,
-    projectValues = value.project_ids,
-    integrationsDigest = value.integrations_digest,
-    workId = value.work_id;
+  const repositoryId = parseIdentifier(value.repository_id, 'work'),
+    projectIds = parseIdentifiers(value.project_ids, 'work'),
+    integrationsDigest = parseDigest(value.integrations_digest),
+    workId = parseIdentifier(value.work_id, 'work');
 
-  if (
-    !isStringValue(repositoryId) ||
-    repositoryId.length === 0 ||
-    !Array.isArray(projectValues) ||
-    projectValues.length === 0 ||
-    !isStringValue(integrationsDigest) ||
-    !SHA256_HEX.test(integrationsDigest) ||
-    !isStringValue(workId) ||
-    workId.length === 0
-  )
-    return null;
-
-  const projectIds: string[] = [];
-
-  for (const project of projectValues) {
-    const previous = projectIds.at(-1);
-
-    if (!isStringValue(project) || project.length === 0 || (previous !== undefined && previous >= project)) return null;
-    projectIds.push(project);
-  }
+  if (repositoryId === null || projectIds === null || integrationsDigest === null || workId === null) return null;
 
   return {
     repository_id: repositoryId,
@@ -537,6 +502,46 @@ export function validateCurrentSourceScopeBridge(input: {
   return input.current;
 }
 
+const invalidTransitionBinding = 'closed Source transition binding is invalid';
+
+function requiredProofField(error: string) {
+  return <T>(value: T | null): T => {
+    requireContinuation(value !== null, error);
+
+    return value;
+  };
+}
+
+const transitionField = requiredProofField(invalidTransitionBinding);
+
+// Keep the public projection independent of the input's property order.
+function releasedTransitionFence(fence: MaintenanceFence): MaintenanceFence {
+  requireContinuation(fence.status === 'released', invalidTransitionBinding);
+  const { schema, workspace_id, revision, generation, status, binding, token_digest } = fence;
+
+  const { project_ids, operation_id, manifest_digest, request_digest, bindings_digest, closure_digest, bundle_digest } =
+    binding;
+
+  return {
+    schema,
+    workspace_id,
+    revision,
+    generation,
+    status,
+    binding: {
+      schema: binding.schema,
+      project_ids,
+      operation_id,
+      manifest_digest,
+      request_digest,
+      bindings_digest,
+      closure_digest,
+      bundle_digest,
+    },
+    token_digest,
+  };
+}
+
 // Boundary: raw transition record field (unknown); validated by this parser.
 function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
   const keys = [
@@ -564,7 +569,7 @@ function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
 
   requireContinuation(
     hasExactKeys(fenceValue, ['schema', 'workspace_id', 'revision', 'generation', 'status', 'binding', 'token_digest']),
-    'closed Source transition binding is invalid',
+    invalidTransitionBinding,
   );
   const bindingValue = fenceValue.binding;
   requireContinuation(
@@ -578,149 +583,58 @@ function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
       'closure_digest',
       'bundle_digest',
     ]),
-    'closed Source transition binding is invalid',
+    invalidTransitionBinding,
   );
 
-  const fenceWorkspaceId = parseDigest(fenceValue.workspace_id),
-    fenceRevision = fenceValue.revision,
-    fenceGeneration = fenceValue.generation,
-    fenceStatus = fenceValue.status,
-    fenceTokenDigest = parseDigest(fenceValue.token_digest),
-    projectIdsValue = bindingValue.project_ids,
-    fenceOperationId = bindingValue.operation_id,
-    fenceManifestDigest = parseDigest(bindingValue.manifest_digest),
-    fenceRequestDigest = parseDigest(bindingValue.request_digest),
-    fenceBindingsDigest = parseDigest(bindingValue.bindings_digest),
-    fenceClosureDigest = parseDigest(bindingValue.closure_digest),
-    fenceBundleDigest = parseDigest(bindingValue.bundle_digest),
-    projectIds: string[] = [];
+  // captureContinuationData already copied every nested value and rejected sparse arrays.
+  let fence: MaintenanceFence;
 
-  let projectIdsValid = Array.isArray(projectIdsValue) && projectIdsValue.length > 0;
-
-  if (Array.isArray(projectIdsValue)) {
-    for (const candidate of projectIdsValue) {
-      const previous = projectIds.at(-1);
-
-      if (
-        !isStringValue(candidate) ||
-        !maintenanceIdPattern.test(candidate) ||
-        (previous !== undefined && previous >= candidate)
-      ) {
-        projectIdsValid = false;
-        break;
-      }
-
-      projectIds.push(candidate);
-    }
+  try {
+    fence = checkedMaintenanceFence(fenceValue);
+  } catch (error) {
+    if (!(error instanceof HostStateError)) throw error;
+    requireContinuation(false, invalidTransitionBinding);
   }
 
-  const fence: MaintenanceFence | null =
-    fenceValue.schema === 'MaintenanceFence/v1' &&
-    bindingValue.schema === 'MaintenanceFenceBinding/v1' &&
-    fenceWorkspaceId !== null &&
-    isNumberValue(fenceRevision) &&
-    Number.isSafeInteger(fenceRevision) &&
-    fenceRevision > 0 &&
-    isNumberValue(fenceGeneration) &&
-    Number.isSafeInteger(fenceGeneration) &&
-    fenceGeneration > 0 &&
-    fenceStatus === 'released' &&
-    fenceTokenDigest !== null &&
-    projectIdsValid &&
-    isStringValue(fenceOperationId) &&
-    maintenanceIdPattern.test(fenceOperationId) &&
-    fenceManifestDigest !== null &&
-    fenceRequestDigest !== null &&
-    fenceBindingsDigest !== null &&
-    fenceClosureDigest !== null &&
-    fenceBundleDigest !== null
-      ? {
-          schema: 'MaintenanceFence/v1',
-          workspace_id: fenceWorkspaceId,
-          revision: fenceRevision,
-          generation: fenceGeneration,
-          status: 'released',
-          binding: {
-            schema: 'MaintenanceFenceBinding/v1',
-            project_ids: projectIds,
-            operation_id: fenceOperationId,
-            manifest_digest: fenceManifestDigest,
-            request_digest: fenceRequestDigest,
-            bindings_digest: fenceBindingsDigest,
-            closure_digest: fenceClosureDigest,
-            bundle_digest: fenceBundleDigest,
-          },
-          token_digest: fenceTokenDigest,
-        }
-      : null;
-
-  const operationPath = parsePath(transition.operation_path),
-    operationSha256 = parseDigest(transition.operation_sha256),
-    operationPlanDigest = parseDigest(transition.operation_plan_digest),
-    requestId = parseIdentifier(transition.request_id),
-    requestDigest = parseDigest(transition.request_digest),
-    reportDigest = parseDigest(transition.report_digest),
-    sourceSnapshotDigest = parseDigest(transition.source_snapshot_digest),
-    targetConfigDigest = parseDigest(transition.target_config_digest),
-    targetYamlSha256 = parseDigest(transition.target_yaml_sha256),
-    receiptPath = parsePath(transition.receipt_path),
-    receiptSha256 = parseDigest(transition.receipt_sha256),
-    nativeSelfAttestationDigest = parseDigest(transition.native_self_attestation_digest);
-
   requireContinuation(
-    transition.schema === 'RuntimeConfigDeliveryTransition/v1' &&
-      operationPath !== null &&
-      operationSha256 !== null &&
-      operationPlanDigest !== null &&
-      requestId !== null &&
-      requestDigest !== null &&
-      reportDigest !== null &&
-      sourceSnapshotDigest !== null &&
-      targetConfigDigest !== null &&
-      targetYamlSha256 !== null &&
-      receiptPath !== null &&
-      receiptSha256 !== null &&
-      fence !== null &&
-      fence.status === 'released' &&
-      nativeSelfAttestationDigest !== null &&
-      transition.runtime_accepted === false,
-    'closed Source transition binding is invalid',
+    transition.schema === 'RuntimeConfigDeliveryTransition/v1' && transition.runtime_accepted === false,
+    invalidTransitionBinding,
   );
 
   return {
     schema: 'RuntimeConfigDeliveryTransition/v1',
-    operation_path: operationPath,
-    operation_sha256: operationSha256,
-    operation_plan_digest: operationPlanDigest,
-    request_id: requestId,
-    request_digest: requestDigest,
-    report_digest: reportDigest,
-    source_snapshot_digest: sourceSnapshotDigest,
-    target_config_digest: targetConfigDigest,
-    target_yaml_sha256: targetYamlSha256,
-    receipt_path: receiptPath,
-    receipt_sha256: receiptSha256,
-    fence,
-    native_self_attestation_digest: nativeSelfAttestationDigest,
+    operation_path: transitionField(parsePath(transition.operation_path)),
+    operation_sha256: transitionField(parseDigest(transition.operation_sha256)),
+    operation_plan_digest: transitionField(parseDigest(transition.operation_plan_digest)),
+    request_id: transitionField(parseIdentifier(transition.request_id)),
+    request_digest: transitionField(parseDigest(transition.request_digest)),
+    report_digest: transitionField(parseDigest(transition.report_digest)),
+    source_snapshot_digest: transitionField(parseDigest(transition.source_snapshot_digest)),
+    target_config_digest: transitionField(parseDigest(transition.target_config_digest)),
+    target_yaml_sha256: transitionField(parseDigest(transition.target_yaml_sha256)),
+    receipt_path: transitionField(parsePath(transition.receipt_path)),
+    receipt_sha256: transitionField(parseDigest(transition.receipt_sha256)),
+    fence: releasedTransitionFence(fence),
+    native_self_attestation_digest: transitionField(parseDigest(transition.native_self_attestation_digest)),
     runtime_accepted: false,
   };
 }
 
+const closedProofKeys = [
+  'status',
+  'operation_id',
+  'baseline_config_digest',
+  'transition',
+  'transition_digest',
+  'caller_owner_cas_required',
+  'runtime_accepted',
+  'writes_host_state',
+];
+
 // Boundary: raw proof value from callers (decoded receipts/snapshots); validated here.
 export function validateClosedConfigTransitionProof(value: unknown): ClosedConfigTransitionProof {
-  const keys = [
-    'status',
-    'operation_id',
-    'baseline_config_digest',
-    'transition',
-    'transition_digest',
-    'caller_owner_cas_required',
-    'runtime_accepted',
-    'writes_host_state',
-  ];
-
   const captured = captureContinuationData(value);
-  requireContinuation(hasExactKeys(captured, keys), 'Source transition proof fields are invalid');
+  requireContinuation(hasExactKeys(captured, closedProofKeys), 'Source transition proof fields are invalid');
 
   const proof = captured,
     operationId = parseIdentifier(proof.operation_id),
@@ -753,22 +667,14 @@ export function validateClosedConfigTransitionProof(value: unknown): ClosedConfi
   };
 }
 
+const invalidEndpointBinding = 'normal config operation or runtime endpoints are invalid';
+
+const endpointField = requiredProofField(invalidEndpointBinding);
+
 // Boundary: raw proof value from callers (decoded receipts/snapshots); validated here.
 export function validateClosedConfigRebindProof(value: unknown): ClosedConfigRebindProof {
   const captured = captureContinuationData(value);
-  requireContinuation(
-    hasExactKeys(captured, [
-      'status',
-      'operation_id',
-      'baseline_config_digest',
-      'transition',
-      'transition_digest',
-      'caller_owner_cas_required',
-      'runtime_accepted',
-      'writes_host_state',
-    ]),
-    'normal config proof fields are invalid',
-  );
+  requireContinuation(hasExactKeys(captured, closedProofKeys), 'normal config proof fields are invalid');
   const proof = captured;
 
   const hashes = [
@@ -812,111 +718,60 @@ export function validateClosedConfigRebindProof(value: unknown): ClosedConfigReb
 
   requireContinuation(hasExactKeys(proof.transition, transitionKeys), 'normal config transition fields are invalid');
 
-  const transition = proof.transition,
-    operationId = parseIdentifier(proof.operation_id),
-    baselineConfigDigest = parseDigest(proof.baseline_config_digest),
-    transitionDigest = parseDigest(proof.transition_digest),
-    workspaceId = parseDigest(transition.workspace_id),
-    repositoryId = parseIdentifier(transition.repository_id),
-    projectIds = parseIdentifiers(transition.project_ids, 64),
-    systemUpdateOperationId = parseIdentifier(transition.system_update_operation_id),
-    operationSha256 = parseDigest(transition.operation_sha256),
-    operationPlanDigest = parseDigest(transition.operation_plan_digest),
-    operationReleaseDigest = parseDigest(transition.operation_release_digest),
-    targetConfigDigest = parseDigest(transition.target_config_digest),
-    targetSchemaDigest = parseDigest(transition.target_schema_digest),
-    targetYamlSha256 = parseDigest(transition.target_yaml_sha256),
-    receiptSha256 = parseDigest(transition.receipt_sha256),
-    priorRuntimeCodeDigest = parseDigest(transition.prior_runtime_code_digest),
-    targetRuntimeCodeDigest = parseDigest(transition.target_runtime_code_digest),
-    parentManifestDigest = parseDigest(transition.parent_manifest_digest),
-    successorManifestDigest = parseDigest(transition.successor_manifest_digest),
-    systemUpdateSha256 = parseDigest(transition.system_update_sha256),
-    sourceCorrectionSha256 = parseDigest(transition.source_correction_sha256),
-    nativeSelfAttestationDigest = parseDigest(transition.native_self_attestation_digest),
-    originalIntakeSha256 = parseDigest(transition.original_intake_sha256),
-    operationPath = parseRelativeReference(transition.operation_path),
-    receiptPath = parseRelativeReference(transition.receipt_path),
-    parentManifestRef = parseRelativeReference(transition.parent_manifest_ref),
-    successorManifestRef = parseRelativeReference(transition.successor_manifest_ref),
-    systemUpdateRef = parseRelativeReference(transition.system_update_ref),
-    sourceCorrectionRef = parseRelativeReference(transition.source_correction_ref),
-    originalIntakeRef = parseRelativeReference(transition.original_intake_ref);
+  const transition = proof.transition;
+  const operationId = endpointField(parseIdentifier(proof.operation_id));
+  const baselineConfigDigest = endpointField(parseDigest(proof.baseline_config_digest));
+  const transitionDigest = endpointField(parseDigest(proof.transition_digest));
 
   requireContinuation(
     proof.status === 'closed_config_rebind_proven' &&
-      operationId !== null &&
-      baselineConfigDigest !== null &&
-      transitionDigest !== null &&
       transitionDigest === canonicalJsonDigest(transition) &&
       proof.caller_owner_cas_required === true &&
       proof.runtime_accepted === false &&
       proof.writes_host_state === false &&
       transition.schema === 'ConfiguredRuntimeEndpointTransition/v1' &&
-      workspaceId !== null &&
-      repositoryId !== null &&
-      projectIds !== null &&
-      systemUpdateOperationId !== null &&
-      systemUpdateOperationId !== operationId &&
-      transition.runtime_accepted === false &&
-      operationSha256 !== null &&
-      operationPlanDigest !== null &&
-      operationReleaseDigest !== null &&
-      targetConfigDigest !== null &&
-      targetSchemaDigest !== null &&
-      targetYamlSha256 !== null &&
-      receiptSha256 !== null &&
-      priorRuntimeCodeDigest !== null &&
-      targetRuntimeCodeDigest !== null &&
-      parentManifestDigest !== null &&
-      successorManifestDigest !== null &&
-      systemUpdateSha256 !== null &&
-      sourceCorrectionSha256 !== null &&
-      nativeSelfAttestationDigest !== null &&
-      originalIntakeSha256 !== null &&
-      operationPath !== null &&
-      receiptPath !== null &&
-      parentManifestRef !== null &&
-      successorManifestRef !== null &&
-      systemUpdateRef !== null &&
-      sourceCorrectionRef !== null &&
-      originalIntakeRef !== null &&
-      operationPath.endsWith(`/${operationId}/runtime-config-rebind-operation.v1.json`) &&
-      priorRuntimeCodeDigest !== targetRuntimeCodeDigest &&
-      baselineConfigDigest !== targetConfigDigest,
-    'normal config operation or runtime endpoints are invalid',
+      transition.runtime_accepted === false,
+    invalidEndpointBinding,
   );
 
   const parsedTransition: ConfiguredRuntimeEndpointTransition = {
     schema: 'ConfiguredRuntimeEndpointTransition/v1',
-    workspace_id: workspaceId,
-    repository_id: repositoryId,
-    project_ids: projectIds,
-    operation_path: operationPath,
-    operation_sha256: operationSha256,
-    operation_plan_digest: operationPlanDigest,
-    operation_release_digest: operationReleaseDigest,
-    target_config_digest: targetConfigDigest,
-    target_schema_digest: targetSchemaDigest,
-    target_yaml_sha256: targetYamlSha256,
-    receipt_path: receiptPath,
-    receipt_sha256: receiptSha256,
-    prior_runtime_code_digest: priorRuntimeCodeDigest,
-    target_runtime_code_digest: targetRuntimeCodeDigest,
-    parent_manifest_digest: parentManifestDigest,
-    successor_manifest_digest: successorManifestDigest,
-    parent_manifest_ref: parentManifestRef,
-    successor_manifest_ref: successorManifestRef,
-    system_update_operation_id: systemUpdateOperationId,
-    system_update_ref: systemUpdateRef,
-    system_update_sha256: systemUpdateSha256,
-    source_correction_ref: sourceCorrectionRef,
-    source_correction_sha256: sourceCorrectionSha256,
-    native_self_attestation_digest: nativeSelfAttestationDigest,
-    original_intake_ref: originalIntakeRef,
-    original_intake_sha256: originalIntakeSha256,
+    workspace_id: endpointField(parseDigest(transition.workspace_id)),
+    repository_id: endpointField(parseIdentifier(transition.repository_id)),
+    project_ids: endpointField(parseIdentifiers(transition.project_ids, 'endpoint')),
+    operation_path: endpointField(parseRelativeReference(transition.operation_path)),
+    operation_sha256: endpointField(parseDigest(transition.operation_sha256)),
+    operation_plan_digest: endpointField(parseDigest(transition.operation_plan_digest)),
+    operation_release_digest: endpointField(parseDigest(transition.operation_release_digest)),
+    target_config_digest: endpointField(parseDigest(transition.target_config_digest)),
+    target_schema_digest: endpointField(parseDigest(transition.target_schema_digest)),
+    target_yaml_sha256: endpointField(parseDigest(transition.target_yaml_sha256)),
+    receipt_path: endpointField(parseRelativeReference(transition.receipt_path)),
+    receipt_sha256: endpointField(parseDigest(transition.receipt_sha256)),
+    prior_runtime_code_digest: endpointField(parseDigest(transition.prior_runtime_code_digest)),
+    target_runtime_code_digest: endpointField(parseDigest(transition.target_runtime_code_digest)),
+    parent_manifest_digest: endpointField(parseDigest(transition.parent_manifest_digest)),
+    successor_manifest_digest: endpointField(parseDigest(transition.successor_manifest_digest)),
+    parent_manifest_ref: endpointField(parseRelativeReference(transition.parent_manifest_ref)),
+    successor_manifest_ref: endpointField(parseRelativeReference(transition.successor_manifest_ref)),
+    system_update_operation_id: endpointField(parseIdentifier(transition.system_update_operation_id)),
+    system_update_ref: endpointField(parseRelativeReference(transition.system_update_ref)),
+    system_update_sha256: endpointField(parseDigest(transition.system_update_sha256)),
+    source_correction_ref: endpointField(parseRelativeReference(transition.source_correction_ref)),
+    source_correction_sha256: endpointField(parseDigest(transition.source_correction_sha256)),
+    native_self_attestation_digest: endpointField(parseDigest(transition.native_self_attestation_digest)),
+    original_intake_ref: endpointField(parseRelativeReference(transition.original_intake_ref)),
+    original_intake_sha256: endpointField(parseDigest(transition.original_intake_sha256)),
     runtime_accepted: false,
   };
+
+  requireContinuation(
+    parsedTransition.system_update_operation_id !== operationId &&
+      parsedTransition.operation_path.endsWith(`/${operationId}/runtime-config-rebind-operation.v1.json`) &&
+      parsedTransition.prior_runtime_code_digest !== parsedTransition.target_runtime_code_digest &&
+      baselineConfigDigest !== parsedTransition.target_config_digest,
+    invalidEndpointBinding,
+  );
 
   return {
     status: 'closed_config_rebind_proven',
