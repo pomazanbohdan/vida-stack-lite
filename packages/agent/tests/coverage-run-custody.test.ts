@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { executionBudget } from '../bin/bun.ts';
@@ -150,6 +150,7 @@ test('live bounded grandchild keeps resource disposition unknown after its produ
     });
     expect(group.resourceSafeToAdvance).toBe(false);
     expect(readMarker(root, 'grandchild.ready')).toBe('ready');
+    expect(realpathSync(readMarker(root, 'grandchild.cwd'))).toBe(realpathSync(path.dirname(root)));
     expect(Number(readMarker(root, 'grandchild.pid'))).toBeGreaterThan(0);
     expect(existsSync(path.join(root, 'grandchild.done'))).toBe(false);
     writeFileSync(path.join(root, 'grandchild.release'), 'go');

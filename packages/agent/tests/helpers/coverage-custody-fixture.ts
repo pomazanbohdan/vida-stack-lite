@@ -150,7 +150,36 @@ export async function signalProducer(root: string) {
 }
 
 export async function spawnParent(root: string) {
-  const child = `import { spawn } from 'node:child_process'; import { existsSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const root=${JSON.stringify(root)}; const ready=path.join(root,'grandchild.ready'); const gate=path.join(root,'grandchild.release'); const done=path.join(root,'grandchild.done'); const code=\`const fs=require('node:fs'); const path=require('node:path'); const ready=\${JSON.stringify(path.join(root,'grandchild.ready'))}; const gate=\${JSON.stringify(path.join(root,'grandchild.release'))}; const done=\${JSON.stringify(path.join(root,'grandchild.done'))}; fs.writeFileSync(ready,'ready'); const deadline=Date.now()+1200; const tick=()=>{if(fs.existsSync(gate)||Date.now()>=deadline){fs.writeFileSync(done,'done');return;} setTimeout(tick,5);}; tick();\`; const grandchild=spawn(process.execPath,['-e',code],{stdio:'ignore',detached:true,env:{...process.env,BUN_OPTIONS:''}}); grandchild.unref(); writeFileSync(path.join(root,'grandchild.pid'),String(grandchild.pid)); while(!existsSync(ready)) await Bun.sleep(5);`;
+  // The detached child can outlive its final marker. Windows locks its working directory until exit.
+  const grandchild = `
+    const fs = require('node:fs');
+    const root = ${JSON.stringify(root)};
+    const path = require('node:path');
+    const gate = path.join(root, 'grandchild.release');
+    const done = path.join(root, 'grandchild.done');
+    const publish = (file, value) => {
+      fs.writeFileSync(file + '.tmp', value);
+      fs.renameSync(file + '.tmp', file);
+    };
+    fs.writeFileSync(path.join(root, 'grandchild.cwd'), process.cwd());
+    publish(path.join(root, 'grandchild.ready'), 'ready');
+    const deadline = Date.now() + 1200;
+    while (!fs.existsSync(gate) && Date.now() < deadline) await Bun.sleep(5);
+    publish(done, 'done');
+  `;
+
+  const child = `
+    import { spawn } from 'node:child_process';
+    import { existsSync, writeFileSync } from 'node:fs';
+    import path from 'node:path';
+    const root = ${JSON.stringify(root)};
+    const grandchild = spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], {
+      cwd: path.dirname(root), stdio: 'ignore', detached: true, env: { ...process.env, BUN_OPTIONS: '' },
+    });
+    grandchild.unref();
+    writeFileSync(path.join(root, 'grandchild.pid'), String(grandchild.pid));
+    while (!existsSync(path.join(root, 'grandchild.ready'))) await Bun.sleep(5);
+  `;
 
   return superviseCoverageProducers([producer('parent', root, child)], executionBudget(4_000, 250));
 }
