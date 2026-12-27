@@ -19,11 +19,11 @@ On Windows use a task-owned directory under `D:\temp` for TEMP, TMP and TMPDIR.
 Check [resource limits](../../../packages/agent/TESTING.md#fast-lane-for-delegated-worktrees)
 before heavy work.
 
-1. `test:targeted` skips SDK preparation. After `clean:dist` or relevant input
-   changes, run `bun run build` once before suites using built exports or a
-   contained controller. These include `execution-catalog-contract` and callers
-   of `createFailedFinalCorrectionFixture`. For focused coverage, keep dependent
-   suites in `sdkArtifactTestPaths` in `tooling/bun-coverage-evidence.ts`.
+1. `bun run test:targeted` prepares the SDK for known consumers and broad
+   selections. It reuses current `dist` and rebuilds missing or stale outputs.
+   Keep consumers in `sdkArtifactTestPaths` in `tooling/bun-coverage-evidence.ts`.
+   Verify a new consumer after `bun run clean:dist` and again with warm outputs.
+   Raw `bun test` bypasses preparation.
 2. Use an explicit relative path and an anchored, regex-escaped test name.
    Bare filters at repository root can also select retained coverage copies.
    Replace this example with the case under investigation.
@@ -37,7 +37,7 @@ before heavy work.
    conditional registration before retrying. Run the whole affected file
    with `bun run test:targeted ./tests/gate-parallel.test.ts` to catch shared state.
 4. For the [full functional gate](../../../packages/agent/TESTING.md#full-test-run),
-   build first and run `bun run test` once on the integrated revision. The runner
+   run `bun run test` once on the integrated revision. The runner prepares the SDK,
    discovers files, runs exclusive units first and preserves the ordered canary
    pair. Name shards repeat setup. Preserve the final complement and verify
    JUnit inventories. Save needed logs before the next run replaces

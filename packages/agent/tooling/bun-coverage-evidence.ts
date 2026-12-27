@@ -1147,6 +1147,7 @@ const sdkArtifactTestPaths = [
   'tests/initialization-projects.test.ts',
   'tests/interrupted-source-retirement.test.ts',
   'tests/run-entrypoint.test.ts',
+  'tests/run-entrypoint-fast-checks.test.ts',
   'tests/run-entrypoint-mutation.test.ts',
   'tests/run-entrypoint-prepared-work.test.ts',
   'tests/run-entrypoint-recovery.test.ts',

@@ -41,7 +41,12 @@ test('focused gates resolve SDK consumers before launch and keep broad selection
 
   for (const file of continuation) expect(selectedTestsRequireSdkArtifacts([file]), file).toBe(true);
 
-  for (const name of ['audit-core-regressions', 'coordination-writer-entrypoint', 'run-entrypoint-recovery']) {
+  for (const name of [
+    'audit-core-regressions',
+    'coordination-writer-entrypoint',
+    'run-entrypoint-fast-checks',
+    'run-entrypoint-recovery',
+  ]) {
     const copiedBundle = selectedGateFiles([`./tests/${name}.test.ts`]);
     expect(selectedTestsRequireSdkArtifacts(copiedBundle ?? [])).toBe(true);
   }
