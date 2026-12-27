@@ -617,94 +617,51 @@ export function transitionLifecycleState<T extends LifecycleWorkState>(
   return next;
 }
 
-export function validateLifecycleProgress(
-  before: LifecycleWorkState,
-  after: LifecycleWorkState,
-  documentationContext?: DocumentationVerificationContext,
-  admissionHistory: readonly LifecycleArtifactReference[] = [],
-  options?: { readonly allowPrerequisiteSupersede?: boolean; readonly allowWriterCorrection?: boolean },
-): void {
-  validateLifecycleAggregate(before, admissionHistory);
-  validateLifecycleAggregate(after, admissionHistory);
-  requireLifecycle(after.revision === before.revision + 1, 'lifecycle work revision must advance exactly once');
+type LifecycleProgressOptions = {
+  readonly allowPrerequisiteSupersede?: boolean;
+  readonly allowWriterCorrection?: boolean;
+};
 
-  const stableBefore = {
-    source_revision: before.lifecycle.source_revision,
-    route: before.lifecycle.route,
-    risk: before.lifecycle.risk,
-    change_kind: before.lifecycle.change_kind,
-    config_binding: before.lifecycle.config_binding,
-    scope: before.lifecycle.scope,
+function lifecycleAuthority(state: LifecycleState) {
+  return {
+    source_revision: state.source_revision,
+    route: state.route,
+    risk: state.risk,
+    change_kind: state.change_kind,
+    config_binding: state.config_binding,
+    scope: state.scope,
   };
+}
 
-  const stableAfter = {
-    source_revision: after.lifecycle.source_revision,
-    route: after.lifecycle.route,
-    risk: after.lifecycle.risk,
-    change_kind: after.lifecycle.change_kind,
-    config_binding: after.lifecycle.config_binding,
-    scope: after.lifecycle.scope,
-  };
-
-  requireLifecycle(
-    canonicalJsonDigest(stableBefore) === canonicalJsonDigest(stableAfter),
-    'lifecycle authority changed; explicit reconcile or rebind required',
+function isWriterCorrection(before: LifecycleState, after: LifecycleState): boolean {
+  return (
+    (before.phase === 'EXECUTE' || before.phase === 'PLAN') &&
+    after.phase === before.phase &&
+    after.assurance.correction_count === before.assurance.correction_count + 1 &&
+    after.assurance.review_generation === before.assurance.review_generation &&
+    after.assurance.epoch === before.assurance.epoch &&
+    before.seal === null &&
+    after.seal === null &&
+    after.assurance.delivery_cycle_id === before.assurance.delivery_cycle_id
   );
+}
 
-  if (before.lifecycle.phase !== after.lifecycle.phase) {
-    const expected = transitionLifecycleState(
-      before,
-      after.lifecycle.phase,
-      after.lifecycle.next_action,
-      documentationContext,
-      admissionHistory,
-    );
+function validateAssuranceCounters(before: LifecycleState['assurance'], after: LifecycleState['assurance']): void {
+  requireLifecycle(after.epoch === before.epoch, 'assurance epoch changes only through explicit reconcile');
+  requireLifecycle(
+    after.correction_count === before.correction_count,
+    'correction count changes only through a correction transition',
+  );
+  requireLifecycle(
+    after.review_generation >= before.review_generation &&
+      after.review_generation <= before.review_generation + 1 &&
+      after.review_failure_count >= before.review_failure_count &&
+      after.review_failure_count <= before.review_failure_count + 1,
+    'assurance counters cannot regress',
+  );
+}
 
-    requireLifecycle(
-      canonicalJsonDigest(expected.lifecycle) === canonicalJsonDigest(after.lifecycle),
-      'lifecycle transition contains an untyped mutation',
-    );
-
-    return;
-  }
-
-  if (
-    (before.lifecycle.phase === 'EXECUTE' || before.lifecycle.phase === 'PLAN') &&
-    after.lifecycle.phase === before.lifecycle.phase &&
-    after.lifecycle.assurance.correction_count === before.lifecycle.assurance.correction_count + 1 &&
-    after.lifecycle.assurance.review_generation === before.lifecycle.assurance.review_generation &&
-    after.lifecycle.assurance.epoch === before.lifecycle.assurance.epoch &&
-    before.lifecycle.seal === null &&
-    after.lifecycle.seal === null &&
-    after.lifecycle.assurance.delivery_cycle_id === before.lifecycle.assurance.delivery_cycle_id
-  ) {
-    // Only the dedicated Host writer-correction authorization may dispatch
-    // the in-phase increment; a generic Host CAS must never advance it.
-    requireLifecycle(
-      options?.allowWriterCorrection === true,
-      'writer correction transition requires the dedicated Host authorization path',
-    );
-
-    const expected = transitionLifecycleState(
-      before,
-      after.lifecycle.phase,
-      after.lifecycle.next_action,
-      documentationContext,
-      admissionHistory,
-    );
-
-    requireLifecycle(
-      canonicalJsonDigest(expected.lifecycle) === canonicalJsonDigest(after.lifecycle),
-      'writer correction transition contains an untyped mutation',
-    );
-
-    return;
-  }
-
-  if (after.lifecycle.phase === 'DELIVERY') verifyCurrentDocumentation(after, documentationContext);
-  requireLifecycle(before.lifecycle.phase !== 'COMPLETE', 'completed lifecycle is immutable');
-  requireLifecycle(after.lifecycle.revision === after.revision, 'lifecycle revision did not follow work revision');
-
+function validateSamePhaseProgress(before: LifecycleWorkState, after: LifecycleWorkState): void {
   if (canonicalJsonDigest(before.lifecycle.seal) !== canonicalJsonDigest(after.lifecycle.seal))
     requireLifecycle(
       before.lifecycle.phase === 'EXECUTE' &&
@@ -712,21 +669,8 @@ export function validateLifecycleProgress(
         after.lifecycle.seal?.sealed_revision === after.revision,
       'seal can only be created once during execution',
     );
-  requireLifecycle(
-    after.lifecycle.assurance.epoch === before.lifecycle.assurance.epoch,
-    'assurance epoch changes only through explicit reconcile',
-  );
-  requireLifecycle(
-    after.lifecycle.assurance.correction_count === before.lifecycle.assurance.correction_count,
-    'correction count changes only through a correction transition',
-  );
-  requireLifecycle(
-    after.lifecycle.assurance.review_generation >= before.lifecycle.assurance.review_generation &&
-      after.lifecycle.assurance.review_generation <= before.lifecycle.assurance.review_generation + 1 &&
-      after.lifecycle.assurance.review_failure_count >= before.lifecycle.assurance.review_failure_count &&
-      after.lifecycle.assurance.review_failure_count <= before.lifecycle.assurance.review_failure_count + 1,
-    'assurance counters cannot regress',
-  );
+
+  validateAssuranceCounters(before.lifecycle.assurance, after.lifecycle.assurance);
 
   if (before.lifecycle.assurance.delivery_cycle_id !== after.lifecycle.assurance.delivery_cycle_id)
     requireLifecycle(
@@ -735,28 +679,28 @@ export function validateLifecycleProgress(
         after.lifecycle.assurance.delivery_cycle_id !== null,
       'delivery cycle can only open once during verification',
     );
+}
 
-  const beforeReferences = new Set(
-    before.lifecycle.references.map((reference) => `${reference.kind}:${reference.record_id}`),
-  );
+function admittedReferences(before: LifecycleState, after: LifecycleState, options?: LifecycleProgressOptions) {
+  const beforeReferences = new Set(before.references.map((reference) => `${reference.kind}:${reference.record_id}`));
 
-  const added = after.lifecycle.references.filter(
+  const added = after.references.filter(
     (reference) => !beforeReferences.has(`${reference.kind}:${reference.record_id}`),
   );
 
   for (const reference of added)
     requireLifecycle(
-      admissionPhases[reference.kind].includes(before.lifecycle.phase),
-      `${reference.kind} cannot be admitted during ${before.lifecycle.phase}`,
+      admissionPhases[reference.kind].includes(before.phase),
+      `${reference.kind} cannot be admitted during ${before.phase}`,
     );
 
-  if (before.lifecycle.phase === 'EXECUTE' || before.lifecycle.phase === 'PLAN') {
+  if (before.phase === 'EXECUTE' || before.phase === 'PLAN') {
     const correctionAdded = added.filter((reference) =>
       ['correction_authorization', 'feedback_consumption', 'recovery'].includes(reference.kind),
     );
 
     if (correctionAdded.length > 0) {
-      const nextGeneration = before.lifecycle.assurance.correction_count + 1;
+      const nextGeneration = before.assurance.correction_count + 1;
       requireLifecycle(
         correctionAdded.length === 3 &&
           [
@@ -774,6 +718,65 @@ export function validateLifecycleProgress(
       );
     }
   }
+
+  return added;
+}
+
+export function validateLifecycleProgress(
+  before: LifecycleWorkState,
+  after: LifecycleWorkState,
+  documentationContext?: DocumentationVerificationContext,
+  admissionHistory: readonly LifecycleArtifactReference[] = [],
+  options?: LifecycleProgressOptions,
+): void {
+  validateLifecycleAggregate(before, admissionHistory);
+  validateLifecycleAggregate(after, admissionHistory);
+  requireLifecycle(after.revision === before.revision + 1, 'lifecycle work revision must advance exactly once');
+
+  const stableBefore = lifecycleAuthority(before.lifecycle);
+  const stableAfter = lifecycleAuthority(after.lifecycle);
+
+  requireLifecycle(
+    canonicalJsonDigest(stableBefore) === canonicalJsonDigest(stableAfter),
+    'lifecycle authority changed; explicit reconcile or rebind required',
+  );
+
+  const phaseChanged = before.lifecycle.phase !== after.lifecycle.phase;
+
+  if (phaseChanged || isWriterCorrection(before.lifecycle, after.lifecycle)) {
+    if (!phaseChanged) {
+      // Only the dedicated Host writer-correction authorization may dispatch
+      // the in-phase increment; a generic Host CAS must never advance it.
+      requireLifecycle(
+        options?.allowWriterCorrection === true,
+        'writer correction transition requires the dedicated Host authorization path',
+      );
+    }
+
+    const expected = transitionLifecycleState(
+      before,
+      after.lifecycle.phase,
+      after.lifecycle.next_action,
+      documentationContext,
+      admissionHistory,
+    );
+
+    requireLifecycle(
+      canonicalJsonDigest(expected.lifecycle) === canonicalJsonDigest(after.lifecycle),
+      phaseChanged
+        ? 'lifecycle transition contains an untyped mutation'
+        : 'writer correction transition contains an untyped mutation',
+    );
+
+    return;
+  }
+
+  if (after.lifecycle.phase === 'DELIVERY') verifyCurrentDocumentation(after, documentationContext);
+  requireLifecycle(before.lifecycle.phase !== 'COMPLETE', 'completed lifecycle is immutable');
+  requireLifecycle(after.lifecycle.revision === after.revision, 'lifecycle revision did not follow work revision');
+
+  validateSamePhaseProgress(before, after);
+  const added = admittedReferences(before.lifecycle, after.lifecycle, options);
 
   if (after.lifecycle.assurance.review_generation !== before.lifecycle.assurance.review_generation)
     requireLifecycle(
