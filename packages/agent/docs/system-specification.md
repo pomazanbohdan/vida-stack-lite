@@ -3428,7 +3428,7 @@ in one query. Pending and receipt lookups share that validation only within
 the same transaction before callbacks or schema changes. Acquisition checks
 the schema again, including temporary objects on the same connection.
 
-To start another rollover, supply the preceding held receipt with its token
+To continue an existing archive chain, supply the preceding held receipt with its token
 to both preflight and acquisition. Both verify the archived operation and
 generation, held digest, token, unchanged projects and exact released
 successor of that fence. A later archive in the workspace disqualifies an
@@ -3569,8 +3569,34 @@ when its ID matches the archived ticket. Profile apply and replay preserve
 the original locator and archives. The released profile fence cannot authorize
 another rollover, including one preflighted before the profile change.
 
+#### First archive after profile change
+
+A completed profile change permits a separate first-archive operation only
+with a fresh, single-use authorization. Bind it to the operation ID, current
+workspace and projects, exact released profile fence revision and generation,
+the current Ledger revision and digest, and the ordered terminal requests.
+The profile token, a general maintenance grant and an earlier preflight
+confer no rollover rights.
+
+Before replacing the released fence, retain verifiable evidence of the
+completed profile change. In the acquisition transaction, the trusted
+verifier must check the applied profile, its released maintenance receipt,
+the resulting files and the exact live bindings. Refuse a changed revision,
+an existing archive, a pending rollover, other conflicting work, missing
+proof or an ambiguous state. Consume the grant once when acquiring the rollover fence.
+Only the same operation can recover its held fence or pending publication.
+Check the authorized Ledger head and request identity in both prepare and
+publish. Keep the ordinary rollover publication and release checks.
+
+An authenticated exact retry of a committed operation returns its original
+receipt without creating an archive, advancing a revision or issuing rights.
+A conflicting retry fails. Check for a committed result before attempting
+acquisition again. Later operations must follow the archive chain.
+
 Draining active work, automatic triggering, schema installation on a working
 store and activation remain open.
+
+#### Workflow completion and delivery
 
 Risk filtering preserves each action's original configured assignment index.
 The configured DAG's declared terminal stages identify terminal synthesis
