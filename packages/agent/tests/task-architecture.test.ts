@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stagedTaskProof, runTaskProof, requireExecutedProof, requireFocusedCases } from '../tooling/task-proof.js';
-import { snapshot, report } from './helpers/task-proof-fixture.ts';
+import { snapshot, report, runFixtureProof } from './helpers/task-proof-fixture.ts';
 import { releaseSourceProfileFiles } from '../tooling/windows-push-profile.js';
 
 const source = 'packages/agent/src/value.ts';
@@ -318,33 +318,30 @@ test('existing proof suites execute their registrations and named reused cases',
   if (!automatic || !selected || !reused) throw new Error('missing proof');
   expect(reused.tests).toEqual([suite]);
   expect(reused.registrations).toEqual([]);
-  const relative = suite.slice('packages/agent/'.length);
 
-  const run = (plan: typeof automatic, suiteText: string, names: readonly string[], skipped: string[] = []) => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'task-automatic-'));
-    const root = path.join(dir, 'snapshot');
+  const run = (plan: typeof automatic, text: string, names: string[], skipped?: string[]) =>
+    runFixtureProof(suite, example, plan, text, names, skipped);
 
-    try {
-      mkdirSync(path.join(root, 'packages/agent/tests'), { recursive: true });
+  const expanded = header + "test.each([1,2])('row %s',n=>expect(n).toBeTruthy());";
+  const masked = expanded + "if(false) test('required',()=>expect(value).toBe(1));";
+  const planned = { ...automatic, registrations: [{ file: suite, before: 1, after: 2 }] };
 
-      return runTaskProof({ ...plan, tests: [suite] }, root, 'bun', {}, (_, args, cwd, env) => {
-        if (args[0] === 'tooling/build-package.ts') return;
+  for (const plan of [automatic, planned]) {
+    expect(() => run(plan, masked, ['row 1', 'row 2'])).toThrow(/Missing executed.*required/u);
+    expect(() => run(plan, masked.replace('if(false) ', ''), ['row 1', 'row 2', 'required'])).not.toThrow();
+  }
 
-        expect(args[0]).toBe('test');
-        const files = args.slice(3).map((arg) => arg.slice(2));
-        const selectedSuite = files.includes(relative);
-        expect(env.VIDA_ISOLATED_TEST_FILE).toBe(selectedSuite ? path.resolve(root, suite) : undefined);
+  const inactive = masked.replace('if(false)', 'const enabled=false;if(enabled)');
+  expect(() => run(automatic, inactive, ['row 1', 'row 2'])).toThrow(/Missing executed.*required/u);
+  const runtime = masked.replace('if(false)', 'const child=process.env.CHILD_MODE;if(child)');
 
-        for (const file of files) writeFileSync(path.join(cwd, file), file === relative ? suiteText : example);
-        writeFileSync(
-          args[2]!.slice('--reporter-outfile='.length),
-          selectedSuite ? report(files, names, skipped) : report(files, ['one']),
-        );
-      });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
+  for (const plan of [automatic, planned])
+    expect(() => run(plan, runtime.replace(expanded, example), ['one'])).not.toThrow();
+
+  for (const guard of ['false && process.env.CHILD', 'process.platform', 'process.env.VIDA_ISOLATED_TEST_FILE']) {
+    const active = masked.replace('if(false)', 'if(' + guard + ')');
+    expect(() => run(automatic, active, ['row 1', 'row 2'])).toThrow(/Missing executed.*required/u);
+  }
 
   expect(() => run(automatic, multi, ['reject one'])).toThrow(/Missing executed test registrations/u);
   expect(() => run(selected, header, ['one'])).toThrow(/Missing Bun test registration/u);
@@ -352,6 +349,8 @@ test('existing proof suites execute their registrations and named reused cases',
   const conditional = example + "test.skipIf(flag)('native',()=>expect(value).toBe(2));";
 
   expect(() => run(automatic, conditional, ['one'], ['native'])).not.toThrow();
+  const platform = conditional.replace('test.skipIf', 'if(process.platform) test.skipIf');
+  expect(() => run(automatic, platform, ['one'], ['native'])).not.toThrow();
 
   for (const fn of ['const run=test.if(true);run', 'test.todoIf(true)', 'const run=test.todoIf(true);run']) {
     const text = conditional.replace('test.skipIf(flag)', fn);
@@ -381,7 +380,7 @@ test('existing proof suites execute their registrations and named reused cases',
   const exact = reusePlan(reuse.replace('"one"', '" one & two "'));
 
   if (!exact) throw new Error('missing exact reuse proof');
-  expect(() => run(exact, example, [' one &amp; two '])).not.toThrow();
+  expect(() => run(exact, example.replace('one', ' one & two '), [' one &amp; two '])).not.toThrow();
   expect(() => run(reused, example, ['one', 'one'])).toThrow(/did not pass exactly once/u);
   expect(() => run(reused, header + "test('one',()=>{});", ['one'])).toThrow(/Empty test in reused suite/u);
 

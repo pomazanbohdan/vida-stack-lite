@@ -1,3 +1,8 @@
+import { expect } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { runTaskProof } from '../../tooling/task-proof.js';
 import type { StagedGitSnapshotContext } from '../../tooling/staged-git-snapshot.js';
 
 export function snapshot(files: Record<string, string>, changed: string[]): StagedGitSnapshotContext {
@@ -26,4 +31,38 @@ export function report(files: readonly string[], passed: readonly string[], skip
   });
 
   return `<testsuites name="bun test" ${counts(files.length)}>${suites.join('')}</testsuites>`;
+}
+
+export function runFixtureProof(
+  suite: string,
+  example: string,
+  plan: Parameters<typeof runTaskProof>[0],
+  suiteText: string,
+  names: readonly string[],
+  skipped: string[] = [],
+) {
+  const relative = suite.slice('packages/agent/'.length);
+  const dir = mkdtempSync(path.join(tmpdir(), 'task-automatic-'));
+  const root = path.join(dir, 'snapshot');
+
+  try {
+    mkdirSync(path.join(root, 'packages/agent/tests'), { recursive: true });
+
+    return runTaskProof({ ...plan, tests: [suite] }, root, 'bun', {}, (_, args, cwd, env) => {
+      if (args[0] === 'tooling/build-package.ts') return;
+
+      expect(args[0]).toBe('test');
+      const files = args.slice(3).map((arg) => arg.slice(2));
+      const selectedSuite = files.includes(relative);
+      expect(env.VIDA_ISOLATED_TEST_FILE).toBe(selectedSuite ? path.resolve(root, suite) : undefined);
+
+      for (const file of files) writeFileSync(path.join(cwd, file), file === relative ? suiteText : example);
+      writeFileSync(
+        args[2]!.slice('--reporter-outfile='.length),
+        selectedSuite ? report(files, names, skipped) : report(files, ['one']),
+      );
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

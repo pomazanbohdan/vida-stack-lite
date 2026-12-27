@@ -318,7 +318,96 @@ function platformGuard(factory: Node | undefined) {
     return fingerprint(factory);
 }
 
-function inspectSuite(file: string, text: string, registrationsInSource = testRegistrationSites(text, file)) {
+// Recognize only explicit environment and platform switches. Unknown conditions still require proof.
+function runtimeValue(node: Node, env: NodeJS.ProcessEnv) {
+  if (node.type !== 'MemberExpression') return;
+  const key = staticMemberName(node);
+
+  if (!key) return;
+  const owner = node.object;
+
+  if (owner.type === 'Identifier' && owner.name === 'process' && key === 'platform') return { value: process.platform };
+
+  if (
+    owner.type === 'MemberExpression' &&
+    staticMemberName(owner) === 'env' &&
+    owner.object.type === 'Identifier' &&
+    owner.object.name === 'process'
+  )
+    return { value: env[key] };
+}
+
+function runtimeCondition(
+  node: Node,
+  ancestors: readonly Node[],
+  env: NodeJS.ProcessEnv,
+  depth = 0,
+): boolean | undefined {
+  if (depth > 12) return;
+  const resolve = (child: Node) => runtimeCondition(child, ancestors, env, depth + 1);
+  const bound = registrationInput(node, ancestors);
+
+  if (bound && bound !== node) return resolve(bound);
+
+  if (node.type === 'LogicalExpression') {
+    const left = resolve(node.left);
+    const right = resolve(node.right);
+
+    if (left === undefined || right === undefined || node.operator === '??') return;
+
+    return node.operator === '&&' ? left && right : left || right;
+  }
+
+  if (node.type === 'UnaryExpression' && node.operator === '!') {
+    const value = resolve(node.argument);
+
+    return value === undefined ? undefined : !value;
+  }
+
+  if (node.type !== 'BinaryExpression') {
+    const runtime = runtimeValue(node, env);
+
+    return runtime && Boolean(runtime.value);
+  }
+
+  return runtimeComparison(node, env);
+}
+
+function runtimeComparison(node: Extract<Node, { type: 'BinaryExpression' }>, env: NodeJS.ProcessEnv) {
+  const runtime = runtimeValue(node.left, env);
+
+  if (!runtime || !['===', '!=='].includes(node.operator)) return;
+  const right = node.right;
+  let expected;
+
+  if (right.type === 'StringLiteral') expected = right.value;
+  else if (
+    right.type === 'MemberExpression' &&
+    right.object.type === 'MetaProperty' &&
+    staticMemberName(right) === 'path'
+  )
+    expected = env.VIDA_ISOLATED_TEST_FILE;
+  else if (right.type !== 'Identifier' || right.name !== 'undefined') return;
+
+  return (runtime.value === expected) === (node.operator === '===');
+}
+
+function inactiveRegistration(ancestors: readonly Node[], env: NodeJS.ProcessEnv) {
+  const index = ancestors.findIndex((entry) => entry.type === 'IfStatement');
+  const branch = ancestors[index];
+
+  if (branch?.type !== 'IfStatement') return false;
+  const active = runtimeCondition(branch.test, ancestors, env);
+
+  return active !== undefined && active !== (branch.consequent === ancestors[index - 1]);
+}
+
+function inspectSuite(
+  file: string,
+  text: string,
+  registrationsInSource = testRegistrationSites(text, file),
+  env?: NodeJS.ProcessEnv,
+) {
   const ast = parse(text, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
 
   const directBun =
@@ -343,6 +432,7 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
   const disabled = new Map<string, number>();
   const hidden = new Set<string>();
   let empty = 0;
+  let inactive = 0;
   traverse(ast, (node, parents) => {
     if (node.type !== 'CallExpression' || node.start == null) return;
     const site = sites.get(node.start);
@@ -351,6 +441,13 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
     const guarded = guardedCallee(node);
     const callee = guarded ?? node.callee;
     const ancestors = parents.map((parent) => parent.node).reverse();
+
+    if (env && inactiveRegistration(ancestors, env)) {
+      inactive++;
+
+      return;
+    }
+
     const scopes = ancestors.flatMap((parent) => (parent.type === 'CallExpression' ? [parent.arguments[0]] : []));
 
     const expansion = ancestors.flatMap((parent) => {
@@ -424,7 +521,16 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
     node.arguments.shift();
   });
 
-  return { signature: fingerprint(ast.program), bodies, disabled, hidden, empty, count: sites.size, registrations };
+  return {
+    signature: fingerprint(ast.program),
+    bodies,
+    disabled,
+    hidden,
+    empty,
+    inactive,
+    count: sites.size,
+    registrations,
+  };
 }
 
 function registrationCounts(keys: Iterable<string>) {
@@ -893,7 +999,7 @@ export function requireFocusedCases(xml: string, files: string[], cases: string[
 }
 
 /** Count each conditional skip once. Expanded rows cannot stand in for a missing literal case. */
-function matchedSkips(xml: string, files: string[], registrations: Registration[]) {
+function matchRegistrations(reports: readonly string[], files: string[], registrations: Registration[]) {
   const names = registrations.flatMap(({ literal, matrix }) => matrix ?? (literal === undefined ? [] : [literal]));
   const remaining = registrationCounts(names);
 
@@ -916,14 +1022,15 @@ function matchedSkips(xml: string, files: string[], registrations: Registration[
   const skipped = new Map<Registration, number>();
 
   observeJUnitCases(
-    xml,
+    reports[0]!,
     files,
     (row) => {
       const name = junitTitle(row.name);
 
       if (matrices.has(name) && !remaining.has(name)) throw new Error('Duplicate matrix row in staged JUnit: ' + name);
 
-      if (row.outcome === 'skipped') {
+      // Validated shards share the complete inventory, including cases filtered out of this worker.
+      if (reports.length === 1 && row.outcome === 'skipped') {
         const owner = eligible.get(name);
 
         if (!owner) throw new Error('Unexpected skipped test in staged JUnit: ' + name);
@@ -1019,7 +1126,15 @@ export function runTaskProof(
         ? 1
         : taskShardJobs(file, env.VIDA_TEST_JOBS, env.VIDA_RETAINED_PAIR_FIXTURE);
 
-    const inspect = () => inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'));
+    const environment = {
+      ...env,
+      VIDA_ISOLATED_TEST_FILE: file ? path.resolve(root, file) : undefined,
+      ...(generated && { VIDA_BUN_FUZZ_RESULT_FILE: observation }),
+    };
+
+    const inspect = () =>
+      inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'), undefined, environment);
+
     const inventory = capacity > 1 ? inspect() : undefined;
     const jobs = inventory?.registrations.some((entry) => entry.conditional || entry.matrix) ? 1 : capacity;
     const directory = report + '.shards';
@@ -1031,11 +1146,7 @@ export function runTaskProof(
         ? ['tooling/task-shards.ts', directory, String(jobs)]
         : ['test', '--reporter=junit', '--reporter-outfile=' + report, ...files.map((file) => './' + file), ...filter];
 
-    execute(bun, args, cwd, {
-      ...env,
-      VIDA_ISOLATED_TEST_FILE: file ? path.resolve(root, file) : undefined,
-      ...(generated && { VIDA_BUN_FUZZ_RESULT_FILE: observation }),
-    });
+    execute(bun, args, cwd, environment);
     const reports = jobs > 1 ? taskShardReports(cwd, directory, files[0]!) : [readFileSync(report, 'utf8')];
     const xml = reports[0]!;
     const result = jobs > 1 ? validateTaskShards(files[0]!, reports) : validateReleaseSourceJUnit(xml, files);
@@ -1057,21 +1168,16 @@ export function runTaskProof(
     const plan = proof.registrations.find((entry) => entry.file === file);
     const plannedCount = cases?.length ?? plan?.after;
 
-    const suite =
-      file && (plannedCount === undefined || reusedCases || (!cases && (plan?.matrix || result.totals.skipped)))
-        ? (inventory ?? inspect())
-        : undefined;
+    const suite = file && (!cases || reusedCases) ? (inventory ?? inspect()) : undefined;
 
-    const registered = plannedCount ?? suite?.count ?? 1;
+    const registered = (plannedCount ?? suite?.count ?? 1) - (cases ? 0 : (suite?.inactive ?? 0));
 
     if (!registered) throw new Error('Missing Bun test registration: ' + file);
 
     if (reusedCases && suite?.empty) throw new Error('Empty test in reused suite: ' + file);
 
     const { skipped, extraRows } =
-      !cases && suite && (result.totals.skipped || suite.registrations.some((entry) => entry.matrix))
-        ? matchedSkips(xml, files, suite.registrations)
-        : { skipped: 0, extraRows: 0 };
+      !cases && suite ? matchRegistrations(reports, files, suite.registrations) : { skipped: 0, extraRows: 0 };
 
     const properties = requireExecutedProof(
       registered - skipped + extraRows,
