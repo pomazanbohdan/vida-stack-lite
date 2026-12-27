@@ -211,6 +211,16 @@ function inventoryDevice(identity: string): string {
 
 type InventoryAccess = ReturnType<typeof requireSafeRepositoryAccess>;
 
+function relocationObservation(root: string) {
+  const access = requireSafeRepositoryAccess(root);
+  const view = repositoryReadOnlyObservation(access);
+  const identify = view.observeFileIdentity ?? access.observeFileIdentity;
+
+  if (!identify) throw new Error('Verified relocation observation is unavailable');
+
+  return { access, view, identify };
+}
+
 function* inventoryTree(
   access: InventoryAccess,
   sourceRoot: string,
@@ -269,12 +279,7 @@ function assertInventoryDirectories(access: InventoryAccess, directories: readon
 
 /** Reconstruct the original inventory only from the positively observed original objects. */
 export function observeFrozenProjectMove(root: string, frozen: FrozenMove): ConsumerProjectMoveInventory {
-  const access = requireSafeRepositoryAccess(root);
-  const view = repositoryReadOnlyObservation(access);
-  const identify = access.observeFileIdentity;
-  const capture = access.readVerifiedCaptureBytes;
-
-  if (!identify || !capture) throw new Error('Verified relocation observation is unavailable');
+  const { access, view, identify } = relocationObservation(root);
 
   const targetDirs = [
     { path: frozen.move.newRoot, identity: frozen.destinationIdentity },
@@ -345,7 +350,7 @@ export function observeFrozenProjectMove(root: string, frozen: FrozenMove): Cons
     const actual = file.state === 'not-started' ? file.source : file.destination;
 
     if (identify(actual, 'relocation file') !== file.identity) throw new Error('Relocation file identity changed');
-    const bytes = capture(actual, 'relocation file');
+    const bytes = view.readBytes(actual, 'relocation file');
 
     if (
       identify(actual, 'relocation file') !== file.identity ||
@@ -373,12 +378,7 @@ export function captureConsumerProjectMoveInventory(
   root: string,
   move: ConsumerProjectMove,
 ): ConsumerProjectMoveInventory {
-  const access = requireSafeRepositoryAccess(root);
-  const view = repositoryReadOnlyObservation(access);
-  const identify = access.observeFileIdentity;
-  const capture = access.readVerifiedCaptureBytes;
-
-  if (!identify || !capture) throw new Error('Verified relocation observation is unavailable');
+  const { access, view, identify } = relocationObservation(root);
   const destinationIdentity = access.directoryIdentity(move.newRoot, 'relocation destination');
   const rootIdentity = access.directoryIdentity('.', 'repository root');
   const device = inventoryDevice;
@@ -400,7 +400,7 @@ export function captureConsumerProjectMoveInventory(
     const identityBefore = identify(source, 'relocation file');
 
     if (device(identityBefore) !== expectedDevice) throw new Error('Cross-volume relocation is unsupported');
-    const bytes = capture(source, 'relocation file');
+    const bytes = view.readBytes(source, 'relocation file');
     const identityAfter = identify(source, 'relocation file');
 
     if (identityBefore !== identityAfter) throw new Error('Relocation file identity changed');
@@ -422,7 +422,7 @@ export function captureConsumerProjectMoveInventory(
   for (const file of files) {
     if (
       identify(file.source, 'relocation file') !== file.identity ||
-      !capture(file.source, 'relocation file').equals(file.bytes)
+      !view.readBytes(file.source, 'relocation file').equals(file.bytes)
     )
       throw new Error('Relocation file changed during inventory');
   }

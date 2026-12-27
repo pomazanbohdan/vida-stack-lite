@@ -8,7 +8,10 @@ full-attestation mutation routes separately. The controls retain their ordinary
 5s case deadlines, restore fault state and preserve fixtures for the parent
 process's terminal observation. The native Windows relocation scenario in
 `tests/consumer-project-relocation.test.ts` checks synchronous candidate inventory,
-exact source bytes and empty-destination admission.
+exact source bytes and empty-destination admission. Initial inventory and frozen
+plan checks use the qualified read-only file identity when available. A refusal
+stops observation. Both paths reread verified bytes, and moves still require
+full attestation.
 
 Before profiling native tests, qualify the exact command on a private two-case
 fixture. Require the intended case filter, no package-script dispatch and a
