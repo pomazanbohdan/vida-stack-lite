@@ -409,6 +409,29 @@
     "tests/bun/lifecycle-intake.model.test.ts": 0
   },
   "shards": {
+    "tests/run-entrypoint-recovery.test.ts": [
+      [
+        "vida-agent run entrypoint copied bundle recovers interrupted information_research_light research preparation by CAS",
+        "vida-agent run entrypoint copied bundle recovers interrupted bug_fix research preparation by CAS"
+      ]
+    ],
+    "tests/local-work-item-recovery.test.ts": [
+      [
+        "native retries completed operations after later mutations without reverting history",
+        "native refuses two creation journals that claim the same WorkItem",
+        "native refuses to reserve a rewound counter for completed creates",
+        "native reserved recovery preserves history when an earlier completed record is missing",
+        "native fences WorkItem drift during history index repair",
+        "native retains a pending journal when a completed peer disappears before index publication",
+        "native preserves the index when a completed peer record is missing during retry",
+        "native fences WorkItem drift during mutation planning",
+        "native reserved create requires the earlier record creation journal",
+        "native resumes first create after owner and counter initialization interruptions",
+        "native refuses counter byte drift after persisting a new journal",
+        "native fences a relocated WorkItem journal before writes",
+        "native refuses to republish a completed WorkItem mutation"
+      ]
+    ],
     "tests/stopped-source-capture.test.ts": [
       [
         "retired Source capture rejects foreign retirement, stale CAS and an active overlapping writer",
