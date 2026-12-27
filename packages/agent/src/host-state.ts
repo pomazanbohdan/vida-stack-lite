@@ -1937,6 +1937,67 @@ function rolloverTokenDigest(fence: MaintenanceFence, token: string): string {
   return canonicalJsonDigest({ purpose: 'ledger-rollover', workspace_id, revision, generation, binding, token });
 }
 
+function profileRolloverTokenDigest(fence: MaintenanceFence, token: string): string {
+  const { workspace_id, revision, generation, binding } = fence;
+
+  return canonicalJsonDigest({ purpose: 'first-profile-rollover', workspace_id, revision, generation, binding, token });
+}
+
+function profileRolloverRequestDigest(
+  head: StateVersion,
+  terminals: ReturnType<typeof terminalRolloverRequests>,
+): string {
+  return canonicalJsonDigest({ head, terminal_requests: terminals.map(({ proof }) => proof.requestDigest) });
+}
+
+// A proposed digest carries no authority until the trusted verifier independently approves it.
+export function firstProfileRolloverGrantDigest(
+  released: MaintenanceFence,
+  binding: MaintenanceFenceBinding,
+  token: string,
+): string {
+  return canonicalJsonDigest(
+    profileRolloverReceipt(
+      checkedMaintenanceFence(snapshot(released)),
+      checkedMaintenanceBinding(snapshot(binding)),
+      token,
+    ).fence,
+  );
+}
+
+function profileRolloverReceipt(
+  released: MaintenanceFence,
+  binding: MaintenanceFenceBinding,
+  token: string,
+): MaintenanceFenceReceipt {
+  requireState(
+    released.status === 'released' &&
+      released.binding.operation_id !== binding.operation_id &&
+      sameJson(released.binding.project_ids, binding.project_ids) &&
+      binding.bindings_digest === canonicalJsonDigest(released),
+    'first rollover profile binding differs',
+  );
+  requireState(
+    isStringValue(token) &&
+      uuidPattern.test(token) &&
+      maintenanceTokenDigest(released, token) !== released.token_digest,
+    'fresh first rollover token required',
+  );
+
+  const draft: MaintenanceFence = {
+    ...released,
+    revision: released.revision + 1,
+    generation: released.generation + 1,
+    status: 'held',
+    binding,
+  };
+
+  return {
+    fence: checkedMaintenanceFence({ ...draft, token_digest: profileRolloverTokenDigest(draft, token) }),
+    token,
+  };
+}
+
 function rolloverCaptureIds(
   database: Database,
   workspace: string,
@@ -1996,7 +2057,8 @@ function assertCommittedRollover(receipt: MaintenanceFenceReceipt, committed: Le
       fence.workspace_id === committed.workspace_id &&
       fence.binding.operation_id === committed.operation_id &&
       fence.generation === committed.maintenance_generation &&
-      fence.token_digest === rolloverTokenDigest(fence, receipt.token) &&
+      (fence.token_digest === rolloverTokenDigest(fence, receipt.token) ||
+        fence.token_digest === profileRolloverTokenDigest(fence, receipt.token)) &&
       canonicalJsonDigest(fence) === committed.held_fence_digest,
     'Ledger rollover receipt stale or forged',
   );
@@ -6751,6 +6813,7 @@ export class HostStateStore {
   readonly #verifyHistoricalCorrectiveSuccessor: HistoricalCorrectiveSuccessorVerifier['verify'] | undefined;
   readonly #verifyWorkflowApproval: WorkflowAttemptApprovalVerifier['verify'] | undefined;
   readonly #verifyMaintenanceRelease: MaintenanceReleaseVerifier['verify'] | undefined;
+  readonly #verifyFirstProfileRollover: MaintenanceReleaseVerifier['verifyFirstProfileRollover'];
   readonly #verifyMaintenanceAcquisition: MaintenanceReleaseVerifier['verifyAcquisition'];
   #maintenanceSnapshotReadScopeActive = false;
   readonly #maintenancePrincipal: string | undefined;
@@ -6845,7 +6908,10 @@ export class HostStateStore {
         (verifyMaintenanceRelease !== null &&
           isObjectValue(verifyMaintenanceRelease) &&
           (Object.keys(verifyMaintenanceRelease).length === 3 ||
-            (Object.keys(verifyMaintenanceRelease).length === 4 &&
+            ((Object.keys(verifyMaintenanceRelease).length === 4 ||
+              (Object.keys(verifyMaintenanceRelease).length === 5 &&
+                isFunctionValue(verifyMaintenanceRelease.verifyFirstProfileRollover) &&
+                verifyMaintenanceRelease.verifyFirstProfileRollover.constructor.name !== 'AsyncFunction')) &&
               isFunctionValue(verifyMaintenanceRelease.verifyAcquisition) &&
               verifyMaintenanceRelease.verifyAcquisition.constructor.name !== 'AsyncFunction')) &&
           trustedPrincipal(verifyMaintenanceRelease.principal) &&
@@ -6861,6 +6927,8 @@ export class HostStateStore {
       'trusted maintenance release verifier invalid',
     );
     this.#verifyMaintenanceRelease = verifyMaintenanceRelease?.verify.bind(verifyMaintenanceRelease);
+    this.#verifyFirstProfileRollover =
+      verifyMaintenanceRelease?.verifyFirstProfileRollover?.bind(verifyMaintenanceRelease);
     this.#verifyMaintenanceAcquisition = verifyMaintenanceRelease?.verifyAcquisition?.bind(verifyMaintenanceRelease);
     this.#maintenancePrincipal = verifyMaintenanceRelease?.principal;
     this.#maintenanceProjectIds =
@@ -9343,7 +9411,8 @@ export class HostStateStore {
         current.workspace_id === this.#workspaceId &&
         canonicalJsonDigest(current) === canonicalJsonDigest(expected) &&
         ((purpose !== 'rollover' && current.token_digest === maintenanceTokenDigest(current, receipt.token)) ||
-          (purpose !== 'general' && current.token_digest === rolloverTokenDigest(current, receipt.token))),
+          (purpose !== 'general' && current.token_digest === rolloverTokenDigest(current, receipt.token)) ||
+          (purpose !== 'general' && current.token_digest === profileRolloverTokenDigest(current, receipt.token))),
       'maintenance fence receipt stale or forged',
     );
 
@@ -9532,6 +9601,64 @@ export class HostStateStore {
     requireState(!archive.readReceipt(binding.operation_id), 'Ledger rollover operation already committed');
 
     return canonicalJsonDigest(prior);
+  }
+
+  /** Consume the approved grant once. A retry reconstructs only the original receipt. */
+  commitFirstProfileRollover(
+    releasedProfile: MaintenanceFence,
+    binding: MaintenanceFenceBinding,
+    token: string,
+    expectedLedger: StateVersion,
+    terminalRequests: readonly Uint8Array[] = [],
+  ) {
+    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
+    const released = checkedMaintenanceFence(snapshot(releasedProfile));
+    const input = checkedMaintenanceBinding(snapshot(binding));
+    const head = snapshot(expectedLedger);
+    const terminals = terminalRolloverRequests(terminalRequests);
+    const receipt = profileRolloverReceipt(released, input, token);
+
+    requireState(
+      released.workspace_id === this.#workspaceId &&
+        input.request_digest === profileRolloverRequestDigest(head, terminals),
+      'first rollover request differs',
+    );
+
+    return { receipt: snapshot(receipt), rollover: this.#commitRollover(receipt, head, terminals, released) };
+  }
+
+  #acquireFirstProfileRollover(
+    released: MaintenanceFence,
+    receipt: MaintenanceFenceReceipt,
+    archive: ReturnType<typeof openRolloverReader>,
+  ) {
+    const input = receipt.fence.binding;
+    const prior = this.#readMaintenanceFence();
+
+    if (prior?.status === 'held') {
+      requireState(sameJson(prior, receipt.fence), 'first rollover held fence differs');
+      this.#ledgerRolloverPriorDigest(input, prior);
+
+      return;
+    }
+
+    requireState(sameJson(prior, released), 'first rollover profile release changed');
+    archive.assertNoPending();
+    requireState(
+      !this.#database
+        .query('SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? LIMIT 1')
+        .get(this.#workspaceId),
+      'first rollover requires an empty archive',
+    );
+    const verify = this.#verifyFirstProfileRollover;
+    requireState(
+      verify !== undefined && this.#verifyMaintenanceAcquisition !== undefined,
+      'first rollover verifier required',
+    );
+    this.#assertMaintenanceAcquisition(input, prior);
+    const approved = this.#withMaintenanceSnapshotReadScope(() => verify(released, snapshot(receipt.fence)));
+    requireState(approved === canonicalJsonDigest(receipt.fence), 'first rollover grant differs');
+    this.#writeMaintenanceFence(receipt.fence, released);
   }
 
   preflightLedgerRolloverFence(binding: MaintenanceFenceBinding, previous?: MaintenanceFenceReceipt): string | null {
@@ -9949,6 +10076,16 @@ export class HostStateStore {
     return this.#transactionWithProducerFence(() => {
       const { fence: current, works } = this.#assertMaintenanceReceipt(input, undefined, 'release');
       this.#assertMaintenanceQuiescent(works);
+
+      if (current.token_digest === profileRolloverTokenDigest(current, input.token)) {
+        const committed = openRolloverReader(this.#database, this.#workspaceId).readReceipt(
+          current.binding.operation_id,
+        );
+
+        requireState(committed !== undefined, 'first rollover must commit before release');
+        assertCommittedRollover(input, committed);
+      }
+
       const next = checkedMaintenanceFence({ ...current, revision: current.revision + 1, status: 'released' });
       this.#writeMaintenanceFence(next, current);
 
@@ -10766,7 +10903,16 @@ export class HostStateStore {
     const head = snapshot(expectedLedger);
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
-    const committed = this.#rolloverPhase(input, head, 'prepare', terminals);
+    return this.#commitRollover(input, head, terminals);
+  }
+
+  #commitRollover(
+    input: MaintenanceFenceReceipt,
+    head: StateVersion,
+    terminals: ReturnType<typeof terminalRolloverRequests>,
+    releasedProfile?: MaintenanceFence,
+  ): LedgerRolloverReceipt {
+    const committed = this.#rolloverPhase(input, head, 'prepare', terminals, releasedProfile);
 
     if (committed) return committed;
     const published = this.#rolloverPhase(input, head, 'publish', terminals);
@@ -10780,10 +10926,19 @@ export class HostStateStore {
     expectedLedger: StateVersion,
     phase: 'prepare' | 'publish',
     terminals: ReturnType<typeof terminalRolloverRequests>,
+    releasedProfile?: MaintenanceFence,
   ): LedgerRolloverReceipt | null {
     return this.#transactionWithProducerFence(() => {
       const reader = openRolloverReader(this.#database, this.#workspaceId);
       const operationId = input.fence.binding.operation_id;
+
+      if (input.fence.token_digest === profileRolloverTokenDigest(input.fence, input.token)) {
+        requireState(
+          input.fence.binding.request_digest === profileRolloverRequestDigest(expectedLedger, terminals),
+          'first rollover request differs',
+        );
+      }
+
       const committed = reader.readReceipt(operationId);
 
       if (committed) {
@@ -10796,6 +10951,9 @@ export class HostStateStore {
 
         return snapshot(committed);
       }
+
+      // Acquisition and pending publication share one rollback boundary.
+      if (releasedProfile) this.#acquireFirstProfileRollover(releasedProfile, input, reader);
 
       // Prepare and publish each validate their own rows. No version crosses the transaction boundary.
       const versions = new Map<WorkState, StateVersion>();

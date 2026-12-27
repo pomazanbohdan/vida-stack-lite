@@ -3583,13 +3583,26 @@ completed profile change. In the acquisition transaction, the trusted
 verifier must check the applied profile, its released maintenance receipt,
 the resulting files and the exact live bindings. Refuse a changed revision,
 an existing archive, a pending rollover, other conflicting work, missing
-proof or an ambiguous state. Consume the grant once when acquiring the rollover fence.
+proof or an ambiguous state. `commitFirstProfileRollover` acquires the
+fence and prepares the pending record in one transaction. A preparation
+failure leaves the profile release and grant intact. A successful
+acquisition consumes the grant once.
 Only the same operation can recover its held fence or pending publication.
 Check the authorized Ledger head and request identity in both prepare and
 publish. Keep the ordinary rollover publication and release checks.
 
 An authenticated exact retry of a committed operation returns its original
 receipt without creating an archive, advancing a revision or issuing rights.
+The grant owner approves the proposed held fence digest independently.
+`firstProfileRolloverGrantDigest` computes that digest without granting
+rights. The binding records the released fence digest in `bindings_digest`,
+the profile operation file hash in `manifest_digest` and the canonical
+digest of `{head, terminal_requests}` in `request_digest`. Terminal requests
+are represented by their ordered request digests. The trusted
+`firstProfileRolloverVerifier` checks the approved digest and profile files
+during acquisition. Retain the released fence and the original request
+securely for authenticated retries.
+
 A conflicting retry fails. Check for a committed result before attempting
 acquisition again. Later operations must follow the archive chain.
 

@@ -3958,10 +3958,7 @@ function exactContext(
   access: RebindSafeRepositoryAccess,
   root: string,
   operation: RebindOperationView,
-  db: RebindDatabase,
-  hostStore: RebindHostStateStore,
-  maintenanceReceipt: import('../src/host-state.ts').MaintenanceFenceReceipt | undefined,
-  releasedProfileFence = false,
+  verifyState: 'released' | ((old: RebindAgentRuntimeConfig) => string),
 ) {
   const plan = operation.plan;
   assertProfileConfigurationAvailable(access, activeRuntimeConfigurationSource(access));
@@ -3974,13 +3971,7 @@ function exactContext(
   sameIdentity(root, old, baselineReceipt);
   sameIdentity(root, target, receipt.value);
   const binding = runtimeBinding(access, old, true);
-  const verifyCurrentState = () => currentState(db, plan.workspace_id, root, old, hostStore, maintenanceReceipt);
-
-  const stateMatches =
-    releasedProfileFence ||
-    (maintenanceReceipt
-      ? hostStore.withMaintenanceInspection(maintenanceReceipt, verifyCurrentState)
-      : verifyCurrentState()) === plan.state_digest;
+  const stateMatches = verifyState === 'released' || verifyState(old) === plan.state_digest;
 
   requireRebind(
     baselineReceipt.config_digest === plan.old_config_digest &&
@@ -4071,6 +4062,49 @@ function profileOperationIsDelivery(
   return delivery;
 }
 
+/** The authorization owner supplies the approved fence digest independently of the attempt. */
+export function firstProfileRolloverVerifier(
+  root: string,
+  approvedFenceDigest: string,
+): NonNullable<import('../src/host-state.ts').MaintenanceReleaseVerifier['verifyFirstProfileRollover']> {
+  return (released, held) => {
+    const id = released.binding.operation_id;
+    requireRebind(
+      profileOperationId.test(id) && canonicalJsonDigest(held) === approvedFenceDigest,
+      'first archive approval differs',
+    );
+    const access = requireSafeRepositoryAccess(root);
+    const config = loadRuntimeConfig(root);
+    const directory = `${config.control.work_root}/${id}`;
+    const delivery = profileOperationIsDelivery(access, directory, false, false);
+
+    const stored = readOperation(
+      access,
+      `${directory}/${delivery ? deliveryOperationName : operationName}`,
+      id,
+      root,
+      delivery,
+    );
+
+    const operation = stored.value;
+    const plan = operation.plan;
+    requireRebind(
+      operation.phase === 'applied' &&
+        operation.maintenance_released === true &&
+        held.binding.manifest_digest === sha(stored.bytes) &&
+        plan.workspace_id === released.workspace_id &&
+        plan.workspace_id === deriveWorkspaceId(config.repository.repository_id, root) &&
+        canonicalJsonDigest(released.binding) === canonicalJsonDigest(fenceBinding(plan, operation.plan_digest)) &&
+        runtimeConfigDigest(config) === plan.target_config_digest,
+      'first archive profile completion differs',
+    );
+    const completed = exactContext(access, root, operation, 'released');
+    requireRebind(!completed.baseline && !completed.oldReceipt, 'first archive profile afterimages differ');
+
+    return approvedFenceDigest;
+  };
+}
+
 async function executeProfileRebind(request: ConfigureProfileRebindRequest, { onPhase }: RebindRunOptions = {}) {
   const { projectRoot: root, mode, operationId: id } = request;
 
@@ -4131,7 +4165,19 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
           : undefined;
 
       const context = (fence: import('../src/host-state.ts').MaintenanceFence | null, releasedProfileFence = false) =>
-        exactContext(access, root, operation, db, store, receiptFor(fence), releasedProfileFence);
+        exactContext(
+          access,
+          root,
+          operation,
+          releasedProfileFence
+            ? 'released'
+            : (old) => {
+                const receipt = receiptFor(fence);
+                const inspect = () => currentState(db, plan.workspace_id, root, old, store, receipt);
+
+                return receipt ? store.withMaintenanceInspection(receipt, inspect) : inspect();
+              },
+        );
 
       const verifier: import('../src/host-state.ts').MaintenanceReleaseVerifier = {
         principal: 'vida-agent-project-config-rebind',

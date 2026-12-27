@@ -65,6 +65,9 @@ export interface MaintenanceReleaseVerifier {
     fence: MaintenanceFence,
   ) => MaintenanceReleaseAuthorization | null | Promise<MaintenanceReleaseAuthorization | null>;
   /** Trusted operation owner; called synchronously on this connection inside acquisition's immediate transaction. */
+  /** Verify retained applied/released profile evidence, current files and the exact
+   * single-use grant inside acquisition. Return the approved held fence digest. */
+  readonly verifyFirstProfileRollover?: (released: MaintenanceFence, held: MaintenanceFence) => string;
   readonly verifyAcquisition?: (binding: MaintenanceFenceBinding, prior: MaintenanceFence | null) => void;
 }
 
