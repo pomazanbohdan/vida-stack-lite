@@ -94,10 +94,19 @@ function admittedResearchArtifactForItem(work: WorkState, item: ResearchJournalI
   );
 }
 
+function researchResultMatchesWork(result: ResearchResult, work: WorkState): boolean {
+  return (
+    result.work_item_id === work.binding.lifecycle_work_id &&
+    result.source_revision === work.binding.work_source_revision &&
+    result.scope_id === work.binding.scope_id &&
+    canonicalJsonDigest(result.ac_ids) === canonicalJsonDigest(work.binding.ac_ids)
+  );
+}
+
 function readAdmittedResearchResult(
   access: ReturnType<typeof requireSafeRepositoryAccess>,
   work: WorkState,
-  item: MastraSessionLedgerSnapshot['state']['items'][number],
+  item: ResearchJournalItem,
 ): ResearchResult {
   const plan = item.research_normalization;
   const artifact = admittedResearchArtifactForItem(work, item);
@@ -120,10 +129,7 @@ function readAdmittedResearchResult(
   requireSynthesis(
     result.result_id === artifact.artifact_id &&
       result.digest === plan.result_digest &&
-      result.work_item_id === work.binding.lifecycle_work_id &&
-      result.source_revision === work.binding.work_source_revision &&
-      result.scope_id === work.binding.scope_id &&
-      canonicalJsonDigest(result.ac_ids) === canonicalJsonDigest(work.binding.ac_ids),
+      researchResultMatchesWork(result, work),
     'admitted predecessor is foreign or stale',
   );
 

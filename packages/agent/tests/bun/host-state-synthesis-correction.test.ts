@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
+import { admittedResearchResultsForSynthesis } from '../../src/orchestration/observed-synthesis-result.ts';
 import { HostStateStore, type RuntimeCodeRebindRequest } from '../../src/host-state.ts';
 import type { SynthesisObservationCorrectionPlan } from '../../src/orchestration/persistent-session-handoff.ts';
 import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
@@ -76,6 +77,29 @@ async function withSynthesisStage(run: (stage: SynthesisStage) => Promise<void> 
     },
     'Native synthesis correction Host fixture',
   );
+}
+
+function checkResearchBinding({ current, prepared, before }: SynthesisStage) {
+  const work = before.work;
+
+  const read = (binding: typeof work.binding) =>
+    admittedResearchResultsForSynthesis({
+      repositoryRoot: current.root,
+      config: current.config,
+      journal: prepared.journal,
+      work: { ...work, binding },
+      workflowId: work.binding.workflow_id,
+    });
+
+  expect(read(work.binding)).toEqual(prepared.predecessors);
+
+  for (const change of [
+    { lifecycle_work_id: work.binding.lifecycle_work_id + '-other' },
+    { work_source_revision: canonicalJsonDigest('different source') },
+    { scope_id: work.binding.scope_id + '-other' },
+    { ac_ids: [...work.binding.ac_ids, 'AC-other'] },
+  ])
+    expect(() => read({ ...work.binding, ...change })).toThrow('admitted predecessor is foreign or stale');
 }
 
 function runSynthesisSuspension(stage: SynthesisStage) {
@@ -318,6 +342,7 @@ async function runSynthesisRebindCommit(
 
 test('native synthesis correction runtime rebind preserves admitted research and exact corrected history', async () => {
   await withSynthesisStage(async (stage) => {
+    checkResearchBinding(stage);
     const suspension = runSynthesisSuspension(stage);
     const plan = buildCorrectionPlan(stage, suspension);
     const resumed = runCorrectionAndResume(stage, suspension, plan);
