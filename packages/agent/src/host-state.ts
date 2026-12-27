@@ -4104,21 +4104,13 @@ function pendingWorkHistoryRecord(receipt: PendingWorkHistoryReceipt): StoredWor
 }
 
 function storedWorkHistoryRevision(record: StoredWorkHistoryRecord): number {
-  switch (record.kind) {
-    case 'qualified-runtime-code':
-    case 'continuation':
-      return record.receipt.request.expectedWork.revision;
-    case 'initial-frontier-code':
-    case 'completed-source-report-recovery':
-      return record.receipt.record.prior_work_version.revision;
-    case 'failed-prewriter':
-    case 'historical-corrective':
-    case 'initial-source':
-    case 'runtime':
-    case 'expired-lease-runtime':
-    case 'task-source-resource':
-      return record.receipt.prior_work_version.revision;
-  }
+  if (record.kind === 'qualified-runtime-code' || record.kind === 'continuation')
+    return record.receipt.request.expectedWork.revision;
+
+  if (record.kind === 'initial-frontier-code' || record.kind === 'completed-source-report-recovery')
+    return record.receipt.record.prior_work_version.revision;
+
+  return record.receipt.prior_work_version.revision;
 }
 
 function assertTaskSourceResourcePendingBoundary(
@@ -4356,6 +4348,67 @@ function historicalCorrectiveHistoryRecords(
   });
 }
 
+function matchesWorkHistoryStep(
+  candidate: WorkState,
+  prior: WorkState,
+  before: StateVersion,
+  after: StateVersion,
+): boolean {
+  return (
+    sameJson(before, version(prior)) && after.revision === before.revision + 1 && after.revision <= candidate.revision
+  );
+}
+
+function matchesHistoryVersion(candidate: WorkState, after: StateVersion): boolean {
+  return candidate.revision !== after.revision || sameJson(after, version(candidate));
+}
+
+function sameExecutionIdentity(prior: WorkState, candidate: WorkState): boolean {
+  return (
+    prior.execution.run_id === candidate.execution.run_id &&
+    prior.execution.input_digest === candidate.execution.input_digest
+  );
+}
+
+function hasAssignmentPrefix(candidate: WorkState, prior: WorkState): boolean {
+  const attempts = prior.execution.assignment_attempts;
+
+  return sameJson(candidate.execution.assignment_attempts.slice(0, attempts.length), attempts);
+}
+
+function hasCompletedAssignmentPrefix(candidate: WorkState, prior: WorkState): boolean {
+  const attempts = prior.execution.assignment_attempts;
+
+  return (
+    attempts.length > 0 &&
+    attempts.every((attempt) => attempt.status === 'completed') &&
+    hasAssignmentPrefix(candidate, prior)
+  );
+}
+
+function retainAssignmentBindings(
+  bindings: Map<string, WorkState['binding']>,
+  prior: WorkState,
+  binding = prior.binding,
+): void {
+  for (const attempt of prior.execution.assignment_attempts) bindings.set(attempt.attempt_id, binding);
+}
+
+function matchesExpiredLeaseOrigin(candidate: WorkState, receipt: ExpiredLeaseRuntimeBindingHistory): boolean {
+  const prior = receipt.prior_work;
+
+  return Boolean(
+    validateWorkState(prior) &&
+    prior.lease &&
+    receipt.action_id === 'expired-lease:' + prior.lease.ticket_id &&
+    Number.isSafeInteger(receipt.attempt) &&
+    receipt.attempt > 0 &&
+    sameJson(receipt.identity, workIdentity(candidate)) &&
+    sameJson(receipt.identity, workIdentity(prior)) &&
+    prior.workspace_id === candidate.workspace_id,
+  );
+}
+
 function rewindHistoricalCorrectiveBinding(
   candidate: WorkState,
   expected: WorkState['binding'],
@@ -4368,10 +4421,8 @@ function rewindHistoricalCorrectiveBinding(
       prior.workspace_id === candidate.workspace_id &&
       sameJson(workIdentity(prior), receipt.identity) &&
       sameJson(receipt.identity, workIdentity(candidate)) &&
-      sameJson(receipt.prior_work_version, version(prior)) &&
-      receipt.work_version.revision === receipt.prior_work_version.revision + 1 &&
-      receipt.work_version.revision <= candidate.revision &&
-      (candidate.revision !== receipt.work_version.revision || sameJson(receipt.work_version, version(candidate))) &&
+      matchesWorkHistoryStep(candidate, prior, receipt.prior_work_version, receipt.work_version) &&
+      matchesHistoryVersion(candidate, receipt.work_version) &&
       sameJson(expected, receipt.successor_binding) &&
       sameJson(
         receipt.successor_binding,
@@ -4381,16 +4432,12 @@ function rewindHistoricalCorrectiveBinding(
           targetSchemaDigest: receipt.target_schema_digest,
         }),
       ) &&
-      prior.execution.run_id === candidate.execution.run_id &&
-      prior.execution.input_digest === candidate.execution.input_digest &&
-      sameJson(
-        candidate.execution.assignment_attempts.slice(0, prior.execution.assignment_attempts.length),
-        prior.execution.assignment_attempts,
-      ),
+      sameExecutionIdentity(prior, candidate) &&
+      hasAssignmentPrefix(candidate, prior),
     'historical corrective successor binding history is not continuous; history remains retained and fenced',
   );
 
-  for (const attempt of prior.execution.assignment_attempts) bindings.set(attempt.attempt_id, prior.binding);
+  retainAssignmentBindings(bindings, prior);
 
   return prior.binding;
 }
@@ -4407,8 +4454,7 @@ function retainQualifiedTerminalBindings(
   requireState(
     prior.workspace_id === candidate.workspace_id &&
       sameJson(prior.binding, priorBinding) &&
-      prior.execution.run_id === candidate.execution.run_id &&
-      prior.execution.input_digest === candidate.execution.input_digest,
+      sameExecutionIdentity(prior, candidate),
     'qualified code prior Work binding differs',
   );
 
@@ -4433,16 +4479,12 @@ function rewindTaskSourceWorkHistory(
     const original = receipt.prior_work;
     requireState(
       sameJson(original.binding, priorBinding) &&
-        original.execution.run_id === candidate.execution.run_id &&
-        original.execution.input_digest === candidate.execution.input_digest &&
-        sameJson(
-          candidate.execution.assignment_attempts.slice(0, original.execution.assignment_attempts.length),
-          original.execution.assignment_attempts,
-        ),
+        sameExecutionIdentity(original, candidate) &&
+        hasAssignmentPrefix(candidate, original),
       'TaskSource resource history terminal assignment prefix changed',
     );
 
-    for (const attempt of original.execution.assignment_attempts) bindings.set(attempt.attempt_id, priorBinding);
+    retainAssignmentBindings(bindings, original, priorBinding);
   }
 
   return priorBinding;
@@ -4456,40 +4498,25 @@ function rewindExpiredLeaseRuntimeBinding(
 ): WorkState['binding'] {
   const { prior_work: prior, prior_work_version: before, work_version: after, new_runtime_code_digest: code } = receipt;
 
-  if (
-    !(
-      validateWorkState(prior) &&
-      prior.lease &&
-      receipt.action_id === 'expired-lease:' + prior.lease.ticket_id &&
-      Number.isSafeInteger(receipt.attempt) &&
-      receipt.attempt > 0 &&
-      sameJson(receipt.identity, workIdentity(candidate)) &&
-      sameJson(receipt.identity, workIdentity(prior)) &&
-      prior.workspace_id === candidate.workspace_id &&
-      sameJson(before, version(prior)) &&
-      after.revision === before.revision + 1 &&
-      after.revision <= candidate.revision &&
+  requireState(
+    matchesExpiredLeaseOrigin(candidate, receipt) &&
+      matchesWorkHistoryStep(candidate, prior, before, after) &&
       hashPattern.test(after.digest) &&
-      (candidate.revision !== after.revision || sameJson(after, version(candidate)))
-    )
-  )
-    throw new HostStateError('expired lease runtime binding history identity differs');
-  const attempts = prior.execution.assignment_attempts;
+      matchesHistoryVersion(candidate, after),
+    'expired lease runtime binding history identity differs',
+  );
   requireState(
     hashPattern.test(code) &&
       sameJson(expected, { ...prior.binding, runtime_code_digest: code, runtime_source_revision: code }) &&
       prior.lifecycle.phase === 'EXECUTE' &&
       prior.lifecycle.assurance.correction_count > 0 &&
       prior.execution.status === 'active' &&
-      prior.execution.run_id === candidate.execution.run_id &&
-      prior.execution.input_digest === candidate.execution.input_digest &&
-      attempts.length > 0 &&
-      attempts.every((attempt) => attempt.status === 'completed') &&
-      sameJson(candidate.execution.assignment_attempts.slice(0, attempts.length), attempts),
+      sameExecutionIdentity(prior, candidate) &&
+      hasCompletedAssignmentPrefix(candidate, prior),
     'expired lease runtime binding history terminal custody differs',
   );
 
-  for (const attempt of attempts) bindings.set(attempt.attempt_id, prior.binding);
+  retainAssignmentBindings(bindings, prior);
 
   return prior.binding;
 }
@@ -4676,10 +4703,7 @@ function checkedStoredWork(
           transition.original_source_ticket.thread_id === transition.verified_current.terminal.ownerThreadId &&
           transition.original_source_ticket.generation === request.leaseGeneration &&
           transition.original_source_ticket.ticket_id === original.lease?.ticket_id &&
-          sameJson(
-            candidate.execution.assignment_attempts.slice(0, successor.execution.assignment_attempts.length),
-            successor.execution.assignment_attempts,
-          ),
+          hasAssignmentPrefix(candidate, successor),
         'completed Source report recovery binding history is not continuous',
       );
 
@@ -4799,14 +4823,11 @@ function checkedStoredWork(
         'initial-source frontier code rebind history is not continuous',
       );
       requireState(
-        sameJson(
-          candidate.execution.assignment_attempts.slice(0, original.execution.assignment_attempts.length),
-          original.execution.assignment_attempts,
-        ),
+        hasAssignmentPrefix(candidate, original),
         'initial-source frontier code rebind assignment history differs',
       );
 
-      for (const attempt of original.execution.assignment_attempts) bindings.set(attempt.attempt_id, original.binding);
+      retainAssignmentBindings(bindings, original);
       expected = original.binding;
       continue;
     }
@@ -4842,8 +4863,7 @@ function checkedStoredWork(
           sameJson(successor.lifecycle.scope, original.lifecycle.scope) &&
           sameJson(successor.lifecycle.references, original.lifecycle.references) &&
           sameJson(successor.artifacts, original.artifacts) &&
-          successor.execution.run_id === original.execution.run_id &&
-          successor.execution.input_digest === original.execution.input_digest &&
+          sameExecutionIdentity(successor, original) &&
           sameJson(successor.execution.assignment_attempts, original.execution.assignment_attempts),
         'initial Source continuation binding history is not continuous',
       );

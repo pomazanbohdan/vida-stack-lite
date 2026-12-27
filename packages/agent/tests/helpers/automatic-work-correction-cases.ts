@@ -1742,6 +1742,37 @@ export async function publicSameWorkCorrection(scenario: CorrectionScenario) {
             await runFixture(recover);
             const renewed = requireSessionJournal(ledger.resume(id, 1));
 
+            for (const [field, replacement, reason] of [
+              ['$.work_version.revision', 0, 'expired lease runtime binding history identity differs'],
+              [
+                '$.new_runtime_code_digest',
+                'invalid',
+                'expired lease runtime binding history terminal custody differs',
+              ],
+            ] as const) {
+              const changed = f.database
+                .query<{ payload: string; original: string; digest: string }, [string, string | number, string]>(
+                  'SELECT json_replace(payload, ?, ?) AS payload, payload AS original, digest FROM agent_host_runtime_code_rebind WHERE work_id=?',
+                )
+                .get(field, replacement, id);
+
+              if (!changed) throw new Error('Missing expired lease history');
+              const value: unknown = JSON.parse(changed.payload);
+
+              const update = f.database.query(
+                'UPDATE agent_host_runtime_code_rebind SET payload=?, digest=? WHERE work_id=? AND digest=?',
+              );
+
+              const digest = canonicalJsonDigest(value);
+
+              try {
+                expect(update.run(canonicalJson(value), digest, id, changed.digest).changes).toBe(1);
+                expect(() => fixtureHost.readHostStateSnapshot(identity)).toThrow(reason);
+              } finally {
+                expect(update.run(changed.original, changed.digest, id, digest).changes).toBe(1);
+              }
+            }
+
             const afterRecovery = new HostStateStore(
               f.database,
               f.store.workspaceId,

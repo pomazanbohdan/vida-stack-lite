@@ -387,6 +387,38 @@ export async function verifyReacquisition() {
     const committed = f.store.commitHistoricalCorrectiveSuccessor(request);
     expect(committed.status).toBe('committed');
     const successorWork = committed.snapshot.work!;
+
+    const original = querySqliteRow<{ payload: string; digest: string }>(
+      f.database,
+      "SELECT payload,digest FROM agent_host_state WHERE kind='work'",
+      'successor work row',
+    );
+
+    const update = f.database.query(
+      "UPDATE agent_host_state SET payload=?,digest=?,revision=? WHERE kind='work' AND digest=?",
+    );
+
+    for (const revision of [successorWork.revision, successorWork.revision + 1]) {
+      const changed = {
+        ...successorWork,
+        revision,
+        execution: { ...successorWork.execution, input_digest: canonicalJsonDigest('other input') },
+      };
+
+      const digest = canonicalJsonDigest(changed);
+
+      try {
+        expect(update.run(canonicalJson(changed), digest, revision, original.digest).changes).toBe(1);
+        expect(() => f.store.readHostStateSnapshot(f.identity)).toThrow(
+          'historical corrective successor binding history is not continuous',
+        );
+      } finally {
+        expect(update.run(original.payload, original.digest, successorWork.revision, digest).changes).toBe(1);
+      }
+
+      expect(f.store.readHostStateSnapshot(f.identity)).toEqual(committed.snapshot);
+    }
+
     expect(successorWork.binding.config_digest).toBe(targetConfigDigest);
     expect(successorWork.binding.runtime_code_digest).toBe(releasedWork.binding.runtime_code_digest);
     expect(successorWork.binding.schema_digest).toBe(releasedWork.binding.schema_digest);
