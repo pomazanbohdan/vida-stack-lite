@@ -1,6 +1,6 @@
 import { expectRejection } from './expect-rejection.ts';
 import { expect } from 'bun:test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { linkSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
@@ -48,7 +48,26 @@ const publicRollback = async () => {
       'stopped',
     );
     expect(c.cli('inspect').status).toBe('inspect_current');
-    expect(c.cli('plan').status).toBe('planned');
+    const planRef = '.agent/work/stopped/capture-plan-stopped.json';
+    expect(c.cli('plan')).toMatchObject({ status: 'planned', plan_ref: planRef });
+    const plan = path.join(f.root, planRef);
+    const alias = plan + '.link';
+
+    function rejectLinkedPlan(mode: 'apply' | 'resume') {
+      const state = f.inspect();
+      const schema = f.ddl();
+      linkSync(plan, alias);
+
+      try {
+        expect(() => c.cli(mode)).toThrow('blocked by runtime validation');
+        expect(f.inspect()).toEqual(state);
+        expect(f.ddl()).toEqual(schema);
+      } finally {
+        unlinkSync(alias);
+      }
+    }
+
+    rejectLinkedPlan('apply');
     const result = c.cli('apply');
     expect(result).toMatchObject({
       status: 'captured_partial_source_released',
@@ -67,6 +86,7 @@ const publicRollback = async () => {
     );
     expect(at(journal.state.items, 0, 'Captured journal item').observation).toEqual(c.operation.observation);
     expect(journal.state.source_scope).toEqual(f.source);
+    rejectLinkedPlan('resume');
     expect(c.cli('resume').work_version).toEqual(result.work_version);
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(settled);
 

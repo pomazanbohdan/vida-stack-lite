@@ -3156,8 +3156,11 @@ async function captureStoppedSource(args: string[]) {
 
     return projectStoppedSourceCaptureInspectPlanResult(mode, root, planPath, plan.request_digest);
   } else {
-    /** @type {unknown} */
-    const plan: unknown = JSON.parse(readFileSync(planPath, 'utf8'));
+    const { repositoryReadOnlyObservation, requireSafeRepositoryAccess } =
+      await import('../src/config/safe-repository-access.ts');
+
+    const reader = repositoryReadOnlyObservation(requireSafeRepositoryAccess(root));
+    const plan: unknown = JSON.parse(reader.readText(planPath, 'Stopped Source capture plan'));
     await verifyAuthorization();
 
     requireStoppedSourceCaptureFrozenPlan(plan, canonicalJsonDigest(operation));
