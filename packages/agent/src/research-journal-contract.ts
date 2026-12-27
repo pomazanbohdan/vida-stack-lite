@@ -2907,96 +2907,47 @@ function activationBinding(instruction: ResearchDecisionInstruction, context: Ac
   };
 }
 
-interface ActivationCache {
-  readonly schema: 'InstructionActivationCache/v1';
-  readonly cache_key: string;
-  readonly registry_digest: string;
-  readonly registry_revision: number;
-  readonly context_digest: string;
-  readonly instruction_ids: readonly string[];
-  readonly source_digests: readonly { readonly instruction_id: string; readonly source_sha256: string }[];
-  readonly created_at: string;
+const cacheDigest = z.string().regex(DIGEST);
+const cacheInstructionId = z.string().regex(RESULT_ID);
+
+const activationCacheSchema = z.strictObject({
+  schema: z.literal('InstructionActivationCache/v1'),
+  cache_key: cacheDigest,
+  registry_digest: cacheDigest,
+  registry_revision: z.number().refine((revision) => Number.isInteger(revision) && revision >= 1),
+  context_digest: cacheDigest,
+  instruction_ids: z.array(cacheInstructionId),
+  source_digests: z.array(z.strictObject({ instruction_id: cacheInstructionId, source_sha256: cacheDigest })),
+  created_at: z.string(),
+});
+
+type ActivationCache = z.output<typeof activationCacheSchema>;
+
+function boundedCacheList(value: CanonicalJsonValue | undefined): boolean {
+  if (!Array.isArray(value) || value.length > 64) return false;
+
+  for (let index = 0; index < value.length; index++) {
+    if (!Object.hasOwn(value, index)) return false;
+  }
+
+  return true;
+}
+
+function validCacheTimestamp(timestamp: string): boolean {
+  const createdAt = rfc3339TimestampMilliseconds(timestamp);
+
+  return createdAt !== null && createdAt <= Date.now() + 300_000;
 }
 
 function cacheRead(root: string, relative: string): ActivationCache | null {
   try {
     const value = readJson(root, relative);
 
-    const cacheKeys = new Set([
-      'schema',
-      'cache_key',
-      'registry_digest',
-      'registry_revision',
-      'context_digest',
-      'instruction_ids',
-      'source_digests',
-      'created_at',
-    ]);
+    // Bound work before Zod visits individual items in an untrusted cache.
+    if (!boundedCacheList(value.instruction_ids) || !boundedCacheList(value.source_digests)) return null;
+    const parsed = activationCacheSchema.safeParse(value);
 
-    const cacheCreatedAt = isStringValue(value.created_at) ? rfc3339TimestampMilliseconds(value.created_at) : null;
-    const sourceDigestKeys = new Set(['instruction_id', 'source_sha256']);
-    const instructionIds = value.instruction_ids;
-    const sourceDigests = value.source_digests;
-
-    const validInstructionIds =
-      Array.isArray(instructionIds) &&
-      instructionIds.length <= 64 &&
-      Array.from({ length: instructionIds.length }, (_, index) => index).every((index) =>
-        Object.hasOwn(instructionIds, index),
-      ) &&
-      instructionIds.every((item) => isStringValue(item) && RESULT_ID.test(item));
-
-    const validSourceDigests =
-      Array.isArray(sourceDigests) &&
-      sourceDigests.length <= 64 &&
-      Array.from({ length: sourceDigests.length }, (_, index) => index).every((index) =>
-        Object.hasOwn(sourceDigests, index),
-      ) &&
-      sourceDigests.every(
-        (item) =>
-          isPlainRecord(item) &&
-          Object.keys(item).length === sourceDigestKeys.size &&
-          Object.keys(item).every((key) => sourceDigestKeys.has(key)) &&
-          isStringValue(item.instruction_id) &&
-          RESULT_ID.test(item.instruction_id) &&
-          isStringValue(item.source_sha256) &&
-          DIGEST.test(item.source_sha256),
-      );
-
-    const valid =
-      value.schema === 'InstructionActivationCache/v1' &&
-      Object.keys(value).every((key) => cacheKeys.has(key)) &&
-      isStringValue(value.cache_key) &&
-      DIGEST.test(value.cache_key) &&
-      isStringValue(value.registry_digest) &&
-      DIGEST.test(value.registry_digest) &&
-      Number.isInteger(value.registry_revision) &&
-      Number(value.registry_revision) >= 1 &&
-      isStringValue(value.context_digest) &&
-      DIGEST.test(value.context_digest) &&
-      validInstructionIds &&
-      validSourceDigests &&
-      cacheCreatedAt !== null &&
-      cacheCreatedAt <= Date.now() + 300_000;
-
-    if (!valid) return null;
-    const instructionIdValues: readonly unknown[] = Array.isArray(instructionIds) ? instructionIds : [];
-    const sourceDigestValues: readonly unknown[] = Array.isArray(sourceDigests) ? sourceDigests : [];
-
-    return {
-      schema: 'InstructionActivationCache/v1',
-      cache_key: isStringValue(value.cache_key) ? value.cache_key : '',
-      registry_digest: isStringValue(value.registry_digest) ? value.registry_digest : '',
-      registry_revision: Number(value.registry_revision),
-      context_digest: isStringValue(value.context_digest) ? value.context_digest : '',
-      instruction_ids: instructionIdValues.filter((item): item is string => isStringValue(item)),
-      source_digests: sourceDigestValues.flatMap((item) =>
-        isPlainRecord(item) && isStringValue(item.instruction_id) && isStringValue(item.source_sha256)
-          ? [{ instruction_id: item.instruction_id, source_sha256: item.source_sha256 }]
-          : [],
-      ),
-      created_at: isStringValue(value.created_at) ? value.created_at : '',
-    };
+    return parsed.success && validCacheTimestamp(parsed.data.created_at) ? parsed.data : null;
   } catch (error) {
     if (hasErrorCode(error) || error instanceof SyntaxError) return null;
 
@@ -3084,16 +3035,13 @@ export function resolveInstructionActivation(
   ];
 
   const cacheMatchesCurrent = (candidate: ActivationCache | null): boolean => {
-    const candidateCreatedAt = candidate === null ? null : rfc3339TimestampMilliseconds(candidate.created_at);
-
     return (
       candidate !== null &&
       candidate.cache_key === key &&
       candidate.registry_digest === registry.digest &&
       candidate.registry_revision === registry.revision &&
       candidate.context_digest === digest(context) &&
-      candidateCreatedAt !== null &&
-      candidateCreatedAt <= Date.now() + 300_000 &&
+      validCacheTimestamp(candidate.created_at) &&
       candidate.instruction_ids.join('|') === bindings.map((binding) => binding.instruction_id).join('|') &&
       candidate.source_digests.length === bindings.length &&
       candidate.source_digests.every(
