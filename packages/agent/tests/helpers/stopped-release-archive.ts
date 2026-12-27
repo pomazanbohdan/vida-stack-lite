@@ -67,6 +67,28 @@ export async function archiveCapturedWriter(f: CaptureFixture, retry: () => void
     store.commitLedgerRollover(prior, first);
     await store.releaseMaintenanceFence(prior);
     retry();
+
+    const duplicate = db.query(`INSERT INTO agent_host_stopped_source_capture
+      SELECT workspace_id,work_id,attempt+?,coalesce(?,action_id),payload,digest
+      FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=?`);
+
+    for (const [offset, action] of [
+      [0, randomUUID()],
+      [1, null],
+    ] as const) {
+      const inserted = duplicate.run(offset, action, f.workspace, f.identity.work_id);
+      expect(inserted.changes).toBe(1);
+
+      try {
+        const before = sha256Hex(db.serialize());
+        expect(retry).toThrow(/ambiguous stopped capture/u);
+        expect(reacquire).toThrow(/ambiguous stopped capture/u);
+        expect(sha256Hex(db.serialize())).toBe(before);
+      } finally {
+        db.query('DELETE FROM agent_host_stopped_source_capture WHERE rowid=?').run(inserted.lastInsertRowid);
+      }
+    }
+
     const journal = store.readWorkSessionJournal(f.identity)!;
 
     const point = {

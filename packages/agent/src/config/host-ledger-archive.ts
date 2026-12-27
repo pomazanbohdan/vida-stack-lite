@@ -309,6 +309,14 @@ export function readWorkspacePausedReleaseArchive(database: Database, workspaceI
   return { ledger: archived.ledger, locator };
 }
 
+export function readStoppedCaptureKeys(database: Database, workspaceId: string, workId: string) {
+  return database
+    .query<{ attempt: number; action_id: string }, [string, string]>(
+      'SELECT attempt,action_id FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=? LIMIT 2',
+    )
+    .all(workspaceId, workId);
+}
+
 export function readStoppedReleaseLedger(
   database: Database,
   workspaceId: string,
@@ -327,6 +335,10 @@ export function readStoppedReleaseLedger(
     locator.capture_digest !== captureDigest
   )
     throw new Error('stopped release locator differs from its capture');
+  const captures = readStoppedCaptureKeys(database, workspaceId, point.identity.work_id);
+
+  if (captures.length !== 1 || captures[0]?.attempt !== point.attempt || captures[0].action_id !== actionId)
+    throw new Error('missing or ambiguous stopped capture for archived release');
   const archived = readVerifiedLedgerArchive(database, workspaceId, locator.archive);
 
   if (archived.receipt.operation_id !== locator.operation_id)

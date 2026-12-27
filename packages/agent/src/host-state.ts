@@ -14,6 +14,7 @@ import {
   assertNoPendingRollover,
   assertRolloverPublication,
   assertStoppedReleaseContinuity,
+  readStoppedCaptureKeys,
   readStoppedReleaseLedger,
   bindPendingRollover,
   openRolloverReader,
@@ -10928,13 +10929,7 @@ export class HostStateStore {
     const pauses = eligible.flatMap<RolloverPause>(([work, workVersion]) => {
       const workId = work.binding.lifecycle_work_id;
 
-      const captures = stopped.has(workId)
-        ? this.#database
-            .query<{ attempt: number; action_id: string }, [string, string]>(
-              'SELECT attempt,action_id FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=? LIMIT 2',
-            )
-            .all(this.#workspaceId, workId)
-        : [];
+      const captures = stopped.has(workId) ? readStoppedCaptureKeys(this.#database, this.#workspaceId, workId) : [];
 
       requireState(
         (captures.length === 0 || (captures.length === 1 && work.execution.status === 'suspended')) &&
