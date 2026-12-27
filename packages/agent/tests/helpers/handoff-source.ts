@@ -10,7 +10,6 @@ import { expectAsyncReturned, expectReturned } from './expect-rejection.ts';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
 import { snapshotDeclaredSources } from '../../src/orchestration/scoped-source-snapshot.ts';
 import {
-  prepareInitialSourceFrontier,
   issueInitialSourceFixtureWriter,
   withInitialSourceCleanup,
   hostStore as initialSourceHostStore,
@@ -29,6 +28,7 @@ import {
 import { nativeDatabaseSnapshotReader } from './native-database-snapshot.ts';
 import {
   withAdmittedHandoffFixture,
+  prepareAdmittedWriter,
   sessionResources,
   configuredFactoryFixture,
   mastraLedger,
@@ -41,7 +41,7 @@ import {
 } from './handoff-fixture.ts';
 
 async function reservedSourceWriter(fixture: InitialWorkFixture) {
-  await expectAsyncReturned(() => prepareInitialSourceFrontier(fixture, 'writer'));
+  await expectAsyncReturned(() => prepareAdmittedWriter(fixture));
   const issued = await expectAsyncReturned(() => issueInitialSourceFixtureWriter(fixture));
 
   const host = initialSourceHostStore(fixture),
@@ -146,7 +146,7 @@ const checkCompletedSource = async () => {
       expect(host.readHostStateSnapshot(fixture.identity)).toEqual(after);
       expect(ledger.resume(fixture.identity.work_id, 1)).toEqual(accepted);
     },
-    { holdExpiredOwnerClock: true },
+    {},
     20_000,
   );
 };
@@ -188,7 +188,7 @@ const checkFailedSource = async () => {
       );
       expect(host.readHostStateSnapshot(fixture.identity)).toEqual(retained);
     },
-    { holdExpiredOwnerClock: true },
+    {},
     20_000,
   );
 };

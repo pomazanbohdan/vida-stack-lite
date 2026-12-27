@@ -11,6 +11,9 @@ import { configuredTestContext } from '../configured-context.ts';
 import { expectAsyncReturned } from './expect-rejection.ts';
 import {
   createInitialSourceWorkFixture,
+  currentJournal,
+  hostStore,
+  hostLedger,
   expiredOwnerTime as initialSourceExpiredOwnerTime,
   withInitialSourceCleanup,
   type InitialWorkFixture,
@@ -36,7 +39,12 @@ import {
 import { sessionActionsForWave } from '../../src/orchestration/session-handoff.ts';
 import { compileDevelopmentWorkflow } from '../../src/orchestration/workflow-plan.ts';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
-import { writeControlledRuntimeInitializationReceipt } from './controlled-runtime-initialization-fixture.ts';
+import { requireHostState } from './task-source-host-fixture.ts';
+import { runPreparationFixtureInProcess } from './public-prewriter-fixture.ts';
+import {
+  bindControlledRuntimeInitialization,
+  writeControlledRuntimeInitializationReceipt,
+} from './controlled-runtime-initialization-fixture.ts';
 
 type SessionResources = { scratch?: string | undefined; retainScratch: boolean; caseDeadline?: number | undefined };
 
@@ -350,6 +358,31 @@ async function configuredFactoryFixture(name: string): Promise<string> {
   return repositoryRoot;
 }
 
+async function prepareAdmittedWriter(fixture: InitialWorkFixture) {
+  const host = hostStore(fixture);
+  const admitted = host.readHostStateSnapshot(fixture.identity);
+  requireHostState(admitted);
+  await bindControlledRuntimeInitialization(fixture.root, fixture.config, host);
+  await runPreparationFixtureInProcess(
+    {
+      args: [],
+      publicRun: () => {
+        throw new Error('Writer fixture must not enter public CLI');
+      },
+      sync: () => currentJournal(fixture),
+      repositoryRoot: fixture.root,
+      workId: fixture.identity.work_id,
+      attempt: 1,
+      work: admitted.work,
+    },
+    {
+      ledger: hostLedger(fixture),
+      bridge: requiredValue(fixture.bridge, 'Native preparation bridge'),
+      source: fixture.originalSource,
+    },
+  );
+}
+
 async function withAdmittedHandoffFixture(
   body: (fixture: InitialWorkFixture) => void | Promise<void>,
   options: Parameters<typeof createInitialSourceWorkFixture>[0] & { readonly holdExpiredOwnerClock?: boolean } = {},
@@ -423,6 +456,7 @@ export {
   mastraItemAt,
   requestAt,
   withAdmittedHandoffFixture,
+  prepareAdmittedWriter,
   requiredValue,
   type PrincipalRetryReceipt,
 };

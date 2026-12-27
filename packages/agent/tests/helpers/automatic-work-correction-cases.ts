@@ -478,7 +478,7 @@ export async function publicSameWorkCorrection(scenario: CorrectionScenario) {
         item: MastraSessionLedgerState['items'][number],
         summary: string,
         status: Parameters<MastraSessionLedger['report']>[3]['status'],
-        execute: (args: string[]) => unknown = publicRun,
+        execute: ((args: string[]) => unknown) | 'initial-readonly' = publicRun,
         evidenceRef = 'local://fixture/terminal',
       ) => {
         const observation = { ...observed(item, summary, status), evidence_refs: [evidenceRef] },
@@ -488,6 +488,23 @@ export async function publicSameWorkCorrection(scenario: CorrectionScenario) {
           );
 
         writeFileSync(file, JSON.stringify(observation));
+
+        if (execute === 'initial-readonly') {
+          if (item.host_reservation || item.request.stage_id !== 'validate_focused')
+            throw new Error('Expected a readonly focused validator');
+
+          const source = snapshotDeclaredSources(
+            requireSafeRepositoryAccess(f.root),
+            work.lifecycle.scope.allowed_paths,
+          );
+
+          const reported = ledger.report(id, 1, journal.version, observation, source);
+          expect(reported.version.revision).toBeGreaterThan(journal.version.revision);
+          expect(sync()).toEqual(reported);
+
+          return;
+        }
+
         await execute([
           ...args,
           '--report',
@@ -499,34 +516,23 @@ export async function publicSameWorkCorrection(scenario: CorrectionScenario) {
         ]);
       };
 
-      const validatorItems = [...journal.state.items];
+      // Exercise both passing and failing partial waves through the CLI once.
+      const firstValidator =
+        fixesProduct || scenario === 'validate' ? undefined : journal.state.items[0]?.request.action_id;
 
-      if (failureStage === 'validate')
-        journal = await reportFailedFinalValidatorWave({
-          journal,
-          evidenceRef: 'local://fixture/terminal',
-          report: async (item, summary, status) => {
-            await report(item, summary, status, runFixture);
-            journal = sync();
-
-            return journal;
-          },
-        });
-      else
-        for (const item of validatorItems) {
-          await report(
-            item,
-            JSON.stringify({
-              schema: 'VidaValidatorVerdict/v1',
-              verdict: 'pass',
-              findings: [],
-              evidence_refs: ['local://fixture/terminal'],
-            }),
-            'reported_complete',
-            runFixture,
-          );
+      journal = await reportFailedFinalValidatorWave({
+        journal,
+        outcome: fixesProduct ? 'failed-tester' : 'failed',
+        evidenceRef: 'local://fixture/terminal',
+        report: async (item, summary, status) => {
+          // Keep the second report on the CLI for the real block or engine resume.
+          const execute = item.request.action_id === firstValidator ? 'initial-readonly' : runFixture;
+          await report(item, summary, status, execute);
           journal = sync();
-        }
+
+          return journal;
+        },
+      });
 
       if (fixesProduct) {
         journal = requireSessionJournal(ledger.issueWave(id, 1, journal.version));

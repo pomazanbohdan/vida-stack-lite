@@ -3,13 +3,13 @@
     "tests/stopped-source-capture.test.ts": 532,
     "tests/runtime-config-rebind.test.ts": 452,
     "tests/release-retarget-state.test.ts": 414,
-    "tests/automatic-work-correction.test.ts": 290,
-    "tests/bun/persistent-session-handoff.test.ts": 280,
+    "tests/automatic-work-correction.test.ts": 248,
+    "tests/bun/persistent-session-handoff.test.ts": 174,
     "tests/init-entrypoint-v8.test.ts": 197,
     "tests/bun/host-state.test.ts": 191,
     "tests/run-entrypoint-recovery.test.ts": 189,
     "tests/documentation-policy-transition.test.ts": 151,
-    "tests/run-entrypoint-mutation.test.ts": 138,
+    "tests/run-entrypoint-mutation.test.ts": 182,
     "tests/interrupted-source-retirement.test.ts": 117,
     "tests/final-assurance-public.test.ts": 110,
     "tests/consumer-configuration-operation.test.ts": 110,
@@ -24,7 +24,7 @@
     "tests/initial-source-continuation-recovery-guards.test.ts": 87,
     "tests/initial-source-continuation-denials.test.ts": 85,
     "tests/bun/host-state-session-producer.test.ts": 84,
-    "tests/bun/historical-corrective-rebind.test.ts": 79,
+    "tests/bun/historical-corrective-rebind.test.ts": 156,
     "tests/git-quality-custody.test.ts": 75,
     "tests/local-work-item-recovery.test.ts": 72,
     "tests/git-precommit-entrypoint.test.ts": 70,
@@ -522,13 +522,35 @@
       ]
     ],
     "tests/automatic-work-correction.test.ts": [
+      ["public same-work correction after real report resume sync test-write"],
+      ["public same-work correction after real report resume sync success"],
+      ["public same-work correction after real report resume sync test"],
+      ["public same-work correction after real report resume sync validate"],
+      ["public same-work correction after real report resume sync readonly"]
+    ],
+    "tests/bun/persistent-session-handoff.test.ts": [
       [
-        "public same-work correction after real report resume sync success",
-        "public same-work correction after real report resume sync validate"
-      ],
+        "configured writer preflight refuses peer admission across snapshot and policy boundaries before fresh reservation",
+        "authorized corrective engine reaches configured writer policy after its native journal suspension",
+        "configured Source principal race retains native reserved no-effect retries and rejects fresh handle B before writes",
+        "authorized corrective engine reaches configured task-source policy after its native journal suspension",
+        "configured writer preflight refuses disappeared Host or Journal and changed authorization before approval"
+      ]
+    ],
+    "tests/run-entrypoint-mutation.test.ts": [
       [
-        "public same-work correction after real report resume sync test-write",
-        "public same-work correction after real report resume sync runtime-rebind"
+        "vida-agent run mutation path validates an accepted delivery proposal through public run",
+        "vida-agent run mutation path keeps CAS and report handling bound to one admitted attempt",
+        "vida-agent run mutation path returns terminal research synthesis bound to its admitted artifact and rejects changed bytes",
+        "vida-agent run mutation path accepts a changed initial Source writer report through public run",
+        "vida-agent run mutation path inspects completed task_execution readonly owner against the suspended configured frontier"
+      ]
+    ],
+    "tests/bun/historical-corrective-rebind.test.ts": [
+      [
+        "A2 packet join: A planning items pass CLI packet check (differing stale inventory); writer issues",
+        "A2 packet join: A planning items pass CLI packet check (equal inventory); writer issues",
+        "A2 PLAN supersede: successor-joined prepare retires A-derived implementation_policy ref"
       ]
     ]
   },

@@ -21,7 +21,12 @@ import {
   snapshotRuntimePackageSources,
 } from '../../src/orchestration/scoped-source-snapshot.ts';
 import { MastraSessionBridge } from '../../src/orchestration/mastra-session-bridge.ts';
-import { inspectHostWorkspaceDatabase, type StateVersion, type WorkState } from '../../src/host-state.ts';
+import {
+  initializeHostDatabaseSchema,
+  inspectHostWorkspaceDatabase,
+  type StateVersion,
+  type WorkState,
+} from '../../src/host-state.ts';
 import { sessionHandoffDatabasePath } from '../../src/orchestration/persistent-session-handoff.ts';
 import {
   finishWorkspaceDatabaseClose,
@@ -707,7 +712,7 @@ const checkAttemptBinding = async () => {
   }
 };
 
-const inspectCompletedReadonlyOwner = async (sourceProject: boolean, missingCurrentHostTable = false) => {
+const inspectCompletedReadonlyOwner = async (sourceProject: boolean) => {
   let root: string | undefined;
   let completed = false;
   let pendingIssue = false;
@@ -1027,20 +1032,16 @@ const inspectCompletedReadonlyOwner = async (sourceProject: boolean, missingCurr
         const modeArgs = (mode: string) => readonlyReleaseArgs(f.root, 'readonly-release-request.json', mode);
         const inspectArgs = modeArgs('inspect');
 
-        if (missingCurrentHostTable) {
-          const fixtureDatabase = f.database;
-          assert.ok(fixtureDatabase);
-          fixtureDatabase.exec('DROP TABLE agent_host_final_assurance');
+        if (!sourceProject) {
+          const db = f.database;
+          assert.ok(db);
+          assert.equal(db.query('SELECT 1 FROM agent_host_final_assurance LIMIT 1').get(), null);
+          db.exec('DROP TABLE agent_host_final_assurance');
           await assert.rejects(run(inspectArgs), {
             message: 'read-only Host inspection requires the existing current schema',
           });
-          expect(
-            Boolean(
-              fixtureDatabase
-                .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_final_assurance'")
-                .get(),
-            ),
-          ).toBe(false);
+          const tables = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?");
+          expect(tables.get('agent_host_final_assurance')).toBeNull();
           expect(inspectHost()).toEqual(before);
           expect(await f.bridge.snapshot()).toEqual(engineBefore);
           expect(readFileSync(requestPath)).toEqual(requestBytes);
@@ -1048,7 +1049,8 @@ const inspectCompletedReadonlyOwner = async (sourceProject: boolean, missingCurr
             false,
           );
 
-          return;
+          initializeHostDatabaseSchema(db);
+          expect(inspectHost()).toEqual(before);
         }
 
         const result = requireRecord(await runSuccessfully(inspectArgs), 'Readonly release inspection');
@@ -1388,10 +1390,7 @@ const inspectCompletedReadonlyOwner = async (sourceProject: boolean, missingCurr
   }
 };
 
-const checkReadonlyOwner = async () => {
-  await inspectCompletedReadonlyOwner(false);
-  await inspectCompletedReadonlyOwner(false, true);
-};
+const checkReadonlyOwner = () => inspectCompletedReadonlyOwner(false);
 
 const checkProjectOwner = () => inspectCompletedReadonlyOwner(true);
 

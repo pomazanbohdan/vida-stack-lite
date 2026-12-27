@@ -8,44 +8,26 @@ import {
   issueInitialSourceFixtureWriter,
   withInitialSourceCleanup,
   hostStore as initialSourceHostStore,
-  hostLedger as initialSourceHostLedger,
   hostDatabase as initialSourceHostDatabase,
   admittedInput as initialSourceAdmissionInput,
   currentJournal as initialSourceJournal,
 } from './initial-source-work-fixture.ts';
 import { requireHostState } from './task-source-host-fixture.ts';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
-import { runPreparationFixtureInProcess } from './public-prewriter-fixture.ts';
 import { nativeDatabaseSnapshotReader } from './native-database-snapshot.ts';
-import { bindControlledRuntimeInitialization } from './controlled-runtime-initialization-fixture.ts';
 import * as admittedSessionExecution from '../../src/orchestration/admitted-session-execution.ts';
-import { withAdmittedHandoffFixture, requiredValue, type PrincipalRetryReceipt } from './handoff-fixture.ts';
+import {
+  withAdmittedHandoffFixture,
+  prepareAdmittedWriter,
+  requiredValue,
+  type PrincipalRetryReceipt,
+} from './handoff-fixture.ts';
 
 const checkPrincipalRace = async () => {
   await withAdmittedHandoffFixture(
     async (fixture) => {
       const host = initialSourceHostStore(fixture);
-      const admitted = host.readHostStateSnapshot(fixture.identity);
-      requireHostState(admitted);
-      await bindControlledRuntimeInitialization(fixture.root, fixture.config, host);
-      await runPreparationFixtureInProcess(
-        {
-          args: [],
-          publicRun: () => {
-            throw new Error('Principal fixture must not enter public CLI');
-          },
-          sync: () => initialSourceJournal(fixture),
-          repositoryRoot: fixture.root,
-          workId: fixture.identity.work_id,
-          attempt: 1,
-          work: admitted.work,
-        },
-        {
-          ledger: initialSourceHostLedger(fixture),
-          bridge: requiredValue(fixture.bridge, 'Native preparation bridge'),
-          source: fixture.originalSource,
-        },
-      );
+      await prepareAdmittedWriter(fixture);
       const database = initialSourceHostDatabase(fixture);
       const nativeRows = nativeDatabaseSnapshotReader(database);
       const admission = initialSourceAdmissionInput(fixture);
