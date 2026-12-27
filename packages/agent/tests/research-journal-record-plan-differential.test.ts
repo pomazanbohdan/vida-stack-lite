@@ -84,12 +84,13 @@ describe('validateObservedResearchRecordPlan legacy golden behaviors', () => {
     expect(out.record_path).toBe('.agent/work/plan.synthesis.json');
   });
 
-  test('String() coercion accepts an array schema and normalizes it', () => {
-    // legacy gates the schema enum through String(plan.schema), so a one-element
-    // array whose string form matches passes and normalizes to the string form
-    const out = validateObservedResearchRecordPlan(makePlan((r) => (r.schema = ['ObservedResearchRecordPlan/v1'])));
-
-    expect(out.schema).toBe('ObservedResearchRecordPlan/v1');
+  test('a valid digest cannot turn an array into a research or synthesis schema', () => {
+    for (const schema of ['ObservedResearchRecordPlan/v1', 'ObservedSynthesisRecordPlan/v1']) {
+      expect(captureMutation((row) => (row.schema = [schema]))).toEqual({
+        message: 'observed research plan shape is invalid',
+        code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
+      });
+    }
   });
 
   test('non-record input is rejected first', () => {

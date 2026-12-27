@@ -80,21 +80,6 @@ const ACTIVATION_USE_KEYS = new Set([
   'digest',
 ]);
 
-const OBSERVED_PLAN_KEYS = new Set([
-  'schema',
-  'binding',
-  'observation_digest',
-  'result_digest',
-  'record_path',
-  'record_pre_sha256',
-  'record_sha256',
-  'changelog_path',
-  'changelog_pre_sha256',
-  'changelog_sha256',
-  'before_digest',
-  'digest',
-]);
-
 const OBSERVED_BINDING_KEYS = new Set([
   'work_id',
   'attempt',
@@ -581,10 +566,8 @@ export function validateObservedBinding(
   return parsed.data;
 }
 
-// the pre-parse gates own schema (the shape check enums it through String() coercion) and
-// binding (validateObservedBinding); the strict schema keeps the remaining fields exact
 const observedRecordPlanSchema = z.strictObject({
-  schema: z.unknown(),
+  schema: z.enum(['ObservedResearchRecordPlan/v1', 'ObservedSynthesisRecordPlan/v1']),
   binding: z.unknown(),
   observation_digest: z.string().regex(DIGEST),
   result_digest: z.string().regex(DIGEST),
@@ -598,6 +581,8 @@ const observedRecordPlanSchema = z.strictObject({
   digest: z.string().regex(DIGEST),
 });
 
+const observedPlanKeys = new Set(Object.keys(observedRecordPlanSchema.shape));
+
 const researchKey = z.unknown().transform(String);
 
 /** Shape and digest check only; the persisted ledger and host must still prove authority. */
@@ -606,18 +591,17 @@ export function validateObservedResearchRecordPlan(
 ): ObservedResearchRecordPlan {
   const plan = asRecord(value, 'observed research plan');
   const binding = validateObservedBinding(plan.binding);
+  const keys = Object.keys(plan);
 
-  if (
-    Object.keys(plan).length !== OBSERVED_PLAN_KEYS.size ||
-    Object.keys(plan).some((key) => !OBSERVED_PLAN_KEYS.has(key)) ||
-    !['ObservedResearchRecordPlan/v1', 'ObservedSynthesisRecordPlan/v1'].includes(researchKey.parse(plan.schema))
-  )
+  if (keys.length !== observedPlanKeys.size || keys.some((key) => !observedPlanKeys.has(key)))
     fail('observed research plan shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-
   const parsed = observedRecordPlanSchema.safeParse(plan);
 
   if (!parsed.success) {
     const failed = failedJournalFields(parsed.error);
+
+    if (failed?.has('schema')) fail('observed research plan shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+
     failObservedDigest(failed, [
       'observation_digest',
       'result_digest',
@@ -629,47 +613,27 @@ export function validateObservedResearchRecordPlan(
       'before_digest',
     ]);
 
-    // path text failures map through the same guards; the compound pointer checks re-invoke in legacy order
     safePointer(plan.record_path, 'observed research record path');
 
     safePointer(plan.changelog_path, 'observed research changelog path');
 
-    // every schema issue maps above; this guard keeps the branch total
     fail('observed research plan shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
   }
 
-  // imperative checks the schema cannot express, in legacy field order
   if ((parsed.data.record_pre_sha256 === null) !== (parsed.data.before_digest === null))
     fail('observed research before digest is inconsistent', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 
   const recordPath = safePointer(plan.record_path, 'observed research record path');
   const changelogPath = safePointer(plan.changelog_path, 'observed research changelog path');
-  const suffix = plan.schema === 'ObservedSynthesisRecordPlan/v1' ? '.synthesis.json' : '.research.json';
+  const suffix = parsed.data.schema === 'ObservedSynthesisRecordPlan/v1' ? '.synthesis.json' : '.research.json';
 
-  if (recordPath === changelogPath || !recordPath.endsWith(suffix) || !changelogPath.endsWith('.jsonl'))
+  if (!recordPath.endsWith(suffix) || !changelogPath.endsWith('.jsonl'))
     fail('observed research paths are invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  const { digest: supplied, ...body } = plan;
 
-  if (supplied !== canonicalJsonDigest(body))
+  if (parsed.data.digest !== recordDigest(plan))
     fail('observed research plan digest is invalid', 'GAP-RESEARCH-DECISION-DIGEST-001');
 
-  return {
-    schema:
-      plan.schema === 'ObservedSynthesisRecordPlan/v1'
-        ? 'ObservedSynthesisRecordPlan/v1'
-        : 'ObservedResearchRecordPlan/v1',
-    binding,
-    observation_digest: parsed.data.observation_digest,
-    result_digest: parsed.data.result_digest,
-    record_path: recordPath,
-    record_pre_sha256: parsed.data.record_pre_sha256,
-    record_sha256: parsed.data.record_sha256,
-    changelog_path: changelogPath,
-    changelog_pre_sha256: parsed.data.changelog_pre_sha256,
-    changelog_sha256: parsed.data.changelog_sha256,
-    before_digest: parsed.data.before_digest,
-    digest: parsed.data.digest,
-  };
+  return { ...parsed.data, binding, record_path: recordPath, changelog_path: changelogPath };
 }
 
 // the pre-parse gates own the strict key set and the exact schema literal (plain equality);
