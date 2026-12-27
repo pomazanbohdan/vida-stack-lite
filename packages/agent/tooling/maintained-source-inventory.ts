@@ -134,6 +134,19 @@ export function assertRuntimePackageExports(root: string, access?: InventoryAcce
     throw new Error('Runtime package public exports are incomplete; build the package before production execution.');
 }
 
+// Only diagnose a rejection. A later successful lookup cannot admit the package.
+function inventoryFailureProbe(root: string, file: string, access?: InventoryAccess): string {
+  if (access) return 'access-denied-or-absent';
+
+  try {
+    lstatSync(path.join(root, file));
+
+    return 'entry-present';
+  } catch (error) {
+    return isRecord(error) && isStringValue(error.code) ? error.code : 'unknown';
+  }
+}
+
 /** Executable package closure, rooted in the executing package rather than its consumer. */
 export function runtimeExecutableInventory(
   root: string,
@@ -159,8 +172,12 @@ export function runtimeExecutableInventory(
     ...(hasDist ? sourceFiles(path.join(root, 'dist', 'schemas'), '.json', root, [], access) : []),
   ].sort(comparePaths);
 
-  if (!paths.length || paths.some((file) => !inventoryExists(root, file, access)))
-    throw new Error('Runtime package executable inventory is incomplete.');
+  const missing = paths.find((file) => !inventoryExists(root, file, access));
+
+  if (missing !== undefined)
+    throw new Error('Runtime package executable inventory is incomplete.', {
+      cause: { file: missing, probe: inventoryFailureProbe(root, missing, access) },
+    });
 
   return paths;
 }

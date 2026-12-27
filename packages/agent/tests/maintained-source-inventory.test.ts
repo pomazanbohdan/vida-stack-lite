@@ -123,6 +123,30 @@ function writeRuntimeInventoryFixture(write: ReturnType<typeof fixtureWriter>): 
   write('dist/schemas/runtime.schema.json', '{"title":"dist schema"}\n');
 }
 
+test('runtime inventory rejects a lost source and reports only relative failure context', () => {
+  withTempRoot('inventory-loss-', (root) => {
+    const write = fixtureWriter(root);
+    write('package.json', JSON.stringify({ files: ['src/**'] }));
+    write('src/host.ts', 'export {};');
+    const access = requireSafeRepositoryAccess(root);
+    const missing = 'tooling/maintained-source-inventory.ts';
+    expect(() => runtimeExecutableInventory(root)).toThrow(
+      expect.objectContaining({ cause: { file: missing, probe: 'ENOENT' } }),
+    );
+    write(missing, 'export {};');
+    expect(() =>
+      runtimeExecutableInventory(root, 'source', {
+        ...access,
+        fileExists(file, label) {
+          if (file === 'src/host.ts' && label === 'runtime inventory presence') return false;
+
+          return access.fileExists(file, label);
+        },
+      }),
+    ).toThrow(expect.objectContaining({ cause: { file: 'src/host.ts', probe: 'access-denied-or-absent' } }));
+  });
+});
+
 test('runtime executable inventory excludes lock reclaim metadata while retaining hidden schema sources', () => {
   withTempRoot('vida-runtime-inventory-cas-', (root) => {
     const write = fixtureWriter(root);
