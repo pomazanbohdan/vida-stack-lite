@@ -1,14 +1,20 @@
 import { expect, spyOn, test } from 'bun:test';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { isScalar, parseDocument } from 'yaml';
-import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
+import {
+  config,
+  inputs,
+  fixture,
+  initializedFixture,
+  parseReceipt,
+  sharedInputs,
+} from './helpers/consumer-configuration-fixture.ts';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
-import { derivePendingConfigurationReceipt, initializeProjectFromBundle } from '../bin/init-core.ts';
+import { derivePendingConfigurationReceipt } from '../bin/init-core.ts';
 import * as initializationCore from '../bin/init-core.ts';
 import { captureConsumerConfiguration, planConsumerConfiguration } from '../bin/init-configuration.ts';
 import { withExclusiveInitConfigAdmission } from '../src/config/storage-read-admission.ts';
@@ -26,8 +32,6 @@ const encoded = (text: string | Buffer) => ({
   sha256: createHash('sha256').update(text).digest('hex'),
 });
 
-const packageRoot = path.resolve(import.meta.dirname, '..');
-
 const completed = (operationId: string) => ({ operation_id: operationId, status: 'completed' as const });
 
 const archivePath = (root: string, id: string) =>
@@ -42,60 +46,7 @@ async function completedArchive(root: string, id: string) {
   return archive;
 }
 
-async function parseReceipt(text: string) {
-  const value: unknown = JSON.parse(text);
-  const schema = await readFile(path.join(packageRoot, 'schemas/runtime-initialization.v1.schema.json'), 'utf8');
-
-  return validateRuntimeInitializationReceipt(value, schema);
-}
-
 const slot = '.agent/runtime-initialization.pending.v1.json';
-const config = 'agent-runtime.config.v1.yaml';
-
-const inputs = ['AGENTS.md', 'AGENT.sidecar.md', config, 'docs/agent-instructions/documentation-policy.v1.json'];
-
-async function workspaceFixture() {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-config-operation-')));
-  console.info('Retained consumer fixture: ' + root);
-
-  for (const name of ['one', 'two']) await mkdir(path.join(root, name));
-  const request = { projectRoot: root, repository: 'example', projectMappings: ['one=one'] };
-
-  return { root, request, desired: { ...request, projectMappings: ['one=one', 'two=two'] } };
-}
-
-async function fixture() {
-  const { root, request, desired } = await workspaceFixture();
-  await initializeProjectFromBundle(request, packageRoot);
-  const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
-  const receipt = await readFile(receiptPath);
-  await rm(receiptPath);
-
-  return { root, receipt, receiptPath, request, desired };
-}
-
-async function readIntegrationInputs() {
-  const { root } = await fixture();
-
-  return Promise.all(inputs.map(async (name) => ({ name, text: await readFile(path.join(root, name), 'utf8') })));
-}
-
-let integrationInputs: ReturnType<typeof readIntegrationInputs> | undefined;
-
-async function withoutReceipt() {
-  const files = await (integrationInputs ??= readIntegrationInputs());
-  const workspace = await workspaceFixture();
-
-  await mkdir(path.join(workspace.root, '.agent'));
-
-  for (const { name, text } of files) {
-    const file = path.join(workspace.root, name);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, text);
-  }
-
-  return workspace;
-}
 
 async function intent(root: string, desired: Awaited<ReturnType<typeof fixture>>['desired'], executorModel?: string) {
   const workspace = deriveWorkspaceId(desired.repository, root);
@@ -153,7 +104,7 @@ test('old pending and stale binding deny before config effects', async () => {
 }, 30000);
 
 test('recovers after config CAS and retains intent on archive collision', async () => {
-  const { root, desired } = await withoutReceipt();
+  const { root, desired } = await fixture();
   const { captured } = await intent(root, desired);
   await writeFile(path.join(root, config), captured.targetConfig);
   const archive = archivePath(root, captured.plan.operation_id);
@@ -171,7 +122,7 @@ test('recovers after config CAS and retains intent on archive collision', async 
 }, 30000);
 
 test('target mutation, foreign identity and mixed outputs fence recovery', async () => {
-  const { root, desired } = await withoutReceipt();
+  const { root, desired } = await fixture();
   const { journal } = await intent(root, desired);
   await expectRejection(resumeConsumerConfiguration(desired, 'foreign'), /identity/i);
   await writeFile(path.join(root, slot), JSON.stringify({ ...journal, target: encoded('forged') }));
@@ -183,7 +134,7 @@ test('target mutation, foreign identity and mixed outputs fence recovery', async
 }, 30000);
 
 test('applies a bound plan and archives the completed intent', async () => {
-  const { root, desired } = await withoutReceipt();
+  const { root, desired } = await fixture();
   const captured = captureConsumerConfiguration(desired);
   expect(await applyConsumerConfiguration(desired, captured.plan.binding, captured.plan.operation_id)).toEqual(
     completed(captured.plan.operation_id),
@@ -218,7 +169,7 @@ test('applies a bound plan and archives the completed intent', async () => {
 }, 30000);
 
 test('configures existing inputs when the coordination namespace is absent', async () => {
-  const { root, desired } = await withoutReceipt();
+  const { root, desired } = await fixture();
   await rm(path.join(root, '.agent'), { recursive: true });
   const stale = planConsumerConfiguration(desired);
   await writeFile(path.join(root, config), (await readFile(path.join(root, config), 'utf8')) + '\n');
@@ -247,9 +198,28 @@ test('configures existing inputs when the coordination namespace is absent', asy
 }, 30000);
 
 test('pending receipt is refreshed with preserved provenance and creation time', async () => {
-  const { root, desired, receipt, receiptPath } = await fixture();
+  const { root, desired, receipt, receiptPath } = await initializedFixture();
   await writeFile(receiptPath, receipt);
   const old = await parseReceipt(receipt.toString('utf8'));
+  const { files, template } = await sharedInputs();
+
+  for (const { name, text } of files) {
+    const expected = text.replace(template.created_at, old.created_at);
+    expect(await readFile(path.join(root, name), 'utf8')).toBe(expected);
+  }
+
+  const templates = template.templates.map((entry) => {
+    const file = files.find((input) => input.name === entry.output);
+
+    if (!file) throw new Error('Missing template output ' + entry.output);
+
+    expect(encoded(file.text).sha256).toBe(entry.output_sha256);
+
+    return { ...entry, output_sha256: encoded(file.text.replace(template.created_at, old.created_at)).sha256 };
+  });
+
+  const workspace_id = deriveWorkspaceId(desired.repository, root);
+  expect(old).toEqual({ ...template, templates, workspace_id, created_at: old.created_at });
   const capture = captureConsumerConfiguration(desired);
   await applyConsumerConfiguration(desired, capture.plan.binding, capture.plan.operation_id);
   const updated = await parseReceipt(await readFile(receiptPath, 'utf8'));
@@ -441,7 +411,7 @@ test('interrupted executor model operation resumes only with the exact model', a
 }, 60000);
 
 test('executor model plan refuses substitution, unchanged values, anchors and conflicting inputs', async () => {
-  const { root, request } = await withoutReceipt();
+  const { root, request } = await fixture();
   const before = await readFile(path.join(root, config), 'utf8');
   const currentModel = /executor:\s*\r?\n\s+model: ([^\s#]+)/.exec(before)![1]!;
   const planA = planConsumerConfiguration(request, EXECUTOR_MODEL);
@@ -466,7 +436,7 @@ test('executor model plan refuses substitution, unchanged values, anchors and co
 }, 60000);
 
 test('executor model capture preserves a custom runtime path byte-exactly', async () => {
-  const { root, request } = await withoutReceipt();
+  const { root, request } = await fixture();
   const configPath = path.join(root, config);
   const before = await readFile(configPath, 'utf8');
   const custom = before.replace(/instruction_root: ([^\s#]+)/, 'instruction_root: $1-custom');
