@@ -207,7 +207,7 @@ export function shardCoverageFailures(file: string, reports: readonly (readonly 
 }
 
 /** One job per free GiB past a 4 GiB reserve, at most a third of the logical cores. */
-function jobCount(freeBytes: number, cores: number, requested?: string): number {
+export function jobCount(freeBytes: number, cores: number, requested?: string): number {
   if (requested !== undefined) {
     const jobs = Number(requested);
 
@@ -222,8 +222,8 @@ function jobCount(freeBytes: number, cores: number, requested?: string): number 
   return Math.max(1, Math.min(free, Math.floor(cores / 3), maximumJobs));
 }
 
-export function readShardPlan(): ShardPlan {
-  return shardPlanSchema.parse(JSON.parse(readFileSync(path.join(packageRoot, 'tooling/gate-shards.json'), 'utf8')));
+export function readShardPlan(root = packageRoot): ShardPlan {
+  return shardPlanSchema.parse(JSON.parse(readFileSync(path.join(root, 'tooling/gate-shards.json'), 'utf8')));
 }
 
 /** Every test file on disk, relative to the package root. */
@@ -266,7 +266,12 @@ export function gateFiles(
   return discovered.filter((file) => !Object.hasOwn(excluded, file));
 }
 
-async function runUnit(unit: GateUnit, report: string, logs: string): Promise<{ code: number; elapsed: number }> {
+export async function runUnit(
+  unit: GateUnit,
+  report: string,
+  logs: string,
+  timeout = perTestTimeoutMs,
+): Promise<{ code: number; elapsed: number }> {
   // Without a bunfig.toml bun keeps argument order; see gate-isolation.ts.
   const outside = unit.files.every((file) => file.startsWith('../../'));
   const cwd = unit.ordered ? logs : outside ? repositoryRoot : packageRoot;
@@ -279,7 +284,7 @@ async function runUnit(unit: GateUnit, report: string, logs: string): Promise<{ 
       process.execPath,
       'test',
       '--timeout',
-      String(perTestTimeoutMs),
+      String(timeout),
       ...(unit.pattern ? ['--test-name-pattern', unit.pattern] : []),
       '--reporter=junit',
       `--reporter-outfile=${report}`,

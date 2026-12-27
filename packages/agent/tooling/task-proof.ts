@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { parse, parseExpression } from '@babel/parser';
 import { getBindingIdentifiers, isReferenced, isTSType, traverse, type Node } from '@babel/types';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
 import { staticMemberName, testRegistrationSites } from './test-function-audit.js';
@@ -9,6 +9,7 @@ import { architecture } from './task-architecture.js';
 import { requireTaskPair } from './task-pair.pure.js';
 import type { StagedGitSnapshotContext } from './staged-git-snapshot.js';
 import { validateReleaseSourceJUnit } from './windows-push-profile.js';
+import { captureShardReports, taskShardJobs, validateTaskShards } from './task-shards.js';
 import { junitOutcome, observeJUnitCases } from './mutation-evidence.js';
 import { junitTitle } from './coverage-test-cases.js';
 import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
@@ -953,19 +954,22 @@ function matchedSkips(xml: string, files: string[], registrations: Registration[
   return { skipped: skipped.size, extraRows };
 }
 
-function requireReusedCases(xml: string, files: string[], cases: ReadonlySet<string>) {
+export function requireReusedCases(reports: readonly string[], files: string[], cases: ReadonlySet<string>) {
   const remaining = new Set(cases);
-  observeJUnitCases(
-    xml,
-    files,
-    (row) => {
-      const title = junitTitle(row.name);
 
-      if (cases.has(title) && (row.outcome !== 'passed' || !remaining.delete(title)))
-        throw new Error('Reused test case did not pass exactly once: ' + title);
-    },
-    true,
-  );
+  for (const xml of reports)
+    observeJUnitCases(
+      xml,
+      files,
+      (row) => {
+        if (reports.length > 1 && row.outcome === 'skipped') return;
+        const title = junitTitle(row.name);
+
+        if (cases.has(title) && (row.outcome !== 'passed' || !remaining.delete(title)))
+          throw new Error('Reused test case did not pass exactly once: ' + title);
+      },
+      true,
+    );
 
   if (remaining.size) throw new Error('Reused test case is missing: ' + [...remaining].join(', '));
 }
@@ -1010,23 +1014,32 @@ export function runTaskProof(
     const filter = cases ? ['-t', '^(' + cases.join('|') + ')'] : [];
     const start = performance.now();
 
-    execute(
-      bun,
-      ['test', '--reporter=junit', '--reporter-outfile=' + report, ...files.map((file) => './' + file), ...filter],
-      cwd,
-      {
-        ...env,
-        VIDA_ISOLATED_TEST_FILE: file ? path.resolve(root, file) : undefined,
-        ...(generated && { VIDA_BUN_FUZZ_RESULT_FILE: observation }),
-      },
-    );
-    const xml = readFileSync(report, 'utf8');
-    const result = validateReleaseSourceJUnit(xml, files);
+    const capacity = cases || generated || mutationRequested ? 1 : taskShardJobs(file, env.VIDA_TEST_JOBS);
+    const inspect = () => inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'));
+    const inventory = capacity > 1 ? inspect() : undefined;
+    const jobs = inventory?.registrations.some((entry) => entry.conditional || entry.matrix) ? 1 : capacity;
+    const directory = report + '.shards';
+
+    if (jobs > 1) mkdirSync(directory);
+
+    const args =
+      jobs > 1
+        ? ['tooling/task-shards.ts', directory, String(jobs)]
+        : ['test', '--reporter=junit', '--reporter-outfile=' + report, ...files.map((file) => './' + file), ...filter];
+
+    execute(bun, args, cwd, {
+      ...env,
+      VIDA_ISOLATED_TEST_FILE: file ? path.resolve(root, file) : undefined,
+      ...(generated && { VIDA_BUN_FUZZ_RESULT_FILE: observation }),
+    });
+    const reports = jobs > 1 ? captureShardReports(cwd, directory) : [readFileSync(report, 'utf8')];
+    const xml = reports[0]!;
+    const result = jobs > 1 ? validateTaskShards(files[0]!, reports) : validateReleaseSourceJUnit(xml, files);
 
     if (cases) requireFocusedCases(xml, files, cases);
     const reusedCases = proof.reused.get(file);
 
-    if (reusedCases) requireReusedCases(xml, files, reusedCases);
+    if (reusedCases) requireReusedCases(reports, files, reusedCases);
 
     for (const row of result.files) {
       if (prefix !== 'packages/agent/' || !taskProofControls.includes(row.file)) continue;
@@ -1042,7 +1055,7 @@ export function runTaskProof(
 
     const suite =
       file && (plannedCount === undefined || reusedCases || (!cases && (plan?.matrix || result.totals.skipped)))
-        ? inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'))
+        ? (inventory ?? inspect())
         : undefined;
 
     const registered = plannedCount ?? suite?.count ?? 1;

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { interferenceCanaryPair, selectedGateFiles, targetedIsolationPlan } from '../tooling/gate-isolation.js';
 import { focusedGateFiles } from '../tooling/gate-focused.js';
+import { requireReusedCases } from '../tooling/task-proof.js';
+import { taskShardJobs, validateTaskShards } from '../tooling/task-shards.js';
 import { selectedTestsRequireSdkArtifacts } from '../tooling/bun-coverage-evidence.ts';
 import {
   discoverTestFiles,
@@ -216,6 +218,40 @@ test('name shards select each case exactly once, including a case nobody listed'
 
   for (const name of ['slow (a)', 'slow b', 'new case', 'slow b extended'])
     expect(patterns.filter((pattern) => pattern.test(name))).toHaveLength(1);
+});
+
+test('staged capture counts each passed case once and requires the reused case across reports', () => {
+  const file = 'tests/stopped-source-capture.test.ts';
+  const suite = 'packages/agent/' + file;
+  expect(taskShardJobs(suite, '1')).toBe(1);
+  expect(taskShardJobs(suite, '2')).toBe(2);
+  expect(taskShardJobs('packages/agent/tests/task-complexity.test.ts', '3')).toBe(1);
+
+  const report = (run: string) =>
+    '<testsuite file="' +
+    file +
+    '" tests="2" assertions="1" failures="0" skipped="1">' +
+    ['a', 'b']
+      .map(
+        (name) =>
+          '<testcase name="' +
+          name +
+          '" file="' +
+          file +
+          '" assertions="' +
+          (name === run ? '1"/>' : '0"><skipped/></testcase>'),
+      )
+      .join('') +
+    '</testsuite>';
+
+  const reports = [report('a'), report('b')];
+  const reused = new Set(['b']);
+  expect(validateTaskShards(file, reports).totals).toEqual({ passed: 2, failed: 0, skipped: 0, error: 0 });
+  requireReusedCases(reports, [file], reused);
+  expect(() => validateTaskShards(file, [report('a'), report('a')])).toThrow('more than one shard');
+  expect(() => validateTaskShards(file, [report('a')])).toThrow('missing');
+  expect(() => requireReusedCases(reports, [file], new Set(['absent']))).toThrow('missing');
+  expect(() => requireReusedCases([report('a')], [file], reused)).toThrow('exactly once');
 });
 
 test('shard reports are rejected when a case runs twice or inventories differ', () => {
