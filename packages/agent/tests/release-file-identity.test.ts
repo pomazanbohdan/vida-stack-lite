@@ -77,11 +77,9 @@ function fixture() {
 
 const withId = (file: string, ino: bigint) => Object.assign(fs.lstatSync(file, { bigint: true }), { ino });
 
-/** Every bigint lstat of `target` reports the next id; the last one repeats. */
-function reportIds(target: string, ids: readonly bigint[]): void {
+function onBigIntStat(target: string, observe: () => bigint | void): void {
   const real = fs.realpathSync(target);
   const lstat = fs.lstatSync;
-  let call = 0;
 
   const spy = spyOn(fs, 'lstatSync').mockImplementation(
     new Proxy(lstat, {
@@ -89,8 +87,11 @@ function reportIds(target: string, ids: readonly bigint[]): void {
         const stat: unknown = original(...args);
         const [file, options] = args;
 
-        if (file === real && isRecord(stat) && options?.bigint === true)
-          Object.assign(stat, { ino: ids[Math.min(call++, ids.length - 1)] });
+        if (file === real && isRecord(stat) && options?.bigint === true) {
+          const ino = observe();
+
+          if (ino !== undefined) Object.assign(stat, { ino });
+        }
 
         return stat;
       },
@@ -98,6 +99,12 @@ function reportIds(target: string, ids: readonly bigint[]): void {
   );
 
   restores.push(() => spy.mockRestore());
+}
+
+function reportIds(target: string, ids: readonly bigint[]): void {
+  let call = 0;
+
+  onBigIntStat(target, () => ids[Math.min(call++, ids.length - 1)]);
 }
 
 test('adjacent file ids above 2^53 stay distinct in saved and compared identities', () => {
@@ -162,12 +169,17 @@ test('a captured entry replaced by an adjacent id above 2^53 is refused', () => 
 
 test('retarget observation sweep refuses parent replacement before returning', () => {
   const { root } = fixture();
-  const observations: SourceObservation[] = [];
-  releaseSourceInputs(root, 'source', observations);
+  const directory = fs.realpathSync(path.join(root, 'source'));
+  writeFileSync(path.join(directory, 'second.txt'), 'second');
+  const recorded: SourceObservation[] = [];
+  releaseSourceInputs(root, 'source', recorded);
+  const observations = recorded.filter((entry) => entry.path !== 'source');
+  expect(observations.map((entry) => entry.path)).toEqual(['source/member.txt', 'source/second.txt']);
   recheckNativeRetargetCandidate(root, { observations });
 
-  // Path walks and the directory's own observation read the parent five times before the closing check.
-  reportIds(path.join(root, 'source'), [LOW, LOW, LOW, LOW, LOW, HIGH]);
-
-  expect(() => recheckNativeRetargetCandidate(root, { observations })).toThrow('repair input changed: source');
+  onBigIntStat(path.join(directory, 'second.txt'), () => {
+    fs.renameSync(directory, path.join(root, 'retained'));
+    mkdirSync(directory);
+  });
+  expect(() => recheckNativeRetargetCandidate(root, { observations })).toThrow(/repair input changed: source$/u);
 });

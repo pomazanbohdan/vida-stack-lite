@@ -225,35 +225,35 @@ function repairObservationParent(root: string, relative: string) {
   return { root, relative, file, dev: stat.dev, ino: stat.ino };
 }
 
-function sameObservations(root: string, observations: readonly ReadObservation[]) {
-  const parents = new Map<string, ReturnType<typeof repairObservationParent>>();
+type ObservationParents = Map<string, ReturnType<typeof repairObservationParent>>;
 
-  for (const entry of observations) {
-    const sourceRoot = entry.sourceRoot ?? root;
-    const relative = releaseRelative(entry.path);
-    const slash = relative.lastIndexOf('/');
-    const directory = entry.kind === 'directory';
-    let parent;
-    // An absent leaf has no identity to fence a grouped lookup.
+function checkObservation(root: string, entry: ReadObservation, parents: ObservationParents, grouped: boolean) {
+  const sourceRoot = entry.sourceRoot ?? root;
+  const relative = releaseRelative(entry.path);
+  const slash = relative.lastIndexOf('/');
+  const directory = entry.kind === 'directory';
+  let parent;
+  // An absent leaf has no identity to fence a grouped lookup.
 
-    if (entry.identity !== null && slash !== -1 && observations.length > 1) {
-      const name = relative.slice(0, slash);
-      const key = sourceRoot + '\0' + name;
-      parent = parents.get(key);
+  if (entry.identity !== null && slash !== -1 && grouped) {
+    const name = relative.slice(0, slash);
+    const key = sourceRoot + '\0' + name;
+    parent = parents.get(key);
 
-      if (parent === undefined) {
-        parent = repairObservationParent(sourceRoot, name);
-        parents.set(key, parent);
-      }
+    if (parent === undefined) {
+      parent = repairObservationParent(sourceRoot, name);
+      parents.set(key, parent);
     }
-
-    const current = parent
-      ? identityAtPath(path.join(parent.file, relative.slice(slash + 1)), directory)
-      : identity(sourceRoot, relative, directory);
-
-    require(json(current) === json(entry.identity), 'repair input changed: ' + relative);
   }
 
+  const current = parent
+    ? identityAtPath(path.join(parent.file, relative.slice(slash + 1)), directory)
+    : identity(sourceRoot, relative, directory);
+
+  require(json(current) === json(entry.identity), 'repair input changed: ' + relative);
+}
+
+function recheckObservationParents(parents: ObservationParents) {
   for (const parent of parents.values()) {
     if (!parent) continue;
     const current = repairObservationParent(parent.root, parent.relative);
@@ -262,6 +262,13 @@ function sameObservations(root: string, observations: readonly ReadObservation[]
       current.dev === parent.dev &&
       current.ino === parent.ino, 'repair input changed: ' + parent.relative);
   }
+}
+
+function sameObservations(root: string, observations: readonly ReadObservation[]) {
+  const parents: ObservationParents = new Map();
+
+  for (const entry of observations) checkObservation(root, entry, parents, observations.length > 1);
+  recheckObservationParents(parents);
 }
 
 function readBoundRetargetSource(sourceRoot: string, boundSource: BoundCommittedReleaseSource) {
@@ -561,6 +568,69 @@ function committedReleaseBuildInputs(packageRoot: string): string[] {
   return [...new Set(files)].sort();
 }
 
+function targetEligibility(
+  root: string,
+  operation: string,
+  sourceTree: string,
+  committedSource?: CommittedReleaseEvidence,
+) {
+  const release = base(operation) + '/release.json';
+  const pendingFile = '.agent/work/agent-local-release/pending.json';
+  const observed = [release, pendingFile].map((file) => observation(root, file));
+  const state = releaseState(releasePath(root, base(operation) + '/release.json'));
+  const pending = releaseState(releasePath(root, pendingFile));
+  const manifest = retargetSourceManifest(sourceTree, committedSource);
+  require(isRecord(manifest) &&
+    state.operation_id === operation &&
+    pending.operation_id === operation &&
+    state.version === pending.version &&
+    state.version === manifest.version &&
+    ['awaiting_assurance', 'running'].includes(state.status) &&
+    !state.install_started, 'target-indexed operation is not eligible');
+  sameObservations(root, observed);
+
+  return observed;
+}
+
+function candidateAsset(
+  folder: string,
+  manifest: ReturnType<typeof nativeManifest>,
+  seal: RetargetSeal,
+  observations: readonly ReadObservation[],
+) {
+  const relative = 'dist/standalone/' + releaseRelative(manifest.asset?.file);
+  const assetPath = folder + '/payload/' + relative;
+  const assetObserved = observations.find((entry) => entry.path === assetPath);
+  const archiveObserved = observations.find((entry) => entry.path === folder + '/archive.tgz');
+  require(assetObserved?.identity &&
+    assetObserved.identity[2] === manifest.asset.bytes &&
+    assetObserved?.sha256 === manifest.asset.sha256 &&
+    archiveObserved?.sha256 === seal.archive_sha256, 'candidate native bytes differ');
+
+  return { relative, assetPath };
+}
+
+function publishedCandidateObservations(root: string, operation: string, seal: RetargetSeal) {
+  const state = releaseState(releasePath(root, base(operation) + '/release.json'));
+  const canonicalArchive = observation(root, archivePath(operation, archiveName(seal.pack_metadata)), binaryLimit);
+  require(state.operation_id === operation &&
+    state.version === seal.version &&
+    state.source_binding === seal.source_binding &&
+    state.tarball_sha256 === seal.archive_sha256 &&
+    json(state.pack_metadata) === json(seal.pack_metadata) &&
+    canonicalArchive.sha256 === seal.archive_sha256, 'published candidate differs');
+
+  return [
+    ...[
+      base(operation) + '/release.json',
+      '.agent/work/agent-local-release/pending.json',
+      retargetStateRelative(operation),
+      repair(operation) + '/plan.json',
+    ].map((file) => observation(root, file, binaryLimit)),
+    canonicalArchive,
+  ];
+}
+
 /** Read only: exact sealed archive-owned bytes; no generated Source output or qualification. */
 
 export function readNativeRetargetCandidate({
@@ -590,25 +660,7 @@ export function readNativeRetargetCandidate({
   const sourceTree = sourceRoot ?? root;
 
   const eligibilityObservations =
-    target === undefined
-      ? []
-      : [base(operation) + '/release.json', '.agent/work/agent-local-release/pending.json'].map((file) =>
-          observation(root, file),
-        );
-
-  if (target !== undefined) {
-    const state = releaseState(releasePath(root, base(operation) + '/release.json'));
-    const pending = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
-    const manifest = retargetSourceManifest(sourceTree, committedSource);
-    require(isRecord(manifest) &&
-      state.operation_id === operation &&
-      pending.operation_id === operation &&
-      state.version === pending.version &&
-      state.version === manifest.version &&
-      ['awaiting_assurance', 'running'].includes(state.status) &&
-      !state.install_started, 'target-indexed operation is not eligible');
-    sameObservations(root, eligibilityObservations);
-  }
+    target === undefined ? [] : targetEligibility(root, operation, sourceTree, committedSource);
 
   if (published) assertReleaseRetargetSettled(root, operation);
   const folder = candidateFolder(operation, target);
@@ -641,34 +693,9 @@ export function readNativeRetargetCandidate({
     observations,
     seal.pack_metadata[0].files,
   );
-  const relative = 'dist/standalone/' + releaseRelative(manifest.asset?.file);
-  const assetPath = folder + '/payload/' + relative;
-  const assetObserved = observations.find((entry) => entry.path === assetPath);
-  const archiveObserved = observations.find((entry) => entry.path === folder + '/archive.tgz');
-  require(assetObserved?.identity &&
-    assetObserved.identity[2] === manifest.asset.bytes &&
-    assetObserved?.sha256 === manifest.asset.sha256 &&
-    archiveObserved?.sha256 === seal.archive_sha256, 'candidate native bytes differ');
+  const { relative, assetPath } = candidateAsset(folder, manifest, seal, observations);
 
-  if (published) {
-    const state = releaseState(releasePath(root, base(operation) + '/release.json'));
-    const canonicalArchive = observation(root, archivePath(operation, archiveName(seal.pack_metadata)), binaryLimit);
-    require(state.operation_id === operation &&
-      state.version === seal.version &&
-      state.source_binding === seal.source_binding &&
-      state.tarball_sha256 === seal.archive_sha256 &&
-      json(state.pack_metadata) === json(seal.pack_metadata) &&
-      canonicalArchive.sha256 === seal.archive_sha256, 'published candidate differs');
-    observations.push(
-      ...[
-        base(operation) + '/release.json',
-        '.agent/work/agent-local-release/pending.json',
-        retargetStateRelative(operation),
-        repair(operation) + '/plan.json',
-      ].map((file) => observation(root, file, binaryLimit)),
-      canonicalArchive,
-    );
-  }
+  if (published) observations.push(...publishedCandidateObservations(root, operation, seal));
 
   if (source) {
     require(source.observations, 'Source observations missing');
