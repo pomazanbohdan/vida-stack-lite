@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,9 @@ import {
   corruptRecovery,
   recoveryFailures,
   initGapFixture,
+  initializedGapFixture,
+  prepareInitializedGap,
+  publicationTimeout,
   inProject,
   initState,
   fixtureRecord,
@@ -27,9 +30,6 @@ import { packageReads } from './helpers/init-entrypoint-v8-reader.ts';
 import * as cliChecks from './helpers/init-entrypoint-v8-cli.ts';
 
 import * as bundleChecks from './helpers/init-entrypoint-v8-bundle.ts';
-
-// Windows verifies package resources and publishes each file through real exclusive creation.
-const publicationTimeout = process.platform === 'win32' ? 20_000 : 5_000;
 
 test.each([
   {
@@ -136,72 +136,80 @@ test('direct init gap: linked parent root is refused before physical project wri
   });
 });
 
-test.each(recoveryFailures)(
-  'direct init gap: %s keeps the denied recovery state unchanged',
-  async (variant) => {
-    await initGapFixture(async (fixture) => {
-      const { projectRoot, bundle, request } = fixture;
-      expect((await initializeProjectFromBundle(request, bundle)).status).toBe('initialized');
-      const message = corruptRecovery(fixture, variant);
-      const baseline = initState(projectRoot);
-      await expectRejection(initializeProjectFromBundle({ ...request, reconcileExisting: true }, bundle), message);
-      expect(initState(projectRoot)).toEqual(baseline);
-    });
-  },
-  publicationTimeout,
-);
+describe(() => {
+  beforeAll(prepareInitializedGap, publicationTimeout);
+
+  test.each(recoveryFailures)(
+    'direct init gap: %s keeps the denied recovery state unchanged',
+    async (variant) => {
+      await initializedGapFixture(async (fixture) => {
+        const { projectRoot, bundle, request } = fixture;
+        const message = corruptRecovery(fixture, variant);
+        const baseline = initState(projectRoot);
+        await expectRejection(initializeProjectFromBundle({ ...request, reconcileExisting: true }, bundle), message);
+        expect(initState(projectRoot)).toEqual(baseline);
+      });
+    },
+    publicationTimeout,
+  );
+
+  test(
+    'direct init gap: native pending intent selects recovery guidance and adopts owner output',
+    async () => {
+      await initializedGapFixture(async ({ projectRoot, bundle, request }) => {
+        restoreNativePending(projectRoot);
+        const baseline = initState(projectRoot);
+        const failure = await rejectionReason(initializeProjectFromBundle(request, bundle));
+        expect(failure).toBeInstanceOf(Error);
+
+        if (!(failure instanceof Error)) throw new Error('Expected pending initialization refusal');
+        const blocked: unknown = JSON.parse(failure.message);
+        expect(blocked).toMatchObject({
+          status: 'partial_not_ready',
+          next_action: 'Use explicit reconciliation to resume the matching recorded initialization intent.',
+        });
+        expect(initState(projectRoot)).toEqual(baseline);
+        const sidecar = path.join(projectRoot, 'AGENT.sidecar.md');
+        const owner = fs.readFileSync(sidecar, 'utf8') + '\nOwner-preserved note.\n';
+        fs.writeFileSync(sidecar, owner);
+        expect((await initializeProjectFromBundle({ ...request, reconcileExisting: true }, bundle)).status).toBe(
+          'resumed_initialization',
+        );
+        expect(fs.readFileSync(sidecar, 'utf8')).toBe(owner);
+
+        const receipt: unknown = JSON.parse(
+          fs.readFileSync(path.join(projectRoot, '.agent/runtime-initialization.v1.json'), 'utf8'),
+        );
+
+        expect(receipt).toMatchObject({ provenance: 'adopted_existing' });
+      });
+    },
+    publicationTimeout,
+  );
+
+  test(
+    'direct init keeps recovery guidance when the pending intent and every output exist',
+    () => initializedGapFixture(checkRecovery),
+    publicationTimeout,
+  );
+});
 
 test(
-  'direct init gap: native pending intent selects recovery guidance and adopts owner output',
-  async () => {
-    await initGapFixture(async ({ projectRoot, bundle, request }) => {
-      await initializeProjectFromBundle(request, bundle);
-      restoreNativePending(projectRoot);
-      const baseline = initState(projectRoot);
-      const failure = await rejectionReason(initializeProjectFromBundle(request, bundle));
-      expect(failure).toBeInstanceOf(Error);
-
-      if (!(failure instanceof Error)) throw new Error('Expected pending initialization refusal');
-      const blocked: unknown = JSON.parse(failure.message);
-      expect(blocked).toMatchObject({
-        status: 'partial_not_ready',
-        next_action: 'Use explicit reconciliation to resume the matching recorded initialization intent.',
-      });
-      expect(initState(projectRoot)).toEqual(baseline);
-      const sidecar = path.join(projectRoot, 'AGENT.sidecar.md');
-      const owner = fs.readFileSync(sidecar, 'utf8') + '\nOwner-preserved note.\n';
-      fs.writeFileSync(sidecar, owner);
-      expect((await initializeProjectFromBundle({ ...request, reconcileExisting: true }, bundle)).status).toBe(
-        'resumed_initialization',
-      );
-      expect(fs.readFileSync(sidecar, 'utf8')).toBe(owner);
-
-      const receipt: unknown = JSON.parse(
-        fs.readFileSync(path.join(projectRoot, '.agent/runtime-initialization.v1.json'), 'utf8'),
-      );
-
-      expect(receipt).toMatchObject({ provenance: 'adopted_existing' });
-    });
-  },
+  'direct init gap: first-output interruption resumes from a real pending intent without config',
+  () => initGapFixture(interruptFirstWrite),
   publicationTimeout,
 );
-
-for (const [title, run] of [
-  ['direct init keeps recovery guidance when the pending intent and every output exist', checkRecovery],
-  ['direct init gap: first-output interruption resumes from a real pending intent without config', interruptFirstWrite],
-] as const)
-  test(title, () => initGapFixture(run), publicationTimeout);
 
 test.each(['reconcile-output', 'reconcile-config', 'resume-output', 'initial-config'] as const)(
   'direct init gap: %s race refuses publication at its actual guard',
   async (variant) => {
-    await initGapFixture(async ({ projectRoot, bundle, request }) => {
-      const initial = variant === 'initial-config';
+    const initial = variant === 'initial-config';
+    const setup = initial ? initGapFixture : initializedGapFixture;
+
+    await setup(async ({ projectRoot, bundle, request }) => {
       const resume = variant === 'resume-output';
 
       if (!initial) {
-        await initializeProjectFromBundle(request, bundle);
-
         if (resume) {
           restoreNativePending(projectRoot);
           fs.rmSync(path.join(projectRoot, 'AGENTS.md'));

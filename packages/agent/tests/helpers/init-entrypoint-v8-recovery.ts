@@ -1,9 +1,12 @@
 import { expect, spyOn } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { initializeProjectFromBundle } from '../../bin/init-core.ts';
+import { withExclusiveInitConfigAdmission } from '../../src/config/storage-read-admission.ts';
+import { canonicalRepositoryRoot, deriveWorkspaceId } from '../../src/workspace-identity.ts';
 import { createInitializationBundle } from './init-bundle.js';
 import * as safeRepositoryAccess from '../../src/config/safe-repository-access.js';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
@@ -92,6 +95,81 @@ export function initGapFixture(run: (fixture: InitGapFixture) => Promise<void>) 
       request: validRequest(projectRoot),
     }),
   );
+}
+
+export const publicationTimeout = process.platform === 'win32' ? 20_000 : 5_000;
+
+// The workspace ID binds the path. Recreate the directory and bundle, never reuse a case's mutable files.
+type InitializationSeed = { root: string; state: ReturnType<typeof initState> };
+
+let initialized: InitializationSeed | undefined;
+
+export async function prepareInitializedGap() {
+  if (initialized) return;
+  const deadline = performance.now() + publicationTimeout;
+  let seed: InitializationSeed | undefined;
+
+  await initGapFixture(async ({ projectRoot, request, bundle }) => {
+    console.info('Initialization seed root', projectRoot);
+    assert.equal((await initializeProjectFromBundle(request, bundle)).status, 'initialized');
+    const state = initState(projectRoot);
+    const receipt = state.files.find(({ file }) => file === '.agent/runtime-initialization.v1.json')?.bytes;
+    assert.ok(receipt);
+    assert.equal(state.archive?.length, 1);
+    assert.deepEqual(state.archive[0]?.bytes, receipt);
+    assert.equal(existsSync(path.join(projectRoot, pendingFile)), false);
+    const value = fixtureRecord<unknown>(JSON.parse(receipt.toString('utf8')));
+    assert.equal(value.provenance, 'generated');
+    assert.equal(value.workspace_binding_status, 'pending');
+    assert.ok(performance.now() < deadline);
+    seed = { root: projectRoot, state };
+  });
+
+  initialized = seed;
+}
+
+export async function initializedGapFixture(run: (fixture: InitGapFixture) => Promise<void>) {
+  const deadline = performance.now() + publicationTimeout;
+
+  if (!initialized) await prepareInitializedGap();
+  const seed = initialized;
+  assert.ok(seed);
+  initialized = undefined;
+  const projectRoot = seed.root;
+
+  mkdirSync(projectRoot);
+  console.info('Initialized fixture root', projectRoot);
+
+  try {
+    const bundle = createInitializationBundle(packageRoot, projectRoot);
+    const request = validRequest(projectRoot);
+
+    const root = canonicalRepositoryRoot(projectRoot);
+    await withExclusiveInitConfigAdmission(root, deriveWorkspaceId(request.repository, root), async (proof) => {
+      proof.assertActive();
+    });
+
+    for (const { directory } of seed.state.directories) mkdirSync(path.join(projectRoot, directory));
+
+    for (const { file, bytes } of seed.state.files) {
+      if (bytes) writeFileSync(path.join(projectRoot, file), bytes, { flag: 'wx' });
+    }
+
+    for (const { file, bytes } of seed.state.archive ?? [])
+      writeFileSync(path.join(projectRoot, '.agent/initialization-provenance', file), bytes, { flag: 'wx' });
+    assert.deepEqual(initState(projectRoot), seed.state);
+
+    await run({ projectRoot, bundle, request });
+    assert.ok(performance.now() < deadline);
+    console.info('Removing initialized fixture', projectRoot);
+    rmSync(projectRoot, { recursive: true });
+    console.info('Removed initialized fixture', projectRoot);
+    initialized = seed;
+  } catch (error) {
+    console.warn('Retained failed initialization fixture', projectRoot);
+
+    throw error;
+  }
 }
 
 export function restoreNativePending(projectRoot: string, keepReceipt = false): void {
@@ -193,7 +271,6 @@ export function observeRepository(projectRoot: string, wrap: (access: Repository
 }
 
 export async function checkRecovery({ projectRoot, bundle, request }: InitGapFixture) {
-  await initializeProjectFromBundle(request, bundle);
   restoreNativePending(projectRoot, true);
   const before = initState(projectRoot);
   let pendingProbes = 0;
