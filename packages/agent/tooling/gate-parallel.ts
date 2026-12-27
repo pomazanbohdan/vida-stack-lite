@@ -7,9 +7,9 @@
 // package.json remain named subsets that run alone.
 //
 // tooling/gate-shards.json also owns the scheduling data: estimated durations,
-// name shards of the longest files and the exclusive list. Exclusive files carry
-// case deadlines too close to their idle duration to share the machine, so they
-// run alone before the pool. Every shard but the last selects listed case names;
+// name shards and concurrency limits. Deadline-sensitive files run alone
+// or in a separate two-worker phase qualified on Windows, before the pool.
+// Every shard but the last selects listed case names;
 // the last selects the complement, so a new or renamed case still runs.
 import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
@@ -45,6 +45,7 @@ const shardPlanSchema = z.strictObject({
   seconds: z.record(z.string(), z.number()),
   shards: z.record(z.string(), z.array(z.array(z.string()))),
   exclusive: z.array(z.string()),
+  windowsPaired: z.array(z.string()),
   excluded: z.record(z.string(), z.string().min(1)),
 });
 
@@ -58,7 +59,7 @@ export type GateUnit = {
   pattern?: string;
   shard?: string;
   ordered: boolean;
-  exclusive: boolean;
+  phase: 'exclusive' | 'windowsPaired' | 'pool';
   seconds: number;
 };
 
@@ -85,12 +86,17 @@ export function parallelPlan(files: readonly string[], plan: ShardPlan): readonl
   const units: GateUnit[] = [];
   const seconds = (file: string): number => plan.seconds[file] ?? 1;
 
+  for (const file of plan.windowsPaired) {
+    if (!plan.exclusive.includes(file) || plan.shards[file] || interferenceCanaryPair.includes(file))
+      throw new Error(`gate-parallel: conflicting Windows pairing for ${file}`);
+  }
+
   for (const group of isolationPlan(files)) {
     if (group.kind === 'canary-pair') {
       units.push({
         files: group.files,
         ordered: true,
-        exclusive: false,
+        phase: 'pool',
         seconds: group.files.reduce((total, file) => total + seconds(file), 0),
       });
       continue;
@@ -99,10 +105,14 @@ export function parallelPlan(files: readonly string[], plan: ShardPlan): readonl
     for (const file of group.files) {
       const shards = plan.shards[file];
 
-      const exclusive = plan.exclusive.includes(file);
+      const phase = plan.windowsPaired.includes(file)
+        ? 'windowsPaired'
+        : plan.exclusive.includes(file)
+          ? 'exclusive'
+          : 'pool';
 
       if (!shards) {
-        units.push({ files: [file], ordered: false, exclusive, seconds: seconds(file) });
+        units.push({ files: [file], ordered: false, phase, seconds: seconds(file) });
         continue;
       }
 
@@ -114,7 +124,7 @@ export function parallelPlan(files: readonly string[], plan: ShardPlan): readonl
           pattern,
           shard: `${index + 1}/${patterns.length}`,
           ordered: false,
-          exclusive,
+          phase,
           seconds: seconds(file) / patterns.length,
         });
     }
@@ -283,6 +293,24 @@ async function runUnit(unit: GateUnit, report: string, logs: string): Promise<{ 
   return { code, elapsed: (performance.now() - start) / 1000 };
 }
 
+export function gateWaves(units: readonly GateUnit[], platform: NodeJS.Platform, jobs: number) {
+  const exclusive: number[] = [];
+  const paired: number[] = [];
+  const pooled: number[] = [];
+
+  for (const [index, unit] of units.entries()) {
+    if (unit.phase === 'pool') pooled.push(index);
+    else if (unit.phase === 'windowsPaired' && platform === 'win32' && jobs >= 2) paired.push(index);
+    else exclusive.push(index);
+  }
+
+  return [
+    { queue: exclusive, workers: 1 },
+    { queue: paired, workers: 2 },
+    { queue: pooled, workers: jobs },
+  ].filter(({ queue }) => queue.length > 0);
+}
+
 async function main(): Promise<void> {
   const plan = readShardPlan();
   const manifest = readFileSync(path.join(packageRoot, 'package.json'), 'utf8');
@@ -292,6 +320,7 @@ async function main(): Promise<void> {
     throw new Error('gate-parallel: the interference canary pair is not scheduled');
 
   const units = parallelPlan(files, plan);
+
   const unknown = [...plan.exclusive, ...Object.keys(plan.shards)].filter((file) => !files.includes(file));
 
   if (unknown.length > 0)
@@ -299,13 +328,12 @@ async function main(): Promise<void> {
 
   const jobs = jobCount(freemem(), availableParallelism(), process.env.VIDA_TEST_JOBS);
   await prepareGateInputs(files);
-  const alone = units.flatMap((unit, index) => (unit.exclusive ? [index] : []));
-  const pooled = units.flatMap((unit, index) => (unit.exclusive ? [] : [index]));
+  const waves = gateWaves(units, process.platform, jobs);
   const logs = path.join(packageRoot, '.tmp', 'gate-parallel');
   rmSync(logs, { recursive: true, force: true });
   mkdirSync(logs, { recursive: true });
   console.log(
-    `gate-parallel: ${files.length} files, ${units.length} processes, ${alone.length} exclusive, then ${jobs} jobs`,
+    `gate-parallel: ${files.length} files, ${units.length} processes, ${waves.map(({ queue, workers }) => `${queue.length} on ${workers} worker(s)`).join(', then ')}`,
   );
 
   const started = performance.now();
@@ -340,8 +368,7 @@ async function main(): Promise<void> {
     }
   };
 
-  await worker(alone);
-  await Promise.all(Array.from({ length: jobs }, () => worker(pooled)));
+  for (const { queue, workers } of waves) await Promise.all(Array.from({ length: workers }, () => worker(queue)));
 
   for (const [file, reports] of shardReports) failures.push(...shardCoverageFailures(file, reports));
 

@@ -111,9 +111,15 @@ Platform skips count as registrations only. The ordered pair must report both
 files in execution order.
 
 [Scheduling data](tooling/gate-shards.json) holds duration estimates, name shards
-of the longest files and the exclusive list. Exclusive files run alone first
-because their case deadlines are close to their idle duration. Add a file there
-when it fails only under load. A name shard repeats the file's hooks. The last
+of the longest files and concurrency limits. Files in `exclusive` run alone
+first unless explicitly qualified in its `windowsPaired` subset. On Windows
+with at least two jobs, that subset then runs in separate
+processes with at most two active at once. This phase finishes before the
+general pool starts. Other platforms and single-job runs keep those files
+in the serial phase. Keep files with load-sensitive deadlines exclusive
+unless paired runs preserve the same cases and assertions with sufficient
+time remaining before every deadline.
+A name shard repeats the file's hooks. The last
 shard selects every unlisted case. JUnit must show exactly one execution per
 registered case across the shards. Keep suites with platform skips unsharded.
 

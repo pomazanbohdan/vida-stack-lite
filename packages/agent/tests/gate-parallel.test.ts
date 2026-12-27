@@ -7,6 +7,7 @@ import {
   discoverTestFiles,
   gateFiles,
   gateReportCases,
+  gateWaves,
   parallelPlan,
   readShardPlan,
   shardCoverageFailures,
@@ -95,12 +96,56 @@ test('every test file on disk is scheduled unless it is excluded with a reason',
 test('the full run schedules every listed gate file once and keeps the canary pair ordered', () => {
   const files = gateFiles(manifest, discovered, excluded);
   const long = 'tests/stopped-source-capture.test.ts';
-  const units = parallelPlan(files, { seconds: {}, shards: { [long]: [['a case']] }, exclusive: [long], excluded: {} });
+
+  const units = parallelPlan(files, {
+    seconds: {},
+    shards: { [long]: [['a case']] },
+    exclusive: [long],
+    windowsPaired: [],
+    excluded: {},
+  });
+
   const scheduled = units.flatMap((unit) => (unit.shard?.startsWith('2/') ? [] : unit.files));
 
   expect([...scheduled].sort()).toEqual([...files].sort());
   expect(units.filter((unit) => unit.ordered).map((unit) => unit.files)).toEqual([interferenceCanaryPair]);
-  expect(units.filter((unit) => unit.exclusive).map((unit) => unit.shard)).toEqual(['1/2', '2/2']);
+  expect(units.filter((unit) => unit.phase === 'exclusive').map((unit) => unit.shard)).toEqual(['1/2', '2/2']);
+});
+
+test('deadline-sensitive files share only a separate two-worker Windows wave', () => {
+  const files = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts', 'tests/d.test.ts'];
+
+  const plan = {
+    seconds: {},
+    shards: {},
+    exclusive: files.slice(0, 3),
+    windowsPaired: ['tests/a.test.ts', 'tests/c.test.ts'],
+    excluded: {},
+  };
+
+  const units = parallelPlan(files, plan);
+
+  for (const jobs of [2, 6])
+    expect(gateWaves(units, 'win32', jobs)).toEqual([
+      { queue: [1], workers: 1 },
+      { queue: [0, 2], workers: 2 },
+      { queue: [3], workers: jobs },
+    ]);
+
+  for (const [platform, jobs] of [
+    ['win32', 1],
+    ['linux', 6],
+  ] as const)
+    expect(gateWaves(units, platform, jobs)).toEqual([
+      { queue: [0, 1, 2], workers: 1 },
+      { queue: [3], workers: jobs },
+    ]);
+
+  expect(() => parallelPlan(files, { ...plan, exclusive: [] })).toThrow(/conflicting/);
+
+  const actual = readShardPlan();
+  const serial = parallelPlan(actual.exclusive, { ...actual, windowsPaired: [] });
+  expect(serial.every((unit) => unit.phase === 'exclusive')).toBe(true);
 });
 
 test('each scheduled file needs JUnit registrations even when Bun exits successfully', () => {

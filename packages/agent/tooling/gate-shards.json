@@ -545,5 +545,13 @@
     "tests/bun/host-state.test.ts",
     "tests/run-entrypoint-mutation-frontier.test.ts"
   ],
+  "windowsPaired": [
+    "tests/consumer-configuration-archive-recovery.test.ts",
+    "tests/bun/terminal-assurance-atomic.test.ts",
+    "tests/bun/terminal-assurance-evidence.test.ts",
+    "tests/init-entrypoint-v8.test.ts",
+    "tests/bun/host-state.test.ts",
+    "tests/run-entrypoint-mutation-frontier.test.ts"
+  ],
   "excluded": {}
 }
