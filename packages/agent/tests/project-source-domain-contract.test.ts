@@ -37,6 +37,27 @@ const legacy = splitRuntimeConfig(original, LEGACY_RUNTIME_CONFIGURATION_PATH);
 const legacyInputs = asInputs(legacy);
 
 describe('project instruction source domains', () => {
+  test('project layout relocates managed profile paths and preserves product paths under the same prefix', () => {
+    const overrides = {
+      code_root: '.agent/work/source',
+      wiki_path: 'AGENT.sidecar.md',
+      wiki_root: '.agent/work/wiki',
+      ledger_root: '.agent/work/ledger',
+      documentation_map_path: '.agent/work-copy/map.md',
+    };
+
+    const projects = original.projects.map((project, index) =>
+      index === 0 ? { ...project, path_overrides: overrides } : project,
+    );
+
+    const result = prepareVidaProjectConfiguration({ ...original, projects });
+    expect(result.config.projects[0]?.path_overrides).toEqual({
+      ...overrides,
+      wiki_path: '.vida/AGENT.sidecar.md',
+      ledger_root: '.vida/work/ledger',
+    });
+  });
+
   test('round-trips genuine legacy and prepared .vida instructions through real split and composition', () => {
     expect(legacy.project.research_decision.registry.instructions).toEqual(
       original.research_decision.registry.instructions,

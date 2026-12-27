@@ -30,38 +30,25 @@ const managedFiles = new Map<string, string>([
 
 export { migratedPath as migratedProjectLayoutPath };
 
-type ManagedProfileKey =
-  | 'wiki_path'
-  | 'wiki_output_root'
-  | 'documentation_policy_path'
-  | 'documentation_map_path'
-  | 'documentation_index_path'
-  | 'documentation_evidence_root'
-  | 'derived_output_root'
-  | 'coordination_root'
-  | 'work_root'
-  | 'delivery_root'
-  | 'import_root'
-  | 'ledger_root';
+const managedProfileKeys = [
+  'wiki_path',
+  'wiki_output_root',
+  'documentation_policy_path',
+  'documentation_map_path',
+  'documentation_index_path',
+  'documentation_evidence_root',
+  'derived_output_root',
+  'coordination_root',
+  'work_root',
+  'delivery_root',
+  'import_root',
+  'ledger_root',
+] as const satisfies readonly (keyof PathProfileOverride)[];
 
-function isManagedProfileKey(key: string): key is ManagedProfileKey {
-  switch (key) {
-    case 'wiki_path':
-    case 'wiki_output_root':
-    case 'documentation_policy_path':
-    case 'documentation_map_path':
-    case 'documentation_index_path':
-    case 'documentation_evidence_root':
-    case 'derived_output_root':
-    case 'coordination_root':
-    case 'work_root':
-    case 'delivery_root':
-    case 'import_root':
-    case 'ledger_root':
-      return true;
-    default:
-      return false;
-  }
+const managedProfileKeySet: ReadonlySet<string> = new Set(managedProfileKeys);
+
+function isManagedProfileKey(key: string): key is (typeof managedProfileKeys)[number] {
+  return managedProfileKeySet.has(key);
 }
 
 /** Exact managed roots only. A similarly named product path is never rewritten. */
