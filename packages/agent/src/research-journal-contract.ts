@@ -1634,7 +1634,7 @@ function parseExternalValidation(external: CanonicalJsonValue | undefined) {
         : {}),
   };
 
-  return { value, status: parsed.data.status, externalValidation };
+  return externalValidation;
 }
 
 function externalSourceRefs(record: JsonRecord): JsonRecord[] | null {
@@ -1659,111 +1659,66 @@ function externalTopic(record: JsonRecord, activationTrigger: string): string {
   );
 }
 
-function countedExternalSources(
-  sourceRefs: JsonRecord[] | null,
-  externalSources: JsonRecord[],
-  externalSignal: boolean,
-): JsonRecord[] | null {
-  return sourceRefs === null ? null : externalSignal ? externalSources : sourceRefs;
+function needsExternalSources(hasExternal: boolean, trigger: string): boolean {
+  return hasExternal || ['external_fact', 'api_assumption', 'provider_change'].includes(trigger);
 }
 
-function externalValidationContext(record: JsonRecord) {
+interface ExternalEvidence {
+  readonly externalSignal: boolean;
+  readonly activationTrigger: string;
+  readonly topic: string;
+  readonly count: number | null;
+  readonly groupCount: () => number;
+}
+
+function externalValidationContext(record: JsonRecord): ExternalEvidence {
   const sourceRefs = externalSourceRefs(record);
   const externalSources = sourceRefs?.filter((source) => source.source_kind === 'external') ?? [];
   const activationTrigger = externalActivationTrigger(record);
   const topic = externalTopic(record, activationTrigger);
+  const externalSignal = needsExternalSources(externalSources.length > 0, activationTrigger);
+  const counted = sourceRefs === null ? null : externalSignal ? externalSources : sourceRefs;
 
-  const externalSignal =
-    externalSources.length > 0 || ['external_fact', 'api_assumption', 'provider_change'].includes(activationTrigger);
-
-  const countedSources = countedExternalSources(sourceRefs, externalSources, externalSignal);
-
-  return { countedSources, activationTrigger, externalSignal, topic };
+  return {
+    externalSignal,
+    activationTrigger,
+    topic,
+    count: counted?.length ?? null,
+    groupCount: () =>
+      new Set((counted ?? []).map((source) => researchKey.parse(source.independence_group || source.source_id))).size,
+  };
 }
 
-function assertExternalRequirement(
-  value: JsonRecord,
-  status: ExternalValidation['status'],
-  externalSignal: boolean,
-): void {
-  if (externalSignal && (value.required !== true || status === 'not_required'))
-    fail('external research requires web validation', 'GAP-WVP-REQUIRED-001');
-}
+function assertPassingExternalEvidence(value: ExternalValidation, evidence: ExternalEvidence): void {
+  const minimum = /security|architecture|compliance/i.test(evidence.topic) ? 3 : Math.max(2, value.minimum_sources);
 
-function externalMinimum(value: JsonRecord, topic: string): number {
-  return value.required
-    ? /security|architecture|compliance/i.test(topic)
-      ? 3
-      : Math.max(2, Number(value.minimum_sources))
-    : Number(value.minimum_sources);
-}
+  if ((evidence.count ?? value.source_count) < minimum)
+    fail('web validation requires more independent sources', 'GAP-WVP-SOURCE-COUNT-001');
 
-function assertExternalDeclaredCount(value: JsonRecord, countedSources: JsonRecord[] | null): void {
-  if (value.required && countedSources !== null && Number(value.source_count) !== countedSources.length)
-    fail('external_validation source_count does not match counted sources', 'GAP-WVP-SOURCE-COUNT-001');
-}
+  if (evidence.count !== null && evidence.groupCount() < minimum)
+    fail('web validation requires independent source groups', 'GAP-WVP-INDEPENDENCE-001');
 
-function passingRequiredExternal(value: JsonRecord, status: ExternalValidation['status']): boolean {
-  return Boolean(value.required && status === 'pass');
-}
-
-function assertExternalMinimum(value: JsonRecord, countedSources: JsonRecord[] | null, minimum: number): void {
-  const sourceCount = countedSources === null ? Number(value.source_count) : countedSources.length;
-
-  if (sourceCount < minimum) fail('web validation requires more independent sources', 'GAP-WVP-SOURCE-COUNT-001');
-}
-
-function assertExternalGroups(countedSources: JsonRecord[], minimum: number): void {
-  const groups = new Set(
-    countedSources.map((source) => researchKey.parse(source.independence_group || source.source_id)),
-  ).size;
-
-  if (groups < minimum) fail('web validation requires independent source groups', 'GAP-WVP-INDEPENDENCE-001');
-}
-
-function assertPassingExternalEvidence(
-  value: JsonRecord,
-  status: ExternalValidation['status'],
-  countedSources: JsonRecord[] | null,
-  minimum: number,
-): void {
-  if (!passingRequiredExternal(value, status)) return;
-  assertExternalMinimum(value, countedSources, minimum);
-
-  if (countedSources !== null) assertExternalGroups(countedSources, minimum);
-}
-
-function assertExternalLiveCheck(
-  value: JsonRecord,
-  status: ExternalValidation['status'],
-  activationTrigger: string,
-): void {
-  if (
-    passingRequiredExternal(value, status) &&
-    value.live_check !== true &&
-    ['api_assumption', 'provider_change'].includes(activationTrigger)
-  )
+  if (value.live_check !== true && ['api_assumption', 'provider_change'].includes(evidence.activationTrigger))
     fail('live API/provider check required', 'GAP-WVP-LIVE-CHECK-001');
 }
 
-function validateExternalEvidence(
-  value: JsonRecord,
-  status: ExternalValidation['status'],
-  context: ReturnType<typeof externalValidationContext>,
-): void {
-  const { countedSources, activationTrigger, externalSignal, topic } = context;
-  assertExternalRequirement(value, status, externalSignal);
-  const minimum = externalMinimum(value, topic);
-  assertExternalDeclaredCount(value, countedSources);
-  assertPassingExternalEvidence(value, status, countedSources, minimum);
-  assertExternalLiveCheck(value, status, activationTrigger);
+function validateExternalEvidence(value: ExternalValidation, evidence: ExternalEvidence): void {
+  if (evidence.externalSignal && (value.required !== true || value.status === 'not_required'))
+    fail('external research requires web validation', 'GAP-WVP-REQUIRED-001');
+
+  if (!value.required) return;
+
+  if (evidence.count !== null && value.source_count !== evidence.count)
+    fail('external_validation source_count does not match counted sources', 'GAP-WVP-SOURCE-COUNT-001');
+
+  if (value.status === 'pass') assertPassingExternalEvidence(value, evidence);
 }
 
 function validateExternal(record: JsonRecord, external: CanonicalJsonValue | undefined): ExternalValidation {
-  const { value, status, externalValidation } = parseExternalValidation(external);
-  validateExternalEvidence(value, status, externalValidationContext(record));
+  const validation = parseExternalValidation(external);
+  validateExternalEvidence(validation, externalValidationContext(record));
 
-  return externalValidation;
+  return validation;
 }
 
 function assertRequiredResearchQuestion(record: JsonRecord, required: ReadonlySet<string>): void {
@@ -3208,45 +3163,33 @@ export function validateSynthesisExternalValidationForResults(
   results: readonly ResearchResult[],
 ): void {
   const external = value.completeness.external_validation;
-  const sourceValues = qualifiedResearchSourceCatalog(value.result_refs, results).map(({ source }) => source);
-  const externalSourcesByLocator = new Map<string, (typeof sourceValues)[number]>();
+  const sources: ResearchSourceRef[] = [];
+  const byLocator = new Map<string, ResearchSourceRef>();
 
-  for (const source of sourceValues.filter((entry) => entry.source_kind === 'external')) {
-    const prior = externalSourcesByLocator.get(source.locator);
+  for (const { source } of qualifiedResearchSourceCatalog(value.result_refs, results)) {
+    if (source.source_kind !== 'external') {
+      sources.push(source);
+      continue;
+    }
+
+    const prior = byLocator.get(source.locator);
 
     if (prior && prior.independence_group !== source.independence_group)
       fail('shared external locator has conflicting independence metadata', 'GAP-WVP-INDEPENDENCE-001');
-    externalSourcesByLocator.set(source.locator, source);
+    byLocator.set(source.locator, source);
   }
 
-  const externalSources = [...externalSourcesByLocator.values()];
   const activationTrigger = value.instruction_activation.trigger;
+  const externalSignal = needsExternalSources(byLocator.size > 0, activationTrigger);
+  const counted = externalSignal ? [...byLocator.values()] : sources;
 
-  const externalSignal =
-    externalSources.length > 0 || ['external_fact', 'api_assumption', 'provider_change'].includes(activationTrigger);
-
-  const countedSources = externalSignal ? externalSources : sourceValues;
-
-  if (externalSignal && (external.required !== true || external.status === 'not_required'))
-    fail('external research requires web validation', 'GAP-WVP-REQUIRED-001');
-
-  if (!external.required) return;
-
-  if (countedSources.length !== external.source_count)
-    fail('external_validation source_count does not match counted sources', 'GAP-WVP-SOURCE-COUNT-001');
-
-  if (external.status !== 'pass') return;
-  const topic = value.topic + ' ' + activationTrigger;
-  const minimum = /security|architecture|compliance/i.test(topic) ? 3 : Math.max(2, external.minimum_sources);
-
-  if (countedSources.length < minimum)
-    fail('web validation requires more independent sources', 'GAP-WVP-SOURCE-COUNT-001');
-  const groups = new Set(countedSources.map((source) => source.independence_group ?? source.source_id));
-
-  if (groups.size < minimum) fail('web validation requires independent source groups', 'GAP-WVP-INDEPENDENCE-001');
-
-  if (external.live_check !== true && ['api_assumption', 'provider_change'].includes(activationTrigger))
-    fail('live API/provider check required', 'GAP-WVP-LIVE-CHECK-001');
+  validateExternalEvidence(external, {
+    externalSignal,
+    activationTrigger,
+    topic: value.topic + ' ' + activationTrigger,
+    count: counted.length,
+    groupCount: () => new Set(counted.map((source) => source.independence_group ?? source.source_id)).size,
+  });
 }
 
 function restoreAtomic(root: string, relative: string, content: string | null): void {

@@ -10,6 +10,7 @@ import {
   validateSynthesisExternalValidationForResults,
   validateSynthesisReferencesForResults,
 } from '../src/research-decision.ts';
+import { validateSynthesisExternalValidationForResults as checkExternal } from '../src/research-journal-contract.ts';
 import {
   qualifyLegacySynthesisRecord,
   qualifiedResearchSourceCatalog,
@@ -382,6 +383,17 @@ test('shared official citations retain qualified aliases and count unique extern
 
   expect(() => validateSynthesisExternalValidationForResults(inflatedCount, results)).toThrow('source_count');
 
+  const blocked = {
+    ...inflatedCount,
+    completeness: {
+      ...inflatedCount.completeness,
+      external_validation: { ...inflatedCount.completeness.external_validation, status: 'blocked' },
+    },
+  } satisfies ResearchSynthesis;
+
+  expect(() => checkExternal(blocked, results)).toThrow('source_count');
+  expect(() => checkExternal({ ...value, topic: 'architecture' }, results)).toThrow('more independent sources');
+
   const conflicting = [
     results[0]!,
     result('two', '2'.repeat(64), [{ ...sources[0]!, independence_group: 'inflated-group' }, sources[1]!]),
@@ -394,7 +406,9 @@ test('shared official citations retain qualified aliases and count unique extern
     source_refs: entry.source_refs.map((researchSource) => ({ ...researchSource, independence_group: 'one-group' })),
   }));
 
-  expect(() => validateSynthesisExternalValidationForResults(value, oneGroup)).toThrow('independent source groups');
+  const api = { ...value, instruction_activation: { ...value.instruction_activation, trigger: 'api_assumption' } };
+  expect(() => validateSynthesisExternalValidationForResults(api, oneGroup)).toThrow('independent source groups');
+  expect(() => validateSynthesisExternalValidationForResults(api, results)).toThrow('live API/provider check');
   expect(() =>
     validateSynthesisReferencesForResults(value, [
       result('one', '1'.repeat(64), [sources[0]!, sources[0]!]),
