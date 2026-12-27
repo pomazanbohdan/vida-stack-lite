@@ -334,94 +334,90 @@ function expectNativeRefusal(
   }
 }
 
-test(
-  'refuses unavailable or changed native capture observations without effects',
-  async () => {
-    await withCaptureRepository('clean-init-capture-freshness-', (root) => {
-      const packageBinding = spyOn(initCore, 'captureInitializationRuntimeBinding').mockReturnValue({
-        version: '1.0.0',
-        bundle_identity: 'fixture-runtime-package',
-        resource_digest: 'a'.repeat(64),
+test('refuses unavailable or changed native capture observations without effects', async () => {
+  await withCaptureRepository('clean-init-capture-freshness-', (root) => {
+    const packageBinding = spyOn(initCore, 'captureInitializationRuntimeBinding').mockReturnValue({
+      version: '1.0.0',
+      bundle_identity: 'fixture-runtime-package',
+      resource_digest: 'a'.repeat(64),
+    });
+
+    try {
+      const { config, configPath, project } = configureNestedProject(root);
+
+      const request = captureRequest(root, 'fixture=packages/fixture');
+
+      const configBefore = readFileSync(configPath);
+      const managedPath = path.join(root, 'AGENTS.md');
+      const managedBefore = readFileSync(managedPath);
+      const expectRefusal = expectNativeRefusal.bind(null, request);
+
+      expectRefusal('native verified single-file capture is unavailable', (owner) => {
+        const { observeFileIdentity: _identity, observeReadOnlyFileIdentity: _readOnly, ...withoutIdentity } = owner;
+
+        return withoutIdentity;
       });
 
-      try {
-        const { config, configPath, project } = configureNestedProject(root);
+      expectRefusal('read-only identity denied', (owner) => ({
+        ...owner,
+        observeReadOnlyFileIdentity() {
+          throw new Error('read-only identity denied');
+        },
+      }));
 
-        const request = captureRequest(root, 'fixture=packages/fixture');
+      let fileObservations = 0;
+      expectRefusal('file identity or parent changed during capture', (owner) => ({
+        ...owner,
+        observeReadOnlyFileIdentity(target, label) {
+          const observe = owner.observeReadOnlyFileIdentity ?? owner.observeFileIdentity;
 
-        const configBefore = readFileSync(configPath);
-        const managedPath = path.join(root, 'AGENTS.md');
-        const managedBefore = readFileSync(managedPath);
-        const expectRefusal = expectNativeRefusal.bind(null, request);
+          if (!observe) throw new Error('fixture file identity capability is missing');
+          const identity = observe(target, label);
 
-        expectRefusal('native verified single-file capture is unavailable', (owner) => {
-          const { observeFileIdentity: _identity, observeReadOnlyFileIdentity: _readOnly, ...withoutIdentity } = owner;
+          if (target === 'AGENTS.md' && label === 'clean initialization file' && ++fileObservations === 2)
+            return identity + ':fixture-changed';
 
-          return withoutIdentity;
-        });
+          return identity;
+        },
+      }));
+      expect(fileObservations).toBe(2);
 
-        expectRefusal('read-only identity denied', (owner) => ({
-          ...owner,
-          observeReadOnlyFileIdentity() {
-            throw new Error('read-only identity denied');
-          },
-        }));
+      let rootObservations = 0;
+      expectRefusal('project root changed during capture', (owner) => ({
+        ...owner,
+        directoryIdentity(target, label) {
+          const identity = owner.directoryIdentity(target, label);
 
-        let fileObservations = 0;
-        expectRefusal('file identity or parent changed during capture', (owner) => ({
-          ...owner,
-          observeReadOnlyFileIdentity(target, label) {
-            const observe = owner.observeReadOnlyFileIdentity ?? owner.observeFileIdentity;
+          if (target === '.' && label === 'clean initialization root' && ++rootObservations === 2)
+            return identity + ':fixture-changed';
 
-            if (!observe) throw new Error('fixture file identity capability is missing');
-            const identity = observe(target, label);
+          return identity;
+        },
+      }));
+      expect(rootObservations).toBe(2);
 
-            if (target === 'AGENTS.md' && label === 'clean initialization file' && ++fileObservations === 2)
-              return identity + ':fixture-changed';
+      const plan = captureConsumerCleanInitializationV2(request);
+      expect(plan.preserved.some((entry) => entry.path === 'AGENTS.md')).toBe(true);
+      expect(readFileSync(configPath)).toEqual(configBefore);
+      expect(readFileSync(managedPath)).toEqual(managedBefore);
+      expectNoInitializationEffects(root);
 
-            return identity;
-          },
-        }));
-        expect(fileObservations).toBe(2);
+      const unsafe = structuredClone(config);
+      unsafe.repository.policy = 'docs/./policy.json';
+      expect(() => consumerCleanInitializationProtectedPaths(unsafe)).toThrow('configured protected path is invalid');
 
-        let rootObservations = 0;
-        expectRefusal('project root changed during capture', (owner) => ({
-          ...owner,
-          directoryIdentity(target, label) {
-            const identity = owner.directoryIdentity(target, label);
-
-            if (target === '.' && label === 'clean initialization root' && ++rootObservations === 2)
-              return identity + ':fixture-changed';
-
-            return identity;
-          },
-        }));
-        expect(rootObservations).toBe(2);
-
-        const plan = captureConsumerCleanInitializationV2(request);
-        expect(plan.preserved.some((entry) => entry.path === 'AGENTS.md')).toBe(true);
-        expect(readFileSync(configPath)).toEqual(configBefore);
-        expect(readFileSync(managedPath)).toEqual(managedBefore);
-        expectNoInitializationEffects(root);
-
-        const unsafe = structuredClone(config);
-        unsafe.repository.policy = 'docs/./policy.json';
-        expect(() => consumerCleanInitializationProtectedPaths(unsafe)).toThrow('configured protected path is invalid');
-
-        project.code_selectors = ['**/*.ts'];
-        writeFileSync(configPath, stringify(config));
-        const broadConfig = readFileSync(configPath);
-        expect(() => captureConsumerCleanInitializationV2(request)).toThrow('protected archive source or target');
-        expect(readFileSync(configPath)).toEqual(broadConfig);
-        expect(readFileSync(managedPath)).toEqual(managedBefore);
-        expectNoInitializationEffects(root);
-      } finally {
-        packageBinding.mockRestore();
-      }
-    });
-  },
-  process.platform === 'win32' ? 30_000 : 5_000,
-);
+      project.code_selectors = ['**/*.ts'];
+      writeFileSync(configPath, stringify(config));
+      const broadConfig = readFileSync(configPath);
+      expect(() => captureConsumerCleanInitializationV2(request)).toThrow('protected archive source or target');
+      expect(readFileSync(configPath)).toEqual(broadConfig);
+      expect(readFileSync(managedPath)).toEqual(managedBefore);
+      expectNoInitializationEffects(root);
+    } finally {
+      packageBinding.mockRestore();
+    }
+  });
+});
 
 test('refuses an explicit repository-root project without changing managed inputs', async () => {
   await withCaptureRepository('clean-init-capture-root-', (root) => {
