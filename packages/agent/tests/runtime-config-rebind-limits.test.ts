@@ -31,6 +31,18 @@ import {
 
 registerRuntimeConfigFixtureCleanup();
 
+test('rebind seed rejects changed schemas in later roots before writing Host rows', () => {
+  seedState(fixture());
+
+  for (const name of ['work-state', 'coordination-ledger']) {
+    const f = fixture();
+    const before = databaseState(f);
+    f.put(`${f.bundle}/schemas/${name}.v1.schema.json`, json({ not: {} }));
+    expect(() => seedState(f)).toThrow(`fixture ${name} invalid`);
+    expect(databaseState(f)).toEqual(before);
+  }
+});
+
 function workRow(db: Database, workspace: string) {
   return requiredSqliteRow(
     db

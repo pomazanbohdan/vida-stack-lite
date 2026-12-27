@@ -2496,6 +2496,50 @@ export function fence(f: RuntimeFixture) {
   return withDatabase(f, (db) => new HostStateStore(db, f.workspace).readMaintenanceFence());
 }
 
+function compileSeedSchema(ajv: Ajv2020, name: string, text: string) {
+  const schema = checkedRecord(parseFixtureJson(text), `fixture ${name} schema`);
+  const validate = ajv.compile(schema);
+
+  return {
+    text,
+    schema,
+    check(value: WorkState | CoordinationLedger) {
+      if (!validate(value)) throw Error(`fixture ${name} invalid: ${JSON.stringify(validate.errors)}`);
+    },
+  };
+}
+
+type SeedSchema = ReturnType<typeof compileSeedSchema>;
+
+let seedSchemas: { work: SeedSchema; ledger: SeedSchema } | undefined;
+
+function validateSeed(f: RuntimeFixture, work: WorkState, ledger: CoordinationLedger) {
+  const read = (name: string) => readFileSync(path.join(f.root, `${f.bundle}/schemas/${name}.v1.schema.json`), 'utf8');
+  const prior = seedSchemas;
+  const workText = read('work-state');
+  let compiler: Ajv2020 | undefined;
+  let workSchema: SeedSchema;
+
+  if (prior?.work.text === workText) workSchema = prior.work;
+  else {
+    compiler = new Ajv2020({ allErrors: true });
+    workSchema = compileSeedSchema(compiler, 'work-state', workText);
+  }
+
+  workSchema.check(work);
+
+  const ledgerText = read('coordination-ledger');
+
+  if (prior?.work === workSchema && prior.ledger.text === ledgerText) return prior.ledger.check(ledger);
+
+  // Preserve cross-schema references and duplicate ID checks on every ledger compilation.
+  compiler ??= new Ajv2020({ allErrors: true }).addSchema(workSchema.schema);
+
+  const ledgerSchema = compileSeedSchema(compiler, 'coordination-ledger', ledgerText);
+  ledgerSchema.check(ledger);
+  seedSchemas = { work: workSchema, ledger: ledgerSchema };
+}
+
 export function seedState(
   f: RuntimeFixture,
   {
@@ -2688,23 +2732,7 @@ export function seedState(
     retirements: [],
   };
 
-  const ajv = new Ajv2020({ allErrors: true });
-
-  const schemaCases: readonly [string, unknown][] = [
-    ['work-state', work],
-    ['coordination-ledger', ledger],
-  ];
-
-  for (const [name, value] of schemaCases) {
-    const schema = checkedRecord(
-      parseFixtureJson(readFileSync(path.join(f.root, `${f.bundle}/schemas/${name}.v1.schema.json`), 'utf8')),
-      `fixture ${name} schema`,
-    );
-
-    const validate = ajv.compile(schema);
-
-    if (!validate(value)) throw Error(`fixture ${name} invalid: ${JSON.stringify(validate.errors)}`);
-  }
+  validateSeed(f, work, ledger);
 
   withDatabase(f, (db) => {
     const insert = db.query('INSERT INTO agent_host_state VALUES(?,?,?,?,?,?)');

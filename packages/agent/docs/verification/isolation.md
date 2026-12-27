@@ -651,6 +651,11 @@ Local installed-layout rebind fixtures copy the four schemas used by the
 historical fixture from the executing package into each fresh root. Keep
 full Source inventory and external bundle selection independent of this
 subset. A case exercising another installed schema needs its real bytes.
+Rebind seed setup rereads both schemas and validates both records before
+inserting rows. It keeps one compiled validator pair keyed by the decoded
+schema texts. A WorkState change invalidates both validators because the
+ledger compiler shares the WorkState schema registry. A ledger-only change
+rebuilds the ledger validator with the current WorkState schema registered.
 
 Shared fixture helpers export an explicit hook-registration function; each test
 file calls it once in its own top-level or owning suite scope. With
