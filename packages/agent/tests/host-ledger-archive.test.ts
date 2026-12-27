@@ -226,19 +226,25 @@ test('capture retry inspects released claims even when a later archive reuses ID
   withArchiveDatabase((database) => {
     const { receipt } = fixture(database);
 
-    const later = {
+    const releasedAt = (revision: number): CoordinationLedger => ({
       ...historical,
-      revision: 13,
+      revision,
       open_generation: 2,
       next_sequence: 3,
       tickets: historical.tickets.map((ticket) => ({ ...ticket, generation: 2, sequence: 2 })),
       claims: historical.claims.map((claim) => ({ ...claim, generation: 2 })),
       operations: historical.operations.map((operation) => ({
         ...operation,
-        from_ledger_revision: 12,
-        to_ledger_revision: 13,
+        from_ledger_revision: revision - 1,
+        to_ledger_revision: revision,
       })),
-    };
+    });
+
+    const premature = releasedAt(historical.revision + 1);
+    const later = releasedAt(13);
+
+    expect(() => coordinationLedgerJson(premature)).not.toThrow();
+    expect(() => assertStoppedReleaseContinuity(database, workspace_id, historical, premature)).toThrow(/continuity/u);
 
     const append = (ledger: CoordinationLedger, operation_id: string, maintenance_generation: number) => {
       const successor = rolloverSuccessor(ledger);

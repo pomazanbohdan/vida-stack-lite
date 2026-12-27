@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { canonicalJson, canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../contracts/public-ingress.js';
 import {
   coordinationLedgerDigest,
+  coordinationLedgerJson,
   validateCoordinationLedgerV1,
   type CoordinationLedger,
 } from '../contracts/envelopes.js';
@@ -354,7 +355,9 @@ export function assertStoppedReleaseContinuity(
       next.open_generation !== prior.open_generation + 1 + next.contours.length ||
       next.contours.some(
         (contour, index) => contour.generation !== prior.open_generation + 1 + index || contour.frozen !== true,
-      )
+      ) ||
+      (next.revision === prior.revision + 1 &&
+        coordinationLedgerJson(next) !== coordinationLedgerJson(rolloverSuccessor(prior)))
     )
       throw new Error('stopped release archive continuity differs');
 
