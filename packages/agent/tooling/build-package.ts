@@ -113,6 +113,21 @@ async function filesUnder(directory: string, depth = 0, counter = { paths: 0 }):
   return result;
 }
 
+async function packageTypeScriptCli(root: string): Promise<string> {
+  const relative = 'node_modules/typescript/bin/tsc';
+  const file = path.join(root, relative);
+
+  try {
+    if ((await stat(file)).isFile()) return file;
+  } catch (error) {
+    if (!isRecord(error) || (error.code !== 'ENOENT' && error.code !== 'ENOTDIR')) throw error;
+  }
+
+  throw new Error(
+    `SDK declarations require package-local TypeScript at ${relative}. Install dependencies from packages/agent/bun.lock before building.`,
+  );
+}
+
 // Both callers run in a dedicated build CLI. Bun emits module labels relative to its process cwd.
 async function formCapturedPackage(candidateRoot: string) {
   const previous = process.cwd();
@@ -156,7 +171,7 @@ async function emitCapturedPackage(candidateRoot: string) {
   if (bunVersion !== readPin(candidateRoot))
     throw new Error('SDK declaration emission requires the package-selected Bun.');
   checkManifest(candidateRoot, bunVersion);
-  const typescriptCli = path.join(candidateRoot, 'node_modules/typescript/bin/tsc');
+  const typescriptCli = await packageTypeScriptCli(candidateRoot);
 
   const declarationResult = spawnSync(
     process.execPath,
@@ -447,6 +462,7 @@ async function buildPackage(root: string, identity: ReturnType<typeof sdkBuildRe
 
   if (Bun.version !== readPin(root)) throw new Error('SDK formation requires the package-selected Bun.');
   checkManifest(root, Bun.version);
+  await packageTypeScriptCli(root);
   const rootIdentity = ownedDirectoryIdentity(root);
   const inputs = await captureSdkFormationInputs(root);
   const temporaryParent = path.join(root, '.tmp');
@@ -568,6 +584,7 @@ export async function buildSdkTestInputsFromCapturedInputs(
       throw new Error('Captured SDK formation input path is invalid: ' + file);
   }
 
+  await packageTypeScriptCli(root);
   const inputs = ownedInputs;
   const temporaryParent = path.join(root, '.tmp');
   resourceDirectory(temporaryParent, true);

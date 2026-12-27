@@ -73,6 +73,17 @@ registrations. New files must fit. Changing a file already over a limit must
 shrink it: no exceeded measure grows and at least one decreases. Platform skips that the suite already declares
 do not block a task; adding a disabled case still does.
 
+## Package dependencies
+
+The SDK builder and pre-commit snapshot use `packages/agent/node_modules`.
+For a clean Windows build, follow the [producer workflow](../../.github/workflows/agent-native-delivery.yml).
+Copy the package into an isolated directory with no parent workspace manifest.
+From the package directory run `bun install --frozen-lockfile --ignore-scripts --linker=hoisted --backend=copyfile`
+with the pinned Bun. Restore the rest of the workspace in the copy after installation.
+Keep both lockfiles unchanged. SDK declarations require the package's
+`node_modules/typescript/bin/tsc`. A workspace-only install or a compiler on
+`PATH` cannot supply that input.
+
 ## Full test run
 
 From `packages/agent`, use `bun run test` or `bun run test:targeted ./tests/...`.

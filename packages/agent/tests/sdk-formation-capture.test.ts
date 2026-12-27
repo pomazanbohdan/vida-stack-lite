@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { captureSdkFormationInputs, projectSdkFormationInputBytes } from '../tooling/build-package.ts';
+import {
+  buildSdkTestInputsFromCapturedInputs,
+  captureSdkFormationInputs,
+  projectSdkFormationInputBytes,
+} from '../tooling/build-package.ts';
 import { linkFixturePath, writeFixtureFile } from '../tooling/admission-gate-fixture.js';
 import { readPin } from '../bin/bun.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
@@ -17,9 +21,9 @@ import { assertCurrentCoverageSdkFreshness } from '../tooling/run-bun-coverage.t
 
 const ownedRoots: string[] = [];
 
-function fixtureRoot(): string {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'sdk-formation-capture-'));
-  ownedRoots.push(root);
+function fixtureRoot(parent = os.tmpdir()): string {
+  const root = mkdtempSync(path.join(parent, 'sdk-formation-capture-'));
+  ownedRoots.unshift(root);
 
   const write = (relative: string, contents: string): void => writeFixtureFile(root, relative, contents);
 
@@ -128,6 +132,30 @@ function expectProjection(projected: ReadonlyMap<string, Buffer>, captured: Read
 }
 
 describe('SDK formation capture projection', () => {
+  test('a workspace compiler cannot replace package TypeScript before SDK staging', async () => {
+    const workspace = fixtureRoot();
+    const root = fixtureRoot(workspace);
+    const pin = readPin();
+    const compiler = 'node_modules/typescript/bin/tsc';
+    writeFixtureFile(workspace, compiler, 'throw Error("workspace compiler ran")');
+    writeFixtureFile(
+      root,
+      'package.json',
+      JSON.stringify({ files: [], packageManager: 'bun@' + pin, engines: { bun: pin } }),
+    );
+    const inputs = await captureSdkFormationInputs(root);
+
+    for (const directory of ['', 'node_modules', compiler]) {
+      if (directory) mkdirSync(path.join(root, directory), { recursive: true });
+
+      await expectRejected(
+        () => buildSdkTestInputsFromCapturedInputs(root, inputs, () => 0),
+        /node_modules\/typescript\/bin\/tsc.*bun\.lock/u,
+      );
+      expect(existsSync(path.join(root, '.tmp'))).toBe(false);
+    }
+  });
+
   test.each([
     ['full', 'tests/sdk-package-compatibility.test.ts'],
     ['focused', 'tests/sdk-package-compatibility.test.ts'],

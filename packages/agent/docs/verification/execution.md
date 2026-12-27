@@ -694,7 +694,10 @@ and an affected caller pass do not establish a complete-run timing improvement.
 | Final applicable local matrix | `bun bin/bun.ts run local:candidate:pinned` |
 | Portable local subset | `bun bin/bun.ts run verify:portable:pinned` |
 
-`bun run test` selects four disjoint agent phases: ordinary tests, repair, HostState and run entrypoint. It does not build or install. `verify` is a local subset. It does not install dependencies or a bundle. `ci:pinned` is delivery preparation; run it only through the delivery lane.
+The [full test run](../../TESTING.md#full-test-run) discovers suites in both test
+roots and prepares the SDK before launching workers. The named phases remain
+available as subsets. `verify` runs a local subset without installing dependencies
+or a bundle. Run `ci:pinned` only through the delivery lane.
 
 `tests/clean-initialization-cli.test.ts` covers strict argument admission, public
 command registration, and direct CLI help, blocked output and read-only inspect
