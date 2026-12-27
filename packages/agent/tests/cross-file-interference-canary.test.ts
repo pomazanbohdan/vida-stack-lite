@@ -42,6 +42,13 @@ const [pinned, repair] = [gatePlan(gatePhases[0]), gatePlan(gatePhases[1])] as c
 const gates = [pinned, repair];
 
 test('gate phase scripts route the rebind family through the isolation runner', () => {
+  const live = 'tests/windows-live-attestation.test.ts';
+  const metadata = 'tests/windows-readonly-metadata.test.ts';
+  assert.deepEqual(targetedIsolationPlan([live, metadata]), [
+    { kind: 'isolated-file', files: [live] },
+    { kind: 'shared-pool', files: [metadata] },
+  ]);
+
   for (const { phase, script, files, plan } of gates) {
     assert.ok(
       script.includes('tooling/gate-isolation.ts'),

@@ -23,6 +23,7 @@ export const rebindIsolationFamily = [
   'tests/runtime-config-rebind-fixture-lifecycle.test.ts',
   'tests/bun/runtime-initialization.test.ts',
   'tests/standalone-resource-custody-contract.test.ts',
+  'tests/windows-live-attestation.test.ts',
 ];
 
 export const interferenceCanaryPair = [
