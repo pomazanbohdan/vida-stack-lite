@@ -2669,15 +2669,63 @@ function isVerifiedUnfencedStatus(status: 'held' | 'released' | null | 'unverifi
   return status !== 'held' && status !== 'unverified';
 }
 
-/** Historical rights come from the protected Work binding, never current YAML. */
+function retainedOperationDirectories(access: RebindSafeRepositoryAccess, workRoot: string, plannedId?: string) {
+  const directories = access.listFiles(workRoot, 'retained config operation directories');
+  const limit = 512;
 
+  const fits =
+    directories.length < limit ||
+    (directories.length === limit && (plannedId === undefined || directories.includes(plannedId)));
+
+  requireRebind(fits, 'retained config operation directory bound exceeded');
+
+  return directories;
+}
+
+/** Historical rights come from the protected Work binding, never current YAML. */
 function historicalConfigResolver(
   root: string,
   config: RebindAgentRuntimeConfig,
   workspace: string,
+  plannedId?: string,
 ): (expectedDigest: string) => RebindAgentRuntimeConfig {
   const configurations = new Map([[runtimeConfigDigest(config), config]]);
   let loaded = false;
+
+  function loadDirectory(access: RebindSafeRepositoryAccess, directory: string, id: string) {
+    const retainedOperations: readonly (readonly [string, boolean])[] = [
+      [operationName, false],
+      [deliveryOperationName, true],
+    ];
+
+    for (const [name, delivery] of retainedOperations) {
+      const reference = path.posix.join(directory, name);
+
+      if (!access.fileExists(reference, 'retained config operation')) continue;
+      const { value } = readOperation(access, reference, id, root, delivery);
+
+      if (value.phase !== 'applied' || value.maintenance_released !== true) continue;
+      requireRebind(
+        value.plan.workspace_id === workspace && value.plan.repository_id === config.repository.repository_id,
+        'retained historical config operation belongs to another workspace',
+      );
+
+      const versions: readonly (readonly [string, string])[] = [
+        [value.plan.baseline_yaml, value.plan.old_config_digest],
+        [value.plan.target_yaml, value.plan.target_config_digest],
+      ];
+
+      for (const [yaml, digest] of versions) {
+        const original = validateRuntimeConfigRepairTargetBytes(Buffer.from(yaml), root);
+        requireRebind(
+          runtimeConfigDigest(original) === digest &&
+            original.repository.repository_id === config.repository.repository_id,
+          'retained historical config bytes differ from their binding',
+        );
+        configurations.set(digest, original);
+      }
+    }
+  }
 
   return (expectedDigest) => {
     const cached = configurations.get(expectedDigest);
@@ -2687,8 +2735,7 @@ function historicalConfigResolver(
     if (!loaded) {
       loaded = true;
       const access = requireSafeRepositoryAccess(root);
-      const directories = access.listFiles(config.control.work_root, 'retained config operation directories');
-      requireRebind(directories.length <= 512, 'retained config operation directory bound exceeded');
+      const directories = retainedOperationDirectories(access, config.control.work_root, plannedId);
 
       for (const id of directories) {
         if (!identifier.test(id)) continue;
@@ -2698,38 +2745,7 @@ function historicalConfigResolver(
         if (!info.isDirectory() || info.isSymbolicLink()) continue;
         access.assertDirectory(directory, 'retained config operation directory');
 
-        const retainedOperations: readonly (readonly [string, boolean])[] = [
-          [operationName, false],
-          [deliveryOperationName, true],
-        ];
-
-        for (const [name, delivery] of retainedOperations) {
-          const reference = path.posix.join(directory, name);
-
-          if (!access.fileExists(reference, 'retained config operation')) continue;
-          const { value } = readOperation(access, reference, id, root, delivery);
-
-          if (value.phase !== 'applied' || value.maintenance_released !== true) continue;
-          requireRebind(
-            value.plan.workspace_id === workspace && value.plan.repository_id === config.repository.repository_id,
-            'retained historical config operation belongs to another workspace',
-          );
-
-          const versions: readonly (readonly [string, string])[] = [
-            [value.plan.baseline_yaml, value.plan.old_config_digest],
-            [value.plan.target_yaml, value.plan.target_config_digest],
-          ];
-
-          for (const [yaml, digest] of versions) {
-            const original = validateRuntimeConfigRepairTargetBytes(Buffer.from(yaml), root);
-            requireRebind(
-              runtimeConfigDigest(original) === digest &&
-                original.repository.repository_id === config.repository.repository_id,
-              'retained historical config bytes differ from their binding',
-            );
-            configurations.set(digest, original);
-          }
-        }
+        loadDirectory(access, directory, id);
       }
     }
 
@@ -2747,6 +2763,7 @@ export function currentState(
   config: RebindAgentRuntimeConfig,
   existingStore?: RebindHostStateStore | null,
   maintenanceReceipt?: RebindInspectionReceipt,
+  plannedId?: string,
 ): string {
   const hostRows = checkedRows(db, 'agent_host_state', workspace);
 
@@ -2768,7 +2785,7 @@ export function currentState(
 
   const mastraRows = checkedRows(db, 'agent_host_mastra_session_ledger', workspace);
   const frozen = [];
-  const originalConfig = historicalConfigResolver(root, config, workspace);
+  const originalConfig = historicalConfigResolver(root, config, workspace, plannedId);
   let terminalReceiptStore = existingStore;
 
   for (const row of mastraRows) {
@@ -2994,7 +3011,7 @@ function frozenPlan(
     target_config_digest: runtimeConfigDigest(target.config),
     initialization_schema_digest: schemaDigest,
     ...binding,
-    state_digest: currentState(db, receipt.value.workspace_id, root, config),
+    state_digest: currentState(db, receipt.value.workspace_id, root, config, undefined, undefined, request.operationId),
     token: randomUUID(),
   };
 

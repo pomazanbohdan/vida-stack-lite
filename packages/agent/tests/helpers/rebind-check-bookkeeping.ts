@@ -2,7 +2,7 @@ import { expect } from 'bun:test';
 import { expectRejection } from './expect-rejection.ts';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { currentState } from '../../bin/runtime-config-rebind.ts';
 import { loadRuntimeConfig, parseRuntimeConfigYaml } from '../../src/config/runtime-config.ts';
@@ -244,6 +244,14 @@ const useBoundConfig = async () => {
   await expectProfilePlanRefusal(f.root, /historical config bytes differ/, nextOperation);
   expect(databaseState(f)).toEqual(before);
   f.put(priorPath, priorBytes);
+
+  const work = path.join(f.root, '.agent/work');
+  const available = 512 - readdirSync(work).length;
+
+  for (let i = 0; i < available; i++) mkdirSync(path.join(work, `.capacity-${i}`));
+  await expectProfilePlanRefusal(f.root, /directory bound exceeded/, nextOperation);
+  expect(databaseState(f)).toEqual(before);
+  renameSync(path.join(work, '.capacity-0'), path.join(work, nextOperation));
   const nextApproval = await approveProfilePlan(f.root, nextOperation);
 
   const second = checkedCliObject(
