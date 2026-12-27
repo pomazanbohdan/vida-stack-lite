@@ -1,3 +1,4 @@
+import { withTempRoot } from './helpers/temp-root.ts';
 import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -138,35 +139,25 @@ test('SDK package publication inventories contain every captured schema at sourc
 });
 
 test('SDK compatibility manifest omits the root lock and tests while retaining the portable lock', () => {
-  const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-lock-projection-'));
-
-  try {
+  withTempRoot('vida-sdk-lock-projection-', (temporary) => {
     writeManifest(temporary, versions, versions.npm, ['bun.lock', 'dist/portable/bun.lock', 'tests', 'tests/**']);
     const { value } = sdkCompatibilityManifest({ root: temporary });
     expect(value.files).not.toContain('bun.lock');
     expect(value.files).toContain('dist/portable/bun.lock');
     expect(value.files).not.toContain('tests');
     expect(value.files).not.toContain('tests/**');
-  } finally {
-    rmSync(temporary, { recursive: true, force: true });
-  }
+  });
 });
 
 test('SDK compatibility manifest accepts npm whole-major x-ranges', () => {
-  const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-engine-range-'));
-
-  try {
+  withTempRoot('vida-sdk-engine-range-', (temporary) => {
     writeManifest(temporary, versions, versions.npm);
     expect(sdkCompatibilityManifest({ root: temporary }).value.engines.npm).toBe(versions.npm);
-  } finally {
-    rmSync(temporary, { recursive: true, force: true });
-  }
+  });
 });
 
 test('SDK compatibility manifest rejects malformed consumer engine metadata before package checks', () => {
-  const temporary = mkdtempSync(path.join(tmpdir(), 'vida-sdk-engine-range-'));
-
-  try {
+  withTempRoot('vida-sdk-engine-range-', (temporary) => {
     for (const specification of ['012.x', '12.2.x', '12.x-beta', '>=12', '', undefined]) {
       writeManifest(temporary, versions, specification);
       expect(() => sdkCompatibilityManifest({ root: temporary })).toThrow(/engines\.npm/);
@@ -174,9 +165,7 @@ test('SDK compatibility manifest rejects malformed consumer engine metadata befo
 
     writeManifest(temporary, { ...versions, node: '26.x' }, versions.npm);
     expect(() => sdkCompatibilityManifest({ root: temporary })).toThrow(/engines\.node/);
-  } finally {
-    rmSync(temporary, { recursive: true, force: true });
-  }
+  });
 });
 
 test('SDK verification treats Node and npm engine declarations as consumer metadata', async () => {

@@ -1,8 +1,8 @@
+import { withTempRoot } from './temp-root.ts';
 import assert from 'node:assert/strict';
 import { expect } from 'bun:test';
 import type { SessionBridgeRequest } from '../../src/orchestration/mastra-session-bridge-contract.ts';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   addObservationForAction,
@@ -216,9 +216,7 @@ const checkScopedSnapshot = () => {
 };
 
 const checkSelectors = () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-run-selector-guards-'));
-
-  try {
+  withTempRoot('vida-run-selector-guards-', (root) => {
     const file = path.join(root, 'regular-file'),
       link = path.join(root, 'directory-link'),
       missing = path.join(root, 'missing');
@@ -255,9 +253,7 @@ const checkSelectors = () => {
     expect(isActiveRuntimeSelectorRecord(activeSelector)).toBe(true);
     expect(isActiveRuntimeSelectorRecord(null)).toBe(false);
     expect(() => recordField(null, 'schema')).toThrow('Cutover authority is invalid.');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 };
 
 const checkReadonlyPlan = async () => {

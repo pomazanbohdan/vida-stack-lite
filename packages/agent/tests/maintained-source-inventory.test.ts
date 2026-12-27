@@ -1,6 +1,6 @@
+import { withTempRoot } from './helpers/temp-root.ts';
 import { expect, test } from 'bun:test';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { createInitializationBundle } from './helpers/init-bundle.ts';
@@ -61,9 +61,7 @@ test('package selection retains literal metacharacters, exclusions and repeated 
 });
 
 test('initialization resource copying preserves sources and excludes exact custody sidecars', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-resource-copy-custody-'));
-
-  try {
+  withTempRoot('vida-resource-copy-custody-', (root) => {
     const source = path.join(root, 'source'),
       destination = path.join(root, 'consumer'),
       uuid = '01234567-89ab-cdef-0123-456789abcdef',
@@ -88,9 +86,7 @@ test('initialization resource copying preserves sources and excludes exact custo
     for (const file of retained) expect(readFileSync(path.join(bundle, file), 'utf8')).toBe(`${file}\n`);
 
     for (const file of excluded) expect(() => lstatSync(path.join(bundle, file))).toThrow(/ENOENT/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 function fixtureWriter(root: string) {
@@ -128,9 +124,7 @@ function writeRuntimeInventoryFixture(write: ReturnType<typeof fixtureWriter>): 
 }
 
 test('runtime executable inventory excludes lock reclaim metadata while retaining hidden schema sources', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-runtime-inventory-cas-'));
-
-  try {
+  withTempRoot('vida-runtime-inventory-cas-', (root) => {
     const write = fixtureWriter(root);
     writeRuntimeInventoryFixture(write);
     const uuid = '01234567-89ab-cdef-0123-456789abcdef';
@@ -185,15 +179,11 @@ test('runtime executable inventory excludes lock reclaim metadata while retainin
     expect(standaloneInputs).toContain('dist/schemas/runtime.schema.json');
 
     expect(inputs.map(snapshot)).toEqual(before);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test('maintained bin inventory lists each directory once for MJS and TS sources', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'maintained-source-inventory-'));
-
-  try {
+  withTempRoot('maintained-source-inventory-', (root) => {
     const write = fixtureWriter(root);
 
     write('package.json', JSON.stringify({ files: ['bin/**', '!bin/excluded/**'], bin: { vida: './bin/z.ts' } }));
@@ -235,9 +225,7 @@ test('maintained bin inventory lists each directory once for MJS and TS sources'
     expect(
       runtimeManifestExecutableInventory([{ path: 'bin/z.ts' }, { path: 'bin/a.mjs' }, { path: 'bin/readme.md' }]),
     ).toEqual(['bin/a.mjs', 'bin/z.ts']);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test('historical executable inventory preserves only tooling paths present in its selected manifest', () => {
@@ -257,9 +245,7 @@ test('historical executable inventory preserves only tooling paths present in it
 });
 
 test('captured inventory manifest selects Source without reopening a changed package file', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-captured-inventory-'));
-
-  try {
+  withTempRoot('vida-captured-inventory-', (root) => {
     mkdirSync(path.join(root, 'src'));
     mkdirSync(path.join(root, 'bin'));
     writeFileSync(path.join(root, 'src/first.ts'), 'export function first() {}');
@@ -268,7 +254,5 @@ test('captured inventory manifest selects Source without reopening a changed pac
     writeFileSync(path.join(root, 'package.json'), JSON.stringify({ files: ['src/second.ts'], bin: {} }));
     expect(maintainedSourceInventory(root, undefined, captured).mutationSources).toEqual(['src/first.ts']);
     expect(maintainedSourceInventory(root).mutationSources).toEqual(['src/second.ts']);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });

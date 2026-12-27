@@ -1,3 +1,4 @@
+import { withTempRoot } from '../helpers/temp-root.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { runInNewContext } from 'node:vm';
@@ -128,16 +129,12 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
     receipt.workspace_id,
   );
   const loadedConfig = loadRuntimeConfig(root);
-  const other = mkdtempSync(path.join(tmpdir(), 'vida-other-workspace-'));
-
-  try {
+  withTempRoot('vida-other-workspace-', (other) => {
     expect(expectReturned(() => deriveWorkspaceId(receipt.repository_id, other))).not.toBe(receipt.workspace_id);
     expect(() => readRuntimeInitializationAuthority(other, loadedConfig)).toThrow(
       'runtime config is not bound to the repository root',
     );
-  } finally {
-    rmSync(other, { recursive: true, force: true });
-  }
+  });
 
   invalidIdentity(() => deriveWorkspaceId('Invalid Repository ID', root));
   invalidIdentity(() => invokeWorkspaceIdentityAtJavaScriptBoundary(123, root));

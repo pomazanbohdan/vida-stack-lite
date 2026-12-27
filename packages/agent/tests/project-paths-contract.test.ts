@@ -1,5 +1,6 @@
+import { withTempRoot } from './helpers/temp-root.ts';
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -119,9 +120,7 @@ describe('session database path mapping', () => {
   });
 
   test('joins native absolute roots while mapping remains free of filesystem effects', () => {
-    const root = mkdtempSync(path.join(tmpdir(), 'vida-project-paths-'));
-
-    try {
+    withTempRoot('vida-project-paths-', (root) => {
       const absentRoot = path.join(root, 'not-created');
       expect(existsSync(absentRoot)).toBe(false);
       const handoff = sessionHandoffDatabasePath(absentRoot, validatedConfig);
@@ -131,9 +130,7 @@ describe('session database path mapping', () => {
         path.join(absentRoot, '.agent/work/mastra-workflows.v1.sqlite'),
       );
       expect(existsSync(absentRoot)).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test('joins the project database pointer beneath a native absolute repository root', () => {

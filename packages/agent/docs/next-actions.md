@@ -697,7 +697,7 @@ digest. Для знімка з диска прискорення не підтв
 
 Повторювані випадки у [project rebind](../tests/project-configuration-rebind-binding.test.ts), [service handoff](../tests/bun/service-operation-handoff.test.ts) і [fixture lifecycle](../tests/runtime-config-rebind-fixture-lifecycle.test.ts) переведено в таблиці зі збереженням назв і діагностики. У project rebind обидві версії квитанції звіряються з незалежним SHA-256 незмінних полів. Підміна `bundle_digest` у продуктовому обчисленні тепер спричиняє відмову тесту.
 
-1. [withRetainedRoot](../tests/helpers/retained-root.ts) очищає каталог після успіху й зберігає його після помилки у чотирьох асинхронних сценаріях. Перевести наступні групи з такими самими правилами. Для безумовного очищення додати `withTempRoot`. Розширити `untrusted-call.ts`.
+1. [withRetainedRoot](../tests/helpers/retained-root.ts) очищає каталог після успіху й зберігає його після помилки у чотирьох асинхронних сценаріях. Перевести наступні групи з такими самими правилами. У 24 синхронних сценаріях [withTempRoot](../tests/helpers/temp-root.ts) видаляє каталог і після успіху, і після помилки. Розширити `untrusted-call.ts`.
 2. Очікувані digest будувати незалежно через `node:crypto` над еталоном, складеним у тесті. Кількість виконаних сценаріїв не зменшується, кожна відмова зберігає своє повідомлення.
 
 #### Тести — файли без явного запуску

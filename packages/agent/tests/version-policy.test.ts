@@ -1,3 +1,4 @@
+import { withTempRoot } from './helpers/temp-root.ts';
 import assert from 'node:assert/strict';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,9 +41,7 @@ test(
 );
 
 test('release Source binding covers every maintained gate root', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-release-source-roots-'));
-
-  try {
+  withTempRoot('vida-release-source-roots-', (root) => {
     const files = [
       'package.json',
       'agent-runtime.config.v1.yaml',
@@ -65,9 +64,7 @@ test('release Source binding covers every maintained gate root', () => {
     }
 
     assert.equal(releaseSourceBinding(root).source_binding, original);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test('explicit disposition preparation accepts one safe proposal path and at most one version selector', () => {
@@ -98,9 +95,7 @@ test('explicit disposition preparation accepts one safe proposal path and at mos
 });
 
 test('disposition proposal reads stay inside the repository and require a bounded single-link regular file', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-release-disposition-'));
-
-  try {
+  withTempRoot('vida-release-disposition-', (root) => {
     const directory = path.join(root, '.tmp');
     mkdirSync(directory);
     const proposalPath = path.join(directory, 'proposal.json');
@@ -119,9 +114,7 @@ test('disposition proposal reads stay inside the repository and require a bounde
       flag: 'wx',
     });
     assert.throws(() => readDispositionProposal(root, '.tmp/oversized.json'), /unsafe/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test('release status reads the selected journal without provisioning scratch', async () => {

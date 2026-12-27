@@ -1,9 +1,8 @@
+import { withTempRoot } from './helpers/temp-root.ts';
 import { expect, mock, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
 import * as fsNamespace from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import * as runtimeConfig from '../src/config/runtime-config.js';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.js';
@@ -65,18 +64,14 @@ test('runtime package paths reuse the owned access and preserve live inventory p
 });
 
 test('runtime package paths reject a wrong root before calling its access methods', () => {
-  const unrelatedRoot = mkdtempSync(path.join(tmpdir(), 'runtime-package-access-reuse-'));
-
-  try {
+  withTempRoot('runtime-package-access-reuse-', (unrelatedRoot) => {
     const safeAccess = safeRepositoryAccess.requireSafeRepositoryAccess(unrelatedRoot);
     const { observedAccess, calls } = observeAccess(safeAccess);
     expect(() => runtimeConfig.runtimePackageCodePaths('runtime-package', observedAccess)).toThrow(
       'runtime package access root differs',
     );
     expect(calls()).toBe(0);
-  } finally {
-    rmSync(unrelatedRoot, { recursive: true, force: true });
-  }
+  });
 });
 
 // `mock.module` changes global module bindings; keep this test in a lightweight, exclusive coverage lane.

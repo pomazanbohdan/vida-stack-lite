@@ -1,3 +1,4 @@
+import { withTempRoot } from './helpers/temp-root.ts';
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import {
@@ -55,9 +56,7 @@ test('the Git snapshot rejects an ignored artifact before materializing staged f
 });
 
 test('the artifact gate requires local package builds to be cleaned and preserves shared outputs', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida package build '));
-
-  try {
+  withTempRoot('vida package build ', (root) => {
     const pkg = path.join(root, 'packages/agent');
     const localDist = path.join(pkg, 'dist');
     const shared = path.join(root, 'shared-dist');
@@ -76,15 +75,11 @@ test('the artifact gate requires local package builds to be cleaned and preserve
     expect(() => assertTemporaryArtifactBudget(root)).not.toThrow();
     expect(lstatSync(localDist).isSymbolicLink()).toBe(true);
     expect(readFileSync(path.join(shared, 'index.js'), 'utf8')).toBe('shared build');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test('the artifact gate rejects staged output and obsolete Bun caches while keeping the pinned cache', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida staged artifact '));
-
-  try {
+  withTempRoot('vida staged artifact ', (root) => {
     const pkg = path.join(root, 'packages/agent');
     const cache = path.join(root, 'packages/.tmp/vida-bun-cache/agent');
     const current = path.join(cache, '1.4.5');
@@ -122,15 +117,11 @@ test('the artifact gate rejects staged output and obsolete Bun caches while keep
       }),
     ).not.toThrow();
     expect(readFileSync(pinned, 'utf8')).toBe('retained');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test('scratch budget counts current files and trees without changing them or following links', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida scratch budget '));
-
-  try {
+  withTempRoot('vida scratch budget ', (root) => {
     const work = path.join(root, '.agent/work/lane');
     const scratch = path.join(root, '.lane-scratch');
     const outside = path.join(root, 'outside');
@@ -171,7 +162,5 @@ test('scratch budget counts current files and trees without changing them or fol
     );
     expect(readFileSync(second, 'utf8')).toBe('123');
     expect(readFileSync(path.join(outside, 'asset'), 'utf8')).toBe('foreign large bytes');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });

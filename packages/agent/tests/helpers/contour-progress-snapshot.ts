@@ -1,7 +1,7 @@
+import { withTempRoot } from './temp-root.ts';
 import path from 'node:path';
 import { expect } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import {
   contourAttempts as observe,
   mergeContourProgress as merge,
@@ -21,9 +21,7 @@ const { coverage, receipt, empty, jsonFile, mutation, oneOfActive } = data;
 
 export const cases = {
   'publication interruption after JSON commit is repaired by regenerating Markdown from the snapshot'() {
-    const root = mkdtempSync(path.join(tmpdir(), 'contour-publication-'));
-
-    try {
+    withTempRoot('contour-publication-', (root) => {
       recordContourReport(root, coverage(), '/retained/coverage.json');
       recordContourReport(root, mutation(), '/retained/mutation.json');
       const output = path.join(root, 'published');
@@ -35,14 +33,10 @@ export const cases = {
       run(['--output', output], root);
       expect(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8')).toBe(committed);
       expect(readFileSync(document, 'utf8')).toContain(oneOfActive);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   },
   'bounded publisher normalizes repeated immutable digests and reloads every over-limit attempt'() {
-    const root = mkdtempSync(path.join(tmpdir(), 'contour-compact-publication-'));
-
-    try {
+    withTempRoot('contour-compact-publication-', (root) => {
       const base = observe({ ...coverage(), run_id: 'large-0' }, receipt)[0]!;
 
       const sharedDigests = Array.from({ length: 224 }, (_, index) => ({
@@ -78,9 +72,7 @@ export const cases = {
         tools: sharedDigests,
         closure: sharedDigests,
       });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   },
   'compact contour snapshots reject modified catalog content and missing references'() {
     const attempt = observe(coverage(), receipt)[0]!;
@@ -168,9 +160,7 @@ export const cases = {
     expect(() => merge(extraCatalog, [])).toThrow('Compact contour snapshot has unreferenced evidence.');
   },
   'legacy mutation summary needs its captured descriptor and rejects a foreign descriptor without losing the snapshot'() {
-    const root = mkdtempSync(path.join(tmpdir(), 'contour-selection-'));
-
-    try {
+    withTempRoot('contour-selection-', (root) => {
       const raw = mutation();
       const binding = raw.partition_source_bindings[0]!;
 
@@ -213,14 +203,10 @@ export const cases = {
         'selection differs',
       );
       expect(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8')).toBe(before);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   },
   'file adapter merges independent producer outputs, publishes a snapshot and preserves it after input failure'() {
-    const root = mkdtempSync(path.join(tmpdir(), 'contour-progress-'));
-
-    try {
+    withTempRoot('contour-progress-', (root) => {
       recordContourReport(root, coverage(), '/retained/coverage.json');
       recordContourReport(root, mutation(), '/retained/mutation.json');
 
@@ -260,9 +246,7 @@ export const cases = {
         'Missing explicit contour snapshot',
       );
       expect(readFileSync(json, 'utf8')).toBe(before);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   },
   'compact snapshot repacking preserves admitted attempts without rescanning observation artifacts'() {
     data.verifiedFixture(

@@ -1,3 +1,4 @@
+import { withTempRoot } from './helpers/temp-root.ts';
 import { expect, spyOn, test } from 'bun:test';
 import {
   existsSync,
@@ -104,9 +105,7 @@ test('parent phase receipts distinguish completed intervals from the last starte
 });
 
 test('parent phase receipt write failure is visible without a fabricated completion', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-parent-timing-'));
-
-  try {
+  withTempRoot('vida-parent-timing-', (root) => {
     const receipt = path.join(root, 'timing.ndjson');
     const start = process.hrtime.bigint();
     const mark = fixtureTiming.createPublicCliFixturePhaseMarker(receipt, start);
@@ -116,9 +115,7 @@ test('parent phase receipt write failure is visible without a fabricated complet
     rmSync(receipt, { recursive: true });
     mark('workflow_setup', start + 25_000_000n);
     expect(readRecords(receipt)).toEqual([phaseRecord('workflow_setup', 25, 25)]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test('fixture-owned receipts retain the observed setup origin before their path exists', () => {

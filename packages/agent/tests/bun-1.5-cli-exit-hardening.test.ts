@@ -1,7 +1,7 @@
+import { withTempRoot } from './helpers/temp-root.ts';
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import '../bin/documentation-clear.ts';
 import '../tooling/check-fast.ts';
@@ -52,9 +52,7 @@ test('profile-workload flushes usage and timing errors before exiting nonzero', 
     expect(result.stdout).toBe('');
   }
 
-  const fixtureRoot = mkdtempSync(path.join(os.tmpdir(), 'profile-workload-empty-'));
-
-  try {
+  withTempRoot('profile-workload-empty-', (fixtureRoot) => {
     const xmlPath = path.join(fixtureRoot, 'empty.xml');
     writeFileSync(xmlPath, '<testsuites />');
 
@@ -64,15 +62,11 @@ test('profile-workload flushes usage and timing errors before exiting nonzero', 
     expect(emptyTimings.status).toBe(1);
     expect(existsSync(output)).toBe(false);
     expect(emptyTimings.stderr).toBe(`timings: no testcases found in: ${xmlPath}\n`);
-  } finally {
-    rmSync(fixtureRoot, { recursive: true, force: true });
-  }
+  });
 });
 
 test('test-shard forwards a --files-from list to the Bun test runner', () => {
-  const fixtureRoot = mkdtempSync(path.join(os.tmpdir(), 'test-shard-files-from-'));
-
-  try {
+  withTempRoot('test-shard-files-from-', (fixtureRoot) => {
     const probePath = path.join(fixtureRoot, 'probe.test.ts');
     const listPath = path.join(fixtureRoot, 'files.txt');
     writeFileSync(
@@ -87,9 +81,7 @@ test('test-shard forwards a --files-from list to the Bun test runner', () => {
     const missing = runCli(['tooling/test-shard.ts', '--files-from']);
     expect(missing.status).toBe(2);
     expect(missing.stderr).toBe('test-shard: --files-from expects a path\n');
-  } finally {
-    rmSync(fixtureRoot, { recursive: true, force: true });
-  }
+  });
 });
 
 test('check-fast reports a failed project check with a nonzero exit', () => {
@@ -99,9 +91,7 @@ test('check-fast reports a failed project check with a nonzero exit', () => {
 });
 
 test('lint-hash-baseline drains check output before exiting nonzero', () => {
-  const fixtureRoot = mkdtempSync(path.join(os.tmpdir(), 'lint-hash-baseline-'));
-
-  try {
+  withTempRoot('lint-hash-baseline-', (fixtureRoot) => {
     const lintPath = path.join(fixtureRoot, 'lint.json');
     const baselinePath = path.join(fixtureRoot, 'baseline.json');
     writeFileSync(lintPath, '{"diagnostics":[]}\n');
@@ -113,7 +103,5 @@ test('lint-hash-baseline drains check output before exiting nonzero', () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('check: errors=0 new=0 stale=1');
     expect(result.stdout.endsWith('\n')).toBe(true);
-  } finally {
-    rmSync(fixtureRoot, { recursive: true, force: true });
-  }
+  });
 });
