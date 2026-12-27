@@ -695,7 +695,9 @@ digest. Для знімка з диска прискорення не підтв
 
 У [Source preflight](../tests/source-preflight.test.ts) фікстура більше не визначає необхідність перевірки за продуктовим списком ризиків. Чотири прапорці завдання та високий ризик життєвого циклу перевіряються окремо з доказом і без нього. Усі 25 сценаріїв проходять, розмір файлу в межах лімітів.
 
-1. Додати `withRetainedRoot`/`withTempRoot` у `tests/helpers` і розширити `untrusted-call.ts`, переводити споживачів пакетами. Кластери `project-configuration-rebind-binding.test.ts:288–479`, `bun/service-operation-handoff.test.ts:1222–1663` і `runtime-config-rebind-fixture-lifecycle.test.ts:527–1317` зробити табличними з назвою й діагностикою кожного випадку.
+Повторювані випадки у [project rebind](../tests/project-configuration-rebind-binding.test.ts), [service handoff](../tests/bun/service-operation-handoff.test.ts) і [fixture lifecycle](../tests/runtime-config-rebind-fixture-lifecycle.test.ts) переведено в таблиці зі збереженням назв і діагностики. У project rebind обидві версії квитанції звіряються з незалежним SHA-256 незмінних полів. Підміна `bundle_digest` у продуктовому обчисленні тепер спричиняє відмову тесту.
+
+1. Додати `withRetainedRoot`/`withTempRoot` у `tests/helpers` і розширити `untrusted-call.ts`, переводити споживачів пакетами.
 2. Очікувані digest будувати незалежно через `node:crypto` над еталоном, складеним у тесті. Кількість виконаних сценаріїв не зменшується, кожна відмова зберігає своє повідомлення.
 
 #### Тести — файли без явного запуску

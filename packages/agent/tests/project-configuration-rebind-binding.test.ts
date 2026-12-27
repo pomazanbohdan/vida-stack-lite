@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -79,7 +80,7 @@ const operationId = 'fixture-rebind';
 const workspaceId = 'a'.repeat(64);
 
 function sha256(value: string): string {
-  return new Bun.CryptoHasher('sha256').update(value).digest('hex');
+  return createHash('sha256').update(value).digest('hex');
 }
 
 function inputs(prefix: string): ProjectConfigurationInputTexts {
@@ -249,15 +250,21 @@ test('initial activation accepts matching current config and exact input digests
   rmSync(root, { recursive: true, force: true });
 });
 
-function withBinding(check: (value: Fixture, verify: (inputs?: ProjectConfigurationInputTexts) => () => void) => void) {
+function withBinding(check: (value: Fixture, verify: () => () => void) => void) {
   const value = fixture();
 
-  const verify = (current = value.inputs) => {
+  const verify = () => {
     resign(value.operation);
     persist(value.root, value.operation);
 
     return () =>
-      assertCurrentProjectConfigurationBinding(value.access, value.config, value.inputDigest, value.receipt, current);
+      assertCurrentProjectConfigurationBinding(
+        value.access,
+        value.config,
+        value.inputDigest,
+        value.receipt,
+        value.inputs,
+      );
   };
 
   try {
@@ -276,75 +283,104 @@ test('completed project split rebind accepts exact operation, target inputs, and
     const baselineReceipt: unknown = JSON.parse(value.operation.plan.baseline_receipt);
 
     if (!isPlainRecord(baselineReceipt)) throw new Error('Expected a receipt beforeimage object');
-    expect(projectInitializationIdentityDigest(validateProjectInitializationReceipt(baselineReceipt))).toBe(
-      projectInitializationIdentityDigest({
-        ...value.receipt,
-        current_config_digest: value.operation.plan.baseline_inputs.config_digest,
-        current_input_digest: value.operation.plan.baseline_inputs.input_digest,
-        configuration_rebind_id: null,
-      }),
-    );
+
+    const immutableFields = [
+      'schema',
+      'version',
+      'provenance',
+      'repository_id',
+      'project_ids',
+      'workspace_id',
+      'bundle',
+      'bundle_digest',
+      'config_digest',
+      'input_digest',
+      'operation_id',
+      'database_path',
+      'configuration_inputs',
+      'project',
+      'agents',
+      'flows',
+      'prepared_artifacts',
+      'path',
+      'sha256',
+      'created_at',
+    ].sort();
+
+    const expected = sha256(JSON.stringify(value.receipt, immutableFields));
+    expect(projectInitializationIdentityDigest(validateProjectInitializationReceipt(baselineReceipt))).toBe(expected);
+    expect(projectInitializationIdentityDigest(value.receipt)).toBe(expected);
     expect(verify()).not.toThrow();
   });
 });
 
-test('completed rebind rejects a plan whose operation identity differs from its receipt pointer', () => {
-  withBinding((value, verify) => {
-    value.operation.plan.operation_id = 'different-operation';
-    expect(verify()).toThrow('operation identity differs');
-  });
-});
+const denials: [title: string, reason: string, change: (value: Fixture) => void][] = [
+  [
+    'completed rebind rejects a plan whose operation identity differs from its receipt pointer',
+    'operation identity differs',
+    (value) => {
+      value.operation.plan.operation_id = 'different-operation';
+    },
+  ],
+  [
+    'completed rebind rejects repository identity drift even when the plan is rehashed',
+    'repository differs',
+    (value) => {
+      value.operation.plan.repository_id = 'foreign-repository';
+    },
+  ],
+  [
+    'completed rebind rejects target input bytes that no longer match their frozen hash',
+    'input bytes differ',
+    (value) => {
+      value.operation.plan.target_inputs.project.text += '# changed\n';
+    },
+  ],
+  [
+    'completed rebind rejects a target input digest that does not bind its fixed text set',
+    'Project configuration rebind input digest differs',
+    (value) => {
+      value.operation.plan.target_inputs.input_digest = sha256('different input set');
+    },
+  ],
+  [
+    'completed rebind rejects current input text that differs from the frozen target set',
+    'Project text inputs differ from rebind target',
+    (value) => {
+      value.inputs = { ...value.inputs, flows: `${value.inputs.flows}# changed\n` };
+    },
+  ],
+  [
+    'completed rebind requires the applied phase',
+    'not applied',
+    (value) => {
+      value.operation.phase = 'fenced';
+    },
+  ],
+  [
+    'completed rebind requires maintenance to be released',
+    'maintenance is not released',
+    (value) => {
+      value.operation.maintenance_released = false;
+    },
+  ],
+  [
+    'completed rebind rejects a receipt beforeimage whose operation pointer did not advance',
+    'operation pointer did not advance',
+    (value) => {
+      const beforeReceipt: unknown = JSON.parse(value.operation.plan.baseline_receipt);
 
-test('completed rebind rejects repository identity drift even when the plan is rehashed', () => {
-  withBinding((value, verify) => {
-    value.operation.plan.repository_id = 'foreign-repository';
-    expect(verify()).toThrow('repository differs');
-  });
-});
+      if (!isPlainRecord(beforeReceipt)) throw new Error('Expected a receipt beforeimage object');
+      beforeReceipt.configuration_rebind_id = operationId;
+      value.operation.plan.baseline_receipt = JSON.stringify(beforeReceipt);
+    },
+  ],
+];
 
-test('completed rebind rejects target input bytes that no longer match their frozen hash', () => {
+test.each(denials)('%s', (_title, reason, change) => {
   withBinding((value, verify) => {
-    value.operation.plan.target_inputs.project.text += '# changed\n';
-    expect(verify()).toThrow('input bytes differ');
-  });
-});
-
-test('completed rebind rejects a target input digest that does not bind its fixed text set', () => {
-  withBinding((value, verify) => {
-    value.operation.plan.target_inputs.input_digest = sha256('different input set');
-    expect(verify()).toThrow('Project configuration rebind input digest differs');
-  });
-});
-
-test('completed rebind rejects current input text that differs from the frozen target set', () => {
-  withBinding((value, verify) => {
-    const changedInputs = { ...value.inputs, flows: `${value.inputs.flows}# changed\n` };
-    expect(verify(changedInputs)).toThrow('Project text inputs differ from rebind target');
-  });
-});
-
-test('completed rebind requires the applied phase', () => {
-  withBinding((value, verify) => {
-    value.operation.phase = 'fenced';
-    expect(verify()).toThrow('not applied');
-  });
-});
-
-test('completed rebind requires maintenance to be released', () => {
-  withBinding((value, verify) => {
-    value.operation.maintenance_released = false;
-    expect(verify()).toThrow('maintenance is not released');
-  });
-});
-
-test('completed rebind rejects a receipt beforeimage whose operation pointer did not advance', () => {
-  withBinding((value, verify) => {
-    const beforeReceipt: unknown = JSON.parse(value.operation.plan.baseline_receipt);
-
-    if (!isPlainRecord(beforeReceipt)) throw new Error('Expected a receipt beforeimage object');
-    beforeReceipt.configuration_rebind_id = operationId;
-    value.operation.plan.baseline_receipt = JSON.stringify(beforeReceipt);
-    expect(verify()).toThrow('operation pointer did not advance');
+    change(value);
+    expect(verify()).toThrow(reason);
   });
 });
 
