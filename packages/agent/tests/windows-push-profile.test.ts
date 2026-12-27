@@ -75,6 +75,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
     const environment = {
       ...process.env,
       GIT_DIR: path.join(fixture, 'foreign.git'),
+      GIT_COMMON_DIR: path.join(fixture, 'shared.git'),
       GIT_WORK_TREE: path.join(fixture, 'foreign-checkout'),
       GIT_INDEX_FILE: path.join(fixture, 'foreign-index'),
       VIDA_TEST_PROFILE_ENV: 'retained',
@@ -83,6 +84,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
     const childAssertions = [
       "import assert from 'node:assert/strict';",
       'assert.equal(process.env.GIT_DIR, undefined);',
+      'assert.equal(process.env.GIT_COMMON_DIR, undefined);',
       'assert.equal(process.env.GIT_WORK_TREE, undefined);',
       'assert.equal(process.env.GIT_INDEX_FILE, undefined);',
       "assert.equal(process.env.VIDA_TEST_PROFILE_ENV, 'retained');",
@@ -128,6 +130,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
       /maintained input drift/,
     );
     assert.equal(environment.GIT_DIR, path.join(fixture, 'foreign.git'));
+    assert.equal(environment.GIT_COMMON_DIR, path.join(fixture, 'shared.git'));
     assert.equal(environment.GIT_WORK_TREE, path.join(fixture, 'foreign-checkout'));
     assert.equal(environment.GIT_INDEX_FILE, path.join(fixture, 'foreign-index'));
     assert.equal(readFileSync(tracked, 'utf8'), 'after');

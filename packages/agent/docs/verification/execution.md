@@ -79,6 +79,13 @@ passing cases; empty selection, failed tests, incomplete capture or unknown
 process termination deny the push. This profile needs no Developer Mode or
 administrative privilege. A passing Windows profile is not full coverage, CRAP
 qualification, delivery or Runtime acceptance.
+
+Both static checks and test workers clear inherited Git checkout, common
+directory and index overrides. Verify changes to this isolation by pushing
+from a linked worktree of a disposable clone to a local bare repository.
+Confirm the publication fixture ran, the shared Git config stayed byte-identical
+and the clone still reports `core.bare=false`.
+
 JUnit suite and testcase attribution normalizes Windows path separators only;
 different file names, case and traversal components remain distinct bindings.
 
