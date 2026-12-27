@@ -2,6 +2,7 @@ import { expect } from 'bun:test';
 import {
   atIndex,
   artifact,
+  clone,
   commitHostState,
   firstClaim,
   firstTicket,
@@ -148,6 +149,11 @@ export const historyCases = {
     invalidSequence.expectedLedger = saved.ledgerVersion;
     invalidSequence.nextLedger.revision = 2;
     includeExistingLedger(invalidSequence, saved.ledger);
+    const foreign = clone(invalidSequence);
+    firstClaim(foreign.nextLedger).created_at = '2020-01-01T00:00:00.000Z';
+    expect(() => commitHostState(foreign)).toThrow('foreign claim mutation forbidden');
+    expect(store.readHostStateSnapshot(identity)).toEqual(saved);
+
     const insertedTicket = atIndex(invalidSequence.nextLedger.tickets, 1, 'inserted FIFO ticket');
     insertedTicket.sequence++;
     invalidSequence.nextLedger.next_sequence++;
@@ -189,6 +195,11 @@ export const historyCases = {
     revokeTicket(revoke.nextLedger);
     revoke.nextWork.lease = null;
     const revoked = commitHostState(revoke);
+    const backdated = next(revoked);
+    firstClaim(backdated.nextLedger).created_at = '2020-01-01T00:00:00.000Z';
+    expect(() => commitHostState(backdated)).toThrow('claim authority changed');
+    expect(store.readHostStateSnapshot(identity)).toEqual(revoked);
+
     const rewrite = next(revoked);
     setFixtureField(firstClaim(rewrite.nextLedger), 'generation', 2);
     expect(() => commitHostState(rewrite)).toThrow(/claim generation transition/);
