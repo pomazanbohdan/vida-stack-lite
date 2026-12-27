@@ -155,6 +155,13 @@ reuse, `quality:task` and pre-commit use the same executable proof. Keep the
 declaration in the command environment through commit. Independent review binds
 each named case to the changed behavior and its regression risk.
 
+When review can finish after local commit, run the proof once. With explicit
+`VIDA_TASK_REUSE`, save the successful commit hook's combined output and extract
+the single JSON report with `scope` equal to `staged-task`. Bind the review to
+its `deltaSha256` and the committed tree before push. If the report is missing,
+stop publication and verify the exact delta. Use a separate `quality:task`
+when proof is required before commit or the hook does not run the selected suite.
+
 A new test registration states the defect it catches. Add
 `{ "test": "<suite path>", "defect": "<failure the existing checks miss>" }` to the
 same `VIDA_TASK_REUSE` array, once per suite that gains registrations. A registration
