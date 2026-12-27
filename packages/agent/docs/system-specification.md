@@ -3594,8 +3594,9 @@ publish. Keep the ordinary rollover publication and release checks.
 An authenticated exact retry of a committed operation returns its original
 receipt without creating an archive, advancing a revision or issuing rights.
 The grant owner approves the proposed held fence digest independently.
-`firstProfileRolloverGrantDigest` computes that digest without granting
-rights. The binding records the released fence digest in `bindings_digest`,
+The `vida-agent/trusted-host` entrypoint under the `agent-runtime-host`
+condition exposes `firstProfileRolloverGrantDigest` for this calculation.
+Computing the digest grants no rights. The binding records the released fence digest in `bindings_digest`,
 the profile operation file hash in `manifest_digest` and the canonical
 digest of `{head, terminal_requests}` in `request_digest`. Terminal requests
 are represented by their ordered request digests. The trusted

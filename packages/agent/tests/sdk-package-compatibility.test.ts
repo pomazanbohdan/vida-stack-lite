@@ -92,6 +92,7 @@ test('SDK compatibility manifest keeps only the SDK prepack hook and payload', (
   expect(trustedHost.suspendCompletedSourceWorkflowWork).toBeTypeOf('function');
 
   for (const file of [
+    'bin/runtime-config-rebind.ts',
     'dist/src/index.js',
     'dist/src/runtime.js',
     'dist/src/documentation/transition-proof.js',
@@ -265,6 +266,9 @@ test('distributed runtime denies implicit governance even with test process flag
     const script = `
       import assert from 'node:assert/strict';
       const distributed = await import('./dist/src/index.js');
+      const trusted = await import('./dist/src/trusted-host.js');
+      assert.equal(typeof trusted.firstProfileRolloverGrantDigest, 'function');
+      assert.equal('firstProfileRolloverGrantDigest' in distributed, false);
       const bindings = {
         ...${JSON.stringify(bindings)},
         resolveIdentity: () => null,

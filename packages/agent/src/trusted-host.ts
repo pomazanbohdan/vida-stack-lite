@@ -9,6 +9,7 @@ export { openExistingWorkspaceDatabase } from './config/workspace-database.js';
 
 export {
   HostStateStore,
+  firstProfileRolloverGrantDigest,
   openHostStateDatabase,
   inspectHostWorkspaceDatabase,
   withHostStateExclusiveTransaction,

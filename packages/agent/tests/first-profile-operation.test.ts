@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Database } from 'bun:sqlite';
 import { firstProfileRolloverVerifier } from '../bin/runtime-config-rebind.ts';
-import { HostStateStore, firstProfileRolloverGrantDigest } from '../src/host-state.ts';
+import { HostStateStore, firstProfileRolloverGrantDigest } from '../src/trusted-host.ts';
 import { installLedgerRolloverSchemaOnCopy } from '../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../src/contracts/check-primitives.ts';
 import { coordinationLedgerJson } from '../src/contracts/envelopes.ts';
