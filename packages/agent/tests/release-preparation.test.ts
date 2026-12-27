@@ -428,6 +428,23 @@ test('unissued committed successor resumes only while the intent and superseded 
   assert.equal(work.exists(intentPath), false);
 });
 
+test('duplicate request identity blocks committed preparation before any target changes', () => {
+  using work = fixture.workspace();
+  const { root, read } = work;
+  const { predecessor, oldBytes, witness } = fixture.baseline(root);
+  const successor = makePrepared('duplicate-request', '0.1.3');
+  const recipe = fixture.makeCommittedRecipe(successor, predecessor, 'b'.repeat(40));
+  const requests = witness.requests.map((request) => ({ ...request, request_id: 'same' }));
+  const intent = fixture.makeCommittedIntent(successor, oldBytes, { ...witness, requests }, recipe);
+  const original = writeIntent(root, intent);
+
+  assert.throws(() => resumeReleasePreparation(root), /published baseline witness invalid/);
+  assert.deepEqual(read(intentPath), original);
+  assert.deepEqual(read(pendingPath), oldBytes);
+
+  for (const target of intent.targets.slice(0, -1)) assert.equal(work.exists(target.path), false);
+});
+
 test('committed preparation rejects a recipe that is not the exact version-only afterimage', () => {
   using work = fixture.workspace();
   const { root, read } = work;

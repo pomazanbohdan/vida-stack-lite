@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { isRecord } from './run-request-fields.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, renameSync } from 'node:fs';
@@ -25,7 +26,7 @@ import {
   reconcileAllowedOptions,
   reconcileCliContracts,
 } from './reconcile-cli-contracts.ts';
-import { isNumberValue, isStringValue, joinedKeysMatch } from '../src/contracts/predicate-primitives.ts';
+import { isStringValue, joinedKeysMatch } from '../src/contracts/predicate-primitives.ts';
 import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 const releaseRoot = '.agent/work/agent-local-release';
@@ -70,12 +71,17 @@ export type CommittedReleaseRecipe = {
   expected_source_binding: string;
 };
 
-export type NativePairRetirement = {
-  operation_id: string;
-  version: string;
-  pair_digest: string;
-  ruleset_id: number;
-};
+const operationPattern = /^[a-z0-9][a-z0-9-]{0,95}$/;
+const releaseHash = z.string().regex(SHA256_HEX);
+
+const retirementSchema = z.strictObject({
+  operation_id: z.string().regex(operationPattern),
+  version: z.string().refine((version) => nextReleasePatch(version) !== null),
+  pair_digest: releaseHash,
+  ruleset_id: z.number().int().positive(),
+});
+
+export type NativePairRetirement = z.output<typeof retirementSchema>;
 
 export type NativePairRetirementTarget = { commit: string; rulesetId: number };
 
@@ -106,26 +112,10 @@ export function nextReleasePatch(value: unknown): string | null {
 
 function parseNativePairRetirement(value: unknown): NativePairRetirement | null {
   if (value === undefined) return null;
-  requireRelease(
-    exactKeys(value, ['operation_id', 'version', 'pair_digest', 'ruleset_id']) &&
-      isStringValue(value.operation_id) &&
-      /^[a-z0-9][a-z0-9-]{0,95}$/.test(value.operation_id) &&
-      isStringValue(value.version) &&
-      nextReleasePatch(value.version) !== null &&
-      isStringValue(value.pair_digest) &&
-      SHA256_HEX.test(value.pair_digest) &&
-      isNumberValue(value.ruleset_id) &&
-      Number.isSafeInteger(value.ruleset_id) &&
-      value.ruleset_id > 0,
-    'native pair retirement witness invalid',
-  );
+  const parsed = retirementSchema.safeParse(value);
+  requireRelease(parsed.success, 'native pair retirement witness invalid');
 
-  return {
-    operation_id: value.operation_id,
-    version: value.version,
-    pair_digest: value.pair_digest,
-    ruleset_id: value.ruleset_id,
-  };
+  return parsed.data;
 }
 
 function isPreparedRelease(value: unknown): value is PreparedRelease {
@@ -165,7 +155,25 @@ function committedSourcePath(operationRoot: string): string {
   return `${operationRoot}/committed-source.json`;
 }
 
-function parseCommittedRecipe(value: unknown, prepared: PreparedRelease): CommittedReleaseRecipe {
+function committedManifestVersion(manifestBefore: string, manifestAfter: string, version: string) {
+  const beforeBytes = decodeImage(manifestBefore);
+  const afterBytes = decodeImage(manifestAfter);
+  const beforeValue: unknown = JSON.parse(beforeBytes.toString('utf8'));
+  requireRelease(
+    isRecord(beforeValue) &&
+      beforeValue.name === 'vida-agent' &&
+      isStringValue(beforeValue.version) &&
+      parseReleaseVersion(beforeValue.version) !== null &&
+      afterBytes.equals(
+        beforeValue.version === version ? beforeBytes : Buffer.from(releaseJSON({ ...beforeValue, version: version })),
+      ),
+    'committed release recipe afterimage differs',
+  );
+
+  return beforeValue.version;
+}
+
+function parseCommittedSource(value: unknown, prepared: PreparedRelease) {
   requireRelease(
     exactKeys(value, [
       'schema',
@@ -190,7 +198,7 @@ function parseCommittedRecipe(value: unknown, prepared: PreparedRelease): Commit
     'committed release recipe binding differs',
   );
   requireRelease(
-    isStringValue(predecessor) && /^[a-z0-9][a-z0-9-]{0,95}$/.test(predecessor),
+    isStringValue(predecessor) && operationPattern.test(predecessor),
     'committed release recipe binding differs',
   );
   requireRelease(isStringValue(commit) && /^[0-9a-f]{40}$/.test(commit), 'committed release recipe binding differs');
@@ -206,23 +214,9 @@ function parseCommittedRecipe(value: unknown, prepared: PreparedRelease): Commit
     'committed release recipe binding differs',
   );
 
-  const beforeBytes = decodeImage(manifestBefore);
-  const afterBytes = decodeImage(manifestAfter);
-  const beforeValue: unknown = JSON.parse(beforeBytes.toString('utf8'));
-  requireRelease(
-    isRecord(beforeValue) &&
-      beforeValue.name === 'vida-agent' &&
-      isStringValue(beforeValue.version) &&
-      parseReleaseVersion(beforeValue.version) !== null &&
-      afterBytes.equals(
-        beforeValue.version === prepared.version
-          ? beforeBytes
-          : Buffer.from(releaseJSON({ ...beforeValue, version: prepared.version })),
-      ),
-    'committed release recipe afterimage differs',
-  );
+  const priorVersion = committedManifestVersion(manifestBefore, manifestAfter, prepared.version);
 
-  return {
+  const recipe: CommittedReleaseRecipe = {
     schema: 'VidaCommittedReleaseSource/v1',
     operation_id: prepared.operation_id,
     predecessor_operation_id: predecessor,
@@ -233,6 +227,8 @@ function parseCommittedRecipe(value: unknown, prepared: PreparedRelease): Commit
     manifest_after: manifestAfter,
     expected_source_binding: expected,
   };
+
+  return { recipe, priorVersion };
 }
 
 /**
@@ -249,7 +245,7 @@ export function committedReleaseRecipe(
 ): { recipe: CommittedReleaseRecipe; source_binding: string } {
   requireRelease(
     /^[0-9a-f]{40}$/.test(commit) &&
-      /^[a-z0-9][a-z0-9-]{0,95}$/.test(predecessorOperationId) &&
+      operationPattern.test(predecessorOperationId) &&
       parseReleaseVersion(prepared.version) !== null &&
       parseReleaseVersion(expectedManifestVersion) !== null,
     'committed release selection is invalid',
@@ -303,11 +299,7 @@ export function committedReleaseRecipe(
   });
 }
 
-function validatePreparationTarget(
-  value: unknown,
-  expectedPath: string | undefined,
-  operationRoot: string,
-): PreparationTarget {
+function validatePreparationTarget(value: unknown, expectedPath: string | undefined, operationRoot: string) {
   requireRelease(
     exactKeys(value, ['path', 'before', 'after']) && value.path === expectedPath,
     'preparation target path or shape differs',
@@ -330,7 +322,140 @@ function validatePreparationTarget(
   if (targetPath.startsWith(operationRoot + '/'))
     requireRelease(before === null, 'preparation operation already existed');
 
-  return { path: targetPath, before, after: afterImage };
+  return { target: { path: targetPath, before, after: afterImage }, afterJson };
+}
+
+type PreparationSource = { recipe: CommittedReleaseRecipe | null; priorVersion: unknown };
+
+function preparationSource(
+  first: ReturnType<typeof validatePreparationTarget> | undefined,
+  committed: boolean,
+  prepared: PreparedRelease,
+): PreparationSource {
+  if (committed) {
+    requireRelease(first !== undefined, 'preparation committed target missing');
+
+    return parseCommittedSource(first.afterJson, prepared);
+  }
+
+  const manifest = first?.target;
+  requireRelease(manifest !== undefined, 'preparation manifest target missing');
+  requireRelease(manifest.before !== null, 'preparation manifest beforeimage missing');
+  const originalValue: unknown = JSON.parse(decodeImage(manifest.before).toString('utf8'));
+  requireRelease(
+    isRecord(originalValue) &&
+      originalValue.name === 'vida-agent' &&
+      ((originalValue.version === prepared.version && manifest.after === manifest.before) ||
+        (originalValue.version !== prepared.version &&
+          Buffer.from(releaseJSON({ ...originalValue, version: prepared.version })).toString('base64') ===
+            manifest.after)),
+    'preparation changes more than the manifest version',
+  );
+
+  return { recipe: null, priorVersion: originalValue.version };
+}
+
+const baselineRequest = z.strictObject({ request_id: z.string(), digest: releaseHash });
+
+// The successor check owns version syntax after the pending beforeimage is matched.
+const baselineSchema = z.strictObject({
+  schema: z.literal('VidaPublishedVersionBaseline/v1'),
+  role: z.literal('baseline-only'),
+  operation_id: z.string().regex(operationPattern),
+  version: z.unknown(),
+  tag_sha: z.string().regex(/^[a-f0-9]{40}$/),
+  release_id: z.number().int().positive(),
+  claim_digest: releaseHash,
+  assets_digest: releaseHash,
+  historical_source_binding: releaseHash,
+  current_source_binding: releaseHash,
+  pending_digest: releaseHash,
+  journal_digest: releaseHash,
+  requests: z
+    .tuple([baselineRequest, baselineRequest])
+    .refine(([first, second]) => first.request_id !== second.request_id),
+  superseded_preparation_digest: releaseHash.optional(),
+  retired_native_pair: z.unknown().optional(),
+});
+
+type BaselineWitness = z.output<typeof baselineSchema>;
+
+function validateBaselineMetadata(value: unknown, source: PreparationSource, intent: PreparationIntent) {
+  const { recipe, priorVersion } = source;
+
+  if (!isRecord(value) || value.schema !== 'VidaPublishedVersionBaseline/v1') {
+    requireRelease(!recipe, 'committed release requires the published baseline witness');
+
+    return;
+  }
+
+  const replacesPreparation = value.superseded_preparation_digest !== undefined;
+  const retirement = parseNativePairRetirement(value.retired_native_pair);
+  requireRelease(
+    (!recipe || replacesPreparation === (priorVersion === intent.prepared.version)) &&
+      (!retirement || replacesPreparation),
+    'committed release recipe version transition differs',
+  );
+  const parsed = baselineSchema.safeParse(value);
+  requireRelease(parsed.success, 'published baseline witness invalid');
+  const witness = parsed.data;
+  requireRelease(
+    replacesPreparation
+      ? recipe?.expected_source_binding === witness.current_source_binding
+      : witness.version === priorVersion,
+    'published baseline witness invalid',
+  );
+
+  if (recipe)
+    requireRelease(
+      witness.operation_id === recipe.predecessor_operation_id,
+      'committed release recipe predecessor differs',
+    );
+  validateBaselinePending(intent, witness, retirement);
+  validateBaselineSuccessor(intent.prepared, witness, retirement);
+}
+
+function validateBaselinePending(
+  intent: PreparationIntent,
+  witness: BaselineWitness,
+  retirement: NativePairRetirement | null,
+) {
+  const { targets, prepared } = intent;
+  const replacesPreparation = witness.superseded_preparation_digest !== undefined;
+  const previous = targets.at(-1)?.before;
+  requireRelease(previous !== null && previous !== undefined, 'published baseline pending beforeimage missing');
+  const pendingBytes = decodeImage(previous);
+  const pending = parseReleaseState(JSON.parse(pendingBytes.toString('utf8')));
+  const retiredDirectly = retirement?.operation_id === pending.operation_id;
+  requireRelease(
+    pending.status === 'awaiting_assurance' &&
+      (replacesPreparation
+        ? isPreparedRelease(pending) &&
+          pending.operation_id !== witness.operation_id &&
+          pending.operation_id !== prepared.operation_id &&
+          pending.version === (retiredDirectly ? retirement.version : prepared.version)
+        : pending.operation_id === witness.operation_id &&
+          pending.version === witness.version &&
+          releaseDigest(pendingBytes) === witness.pending_digest),
+    'published baseline pending beforeimage differs',
+  );
+}
+
+function validateBaselineSuccessor(
+  prepared: PreparedRelease,
+  witness: BaselineWitness,
+  retirement: NativePairRetirement | null,
+) {
+  requireRelease(
+    parseReleaseVersion(witness.version) !== null &&
+      (!retirement ||
+        (isStringValue(witness.version) &&
+          retirement.operation_id !== witness.operation_id &&
+          retirement.operation_id !== prepared.operation_id &&
+          Bun.semver.order(retirement.version, witness.version) > 0)) &&
+      prepared.version === nextReleasePatch(retirement?.version ?? witness.version),
+    'published baseline successor version differs',
+  );
 }
 
 function validateIntent(value: unknown): PreparationIntent {
@@ -349,162 +474,31 @@ function validateIntent(value: unknown): PreparationIntent {
   const committed = isRecord(first) && first.path === committedPath;
   requireRelease(!committed || value.targets.length === 4, 'preparation target count differs');
 
-  const paths = committed
-    ? [committedPath, `${operationRoot}/disposition.json`, `${operationRoot}/release.json`, pendingPath]
-    : [
-        manifestPath,
-        ...(value.targets.length === 4 ? [`${operationRoot}/disposition.json`] : []),
-        `${operationRoot}/release.json`,
-        pendingPath,
-      ];
+  const paths = [
+    committed ? committedPath : manifestPath,
+    ...(value.targets.length === 4 ? [`${operationRoot}/disposition.json`] : []),
+    `${operationRoot}/release.json`,
+    pendingPath,
+  ];
 
-  const targets = value.targets.map((target, index) => validatePreparationTarget(target, paths[index], operationRoot));
-  let priorVersion = null;
-  let committedRecipe: CommittedReleaseRecipe | null = null;
+  const checked = value.targets.map((target, index) => validatePreparationTarget(target, paths[index], operationRoot));
 
-  if (committed) {
-    const recipeTarget = targets[0];
-    requireRelease(recipeTarget !== undefined, 'preparation committed target missing');
-    committedRecipe = parseCommittedRecipe(JSON.parse(decodeImage(recipeTarget.after).toString('utf8')), prepared);
-    const beforeManifest: unknown = JSON.parse(decodeImage(committedRecipe.manifest_before).toString('utf8'));
-    requireRelease(isRecord(beforeManifest), 'committed release recipe beforeimage invalid');
-    priorVersion = beforeManifest.version;
-  } else {
-    const manifest = targets[0];
-    requireRelease(manifest !== undefined, 'preparation manifest target missing');
-    requireRelease(manifest.before !== null, 'preparation manifest beforeimage missing');
-    const originalValue: unknown = JSON.parse(decodeImage(manifest.before).toString('utf8'));
-    requireRelease(
-      isRecord(originalValue) &&
-        originalValue.name === 'vida-agent' &&
-        ((originalValue.version === prepared.version && manifest.after === manifest.before) ||
-          (originalValue.version !== prepared.version &&
-            Buffer.from(releaseJSON({ ...originalValue, version: prepared.version })).equals(
-              decodeImage(manifest.after),
-            ))),
-      'preparation changes more than the manifest version',
-    );
-    priorVersion = isRecord(originalValue) ? originalValue.version : null;
-  }
-
+  const targets = checked.map(({ target }) => target);
+  const source = preparationSource(checked[0], committed, prepared);
   const stateImage = Buffer.from(releaseJSON(prepared)).toString('base64');
   requireRelease(
     targets.at(-1)?.after === stateImage && targets.at(-2)?.after === stateImage,
     'preparation journal or pending identity differs',
   );
+  const intent: PreparationIntent = { schema: 'VidaReleasePreparation/v1', prepared, targets };
 
   if (targets.length === 4) {
-    const metadata = targets[1];
+    const metadata = checked[1];
     requireRelease(metadata, 'preparation metadata missing');
-    const witness: unknown = JSON.parse(decodeImage(metadata.after).toString('utf8'));
-    requireRelease(
-      !committedRecipe || (isRecord(witness) && witness.schema === 'VidaPublishedVersionBaseline/v1'),
-      'committed release requires the published baseline witness',
-    );
-
-    if (isRecord(witness) && witness.schema === 'VidaPublishedVersionBaseline/v1') {
-      const supersededDigest = witness.superseded_preparation_digest;
-      const replacesPreparation = supersededDigest !== undefined;
-      const retirement = parseNativePairRetirement(witness.retired_native_pair);
-      requireRelease(
-        (!committedRecipe || replacesPreparation === (priorVersion === prepared.version)) &&
-          (!retirement || replacesPreparation),
-        'committed release recipe version transition differs',
-      );
-      requireRelease(
-        exactKeys(witness, [
-          'schema',
-          'role',
-          'operation_id',
-          'version',
-          'tag_sha',
-          'release_id',
-          'claim_digest',
-          'assets_digest',
-          'historical_source_binding',
-          'current_source_binding',
-          'requests',
-          'pending_digest',
-          'journal_digest',
-          ...(replacesPreparation ? ['superseded_preparation_digest'] : []),
-          ...(retirement ? ['retired_native_pair'] : []),
-        ]) &&
-          witness.role === 'baseline-only' &&
-          isStringValue(witness.operation_id) &&
-          /^[a-z0-9][a-z0-9-]{0,95}$/.test(witness.operation_id) &&
-          (replacesPreparation
-            ? isStringValue(supersededDigest) &&
-              SHA256_HEX.test(supersededDigest) &&
-              committedRecipe !== null &&
-              committedRecipe.expected_source_binding === witness.current_source_binding
-            : witness.version === priorVersion) &&
-          isStringValue(witness.tag_sha) &&
-          /^[a-f0-9]{40}$/.test(witness.tag_sha) &&
-          isNumberValue(witness.release_id) &&
-          Number.isSafeInteger(witness.release_id) &&
-          witness.release_id > 0 &&
-          [
-            'claim_digest',
-            'assets_digest',
-            'historical_source_binding',
-            'current_source_binding',
-            'pending_digest',
-            'journal_digest',
-          ].every((key) => {
-            const digest = witness[key];
-
-            return isStringValue(digest) && SHA256_HEX.test(digest);
-          }) &&
-          Array.isArray(witness.requests) &&
-          witness.requests.length === 2 &&
-          witness.requests.every(
-            (request: unknown) =>
-              exactKeys(request, ['request_id', 'digest']) &&
-              isStringValue(request.request_id) &&
-              isStringValue(request.digest) &&
-              SHA256_HEX.test(request.digest),
-          ) &&
-          new Set(witness.requests.map((request: unknown) => (isRecord(request) ? request.request_id : undefined)))
-            .size === 2,
-        'published baseline witness invalid',
-      );
-
-      if (committedRecipe)
-        requireRelease(
-          witness.operation_id === committedRecipe.predecessor_operation_id,
-          'committed release recipe predecessor differs',
-        );
-      const previous = targets.at(-1)?.before;
-      requireRelease(previous !== null && previous !== undefined, 'published baseline pending beforeimage missing');
-      const pendingBytes = decodeImage(previous);
-      const pending = parseReleaseState(JSON.parse(pendingBytes.toString('utf8')));
-      const retiredDirectly = retirement?.operation_id === pending.operation_id;
-      requireRelease(
-        pending.status === 'awaiting_assurance' &&
-          (replacesPreparation
-            ? isPreparedRelease(pending) &&
-              pending.operation_id !== witness.operation_id &&
-              pending.operation_id !== prepared.operation_id &&
-              pending.version === (retiredDirectly ? retirement.version : prepared.version)
-            : pending.operation_id === witness.operation_id &&
-              pending.version === witness.version &&
-              releaseDigest(pendingBytes) === witness.pending_digest),
-        'published baseline pending beforeimage differs',
-      );
-      requireRelease(
-        parseReleaseVersion(witness.version) !== null &&
-          (!retirement ||
-            (isStringValue(witness.version) &&
-              retirement.operation_id !== witness.operation_id &&
-              retirement.operation_id !== prepared.operation_id &&
-              Bun.semver.order(retirement.version, witness.version) > 0)) &&
-          prepared.version === nextReleasePatch(retirement?.version ?? witness.version),
-        'published baseline successor version differs',
-      );
-    }
+    validateBaselineMetadata(metadata.afterJson, source, intent);
   }
 
-  return { schema: 'VidaReleasePreparation/v1', prepared, targets };
+  return intent;
 }
 
 function decodeIntent(bytes: Buffer): PreparationIntent {
@@ -568,10 +562,10 @@ export function readReleasePreparation(
       readImage(root, priorTarget.path) === priorTarget.after,
       'committed release recipe differs; preserve UNKNOWN',
     );
-    const recipe = parseCommittedRecipe(JSON.parse(decodeImage(priorTarget.after).toString('utf8')), intent.prepared);
-    const priorManifest: unknown = JSON.parse(decodeImage(recipe.manifest_before).toString('utf8'));
-    requireRelease(isRecord(priorManifest), 'committed release recipe beforeimage invalid');
-    priorVersion = priorManifest.version;
+    priorVersion = parseCommittedSource(
+      JSON.parse(decodeImage(priorTarget.after).toString('utf8')),
+      intent.prepared,
+    ).priorVersion;
   } else {
     const priorBytes = priorTarget.before;
     requireRelease(priorBytes !== null, 'preparation manifest beforeimage missing');
@@ -796,9 +790,28 @@ function committedPreparation(root: string, prepared: PreparationIdentity, inten
 
   requireRelease(readImage(root, recipePath) === target.after, 'committed release recipe differs; preserve UNKNOWN');
   requireRelease(isRecord(witness), 'committed release baseline is missing');
-  const recipe = parseCommittedRecipe(JSON.parse(decodeImage(target.after).toString('utf8')), intent.prepared);
+  const { recipe } = parseCommittedSource(JSON.parse(decodeImage(target.after).toString('utf8')), intent.prepared);
 
   return { recipe, witness };
+}
+
+function assertNoLocalReleaseEvidence(root: string, prepared: PreparedRelease) {
+  for (const name of ['formed.json', 'successful.json']) {
+    const relative = `${releaseRoot}/${name}`;
+    const image = readImage(root, relative);
+
+    if (image === null) continue;
+    const state: unknown = JSON.parse(decodeImage(image).toString('utf8'));
+    requireRelease(
+      isRecord(state) &&
+        isStringValue(state.operation_id) &&
+        state.operation_id !== prepared.operation_id &&
+        isStringValue(state.version) &&
+        parseReleaseVersion(state.version) !== null &&
+        Bun.semver.order(state.version, prepared.version) < 0,
+      'superseded preparation already has local release evidence; preserve UNKNOWN',
+    );
+  }
 }
 
 function readSupersededCommittedPreparation(
@@ -831,22 +844,7 @@ function readSupersededCommittedPreparation(
     'superseded preparation journal differs; preserve UNKNOWN',
   );
 
-  for (const name of ['formed.json', 'successful.json']) {
-    const relative = `${releaseRoot}/${name}`;
-    const image = readImage(root, relative);
-
-    if (image === null) continue;
-    const state: unknown = JSON.parse(decodeImage(image).toString('utf8'));
-    requireRelease(
-      isRecord(state) &&
-        isStringValue(state.operation_id) &&
-        state.operation_id !== prepared.operation_id &&
-        isStringValue(state.version) &&
-        parseReleaseVersion(state.version) !== null &&
-        Bun.semver.order(state.version, prepared.version) < 0,
-      'superseded preparation already has local release evidence; preserve UNKNOWN',
-    );
-  }
+  assertNoLocalReleaseEvidence(root, prepared);
 
   const { bytes, intent } = readIntent(root, receiptPath(root, prepared));
   const retained = committedPreparation(root, prepared, intent);
@@ -854,6 +852,27 @@ function readSupersededCommittedPreparation(
   verifyPublishedBaselineJournal(root, retained.witness);
 
   return { ...retained, preparationDigest: releaseDigest(bytes) };
+}
+
+function retirementBeforeimage(
+  root: string,
+  intent: PreparationIntent,
+  pending: PreparedRelease,
+  pointer: Buffer,
+  interrupted: boolean,
+) {
+  const target = intent.targets.at(-1);
+  const image = pointer.toString('base64');
+  requireRelease(
+    target &&
+      (image === target.after || (interrupted && image === target.before)) &&
+      (interrupted ||
+        (committedPreparation(root, pending, intent) &&
+          readReleaseBytes(root, `${releaseRoot}/${pending.operation_id}/release.json`).equals(pointer))),
+    'native pair retirement pending or successor differs; preserve UNKNOWN',
+  );
+
+  return decodeImage(target.before);
 }
 
 export function inspectIssuedNativePairPreparation(
@@ -885,17 +904,7 @@ export function inspectIssuedNativePairPreparation(
         retirement.ruleset_id === successor.rulesetId,
       'native pair retirement differs from the recorded transition',
     );
-    const target = intent.targets.at(-1);
-    const image = pointer.toString('base64');
-    requireRelease(
-      target &&
-        (image === target.after || (interrupted && image === target.before)) &&
-        (interrupted ||
-          (committedPreparation(root, pending, intent) &&
-            readReleaseBytes(root, `${releaseRoot}/${pending.operation_id}/release.json`).equals(pointer))),
-      'native pair retirement pending or successor differs; preserve UNKNOWN',
-    );
-    previous = decodeImage(target.before);
+    previous = retirementBeforeimage(root, intent, pending, pointer, interrupted);
     transitionDigest = releaseDigest(bytes);
   }
 
@@ -958,7 +967,7 @@ function verifySupersededPreparation(
       'native pair retirement requires fresh GitHub observation for the exact transition',
     );
 
-    const recipe = parseCommittedRecipe(
+    const { recipe } = parseCommittedSource(
       JSON.parse(decodeImage(intent.targets[0]?.after).toString('utf8')),
       intent.prepared,
     );
@@ -983,7 +992,7 @@ function referencedRevision(intent: PreparationIntent, predecessor: string, comm
     first?.path === committedSourcePath(`${releaseRoot}/${intent.prepared.operation_id}`) && metadata,
     'unissued preparation retry differs; preserve UNKNOWN',
   );
-  const recipe = parseCommittedRecipe(JSON.parse(decodeImage(first.after).toString('utf8')), intent.prepared);
+  const { recipe } = parseCommittedSource(JSON.parse(decodeImage(first.after).toString('utf8')), intent.prepared);
   const witness: unknown = JSON.parse(decodeImage(metadata.after).toString('utf8'));
   const previous = decodeImage(intent.targets.at(-1)?.before);
   const superseded = parsePreparedRelease(JSON.parse(previous.toString('utf8')));
@@ -1005,7 +1014,7 @@ export function prepareCommittedSourceSuccessor(
   commit: string,
   retirement?: NativePairRetirementGuard,
 ) {
-  requireRelease(/^[a-z0-9][a-z0-9-]{0,95}$/.test(predecessor), 'superseded operation identity invalid');
+  requireRelease(operationPattern.test(predecessor), 'superseded operation identity invalid');
   requireRelease(/^[a-f0-9]{40}$/.test(commit), 'unissued preparation requires an exact versioned commit');
 
   return withReleaseAdmission(
