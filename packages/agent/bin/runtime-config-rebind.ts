@@ -2896,10 +2896,14 @@ function captureSourceRuntimeBinding(access: RebindSafeRepositoryAccess, config:
   const inventory = runtimeExecutableInventory(packageRoot, 'source', requireSafeRepositoryAccess(packageRoot));
   assertSourceRuntimeInventory(inventory);
 
-  const source = snapshotDeclaredSources(
-    access,
-    inventory.map((file) => bundle + '/' + file),
-  );
+  const paths = inventory.map((file) => bundle + '/' + file);
+  const withRoot = access.readVerifiedCaptureBytes?.withRoot;
+
+  // Share only the root handle. Each file still gets both existence and byte checks.
+  const source =
+    withRoot && !access.readStableBytes
+      ? withRoot((readBytes) => snapshotDeclaredSources({ fileExists: access.fileExists, readBytes }, paths))
+      : snapshotDeclaredSources(access, paths);
 
   assertSourceInventoryPresent(source);
   const selection = snapshotDeclaredSources(access, [selectorPath, 'package.json']);
