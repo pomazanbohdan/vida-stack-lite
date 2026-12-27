@@ -284,10 +284,11 @@ export function selectNativeMutationBatchIndices(
 
 export function selectNativeMutationBatchWindow(
   plan: Pick<ReturnType<typeof planMutationBatches>, 'limit' | 'batches'>,
-  maxBatches: number,
+  maxBatches: number | 'plan',
   diagnosticMutantId?: string,
 ) {
-  if (diagnosticMutantId === undefined) return { start: 0, end: Math.min(maxBatches, plan.batches.length) };
+  if (diagnosticMutantId === undefined)
+    return { start: 0, end: maxBatches === 'plan' ? plan.batches.length : Math.min(maxBatches, plan.batches.length) };
 
   if (plan.limit !== 1 || maxBatches !== 1) throw new Error('Targeted diagnostics require singleton batches.');
   const index = selectNativeMutationBatchIndices(plan, [diagnosticMutantId])[0]!;
@@ -569,7 +570,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
       input_descriptor: record(`${partition.name}.inputs.json`, inputDescriptor),
     };
 
-    if (admitComplete && maxBatches < plan.batches.length)
+    if (admitComplete && window?.end !== plan.batches.length)
       throw new Error('Complete native admission requires every planned batch before any test launch.');
     const sandboxRoot = path.join(directory, 'stryker-tmp');
     const sandbox = path.join(sandboxRoot, 'sandbox-native');
@@ -1017,7 +1018,7 @@ async function runMutationBatchPilot(root: string, args: readonly string[]): Pro
 if (import.meta.main) {
   if (process.argv.length === 3 && process.argv[2] === '--help')
     console.log(
-      'Native mutation batches: --contour <exact declared name> [--batch-size 1..128 (default16)] [--max-batches 1..128 (default1)] [--admit-complete] [--capture-per-test-diagnostic] [--diagnostic-mutant-id <local or canonical ID> | --diagnostic-mutant-ids <comma-separated local or canonical IDs>]. Per-test capture is diagnostic-v2 baseline-only: it binds the input fingerprint/descriptor/receipt and full test selection, executes no mutants, and cannot combine with complete admission or mutant selection. Unattempted mutants keep the diagnostic exit nonzero. Targeted diagnostics require batch-size1/max-batches1, retain the complete plan and full test baseline, and cannot use complete admission. ID sets allow1..32 unique IDs, reject duplicate or ambiguous aliases before baseline, and share one budget across selected mutants. Explicit admission requires every planned batch before tests launch, then exact baseline, activation and receipt joins. Partial/unknown results stay diagnostic; no global qualification.',
+      'Native mutation batches: --contour <exact declared name> [--batch-size 1..128 (default16)] [--max-batches 1..128 (default1) or plan with --admit-complete] [--admit-complete] [--capture-per-test-diagnostic] [--diagnostic-mutant-id <local or canonical ID> | --diagnostic-mutant-ids <comma-separated local or canonical IDs>]. Per-test capture is diagnostic-v2 baseline-only: it binds the input fingerprint/descriptor/receipt and full test selection, executes no mutants, and cannot combine with complete admission or mutant selection. Unattempted mutants keep the diagnostic exit nonzero. Targeted diagnostics require batch-size1/max-batches1, retain the complete plan and full test baseline, and cannot use complete admission. ID sets allow1..32 unique IDs, reject duplicate or ambiguous aliases before baseline, and share one budget across selected mutants. Explicit admission requires every planned batch before tests launch, then exact baseline, activation and receipt joins. Partial/unknown results stay diagnostic; no global qualification.',
       '--isolated-workers opts into private report overlays with a two-worker default; --workers 2|4 explicitly selects a bounded pool for bun-project-upgrade-existing-storage-image, bun-fs-safe-attestation, main-envelopes, bun-service-operation-custody or bun-runtime-initialization. bun-project-upgrade-storage-admission is bounded to two workers. These reviewed selections may request complete admission through the unchanged full-universe native proof gates. It preserves the full test argv and one deadline, retains private outputs, and forbids per-test capture and ID selectors. Default execution remains serial.',
     );
   else

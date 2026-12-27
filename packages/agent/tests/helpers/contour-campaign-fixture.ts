@@ -6,11 +6,12 @@ import { randomUUID } from 'node:crypto';
 import { executeMutationCommand } from '../../tooling/mutation-evidence.ts';
 import {
   campaignImageRequest,
+  completeMutationCommand,
   executeContourCampaign,
   isolatedCommand,
   type CampaignOutcome,
 } from '../../tooling/contour-campaign.ts';
-import type { MutationPartition } from '../../tooling/mutation-partitions.ts';
+import { selectMutationBatchPilot, type MutationPartition } from '../../tooling/mutation-partitions.ts';
 import type { selectContourCampaign } from '../../tooling/contour-progress.ts';
 import type { QualityExecutionImage } from '../../tooling/quality-execution-image.ts';
 import type { QualityRuntimeRoot } from '../../tooling/quality-runtime-root.ts';
@@ -226,10 +227,17 @@ export async function runCampaign(state: CampaignOutcome['state'], coverageOnly 
 
 export function checkImageSelection(partition: MutationPartition, normalized: MutationPartition) {
   const sources = partition.sources ?? (partition.requiredReportedSource ? [partition.requiredReportedSource] : []);
-  const tests = partition.tests ?? [];
+  const tests = [...(partition.tests ?? [])];
   const selection = campaignImageRequest(normalized).selection;
   expect(normalized.sources).toEqual(sources);
-  expect(normalized.tests).toEqual(partition.tests);
+  expect(normalized.tests).toEqual(tests);
+  const args = completeMutationCommand(partition.name);
+  const select = () => selectMutationBatchPilot(args.slice(1), [partition]);
+
+  if (partition.environment === 'main' || partition.environment === 'bun') {
+    expect(select()).toMatchObject({ admitComplete: true, batchSize: 128, maxBatches: 'plan' });
+  } else expect(select).toThrow('supports main and Bun contours only');
+
   expect(selection.sources).toEqual([...sources].sort());
   expect(selection.tests).toEqual([...tests].sort());
   expect(

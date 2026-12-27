@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { stringify as stringifyYaml } from 'yaml';
+import { configuredTestContextRoot } from '../configured-context.ts';
 import { canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
 import {
   loadRuntimeConfig,
@@ -244,7 +245,7 @@ export async function createInitialSourceWorkFixture({
         ? readFileSync(path.join(bundle, 'templates/documentation-policy.template.v1.json'), 'utf8')
             .replaceAll('{{REPOSITORY}}', 'initial-source-repository')
             .replaceAll('{{CREATED_AT}}', new Date().toISOString())
-        : readFileSync(path.resolve(bundle, '../../docs/agent-instructions/documentation-policy.v1.json')),
+        : readFileSync(path.join(configuredTestContextRoot(), 'docs/agent-instructions/documentation-policy.v1.json')),
     );
 
     let configBytes = readFileSync(path.join(bundle, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8')

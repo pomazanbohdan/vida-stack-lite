@@ -279,9 +279,11 @@ No old operation is resumed. These schemas are deliberately not contour-progress
 admission: until the complete execution/custody pilot and parent join qualify,
 the ordinary mutation gate and global quality command remain unchanged.
 
-`--admit-complete` opts into a separate complete-partition candidate proof. Its
-finite `--max-batches` must cover the whole generated plan before baseline tests
-launch. The parent joins exact universe/plan/result pairs, every batch index,
+`--admit-complete` opts into a separate complete-partition candidate proof. Stage and
+campaign use `--max-batches plan` to select every batch in the generated plan.
+Only complete admission accepts `plan`. A numeric limit (1–128, default 1)
+must cover the whole plan for complete admission before baseline tests launch.
+The batch size stays bounded at 128 and the partition deadline is shared. The parent joins exact universe/plan/result pairs, every batch index,
 the complete passing baseline census, selected-branch hits, and both inner runner
 and outer launcher receipts. It preserves generated-image, descriptor and batch
 artifact references plus the existing input/image/executable readbacks. Missing,

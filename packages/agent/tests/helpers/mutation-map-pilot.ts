@@ -18,6 +18,19 @@ export function bounds(declared: Declared) {
   expect(selected.maxBatches).toBe(2);
   expect(selected.admitComplete).toBe(false);
   expect(selected.perTestCapture).toBeUndefined();
+
+  const complete = selectMutationBatchPilot(
+    ['--contour', 'one', '--admit-complete', '--batch-size', '128', '--max-batches', 'plan'],
+    declared,
+  );
+
+  const plan = {
+    limit: complete.batchSize,
+    batches: Array.from({ length: 260 }, (_, i) => ({ identities: [String(i)], local_ids: [String(i)] })),
+  };
+
+  expect(selectNativeMutationBatchWindow(plan, complete.maxBatches)).toEqual({ start: 0, end: 260 });
+  expect(selectNativeMutationBatchWindow(plan, 128)).toEqual({ start: 0, end: 128 });
   const captured = selectMutationBatchPilot(['--contour', 'one', '--capture-per-test-diagnostic'], declared);
   expect(captured.perTestCapture).toBe('diagnostic-v2');
   expect(captured.partition).toBe(declared[0]!);
@@ -41,6 +54,10 @@ export function bounds(declared: Declared) {
     ['--contour', 'one', '--batch-size', '129'],
     ['--contour', 'one', '--batch-size', '1\n'],
     ['--contour', 'one', '--max-batches', 'Infinity'],
+    ['--contour', 'one', '--max-batches', 'plan'],
+    ['--contour', 'one', '--admit-complete', '--max-batches', '129'],
+    ['--contour', 'one', '--admit-complete', '--max-batches', 'plan', '--max-batches', '1'],
+    ['--contour', 'one', '--admit-complete', '--max-batches', '1', '--max-batches', 'plan'],
     ['--contour', 'one', '--tests', 'tests/foreign.ts'],
   ])
     expect(() => selectMutationBatchPilot(args, declared)).toThrow();

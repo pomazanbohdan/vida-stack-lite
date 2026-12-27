@@ -17,6 +17,7 @@ import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
   campaignImageSelection,
   campaignPartition,
+  completeMutationCommand,
   CampaignResourceError,
   campaignProcessState,
   campaignReportPublicationAdmitted as contourStagePublicationAdmitted,
@@ -706,18 +707,18 @@ async function main(): Promise<void> {
     : lane === 'coverage'
       ? ['tooling/contour-campaign.ts', '--coverage-child', partition.name]
       : [
-          'tooling/mutation-batch-pilot.ts',
-          '--contour',
-          partition.name,
-          '--batch-size',
-          diagnosticIds !== undefined ? '1' : (diagnosticBatchSize ?? '128'),
-          '--max-batches',
-          diagnosticRequested ? '1' : '128',
-          ...(diagnosticIds !== undefined
-            ? ['--diagnostic-mutant-ids', diagnosticIds]
-            : diagnosticRequested
-              ? []
-              : ['--admit-complete']),
+          ...(diagnosticRequested
+            ? [
+                'tooling/mutation-batch-pilot.ts',
+                '--contour',
+                partition.name,
+                '--batch-size',
+                diagnosticIds !== undefined ? '1' : diagnosticBatchSize!,
+                '--max-batches',
+                '1',
+                ...(diagnosticIds !== undefined ? ['--diagnostic-mutant-ids', diagnosticIds] : []),
+              ]
+            : completeMutationCommand(partition.name)),
           ...(values['isolated-workers'] ? ['--isolated-workers'] : []),
           ...(values.workers !== undefined ? ['--workers', values.workers] : []),
         ];

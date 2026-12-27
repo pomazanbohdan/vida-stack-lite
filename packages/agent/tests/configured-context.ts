@@ -10,8 +10,12 @@ export function configuredTestRepositoryRoot() {
   );
 }
 
+export function configuredTestContextRoot() {
+  return process.env.AGENT_RUNTIME_TEST_CONTEXT_ROOT ?? configuredTestRepositoryRoot();
+}
+
 export function configuredTestContext() {
-  const repositoryRoot = process.env.AGENT_RUNTIME_TEST_CONTEXT_ROOT ?? configuredTestRepositoryRoot();
+  const repositoryRoot = configuredTestContextRoot();
   const config = loadRuntimeConfig(repositoryRoot);
   const projectId = config.projects[0]?.project_id;
 

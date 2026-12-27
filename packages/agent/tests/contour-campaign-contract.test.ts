@@ -368,6 +368,7 @@ test('campaign selection normalizes every active executable registry Source and 
     checkImageSelection(partition, normalized);
     expect(normalized.sources?.length).toBeGreaterThan(0);
     expect(normalized.tests?.length).toBeGreaterThan(0);
+    expect(normalized.name).toBe(partition.name);
   }
 
   const linux = campaignPartition(selected.find((partition) => partition.name === 'linux')!);

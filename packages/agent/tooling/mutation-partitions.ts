@@ -20,7 +20,7 @@ export function mutationPartitionSources(partition: MutationPartition): string[]
 type MutationBatchPilotSelection = {
   partition: MutationPartition;
   batchSize: number;
-  maxBatches: number;
+  maxBatches: number | 'plan';
   admitComplete: boolean;
   diagnosticMutantId: string | undefined;
   diagnosticMutantIds: string[] | undefined;
@@ -56,7 +56,7 @@ export function selectMutationBatchPilot(args: readonly string[], partitions: re
     options: {
       contour: { type: 'string' },
       'batch-size': { type: 'string', default: '16' },
-      'max-batches': { type: 'string', default: '1' },
+      'max-batches': { type: 'string', multiple: true },
       'admit-complete': { type: 'boolean', default: false },
       'diagnostic-mutant-id': { type: 'string' },
       'diagnostic-mutant-ids': { type: 'string' },
@@ -82,8 +82,11 @@ export function selectMutationBatchPilot(args: readonly string[], partitions: re
   if (partition.environment !== 'main' && partition.environment !== 'bun')
     throw new Error('Native mutation batch pilot currently supports main and Bun contours only.');
   const batchSize = finite(values['batch-size']);
-  const maxBatches = finite(values['max-batches']);
   const admitComplete = values['admit-complete'] === true;
+  const limits = values['max-batches'] ?? ['1'];
+
+  if (limits.length !== 1) throw new Error('Supply --max-batches only once.');
+  const maxBatches = admitComplete && limits[0] === 'plan' ? 'plan' : finite(limits[0]);
   const diagnosticMutantId = values['diagnostic-mutant-id'];
   const diagnosticMutantIds = values['diagnostic-mutant-ids']?.split(',');
   const perTestCapture = values['capture-per-test-diagnostic'] === true ? ('diagnostic-v2' as const) : undefined;

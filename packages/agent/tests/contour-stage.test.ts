@@ -152,6 +152,7 @@ test.each([
   ['empty diagnostic ID', 'bun-cli-installer', ['--diagnostic-mutant-ids', ''], 'unique nonempty tokens'],
   ['duplicate diagnostic IDs', 'bun-cli-installer', ['--diagnostic-mutant-ids', '1,1'], 'unique nonempty tokens'],
   ['oversized diagnostic batch', 'bun-cli-installer', ['--diagnostic-batch-size', '129'], 'bounds must be integers'],
+  ['full Host plan', 'bun-host-state', [], 'missing-image.json'],
   ['serial installer', 'bun-cli-installer', [], 'missing-image.json'],
   [
     'reviewed two workers',

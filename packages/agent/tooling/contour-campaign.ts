@@ -367,6 +367,19 @@ export function campaignImageSelection(partition: MutationPartition) {
   };
 }
 
+export function completeMutationCommand(contour: string) {
+  return [
+    'tooling/mutation-batch-pilot.ts',
+    '--contour',
+    contour,
+    '--batch-size',
+    '128',
+    '--max-batches',
+    'plan',
+    '--admit-complete',
+  ];
+}
+
 export function campaignImageRequest(partition: MutationPartition, prepareForLaunch?: PrepareSdkInputs) {
   return {
     sourcePackageRoot: packageRoot,
@@ -853,16 +866,7 @@ async function main(): Promise<void> {
           lane === 'coverage'
             ? ['tooling/contour-campaign.ts', '--coverage-child', partition.name]
             : lane === 'mutation'
-              ? [
-                  'tooling/mutation-batch-pilot.ts',
-                  '--contour',
-                  partition.name,
-                  '--batch-size',
-                  '128',
-                  '--max-batches',
-                  '128',
-                  '--admit-complete',
-                ]
+              ? completeMutationCommand(partition.name)
               : [
                   'tooling/crap-gate.ts',
                   '--contour',
