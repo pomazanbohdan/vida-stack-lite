@@ -268,7 +268,11 @@ test('staged capture counts each passed case once and requires the reused case a
   const report = (run: string) =>
     '<testsuite file="' +
     file +
-    '" tests="2" assertions="1" failures="0" skipped="1">' +
+    '" tests="2" assertions="' +
+    run.length +
+    '" failures="0" skipped="' +
+    (2 - run.length) +
+    '">' +
     ['a', 'b']
       .map(
         (name) =>
@@ -277,7 +281,7 @@ test('staged capture counts each passed case once and requires the reused case a
           '" file="' +
           file +
           '" assertions="' +
-          (name === run ? '1"/>' : '0"><skipped/></testcase>'),
+          (run.includes(name) ? '1"/>' : '0"><skipped/></testcase>'),
       )
       .join('') +
     '</testsuite>';
@@ -285,6 +289,8 @@ test('staged capture counts each passed case once and requires the reused case a
   const reports = [report('a'), report('b')];
   const reused = new Set(['b']);
   expect(validateTaskShards(file, reports).totals).toEqual({ passed: 2, failed: 0, skipped: 0, error: 0 });
+  expect(validateTaskShards(file, [report(''), report('ab')]).totals.passed).toBe(2);
+  expect(() => validateTaskShards(file, [report(''), report('')])).toThrow('missing');
   requireReusedCases(reports, [file], reused);
   expect(() => validateTaskShards(file, [report('a'), report('a')])).toThrow('more than one shard');
   expect(() => validateTaskShards(file, [report('a')])).toThrow('missing');

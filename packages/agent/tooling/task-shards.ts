@@ -9,7 +9,6 @@ import {
   runUnit,
   shardCoverageFailures,
 } from './gate-parallel.js';
-import { validateReleaseSourceJUnit } from './windows-push-profile.js';
 
 const retargetSuite = 'tests/release-retarget-state.test.ts';
 
@@ -57,7 +56,8 @@ export function validateTaskShards(file: string, reports: readonly string[]) {
 
   if (failures.length) throw new Error(failures.join('\n'));
 
-  const passed = reports.reduce((count, xml) => count + validateReleaseSourceJUnit(xml, unit.files).totals.passed, 0);
+  // Coverage guarantees a common inventory with one pass per registration across all workers.
+  const passed = cases[0]!.length;
   const totals = { passed, skipped: 0, failed: 0, error: 0 };
 
   return { totals, files: [{ file, counts: totals }] };
