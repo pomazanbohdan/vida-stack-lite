@@ -1,3 +1,4 @@
+import { issueFixtureWriter } from './issue-fixture-writer.ts';
 import { expect } from 'bun:test';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -551,20 +552,29 @@ async function buildFixture(
 
   if (writer) {
     markPhase?.('fixture:issue-wave');
-    await publicRun([
-      ...args,
-      '--issue-wave',
-      'true',
-      '--expected-revision',
-      String(journal.version.revision),
-      '--expected-digest',
-      journal.version.digest,
-    ]);
+    const pending = at(journal.state.items, 0, 'Pending writer action');
+
+    if (journal.state.items.length !== 1 || pending.request.stage_id !== 'develop_task' || pending.issue_id !== null)
+      throw new Error('Stopped fixture needs one unissued writer frontier');
+    const before = completeHost(store.readHostStateSnapshot(identity));
+    await issueFixtureWriter({
+      root,
+      config,
+      store,
+      ledger,
+      identity,
+      selection,
+      nativeSessionHandle: input.nativeSessionHandle,
+      workVersion: before.workVersion,
+      ledgerVersion: before.ledgerVersion,
+      journalVersion: journal.version,
+      item: pending,
+    });
     journal = sync();
     const item = at(journal.state.items, 0, 'Issued writer action');
 
     if (item.request.stage_id !== 'develop_task' || item.issue_id === null)
-      throw new Error('Public fixture did not issue its configured writer');
+      throw new Error('Stopped fixture did not issue its configured writer');
     reservation = required(item.host_reservation, 'Kernel-produced writer reservation');
   }
 

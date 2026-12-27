@@ -30,13 +30,8 @@ import {
   type CoordinationLedger,
   type StateVersion,
 } from '../../src/host-state.ts';
-import {
-  admitLocalSessionWork,
-  acquireLocalSourceWriterLease,
-  type LocalWorkAdmissionInput,
-} from '../../src/orchestration/local-work-admission.ts';
-import { openAdmittedSessionExecution } from '../../src/orchestration/admitted-session-execution.ts';
-import { prepareWorkflowExecution, reserveWorkflowAssignmentForSession } from '../../src/runtime-kernel.ts';
+import { admitLocalSessionWork, type LocalWorkAdmissionInput } from '../../src/orchestration/local-work-admission.ts';
+import { issueFixtureWriter } from './issue-fixture-writer.ts';
 import {
   runPreparationFixtureInProcess,
   runSynthesisFixtureInProcess,
@@ -982,59 +977,19 @@ export async function issueInitialSourceFixtureWriter(f: InitialWorkFixture) {
     throw new Error('Initial Source writer fixture phase capture could not be armed');
 
   try {
-    const selection = admittedInput(f).selection;
-    acquireLocalSourceWriterLease({
-      repositoryRoot: f.root,
+    return await issueFixtureWriter({
+      root: f.root,
       config: f.config,
-      store: hostStore(f),
       identity: f.identity,
+      store: hostStore(f),
+      ledger: hostLedger(f),
+      selection: admittedInput(f).selection,
       nativeSessionHandle: workLease(state.work).thread_id,
-      stageId: item.request.stage_id,
-      assignmentIndex: item.request.assignment_index,
-      expectedWork: state.workVersion,
-      expectedLedger: state.ledgerVersion,
-      expectedSessionJournal: { attempt: 1, version: state.journalVersion },
+      workVersion: state.workVersion,
+      ledgerVersion: state.ledgerVersion,
+      journalVersion: state.journalVersion,
+      item,
     });
-    const execution = await openAdmittedSessionExecution(f.root, hostStore(f), selection.project, f.identity.work_id);
-    const capability = execution.composition.workflowExecutionCapability;
-
-    if (!capability) throw new Error('Initial Source fixture admitted execution capability is unavailable');
-    const configDigest = runtimeConfigDigest(f.config);
-
-    const prepared = await prepareWorkflowExecution(capability, {
-      repositoryRoot: f.root,
-      configDigest,
-      teamId: selection.team,
-      workItemId: f.identity.work_id,
-    });
-
-    const reservation = await reserveWorkflowAssignmentForSession(capability, {
-      repositoryRoot: f.root,
-      configDigest,
-      teamId: selection.team,
-      workflowId: item.request.workflow_id,
-      stageId: item.request.stage_id,
-      assignmentIndex: item.request.assignment_index,
-      workItemId: f.identity.work_id,
-      workItemDigest: prepared.workItemDigest,
-      workContextDigest: prepared.workContextDigest,
-      input: { bindings_manifest_ref: item.request.bindings_manifest_ref },
-    });
-
-    const issued = hostLedger(f).issueWave(f.identity.work_id, 1, state.journalVersion, {
-      [item.request.action_id]: reservation,
-    });
-
-    const writer = issued.state.items[0];
-
-    if (!writer?.issue_id || !writer.host_reservation)
-      throw new Error('Initial Source fixture did not persist its native writer reservation');
-
-    return {
-      journal: issued,
-      writer: { request: writer.request, issue_id: writer.issue_id },
-      hostAttemptId: writer.host_reservation.receipt.attempt.attempt_id,
-    };
   } finally {
     initialSourcePhases.disarm();
   }
