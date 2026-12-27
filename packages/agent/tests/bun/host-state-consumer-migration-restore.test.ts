@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from 'bun:test';
+import { expect, mock, spyOn, test } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -20,7 +20,13 @@ import { requiredValue, root, type GovernanceSqlRow, type ScalarCountRow } from 
 import { type SessionLedgerSqlRow, withFixtureCleanup, workspace } from '../helpers/host-state-test-shared.ts';
 import { failedFinalHostCaseTimeoutMs, writerFixture } from '../helpers/host-state-test-shared.ts';
 import { completedRecoveryJournal, issuedCurrentWorkflowJournal } from '../helpers/owner-recovery-fixture.ts';
-import { governanceCount, hostStateRows, hostStateRowsByWorkspace } from '../helpers/session-ledger-readers.ts';
+import {
+  governanceCount,
+  hostStateRows,
+  hostStateRowsByWorkspace,
+  replaceSessionLedgerRow,
+  sessionLedgerRow,
+} from '../helpers/session-ledger-readers.ts';
 
 let database!: Database;
 let store!: HostStateStore;
@@ -416,13 +422,9 @@ test('consumer migration restore refuses a prepared admission even when no WorkS
   ).toThrow('admission attempt retry differs');
   expect(rows()).toEqual(beforeRetry);
   const second = migration.acquireMaintenanceFence(binding);
-  let called = false;
-  expect(() =>
-    migration.consumerMigrationState(second, 'restore', () => {
-      called = true;
-    }),
-  ).toThrow(/new admission/);
-  expect(called).toBe(false);
+  const files = mock(() => undefined);
+  expect(() => migration.consumerMigrationState(second, 'restore', files)).toThrow(/new admission/);
+  expect(files).not.toHaveBeenCalled();
   expect(migration.readWorkspaceSnapshot().work).toHaveLength(0);
 
   if (performance.now() >= deadline) throw new Error('Admission retry fixture exceeded its case deadline');
@@ -447,17 +449,25 @@ test('consumer migration rejects issued unknown journals before baseline filesys
   const migration = maintenanceStore(),
     fence = migration.acquireMaintenanceFence(maintenanceBinding());
 
-  let called = false;
-  expect(() =>
-    migration.consumerMigrationState(fence, 'baseline', () => {
-      called = true;
-    }),
-  ).toThrow(/outcome remains unknown/);
-  expect(called).toBe(false);
-  expect(hostStateRows(database)).toEqual(before);
-  expect(database.query<PayloadSqlRow, []>('SELECT payload FROM agent_host_mastra_session_ledger').get()?.payload).toBe(
-    canonicalJson(journal.state),
+  const files = mock(() => undefined);
+
+  const refuse = (payload: string) => {
+    expect(() => migration.consumerMigrationState(fence, 'baseline', files)).toThrow(/outcome remains unknown/);
+    expect(files).not.toHaveBeenCalled();
+    expect(hostStateRows(database)).toEqual(before);
+    expect(sessionLedgerRow(database)?.payload).toBe(payload);
+  };
+
+  refuse(canonicalJson(journal.state));
+  const { items, step_id } = journal.state;
+  const completed = [{ step_id: requiredValue(step_id, 'issued step'), items }];
+  const payload = canonicalJson({ ...journal.state, step_id: null, items: [], completed });
+  const digest = createHash('sha256').update(payload).digest('hex');
+  const { revision, digest: prior } = journal.version;
+  expect(replaceSessionLedgerRow(database, payload, digest, workspace, identity.work_id, revision, prior).changes).toBe(
+    1,
   );
+  refuse(payload);
 });
 
 test('consumer migration rejects foreign canonical rows appearing after its baseline', () => {
@@ -477,13 +487,11 @@ test('consumer migration rejects foreign canonical rows appearing after its base
   database
     .query<never, SQLQueryBindings[]>('INSERT INTO agent_host_state VALUES(?,?,?,?,?,?)')
     .run(workspace, 'work', key, foreign.revision, canonicalJson(foreign), canonicalJsonDigest(foreign));
-  let called = false;
-  expect(() =>
-    migration.consumerMigrationState(fence, 'restore', () => {
-      called = true;
-    }),
-  ).toThrow(/new admission|changed canonical state/);
-  expect(called).toBe(false);
+  const files = mock(() => undefined);
+  expect(() => migration.consumerMigrationState(fence, 'restore', files)).toThrow(
+    /new admission|changed canonical state/,
+  );
+  expect(files).not.toHaveBeenCalled();
   const storedRow = database.query<PayloadSqlRow, [string]>('SELECT payload FROM agent_host_state WHERE id=?').get(key);
 
   if (!storedRow) throw new Error('foreign host state row fixture is missing');

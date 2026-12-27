@@ -1459,10 +1459,7 @@ function buildCompletedSourceReportExecutionOnlyHandoff(
   return { nextLedger, executionTicket, executionClaim, releasedTickets: releaseTickets };
 }
 
-// Producer: both call sites gate JSON.parse-derived records - reconciliation gate versions (validGateVersion
-// reads them after the gate JSON parses) and consumer-migration journal waves (decoded workspace SQL payloads);
-// every member is a structural JSON value (canonical-json-core domain). The objectness gate cannot narrow to
-// canonical, so re-declare the predicate at these parse-derived gates for the member reads below.
+// Reconciliation gate versions come from parsed JSON. Objectness alone cannot establish canonical values.
 function isKeyedObject(value: unknown): value is Record<string, CanonicalJsonValue> {
   return value !== null && isObjectValue(value);
 }
@@ -6980,11 +6977,6 @@ export class HostStateStore {
     // (readRestorePlan, structural JSON values only) and persisted typed SQL columns (readTable, whose
     // members are strings/numbers verified by the projection schema).
     type MigrationRows = Record<(typeof tables)[number], Record<string, CanonicalJsonValue>[]>;
-    // Private SQL operation records retain ordered, individually bounded row payloads.
-    // They are not one public ingress document and do not duplicate a shared ledger.
-
-    const encodePlan = (plan: unknown): string => JSON.stringify(plan);
-    const digestPlan = (payload: string): string => sha256Hex(payload);
 
     const sameRecords = (actual: readonly unknown[], expected: unknown): boolean =>
       Array.isArray(expected) &&
@@ -7052,6 +7044,13 @@ export class HostStateStore {
       return plan;
     };
 
+    // Keep the ordered SQL payload and its digest bound to the same serialization.
+    const encodePlan = (plan: ReturnType<typeof readRestorePlan>) => {
+      const payload = JSON.stringify(plan);
+
+      return [payload, sha256Hex(payload)] as const;
+    };
+
     // Producer: keys are canonical migration rows - restore-plan rows are JSON.parse outputs and readTable
     // rows are persisted typed SQL columns; both sources hold structural canonical values.
     const migrationRowValues = new WeakMap<Record<string, CanonicalJsonValue>, unknown>();
@@ -7107,6 +7106,8 @@ export class HostStateStore {
         )
         .all(this.#workspaceId);
 
+    const settled = (item: MastraLedgerItem) => !item.host_reservation && (!item.issue_id || item.observation !== null);
+
     const checkSettled = (works: readonly WorkState[], observedRows?: MigrationRows) => {
       const { ledger: validatedLedger } = this.#assertMaintenanceQuiescent(works);
       const rows = observedRows ?? readRows();
@@ -7114,28 +7115,7 @@ export class HostStateStore {
       for (const row of rows.agent_host_mastra_session_ledger) {
         const journal = parseMastraSessionLedgerState(readMigrationRowValue(row));
         requireState(
-          journal.schema === 'MastraSessionLedger/v1' &&
-            Array.isArray(journal.items) &&
-            Array.isArray(journal.completed),
-          'consumer migration journal integrity differs',
-        );
-        const journalItems: readonly unknown[] = journal.items;
-        const completed: readonly unknown[] = journal.completed;
-
-        const items: readonly unknown[] = [
-          ...journalItems,
-          ...completed.flatMap((value) => {
-            requireState(value !== null && isObjectValue(value), 'consumer migration journal shape differs');
-            const waveItems: unknown = isKeyedObject(value) ? value.items : undefined;
-
-            requireState(isUnknownArray(waveItems), 'consumer migration journal shape differs');
-
-            return waveItems;
-          }),
-        ];
-
-        requireState(
-          items.every((item) => isPlainRecord(item) && !item.host_reservation && (!item.issue_id || item.observation)),
+          journal.items.every(settled) && journal.completed.every((wave) => wave.items.every(settled)),
           'consumer migration native outcome remains unknown',
         );
       }
@@ -7156,7 +7136,7 @@ export class HostStateStore {
           )
           .get(this.#workspaceId, operationId);
 
-        if (!(row && digestPlan(row.payload) === row.digest))
+        if (!(row && sha256Hex(row.payload) === row.digest))
           throw new HostStateError('consumer migration baseline missing or corrupt');
         const plan = readRestorePlan(row.payload);
         requireState(sameJson(plan.binding, receipt.fence.binding), 'consumer migration maintenance binding differs');
@@ -7177,7 +7157,7 @@ export class HostStateStore {
             .query(
               'UPDATE agent_host_consumer_migration SET payload=?,digest=? WHERE workspace_id=? AND operation_id=?',
             )
-            .run(encodePlan(plan), digestPlan(encodePlan(plan)), this.#workspaceId, operationId);
+            .run(...encodePlan(plan), this.#workspaceId, operationId);
         }
       }
     }).immediate();
@@ -7243,7 +7223,7 @@ export class HostStateStore {
 
         this.#database
           .query('INSERT INTO agent_host_consumer_migration VALUES(?,?,?,?)')
-          .run(this.#workspaceId, operationId, encodePlan(plan), digestPlan(encodePlan(plan)));
+          .run(this.#workspaceId, operationId, ...encodePlan(plan));
 
         return {
           schema: 'ConsumerMigrationState/v1' as const,
@@ -7253,7 +7233,7 @@ export class HostStateStore {
         };
       }
 
-      if (!(prior && digestPlan(prior.payload) === prior.digest))
+      if (!(prior && sha256Hex(prior.payload) === prior.digest))
         throw new HostStateError('consumer migration baseline corrupt');
       const plan = readRestorePlan(prior.payload);
 
@@ -7341,7 +7321,7 @@ export class HostStateStore {
       plan.status = 'restored';
       this.#database
         .query('UPDATE agent_host_consumer_migration SET payload=?,digest=? WHERE workspace_id=? AND operation_id=?')
-        .run(encodePlan(plan), digestPlan(encodePlan(plan)), this.#workspaceId, operationId);
+        .run(...encodePlan(plan), this.#workspaceId, operationId);
 
       return {
         schema: 'ConsumerMigrationState/v1' as const,
