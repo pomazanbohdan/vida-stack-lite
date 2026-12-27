@@ -30,8 +30,20 @@ test('current coverage typecheck failure releases the owned lock before capture'
 
 test('historical baseline selection skips current typecheck before a controlled capture failure', async () => {
   await withRunnerCandidate((root) => {
-    const preload = writeCaptureProbe(root, "throw new Error('controlled baseline capture failure');");
-    const result = launchRunner(root, preload, {}, ['--published-baseline=b549951']);
+    const args = ['--published-baseline=b549951'];
+    expectRunnerFailure(
+      launchRunner(root, undefined, {}, args),
+      'Published coverage requires the packages/agent directory.',
+    );
+
+    const preload = writeCaptureProbe(
+      root,
+      `if (selection !== 'published-baseline-bun-native') throw new Error('unexpected selection');
+       throw new Error('controlled baseline capture failure');`,
+      'published-fixture',
+    );
+
+    const result = launchRunner(root, preload, {}, args);
     expectRunnerFailure(result, 'controlled baseline capture failure');
     expect(existsSync(path.join(root, 'typecheck.marker'))).toBe(false);
     const observation: unknown = JSON.parse(readFileSync(path.join(root, 'coverage-capture-probe.json'), 'utf8'));

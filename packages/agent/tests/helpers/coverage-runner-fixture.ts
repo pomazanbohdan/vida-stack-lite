@@ -71,7 +71,7 @@ export async function createRunnerCandidate(): Promise<string> {
   }
 }
 
-export function writeCaptureProbe(root: string, callbackBody: string): string {
+export function writeCaptureProbe(root: string, callbackBody: string, launcher?: 'published-fixture'): string {
   const markerPath = path.join(root, 'coverage-capture-probe.json');
   const preload = path.join(root, 'tooling', 'coverage-capture-probe-preload.ts');
   write(
@@ -95,6 +95,7 @@ const observe = async (capturedRoot, selection, prepareSdkInputs) => {
 };
 await mock.module('./bun-coverage-evidence.ts', () => ({
   ...evidence,
+  ${launcher === 'published-fixture' ? "async publishedLauncherBinding() { return 'fixture'; }," : ''}
   async qualityInputs(capturedRoot, _additionalToolInputs, selection, prepareSdkInputs) {
     return observe(capturedRoot, selection, prepareSdkInputs);
   },
