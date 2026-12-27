@@ -4,7 +4,7 @@ import path from 'node:path';
 import { interferenceCanaryPair, selectedGateFiles, targetedIsolationPlan } from '../tooling/gate-isolation.js';
 import { focusedGateFiles } from '../tooling/gate-focused.js';
 import { requireReusedCases } from '../tooling/task-proof.js';
-import { taskShardJobs, validateTaskShards } from '../tooling/task-shards.js';
+import { isolatedTaskSuite, runTaskQueue, taskShardJobs, validateTaskShards } from '../tooling/task-shards.js';
 import { selectedTestsRequireSdkArtifacts } from '../tooling/bun-coverage-evidence.ts';
 import {
   discoverTestFiles,
@@ -220,12 +220,45 @@ test('name shards select each case exactly once, including a case nobody listed'
     expect(patterns.filter((pattern) => pattern.test(name))).toHaveLength(1);
 });
 
+test('failed staged worker stops dispatch and waits for active peers', async () => {
+  const events: string[] = [];
+
+  const run = runTaskQueue(['failure', 'ready', 'peer', 'queued'], 3, async (name) => {
+    events.push(name);
+
+    if (name === 'failure') throw new Error('shard failed');
+
+    if (name === 'ready') return;
+
+    await Bun.sleep(1);
+    events.push('finished');
+  });
+
+  await expect(run).rejects.toThrow('shard failed');
+  expect(events).toEqual(['failure', 'ready', 'peer', 'finished']);
+});
+
 test('staged capture counts each passed case once and requires the reused case across reports', () => {
   const file = 'tests/stopped-source-capture.test.ts';
   const suite = 'packages/agent/' + file;
   expect(taskShardJobs(suite, '1')).toBe(1);
   expect(taskShardJobs(suite, '2')).toBe(2);
   expect(taskShardJobs('packages/agent/tests/task-complexity.test.ts', '3')).toBe(1);
+  expect(() => isolatedTaskSuite(undefined)).toThrow('isolated staged suite');
+  expect(() => isolatedTaskSuite(path.resolve('other', file))).toThrow('isolated staged suite');
+
+  for (const selected of [
+    file,
+    'tests/automatic-work-correction.test.ts',
+    'tests/bun/historical-corrective-rebind.test.ts',
+    'tests/bun/persistent-session-handoff.test.ts',
+  ]) {
+    expect(isolatedTaskSuite(path.resolve(selected))).toBe(selected);
+    expect(taskShardJobs('packages/agent/' + selected, '8')).toBe(3);
+    const units = parallelPlan([selected], readShardPlan());
+    expect(units.length).toBeGreaterThan(1);
+    expect(units.every((unit) => unit.pattern && unit.phase === 'pool')).toBe(true);
+  }
 
   const report = (run: string) =>
     '<testsuite file="' +

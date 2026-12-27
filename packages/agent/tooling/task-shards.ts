@@ -11,23 +11,38 @@ import {
 } from './gate-parallel.js';
 import { validateReleaseSourceJUnit } from './windows-push-profile.js';
 
-const capture = 'tests/stopped-source-capture.test.ts';
+const stagedSuites = [
+  'tests/stopped-source-capture.test.ts',
+  'tests/automatic-work-correction.test.ts',
+  'tests/bun/historical-corrective-rebind.test.ts',
+  'tests/bun/persistent-session-handoff.test.ts',
+];
 
-export function taskShardJobs(file: string, requested?: string): number {
-  return file === 'packages/agent/' + capture ? jobCount(freemem(), availableParallelism(), requested) : 1;
+export function isolatedTaskSuite(absolute: string | undefined): string {
+  const suite = stagedSuites.find((file) => path.resolve(file) === absolute);
+
+  if (!suite) throw new Error('Expected isolated staged suite');
+
+  return suite;
 }
 
-function captureUnits(root: string) {
-  const units = parallelPlan([capture], readShardPlan(root));
+export function taskShardJobs(file: string, requested?: string): number {
+  if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
 
-  if (units.length < 2 || units.some((unit) => !unit.pattern || unit.phase !== 'pool'))
-    throw new Error('Expected pool shards for stopped Source capture');
+  return Math.min(3, jobCount(freemem(), availableParallelism(), requested));
+}
+
+function taskUnits(root: string, file: string) {
+  const units = parallelPlan([file], readShardPlan(root));
+
+  if (!stagedSuites.includes(file) || units.length < 2 || units.some((unit) => !unit.pattern || unit.phase !== 'pool'))
+    throw new Error('Expected pool shards for staged suite ' + file);
 
   return units;
 }
 
-export function captureShardReports(root: string, directory: string) {
-  return captureUnits(root).map((_, index) => readFileSync(path.join(directory, index + '.xml'), 'utf8'));
+export function taskShardReports(root: string, directory: string, file: string) {
+  return taskUnits(root, file).map((_, index) => readFileSync(path.join(directory, index + '.xml'), 'utf8'));
 }
 
 export function validateTaskShards(file: string, reports: readonly string[]) {
@@ -43,28 +58,41 @@ export function validateTaskShards(file: string, reports: readonly string[]) {
   return { totals, files: [{ file, counts: totals }] };
 }
 
-if (import.meta.main) {
-  const [, , directory, requested] = process.argv;
-
-  if (!directory || process.env.VIDA_ISOLATED_TEST_FILE !== path.resolve(capture))
-    throw new Error('Expected isolated staged capture');
-
-  const units = captureUnits(process.cwd());
-  const jobs = Math.min(units.length, jobCount(freemem(), availableParallelism(), requested));
+export async function runTaskQueue<T>(
+  units: readonly T[],
+  jobs: number,
+  run: (unit: T, index: number) => Promise<void>,
+) {
   const queue = [...units.entries()];
 
   const worker = async () => {
-    for (let next = queue.shift(); next; next = queue.shift()) {
-      const [index, unit] = next;
-      const report = path.join(directory, index + '.xml');
-      const { code } = await runUnit(unit, report, directory, 5000);
-      console.error(readFileSync(report + '.log', 'utf8'));
-
-      if (code !== 0) throw new Error('Staged capture shard failed: ' + unit.shard);
+    try {
+      for (let next = queue.shift(); next; next = queue.shift()) await run(next[1], next[0]);
+    } catch (error) {
+      queue.length = 0;
+      throw error;
     }
   };
 
   const results = await Promise.allSettled(Array.from({ length: jobs }, worker));
 
   for (const result of results) if (result.status === 'rejected') throw result.reason;
+}
+
+if (import.meta.main) {
+  const [, , directory, requested] = process.argv;
+
+  if (!directory) throw new Error('Expected staged shard report directory');
+
+  const file = isolatedTaskSuite(process.env.VIDA_ISOLATED_TEST_FILE);
+  const units = taskUnits(process.cwd(), file);
+  const jobs = Math.min(units.length, taskShardJobs('packages/agent/' + file, requested));
+
+  await runTaskQueue(units, jobs, async (unit, index) => {
+    const report = path.join(directory, index + '.xml');
+    const { code } = await runUnit(unit, report, directory, 5000);
+    console.error(readFileSync(report + '.log', 'utf8'));
+
+    if (code !== 0) throw new Error('Staged shard failed: ' + file + ' ' + unit.shard);
+  });
 }

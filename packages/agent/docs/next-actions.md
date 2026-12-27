@@ -1,6 +1,6 @@
 # Runtime next actions
 
-Owner: repository maintainers. Updated: 2026-12-27.
+Owner: repository maintainers. Updated: 2026-12-28.
 Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
@@ -14,6 +14,11 @@ Class: derived task queue for Agent, Plugin and Powers. The [system specificatio
 [цикл](decisions/work-items/runtime-first-development.md), [Task 0](plans/execution-catalog-and-teams.md#task-0--freeze-the-execution-boundary-and-causal-prerequisites)
 та [межі виконання](../instructions/development-lifecycle.md).
 Powers має власні [правила](../../powers/AGENTS.md) і [критерії](../../powers/docs/acceptance.md).
+
+Користувач дозволив цільові мутаційні перевірки для поліпшення коду й тестів
+без повторного погодження кожної ревізії. Перед запуском вказати ризик,
+контур і точний коміт. Спочатку перевірити незмінений код, дотримуватися
+чинних лімітів і фіксувати невизначені результати окремо.
 
 ### Agent
 
@@ -432,7 +437,7 @@ Coverage, frozen CRAP, мутації й поставка мають окрем�
 1. **Вирішено 2026-12-25:** `transitions` і predicates відкладено до Catalog Task 6, бо перехід змінює schema workflow. Регресія `decision_equals` належить кандидату з `transitions`, якого немає на main; schema і parser приймають `edges` та `required_after`.
 2. Після вибору `transitions` долучити [збережену регресію](../../../.agent/work/vida-open-queue-20261125/catalog-task1-forward-ancestry/forward-ancestry-test.patch): producer з паралельної гілки відхиляється. Окремо оцінити мутанти діагностичних рядків проти контракту (серед збережених: Killed 276, Survived 210).
 3. Перевірити точне покриття та frozen CRAP на нових байтах через допущеного producer. Не виконано.
-4. Після окремого дозволу на точну нову ревізію перевірити mutation contour. Зафіксувати фактичний результат кожного мутанта.
+4. Перевірити вибраний контур на новій ревізії. Зафіксувати фактичний результат кожного мутанта.
 5. Прийняти незалежні Code/Static докази і провести власний цикл інтеграції та доставки.
 
 #### Execution Catalog Task 2 — merge, provenance та enablement
@@ -571,7 +576,7 @@ Windows v0.1.29 не повернув діагностику дубльован�
 1. Звірити Source зі звітами coverage і frozen CRAP за [критеріями кваліфікації](#coverage-і-crap--обовязкові-докази-без-дублювання-тестів). Вказати змінені входи та які докази втратили чинність.
 2. Відпрацювати Windows symlink/EPERM, фізичні filesystem races і native close/failure injection у scoped fixtures.
 3. Підтвердити process closure і SDK lock custody зі своїми receipts.
-4. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
+4. Звірити числові результати мутаційних перевірок із вибраним контуром і комітом. Вказати решту прогалин.
 
 **Архітектурний борг.** [Baseline](../lint-hash-baseline.json) містить відомі порушення. Зелений хук означає проходження гейта для конкретного знімка. Для вибору задачі перевірити залишок за правилом і файлом. Директиви в коді обліковувати окремо. [Стратегія v4 і v5](../../../docs/reports/Прискорення%20чистки%20архітектурного%20боргу.md).
 
@@ -890,7 +895,7 @@ digest. Для знімка з диска прискорення не підтв
 
 1. Звірити ledger CAT-D1/D2/D5/D6/D7 з чинним профілем і залишити в черзі фактичні відкриті вибори.
 2. Визначити scope CAT-D6 та outstanding setup approval/context рішення за їхніми SR/AC.
-3. Записати attributable рішення у відповідних документах. Mutation evidence прив’язати до окремо дозволених inputs.
+3. Записати attributable рішення у відповідних документах. Результати мутаційних перевірок прив’язати до фактичних входів.
 
 ### Plugin
 

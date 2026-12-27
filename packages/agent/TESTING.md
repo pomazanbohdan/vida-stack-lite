@@ -181,8 +181,11 @@ When the proof selects any suite besides the controls, the gate first builds the
 package inside the snapshot from staged bytes. It never reads the worktree's
 `dist`, and a failed build blocks completion.
 
-The complete staged `stopped-source-capture` suite uses the same name groups
-and complement as the full gate. Each worker inherits the staged environment
+Complete staged runs of `stopped-source-capture`, `automatic-work-correction`,
+`bun/historical-corrective-rebind` and `bun/persistent-session-handoff` use
+the full gate's name groups and complement with at most three workers.
+On failure the queue stops dispatching and waits for active workers.
+Each worker inherits the staged environment
 and the original test deadlines. The parent checks identical JUnit inventories
 and exactly one execution per case before counting passes across workers.
 Set `VIDA_TEST_JOBS=1` to run serially. Focused, generated and mutation runs

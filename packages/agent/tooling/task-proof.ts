@@ -9,7 +9,7 @@ import { architecture } from './task-architecture.js';
 import { requireTaskPair } from './task-pair.pure.js';
 import type { StagedGitSnapshotContext } from './staged-git-snapshot.js';
 import { validateReleaseSourceJUnit } from './windows-push-profile.js';
-import { captureShardReports, taskShardJobs, validateTaskShards } from './task-shards.js';
+import { taskShardReports, taskShardJobs, validateTaskShards } from './task-shards.js';
 import { junitOutcome, observeJUnitCases } from './mutation-evidence.js';
 import { junitTitle } from './coverage-test-cases.js';
 import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
@@ -1032,7 +1032,7 @@ export function runTaskProof(
       VIDA_ISOLATED_TEST_FILE: file ? path.resolve(root, file) : undefined,
       ...(generated && { VIDA_BUN_FUZZ_RESULT_FILE: observation }),
     });
-    const reports = jobs > 1 ? captureShardReports(cwd, directory) : [readFileSync(report, 'utf8')];
+    const reports = jobs > 1 ? taskShardReports(cwd, directory, files[0]!) : [readFileSync(report, 'utf8')];
     const xml = reports[0]!;
     const result = jobs > 1 ? validateTaskShards(files[0]!, reports) : validateReleaseSourceJUnit(xml, files);
 
