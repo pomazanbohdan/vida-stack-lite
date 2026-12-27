@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import { expect } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
@@ -57,10 +58,6 @@ export function requireRecord(value: unknown, label: string): Record<string, unk
   if (!isPlainRecord(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
 
   return value;
-}
-
-export function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
 }
 
 export function requireFunction(value: unknown, label: string): (...args: unknown[]) => unknown {

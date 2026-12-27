@@ -26,10 +26,6 @@ function member<Target extends object, Key extends keyof Target>(target: Target,
   return target[key];
 }
 
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => void {
-  return isFunctionValue(value);
-}
-
 function isLegacyReleaseAdapter(value: unknown): value is LegacyReleaseAdapter {
   return (
     isObjectValue(value) &&
@@ -104,6 +100,5 @@ export {
   withRuntimeField,
   type ServiceOperationProof,
   member,
-  isUnknownFunction,
   isLegacyReleaseAdapter,
 };

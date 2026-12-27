@@ -1,3 +1,4 @@
+import { invokeUntrusted } from './untrusted-call.ts';
 import { seedFrontierHostFixture } from './configured-frontier-host-fixture.ts';
 import { prewriterProjectionFixture, configuredFrontierRepairFixture } from './configured-frontier-fixture.ts';
 import { expect } from 'bun:test';
@@ -12,7 +13,6 @@ import {
 } from './delivered-work-continuation-fixture.ts';
 import { projectConfiguredFrontierContinuationAction } from '../../src/orchestration/delivered-work-continuation.ts';
 import { validateConfiguredFrontierRepairReceipt } from '../../bin/repair-delivered-work-continuation.ts';
-import { invokeUntrusted } from './envelopes-boundary-fixture.ts';
 import { requireFixtureValue } from './continuation-case-checks.ts';
 import { captureBridgeState } from './continuation-case-bridge.ts';
 

@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { afterAll, expect, mock, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs, { linkSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
@@ -16,10 +17,6 @@ const packageRoot = path.resolve(
 );
 
 const gate = { denied: false, calls: 0 };
-
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
 
 const routedLstat = new Proxy(realLstat, {
   apply(target, receiver, args): unknown {

@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import { expectRejection, rejectionReason } from './expect-rejection.ts';
 import { expect, spyOn } from 'bun:test';
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import { sessionHandoffDatabaseRelativePath } from '../../src/config/project-pat
 import { completeWorkflowAssignmentForSession, reserveWorkflowAssignmentForSession } from '../../src/runtime-kernel.ts';
 import type { WorkflowAttemptApprovalAuthorization, HostStateSnapshot } from '../../src/host-state.ts';
 import type { SessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.ts';
-import { isUnknownFunction, readPersistedApproval, requireValue } from './interrupted-source-retirement-records.ts';
+import { readPersistedApproval, requireValue } from './interrupted-source-retirement-records.ts';
 import {
   traceFixturePhases,
   beginFixturePhase,

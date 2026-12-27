@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,13 +27,8 @@ import {
   createTestTrustedHostLauncherCapability,
   createTrustedHostComposition,
 } from '../../src/runtime-kernel.ts';
-import { isFunctionValue } from '../../src/contracts/predicate-primitives.ts';
 
 export type TrustedAuthentication = TrustedHostCompositionInput['authentication'];
-
-function isCallable<T>(target: (...args: never[]) => T): target is (...args: unknown[]) => T {
-  return isFunctionValue(target);
-}
 
 export function invokeUntrusted<T>(
   target: (...args: never[]) => T,
@@ -40,7 +36,7 @@ export function invokeUntrusted<T>(
 ): T {
   const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
 
-  if (!isCallable(target)) throw new Error('untrusted invocation target is not callable');
+  if (!isUnknownFunction<T>(target)) throw new Error('untrusted invocation target is not callable');
 
   return target.call(receiver, ...args);
 }

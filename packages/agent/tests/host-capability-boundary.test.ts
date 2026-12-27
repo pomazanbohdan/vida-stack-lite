@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 import * as fsNamespace from 'node:fs';
 import { createRequire } from 'node:module';
@@ -16,10 +17,6 @@ const hostCapabilityModulePath = hostCapabilityRequire.resolve('../src/config/ho
 
 const providerAccess = (provider: SafeRepositoryAccess['provider']) =>
   ({ provider }) satisfies Pick<SafeRepositoryAccess, 'provider'>;
-
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
 
 function isHostCapabilityModule(value: unknown): value is typeof import('../src/config/host-capability.ts') {
   return (

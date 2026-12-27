@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { expectAsyncReturned, rejectionReason } from './helpers/expect-rejection.ts';
 import { describe, expect, spyOn, test } from 'bun:test';
 import {
@@ -8,10 +9,6 @@ import {
   type RuntimeTimingEvent,
   type RuntimeTimingOptions,
 } from '../src/runtime-timing.ts';
-
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
 
 function clock(...values: (bigint | Error)[]): RuntimeClock {
   return {

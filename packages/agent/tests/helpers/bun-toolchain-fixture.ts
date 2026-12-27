@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import assert from 'node:assert/strict';
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,10 +34,6 @@ interface PackageManifest {
   packageManager: string;
   engines: { bun: string; node?: string };
   scripts: Record<string, string>;
-}
-
-function isUnknownFunction<T>(value: (...args: never[]) => T): value is (...args: unknown[]) => T {
-  return isFunctionValue(value);
 }
 
 function isPackageManifest(value: unknown): value is PackageManifest {

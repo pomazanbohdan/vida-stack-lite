@@ -1,10 +1,11 @@
+import { invokeUntrusted } from './untrusted-call.ts';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
 import fc from 'fast-check';
 import { assertProperty } from './assert-property.js';
 import { expectReturned } from './expect-rejection.ts';
-import { loadFreshEnvelopes, assertLedgerRejection, invokeUntrusted } from './envelopes-boundary-fixture.ts';
+import { loadFreshEnvelopes, assertLedgerRejection } from './envelopes-boundary-fixture.ts';
 
 export const canonicalCases = {
   async 'preserves the original canonicalization cause behind a safe envelope diagnostic'() {

@@ -1,3 +1,4 @@
+import { invokeUntrusted } from './untrusted-call.ts';
 import { pathToFileURL } from 'node:url';
 import {
   mutableCoordinationLedger,
@@ -33,7 +34,6 @@ import {
 } from '../../bin/repair-delivered-work-continuation.ts';
 import * as continuationRepair from '../../bin/repair-delivered-work-continuation.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
-import { invokeUntrusted } from './envelopes-boundary-fixture.ts';
 import {
   requireFixtureJournalRow,
   requireFixturePayloadDigest,

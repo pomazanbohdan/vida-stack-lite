@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import { mock } from 'bun:test';
 import type fs from 'node:fs';
 import { realpathSync, type BigIntStats } from 'node:fs';
@@ -31,11 +32,6 @@ export interface RoutedFs {
   lstatSync: typeof fs.lstatSync;
   readSync: typeof fs.readSync;
   read: typeof fs.read;
-}
-
-// oxlint-disable-next-line anti-slop/no-unknown-returns -- reflection helper: the routed-fs probe must stay representation-agnostic; every caller checks the value before use.
-export function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return isFunctionValue(value);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-returns -- prototype-chain reader: walks unknown targets and returns the found property; callers validate the result.

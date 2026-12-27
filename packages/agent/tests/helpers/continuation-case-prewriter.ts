@@ -1,3 +1,4 @@
+import { invokeUntrusted } from './untrusted-call.ts';
 import { seedOriginalFrontierEngine } from './original-frontier-engine-fixture.ts';
 import {
   bindFrontierContractReferences,
@@ -39,7 +40,6 @@ import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-sou
 import { MastraSessionLedger } from '../../src/orchestration/persistent-session-handoff.ts';
 import { continuationFixture, runtimeRoot, sourceScope } from './delivered-work-continuation-fixture.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
-import { invokeUntrusted } from './envelopes-boundary-fixture.ts';
 import {
   requireFixtureTextColumn,
   requireFixtureValue,

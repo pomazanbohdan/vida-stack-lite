@@ -1,10 +1,10 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import { expect, spyOn } from 'bun:test';
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { configureFsSafeNative, getFsSafeNativeConfig } from '@openclaw/fs-safe';
 import { isFunctionValue, isObjectValue } from '../../src/contracts/predicate-primitives.ts';
-import { isUnknownFunction } from './windows-live-fs-probes.ts';
 
 type NativeBinding = {
   openBeneath: (rootFd: number, relative: string, flags: number) => { fd: number; containment: string };

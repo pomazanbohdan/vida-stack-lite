@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import { mock } from 'bun:test';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -55,10 +56,6 @@ function recordPhase(phase: string): void {
 }
 
 if (stopEnabled) recordPhase('preload-ready');
-
-function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
 
 function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: unknown = target;

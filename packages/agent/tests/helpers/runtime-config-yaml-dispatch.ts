@@ -16,7 +16,7 @@ import {
   createWorkflowUnitComposition,
 } from './configured-workflow-unit-host.ts';
 import { isBooleanValue, isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
-import { callWithUntrustedArguments as invokeUntrusted } from './untrusted-call.ts';
+import { invokeUntrusted } from './untrusted-call.ts';
 import { authorityText, required, setFixtureField, mutableClone, fixtureRoot } from './runtime-config-yaml-fixtures.ts';
 
 function hasWorkflowThenMethod(

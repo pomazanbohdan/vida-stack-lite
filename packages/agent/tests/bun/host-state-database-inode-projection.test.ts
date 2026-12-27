@@ -1,6 +1,5 @@
-import { expect, mock, spyOn, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
-import { randomUUID } from 'node:crypto';
 import * as nodeFs from 'node:fs';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -9,7 +8,7 @@ import { captureMethod } from '../helpers/capture-method.js';
 import { MastraSessionBridge } from '../../src/orchestration/mastra-session-bridge.ts';
 import { isNumberValue, isObjectValue } from '../../src/contracts/predicate-primitives.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
-import { HostStateStore } from '../../src/host-state.ts';
+import { HostStateStore, openHostStateDatabase } from '../../src/host-state.ts';
 import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
 import {
   admittedHostDatabases,
@@ -39,11 +38,6 @@ import {
 } from '../helpers/task-source-host-fixture.ts';
 
 const suite = registerHostStateFixture();
-
-// Keep a stable export snapshot because Bun updates live builtin namespaces when
-// a scoped module mock is registered.
-
-const originalFsExports = { ...nodeFs };
 
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
@@ -75,49 +69,38 @@ function isLstatResult(value: unknown): value is { nlink: number | bigint } {
 test.each([
   { label: 'adjacent large inode is rejected', afterInode: 9_007_199_254_740_993n, rejects: true },
   { label: 'unchanged large inode is accepted', afterInode: 9_007_199_254_740_992n, rejects: false },
-])('Host database opener identity: $label', async ({ afterInode, rejects }) => {
+])('Host database opener identity: $label', ({ afterInode, rejects }) => {
   const relative = 'opener-identity.db';
   const target = path.join(root, relative);
   let directIdentityReads = 0;
-  await mock.module('node:fs', () => ({
-    ...originalFsExports,
-    lstatSync: (...args: Parameters<typeof nodeFs.lstatSync>) => {
-      const actual: unknown = invokeUnknownFunction(originalFsExports.lstatSync, originalFsExports, args);
+  const originalLstat = nodeFs.lstatSync;
 
-      const bigint =
-        args[1] !== undefined && isObjectValue(args[1]) && readPropertyValue(args[1], 'bigint', args[1]) === true;
+  // SAFETY: Only the two bigint reads for this fixture substitute identity fields on real stats.
+  const observed = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
+    const actual: unknown = invokeUnknownFunction(originalLstat, nodeFs, args);
 
-      if (actual === undefined || args[0] !== target || !bigint) return actual;
-      // The opener's two bigint identity observations are the only such reads for
-      // this unique target. Match the observable call contract, not Source lines.
-      directIdentityReads += 1;
-      const inode = directIdentityReads === 1 ? 9_007_199_254_740_992n : afterInode;
-      const exact: Record<string, unknown> = {};
-      Object.setPrototypeOf(exact, actual);
-      Reflect.set(exact, 'dev', 17n);
-      Reflect.set(exact, 'ino', inode);
+    const bigint =
+      args[1] !== undefined && isObjectValue(args[1]) && readPropertyValue(args[1], 'bigint', args[1]) === true;
 
-      return exact;
-    },
-  }));
+    if (actual === undefined || args[0] !== target || !bigint) return actual;
+    // The opener's two bigint identity observations are the only such reads for
+    // this unique target. Match the observable call contract, not Source lines.
+    directIdentityReads += 1;
+    const inode = directIdentityReads === 1 ? 9_007_199_254_740_992n : afterInode;
+    const exact: Record<string, unknown> = {};
+    Object.setPrototypeOf(exact, actual);
+    Reflect.set(exact, 'dev', 17n);
+    Reflect.set(exact, 'ino', inode);
+
+    return exact;
+  }) as typeof nodeFs.lstatSync);
+
   let opened: Database | undefined;
   let failure: unknown;
 
   try {
     try {
-      const loadedFreshHostState: unknown = await import(`../../src/host-state.ts?identity=${randomUUID()}`);
-
-      const isOpenableHostStateModule = (value: unknown): value is typeof import('../../src/host-state.ts') =>
-        isObjectValue(value) &&
-        value !== null &&
-        'openHostStateDatabase' in value &&
-        typeof value.openHostStateDatabase === 'function';
-
-      if (!isOpenableHostStateModule(loadedFreshHostState))
-        throw new Error('isolated host-state module shape is invalid');
-      const freshHostState = loadedFreshHostState;
-
-      opened = freshHostState.openHostStateDatabase(root, relative, workspace);
+      opened = openHostStateDatabase(root, relative, workspace);
     } catch (error) {
       failure = error;
     }
@@ -140,11 +123,7 @@ test.each([
       expect(opened.query<{ value: number }, []>('SELECT 1 AS value').get()).toEqual({ value: 1 });
     }
   } finally {
-    try {
-      await mock.module('node:fs', () => originalFsExports);
-    } finally {
-      mock.restore();
-    }
+    observed.mockRestore();
   }
 });
 

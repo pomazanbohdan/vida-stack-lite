@@ -1005,7 +1005,7 @@
   },
   "tests/bun/host-state-database-inode-projection.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -1030,11 +1030,6 @@
   "tests/bun/task-source-coordination.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    }
-  },
-  "tests/cedar-validation.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
     }
   },
   "tests/config-rebind-schema-contract.test.ts": {
@@ -1096,7 +1091,7 @@
   },
   "tests/fs-safe-attestation.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
@@ -1220,14 +1215,11 @@
     }
   },
   "tests/helpers/host-state-test-shared.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 7
+      "count": 6
     },
     "anti-slop/no-unknown-returns": {
-      "count": 3
+      "count": 2
     }
   },
   "tests/helpers/initial-source-continuation-shared.ts": {
@@ -1263,14 +1255,11 @@
     }
   },
   "tests/helpers/interrupted-source-retirement-records.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 7
+      "count": 6
     },
     "anti-slop/no-unknown-returns": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
@@ -1323,13 +1312,13 @@
   },
   "tests/helpers/project-upgrade-stop-preload.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 6
     },
     "anti-slop/no-unknown-returns": {
-      "count": 5
+      "count": 4
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
@@ -1399,7 +1388,7 @@
       "count": 1
     },
     "anti-slop/no-unknown-returns": {
-      "count": 4
+      "count": 3
     }
   },
   "tests/helpers/verified-package-capture-child.ts": {
@@ -1409,7 +1398,7 @@
   },
   "tests/helpers/windows-live-fs-probes.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 5
+      "count": 4
     },
     "anti-slop/no-unknown-returns": {
       "count": 3
@@ -1417,13 +1406,7 @@
   },
   "tests/host-capability-boundary.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
+      "count": 2
     }
   },
   "tests/init-product-model-prompt.test.ts": {
@@ -1440,11 +1423,8 @@
     "anti-slop/no-known-value-widening": {
       "count": 1
     },
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 3
+      "count": 2
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
@@ -1486,10 +1466,7 @@
   },
   "tests/public-ingress-error-fallback.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
+      "count": 2
     }
   },
   "tests/reclaim-guard-restoration.test.ts": {
@@ -1508,25 +1485,13 @@
     }
   },
   "tests/runtime-kernel-composition.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
     "anti-slop/no-unknown-returns": {
-      "count": 4
+      "count": 2
     }
   },
   "tests/runtime-timing-boundary.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
+      "count": 2
     }
   },
   "tests/sdk-package-compatibility.test.ts": {
@@ -1557,10 +1522,10 @@
   },
   "tests/windows-readonly-metadata.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 8
+      "count": 7
     },
     "anti-slop/no-unknown-returns": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/workflow-approval-consumption-contract.test.ts": {

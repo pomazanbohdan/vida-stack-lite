@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import { expect, mock } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,7 +20,7 @@ function verifyMigrationRebindFixture<T, S extends object>(
 ) {
   const verify: unknown = verifier.verify;
 
-  if (!fx.isUnknownFunction(verify)) throw new TypeError('migration rebind verifier is not a function');
+  if (!isUnknownFunction(verify)) throw new TypeError('migration rebind verifier is not a function');
 
   return verify.call(verifier, requestValue, state);
 }
@@ -35,7 +36,7 @@ function requireMigrationRebindVerifier(
 }
 
 function callNegativeSourceBoundary<T>(source: T): void {
-  if (!fx.isUnknownFunction(source)) throw new Error('negative Source boundary must be callable');
+  if (!isUnknownFunction(source)) throw new Error('negative Source boundary must be callable');
 
   source.call(undefined, {});
 }

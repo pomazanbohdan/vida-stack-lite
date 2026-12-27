@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
 import { test, expect, spyOn } from 'bun:test';
 import { readdirSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { MastraSessionBridge } from '../src/orchestration/mastra-session-bridge.
 import { retireInterruptedSourceOwnerForSession } from '../src/runtime-kernel.ts';
 import type { InterruptedSourceRetirementRequest, HostStateSnapshot } from '../src/host-state.ts';
 import type { SessionBridgeObservation } from '../src/orchestration/mastra-session-bridge-contract.ts';
-import { isUnknownFunction, requireValue } from './helpers/interrupted-source-retirement-records.ts';
+import { requireValue } from './helpers/interrupted-source-retirement-records.ts';
 import { traceFixturePhases } from './helpers/interrupted-source-retirement-admission.ts';
 import { prepareFixture, closeTestFixture } from './helpers/interrupted-source-retirement-fixture.ts';
 import {

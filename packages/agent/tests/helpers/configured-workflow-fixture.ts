@@ -19,7 +19,6 @@ import { workflowWorkItemSchema } from '../../src/orchestration/workflow-session
 import type { WorkflowAttemptReceipt } from '../../src/host-state.ts';
 import type { ApprovalConsumer, AttemptFixture } from './configured-workflow-unit-host.ts';
 import type { z } from 'zod';
-import { isFunctionValue } from '../../src/contracts/predicate-primitives.ts';
 import {
   activateDoubles,
   isPlainRecord,
@@ -386,10 +385,6 @@ export function configuredGraph(host: Awaited<ReturnType<typeof compose>>, reque
     },
     { workflowExecutionCapability: requireWorkflowCapability(host) },
   );
-}
-
-export function isUnknownFunction<T>(value: T): value is T & ((...args: unknown[]) => void) {
-  return isFunctionValue(value);
 }
 
 export function dispatchCurrent(host: TrustedHostComposition) {

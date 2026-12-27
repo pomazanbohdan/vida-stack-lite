@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 // Shared host-state fixture lifecycle state and hooks for tests/bun/host-state.test.ts and the
 // extracted host-state chunk suites. Moved state variables are exported live bindings so test
 // bodies observe per-test updates. The three fixture-held variables (store, database,
@@ -637,10 +638,6 @@ export function requiredLease(
 // SAFETY: structuredClone deep-clones the runtime value unchanged; DeepMutable<T> only relaxes readonly modifiers, so the clone introduces no shape change.
 
 export const clone = <T>(value: T): DeepMutable<T> => structuredClone(value) as DeepMutable<T>;
-
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
 
 export function invokeUnknownFunction(target: unknown, receiver: unknown, args: readonly unknown[]): unknown {
   if (!isUnknownFunction(target)) throw new Error('Host-state delegation target is not callable');

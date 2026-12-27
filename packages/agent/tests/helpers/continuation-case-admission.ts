@@ -1,3 +1,4 @@
+import { invokeUntrusted } from './untrusted-call.ts';
 import {
   mutableCoordinationLedger,
   mutableFrontierFixture,
@@ -41,7 +42,6 @@ import {
 } from '../../src/orchestration/delivered-work-continuation.ts';
 import * as continuationRepair from '../../bin/repair-delivered-work-continuation.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
-import { invokeUntrusted } from './envelopes-boundary-fixture.ts';
 import { requireFixtureValue } from './continuation-case-checks.ts';
 import { expectVerifiedEndpointSchema } from './continuation-case-handoff.ts';
 

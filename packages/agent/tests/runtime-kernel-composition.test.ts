@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { expectReturned, expectRejection } from './helpers/expect-rejection.ts';
 import { createGovernedEvidenceFixture } from './helpers/governed-evidence-fixture.ts';
 import { describe, expect, test } from 'bun:test';
@@ -24,12 +25,6 @@ function required<T>(value: T | undefined, label: string): T {
   if (value === undefined) throw new Error(`Expected ${label}.`);
 
   return value;
-}
-
-function isUnknownFunction(
-  value: (...args: never[]) => unknown,
-): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
 }
 
 function invokeUntrusted(

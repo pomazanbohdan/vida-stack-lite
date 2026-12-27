@@ -1,3 +1,4 @@
+import { invokeUntrusted } from './untrusted-call.ts';
 import { bindConfiguredFrontierCurrentRuntimeEndpoint } from './configured-frontier-host-fixture.ts';
 import { expect, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
@@ -29,7 +30,6 @@ import {
 } from '../../src/orchestration/delivered-work-continuation.ts';
 import { applyDeliveredWorkContinuationPlan } from '../../bin/runtime-code-rebind.ts';
 import { isNumberValue } from '../../src/contracts/predicate-primitives.ts';
-import { invokeUntrusted } from './envelopes-boundary-fixture.ts';
 import { requireFixtureValue, requireFixtureTextColumn } from './continuation-case-checks.ts';
 
 /** Construct parser-contract fixture data only; these values are not native delivery or acceptance evidence. */

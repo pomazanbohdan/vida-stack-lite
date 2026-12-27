@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { captureMethod } from './helpers/capture-method.js';
 import assert from 'node:assert/strict';
 import { spyOn, test } from 'bun:test';
@@ -9,10 +10,6 @@ import {
   isObjectValue,
   isStringValue,
 } from '../src/contracts/predicate-primitives.ts';
-
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return isFunctionValue(value);
-}
 
 type PublicIngressModule = typeof import('../src/contracts/public-ingress.ts');
 

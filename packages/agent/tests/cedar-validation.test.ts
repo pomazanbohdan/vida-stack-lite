@@ -1,3 +1,4 @@
+import { invokeUntrusted } from './helpers/untrusted-call.ts';
 import { expect, spyOn, test } from 'bun:test';
 import * as cedarWasm from '@cedar-policy/cedar-wasm/nodejs';
 import { validate } from '@cedar-policy/cedar-wasm/nodejs';
@@ -194,21 +195,6 @@ function identityWithChanges(changes: IdentityChange) {
     Object.defineProperty(value, key, { configurable: true, enumerable: true, value: replacement });
 
   return value;
-}
-
-function isUnknownFunction<T>(value: (...args: never[]) => T): value is (...args: unknown[]) => T {
-  return typeof value === 'function';
-}
-
-function invokeUntrusted<T>(
-  target: (...args: never[]) => T,
-  ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
-): T {
-  const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
-
-  if (!isUnknownFunction<T>(target)) throw new TypeError('untrusted call target is not a function');
-
-  return target.call(receiver, ...args);
 }
 
 const deniedClaims = {

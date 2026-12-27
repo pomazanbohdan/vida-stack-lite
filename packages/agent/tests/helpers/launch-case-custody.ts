@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import { expect, spyOn } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import * as custodySubject from '../../src/config/service-operation-custody.js';
@@ -28,7 +29,6 @@ import {
   withRuntimeField,
   workspaceId,
   capability,
-  isUnknownFunction,
 } from './launch-case-support.ts';
 
 function readLaunchControl(fixture: ReturnType<typeof openCustodyFixture>, database = fixture.database) {
@@ -667,7 +667,7 @@ const rollback = (
 
                 if (!isUnknownFunction(member)) return member;
 
-                return (...args: unknown[]): void => member.call(target, ...args);
+                return (...args: unknown[]) => member.call(target, ...args);
               },
             });
           }

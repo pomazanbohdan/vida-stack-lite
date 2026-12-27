@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { expect, test, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs, {
@@ -24,17 +25,13 @@ import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isBigIntValue, isFunctionValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isBigIntValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type JsonRecord = Record<string, unknown>;
 
 type BunLockEntry = readonly [string, string, JsonRecord, string?];
 
 type IoFs = NonNullable<OpenRootFileSyncParams['ioFs']>;
-
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
-  return isFunctionValue(value);
-}
 
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);

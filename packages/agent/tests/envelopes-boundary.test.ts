@@ -1,3 +1,4 @@
+import { invokeUntrusted } from './helpers/untrusted-call.ts';
 import { describe, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { RuntimeEnvelope } from '../src/contracts/envelopes.js';
@@ -8,7 +9,6 @@ import {
   loadFreshEnvelopes,
   assertLedgerRejection,
   assertLedgerAccepted,
-  invokeUntrusted,
 } from './helpers/envelopes-boundary-fixture.ts';
 import { canonicalCases } from './helpers/envelopes-boundary-canonical.ts';
 import { bindingsCases } from './helpers/envelopes-boundary-bindings.ts';

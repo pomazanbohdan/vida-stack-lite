@@ -177,21 +177,6 @@ export function coordinationLedgerFixture(): CoordinationLedger {
   };
 }
 
-function isUnknownFunction<T>(value: (...args: never[]) => T): value is (...args: unknown[]) => T {
-  return isFunctionValue(value);
-}
-
-export function invokeUntrusted<T>(
-  target: (...args: never[]) => T,
-  ...invocation: [readonly unknown[]] | [unknown, readonly unknown[]]
-): T {
-  const [receiver, args] = invocation.length === 1 ? [undefined, invocation[0]] : invocation;
-
-  if (!isUnknownFunction<T>(target)) throw new TypeError('untrusted call target is not a function');
-
-  return target.call(receiver, ...args);
-}
-
 export function rejection<T extends Pick<CoordinationLedger, 'schema'>>(value: T, code: string, path: string) {
   return { value, code, path };
 }

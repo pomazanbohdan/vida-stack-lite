@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
@@ -25,10 +26,6 @@ import { acceptedContinuation, continuationReceipt } from './helpers/mastra-cont
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const roots = new Set<string>();
-
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
-  return typeof value === 'function';
-}
 
 afterEach(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });

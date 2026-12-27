@@ -1,3 +1,4 @@
+import { isUnknownFunction } from './untrusted-call.ts';
 import { expect } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -31,7 +32,7 @@ async function dispatchMastraWithUnknownExecution<T extends object>(execution: {
   if (!isObjectValue(graph) || graph === null) throw new Error('configured graph did not return an object');
   const dispatch: unknown = fx.readRecordField(graph, 'dispatch');
 
-  if (!fx.isUnknownFunction(dispatch)) throw new Error('configured graph has no dispatch function');
+  if (!isUnknownFunction(dispatch)) throw new Error('configured graph has no dispatch function');
   const dispatched: unknown = dispatch.call(graph, fx.workItem.id);
 
   const result: unknown = await dispatched;
