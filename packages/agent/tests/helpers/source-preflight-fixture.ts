@@ -1,5 +1,5 @@
+import { fixtureSha256 as sha } from './fixture-sha256.ts';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { coordinationLedgerDigest, type CoordinationLedger } from '../../src/contracts/envelopes.ts';
 import { runtimeConfigDigest } from '../../src/config/runtime-config.ts';
@@ -45,7 +45,6 @@ export interface PreflightFixture {
   reviewerEvidenceRef: string;
 }
 
-const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const now = (): string => new Date().toISOString();
 
 export function clone<T>(value: T): T {

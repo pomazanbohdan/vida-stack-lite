@@ -1,6 +1,6 @@
+import { fixtureSha256 as digest } from './helpers/fixture-sha256.ts';
 import { describe, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -50,10 +50,6 @@ function expectClosed(result: Awaited<ReturnType<typeof executeMutationCommand>>
     BigInt(observation?.creation_filetime ?? '1'),
   );
   expect(observation?.total_processes).toBeGreaterThanOrEqual(minimumProcesses);
-}
-
-function digest(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 async function writeChild(root: string, source: string): Promise<string> {

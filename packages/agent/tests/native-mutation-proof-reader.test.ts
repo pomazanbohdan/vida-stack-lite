@@ -1,9 +1,9 @@
+import { fixtureSha256 as digest } from './helpers/fixture-sha256.ts';
 import * as fixture from './helpers/mutation-map-fixture.ts';
 import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { readNativeMutationPartitionProof } from '../tooling/native-mutation-proof-reader.ts';
 import { expectAsyncReturned, expectRejection } from './helpers/expect-rejection.ts';
 import { canonicalJson } from '../src/contracts/canonical-json-core.ts';
@@ -24,8 +24,6 @@ import {
   type NativeMutationProofEvidence,
   type NativeMutationArtifactRef,
 } from '../tooling/mutation-map.ts';
-
-const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 const reportFields = {
   schema: 'CandidateNativeMutationReport/v1',

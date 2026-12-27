@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { fixtureSha256 as digest } from './helpers/fixture-sha256.ts';
 import { expect, test } from 'bun:test';
 import { measuredMaxima, pushedHead, validateFreshQualityReports } from '../tooling/git-quality-hooks.js';
 
@@ -52,7 +52,6 @@ test('joins fresh coverage and CRAP reports by exact run id and hashes validated
     maximum_crap: 2,
     maximum_complexity: 2,
   });
-  const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
   expect(summary.crap_report_sha256).toBe(digest(input.crapReportBytes));
   expect(summary.coverage_report_sha256).toBe(digest(input.coverageReportBytes));
 

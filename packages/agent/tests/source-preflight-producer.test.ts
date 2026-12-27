@@ -1,5 +1,6 @@
+import { fixtureSha256 as sha } from './helpers/fixture-sha256.ts';
 import assert from 'node:assert/strict';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { test } from 'bun:test';
 import { configuredTestContext } from './configured-context.ts';
 import { runtimeConfigDigest } from '../src/config/runtime-config.ts';
@@ -28,8 +29,6 @@ import {
   type SourceWritePreflightContext,
   type SourceWritePreflightApprovalInput,
 } from '../src/orchestration/source-preflight-operations.ts';
-
-const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 type UnknownCallable = (this: unknown, ...args: unknown[]) => Promise<void>;
 

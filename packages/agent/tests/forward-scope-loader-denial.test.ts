@@ -1,5 +1,5 @@
+import { fixtureSha256 as hash } from './helpers/fixture-sha256.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { loadForwardPayloadRuntime } from '../../../tooling/agent/controllers/forward-payload-runtime.ts';
 import { rejectionReason } from './helpers/expect-rejection.ts';
 
-const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const helperPath = 'vida-agent/src/contracts/implementation-scope.ts';
 const schemaPath = 'vida-agent/schemas/implementation-scope.v1.schema.json';

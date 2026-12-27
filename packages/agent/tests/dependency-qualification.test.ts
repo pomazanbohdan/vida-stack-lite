@@ -1,6 +1,6 @@
+import { fixtureSha256 as sha256 } from './helpers/fixture-sha256.ts';
 import { expect, test } from 'bun:test';
 import { rejects } from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,8 +10,6 @@ import {
   SafeRepositoryLockContentionError,
   safeRepositoryProviderAvailable,
 } from '../src/config/safe-repository-access.js';
-
-const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 
 test('canonical wire bytes preserve Unicode ordering, number boundaries, and rejection semantics', () => {
   const value = { '\ufffd': 'replacement', '\ud83d\ude00': 'astral', a: [1e-7, 0.25, Number.MAX_SAFE_INTEGER] };

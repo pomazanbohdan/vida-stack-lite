@@ -1,10 +1,10 @@
+import { fixtureSha256 as sha } from './helpers/fixture-sha256.ts';
 import { withRetainedRoot } from './helpers/retained-root.ts';
 import { expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { isUnknownSynchronousChild } from './helpers/synchronous-child-outcome.ts';
 import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
@@ -99,8 +99,6 @@ const readCheckpoint = (bytes: string) => {
 
   return checkpoint;
 };
-
-const sha = (value: string): string => createHash('sha256').update(value).digest('hex');
 
 const initializeFixture = (root: string, { localSchemas = true }: { localSchemas?: boolean } = {}): void => {
   mkdirSync(path.join(root, '.git'));

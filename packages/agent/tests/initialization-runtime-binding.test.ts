@@ -1,5 +1,5 @@
+import { fixtureSha256 as hash } from './helpers/fixture-sha256.ts';
 import { expect, spyOn, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,6 @@ import { readTargetProperty } from './helpers/linux-simulation-observation.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { cleanWitness } from './helpers/clean-witness.ts';
 
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function fixture() {

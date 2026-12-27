@@ -1,5 +1,5 @@
+import { fixtureSha256 as sha256 } from './helpers/fixture-sha256.ts';
 import { expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -78,10 +78,6 @@ interface Fixture {
 const { config } = configuredTestContext();
 const operationId = 'fixture-rebind';
 const workspaceId = 'a'.repeat(64);
-
-function sha256(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 function inputs(prefix: string): ProjectConfigurationInputTexts {
   return {

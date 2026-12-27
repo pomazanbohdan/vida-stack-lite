@@ -1,5 +1,5 @@
+import { fixtureSha256 as authorityBytesDigest } from './fixture-sha256.ts';
 import { expect } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { forwardUpdateAuthority } from '../../bin/run.ts';
@@ -39,10 +39,6 @@ const checkForwardParser = () => {
   expect(parseForwardJournal(events.map((event) => JSON.stringify(event)).join('\n'))).toEqual(events);
   expect(() => parseForwardJournal('[]')).toThrow('leaf forward journal event is invalid');
 };
-
-function authorityBytesDigest(bytes: string | Uint8Array) {
-  return createHash('sha256').update(bytes).digest('hex');
-}
 
 function authorityRecordDigest<T>(value: T) {
   return authorityBytesDigest(record(value));

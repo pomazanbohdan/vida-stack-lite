@@ -1,3 +1,4 @@
+import { fixtureSha256 as digest } from './helpers/fixture-sha256.ts';
 import { isPlainRecord } from '../src/contracts/public-ingress.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -38,10 +39,6 @@ function write(root: string, relative: string, bytes: string | Buffer): void {
 
 function writeJSON(root: string, relative: string, value: unknown): void {
   write(root, relative, JSON.stringify(value) + '\n');
-}
-
-function digest(bytes: string | Buffer): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 function metadata(bytes: Buffer, files: Array<{ path: string; size: number }>) {

@@ -1,6 +1,6 @@
+import { fixtureSha256 as hash } from './helpers/fixture-sha256.ts';
 import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { afterAll, expect, mock, spyOn, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import fs, { linkSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -50,7 +50,6 @@ afterAll(() => {
 });
 
 const windowsTest = test.skipIf(process.platform !== 'win32');
-const hash = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
 
 function fixture() {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-readonly-metadata-')));

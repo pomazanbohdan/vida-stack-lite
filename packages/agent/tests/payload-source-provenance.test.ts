@@ -1,5 +1,5 @@
+import { fixtureSha256 as sha } from './helpers/fixture-sha256.ts';
 import { afterAll, describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
@@ -29,7 +29,6 @@ function findRepositoryRoot(start: string): string {
 }
 
 const repository = findRepositoryRoot(path.dirname(fileURLToPath(import.meta.url)));
-const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 type PreparedPayloadEntry = {
   readonly path: string;

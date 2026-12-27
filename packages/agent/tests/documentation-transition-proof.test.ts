@@ -1,5 +1,6 @@
+import { fixtureSha256 as sha } from './helpers/fixture-sha256.ts';
 import { expect, test } from 'bun:test';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -162,8 +163,6 @@ async function importFreshProof() {
 
   return freshValue;
 }
-
-const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 function persistEvent(fixture: CheckpointFixture, id: string, file: string, oldBytes: Buffer, newBytes: Buffer) {
   const bytes = Buffer.from(

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { fixtureSha256 as sha } from './fixture-sha256.ts';
 import { configuredTestContext } from '../configured-context.ts';
 import { runtimeConfigDigest } from '../../src/config/runtime-config.ts';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
@@ -14,7 +14,6 @@ if (!configuredProject) throw new Error('Test configuration requires a project')
 
 const projectId = configuredProject.project_id;
 
-const sha = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
 const timestamp = new Date(Date.now() - 60_000).toISOString();
 
 interface ResearchObservationSource {

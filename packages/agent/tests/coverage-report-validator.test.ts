@@ -1,3 +1,4 @@
+import { fixtureSha256 as testSha256 } from './helpers/fixture-sha256.ts';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,10 +36,6 @@ const reference = {
   quality_passed: false,
   failure_id: 'b549951/mutation-inventory-gap-37',
 };
-
-function testSha256(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 const syntheticHistoricalTests = [
   'tests/bun/host-state.test.mjs',

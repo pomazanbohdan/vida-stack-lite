@@ -1,5 +1,6 @@
+import { fixtureSha256 as digest } from './helpers/fixture-sha256.ts';
 import { expect, spyOn, test } from 'bun:test';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,8 +21,6 @@ import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH as cleanPath } from '../src/
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { cleanWitness } from './helpers/clean-witness.ts';
-
-const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
 function preparedIntentReceipt(intent: string) {
   const parsed: unknown = JSON.parse(intent);

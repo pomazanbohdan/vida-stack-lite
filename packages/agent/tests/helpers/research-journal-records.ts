@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { fixtureSha256 } from './fixture-sha256.ts';
 import canonicalize from 'canonicalize';
 import type { JsonRecord } from '../../src/research-journal-contract.ts';
 
@@ -115,10 +115,6 @@ export function makeUncertainty(overrides: JsonRecord = {}): JsonRecord {
 
 export function makeSynthesisFinding(overrides: JsonRecord = {}): JsonRecord {
   return { ...finding(), source_refs: ['source-1'], ...overrides };
-}
-
-export function fixtureSha256(value: string) {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 export function withJournalDigest(body: JsonRecord): JsonRecord {

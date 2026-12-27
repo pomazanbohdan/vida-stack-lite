@@ -1,6 +1,6 @@
+import { fixtureSha256 as digest } from './helpers/fixture-sha256.ts';
 import { Database } from 'bun:sqlite';
 import { expect, spyOn, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -152,10 +152,6 @@ test('rollover separates pauses but keeps conflicting history for the same ticke
     );
   }
 });
-
-function digest(text: string) {
-  return createHash('sha256').update(text).digest('hex');
-}
 
 function fixture(database: Database) {
   const store = new HostStateStore(database, workspace_id);

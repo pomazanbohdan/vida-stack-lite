@@ -1,3 +1,4 @@
+import { fixtureSha256 as reviewHash } from './helpers/fixture-sha256.ts';
 import { expect, test } from 'bun:test';
 import { forwardReviewFileDigest, verifyForwardReviewSet } from '../bin/forward-review-proof.ts';
 import { isRecord as isReviewRecord } from '../src/contracts/forward-controller-values.ts';
@@ -11,7 +12,6 @@ test('forward review digests preserve UTF-8 and the visible bytes of a view', ()
   );
 });
 
-import { createHash } from 'node:crypto';
 import {
   lstatSync,
   mkdirSync,
@@ -37,7 +37,6 @@ type ReceiptItem = {
 
 const reviewOperation = 'fixture-operation';
 const reviewPlan = 'a'.repeat(64);
-const reviewHash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const reviewJson = (value: unknown): Buffer => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 
 function withReviewFixture(run: (root: string, items: ReceiptItem[]) => void): void {

@@ -1,5 +1,5 @@
+import { fixtureSha256 as sha256 } from './helpers/fixture-sha256.ts';
 import { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { LibSQLStore } from '@mastra/libsql';
 import canonicalize from 'canonicalize';
@@ -203,10 +203,6 @@ interface TableRowsSnapshot {
   readonly table: string;
   readonly columns: string[];
   readonly rows: unknown[][];
-}
-
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 function closedImage(database: Database): ClosedDatabaseImage {

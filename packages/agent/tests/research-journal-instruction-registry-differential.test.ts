@@ -1,7 +1,8 @@
+import { fixtureSha256 } from './helpers/fixture-sha256.ts';
 import { describe, expect, test } from 'bun:test';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { validateInstructionRegistry, type JsonRecord } from '../src/research-journal-contract.ts';
-import { capture, fixtureSha256, withJournalDigest } from './helpers/research-journal-records.ts';
+import { capture, withJournalDigest } from './helpers/research-journal-records.ts';
 
 const SCHEMA = 'GAP-RESEARCH-DECISION-SCHEMA-001';
 const DEFAULT_CODE = 'GAP-RESEARCH-DECISION-001';

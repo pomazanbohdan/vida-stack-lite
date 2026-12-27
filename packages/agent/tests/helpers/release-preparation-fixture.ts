@@ -1,7 +1,7 @@
+import { fixtureSha256 as digest } from './fixture-sha256.ts';
 import * as releaseBoundary from '../../src/config/local-release-artifacts-boundary.ts';
 import { linkFixtureFile } from '../../tooling/admission-gate-fixture.ts';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { spyOn } from 'bun:test';
 import { operationMutex } from '../../bin/local-release-artifacts.ts';
 import type { CommittedReleaseRecipe, publishReleasePreparation } from '../../bin/release-preparation.ts';
@@ -246,8 +246,6 @@ export function makeCommittedRecipe(
 }
 
 function makeWitness(predecessor: PreparedRelease, pendingBytes: Buffer, journalBytes: Buffer) {
-  const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-
   return {
     schema: 'VidaPublishedVersionBaseline/v1',
     role: 'baseline-only',
@@ -337,7 +335,7 @@ export function revision(
   const superseding = {
     ...witness,
     current_source_binding: newRecipe.expected_source_binding,
-    superseded_preparation_digest: createHash('sha256').update(receipt).digest('hex'),
+    superseded_preparation_digest: digest(receipt),
   };
 
   const intent = makeCommittedIntent(revised, originalPointer, superseding, newRecipe);

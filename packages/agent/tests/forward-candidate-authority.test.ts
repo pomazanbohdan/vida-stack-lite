@@ -1,5 +1,5 @@
+import { fixtureSha256 as sha } from './helpers/fixture-sha256.ts';
 import { test, expect } from 'bun:test';
-import { createHash } from 'node:crypto';
 import {
   cpSync,
   existsSync,
@@ -17,8 +17,6 @@ import { verifyForwardCandidateAdmission } from '../bin/forward-candidate-admiss
 import { preparedFixture } from './helpers/documentation-policy-fixture.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-
-const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 const parseRecord = (text: string): Record<string, unknown> => {
   const value: unknown = JSON.parse(text);

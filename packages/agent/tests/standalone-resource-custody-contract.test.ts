@@ -1,10 +1,9 @@
+import { fixtureSha256 as digest } from './helpers/fixture-sha256.ts';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { rejectionReason } from './helpers/expect-rejection.ts';
-import { mock, test } from 'bun:test';
-import fs from 'node:fs';
-import { createRequire } from 'node:module';
+import { spyOn, test } from 'bun:test';
+import * as fs from 'node:fs';
 import {
   lstatSync,
   mkdtempSync,
@@ -17,14 +16,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { materializeResources } from '../bin/standalone-resources.ts';
+import { materializeResources, readResource, verifyResourceTree } from '../bin/standalone-resources.ts';
 import type { ResourceIndexEntry } from '../bin/standalone-resources.ts';
 import { isNumberValue } from '../src/contracts/predicate-primitives.ts';
 
-// Keep these references before mock.module updates Bun's live ESM bindings.
 const originalFsExports = Object.freeze({ ...fs });
-
-const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 function fixture() {
   const cache = mkdtempSync(path.join(tmpdir(), 'vida-resource-custody-'));
@@ -39,22 +35,6 @@ function fixture() {
     index,
     loadFiles: async () => new Map([['instructions/owned.md', new Blob([bytes])]]),
   };
-}
-
-const resourceRequire = createRequire(import.meta.url);
-
-async function isolatedResourceModule() {
-  const modulePath = resourceRequire.resolve('../bin/standalone-resources.ts');
-
-  const previous = await import('../bin/standalone-resources.ts');
-
-  if (!resourceRequire.cache[modulePath]) throw new Error('Standalone resource module cache entry is unavailable');
-  delete resourceRequire.cache[modulePath];
-  const fresh = await import('../bin/standalone-resources.ts');
-
-  if (fresh === previous) throw new Error('Standalone resource module was not reloaded');
-
-  return fresh;
 }
 
 function assertNoStagingFiles(cache: string) {
@@ -177,38 +157,41 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
   const identityFailure = fixture();
   let identityFailureRoot: string | undefined = identityFailure.cache;
   let cleanupFailureRoot: string | undefined;
-  await mock.module('node:fs', () => ({
-    ...originalFsExports,
-    lstatSync(file: Parameters<typeof fs.lstatSync>[0], options: Parameters<typeof fs.lstatSync>[1]) {
-      if (
-        identityFailureRoot &&
-        String(file).startsWith(identityFailureRoot + path.sep) &&
-        path.basename(String(file)).startsWith('.pending-')
-      )
-        throw undefined;
-
-      return originalFsExports.lstatSync(file, options);
-    },
-    rmSync(file: Parameters<typeof fs.rmSync>[0], options: Parameters<typeof fs.rmSync>[1]) {
-      if (
-        cleanupFailureRoot &&
-        String(file).startsWith(cleanupFailureRoot + path.sep) &&
-        path.basename(String(file)).startsWith('.pending-')
-      )
-        throw null;
-
-      return originalFsExports.rmSync(file, options);
-    },
-  }));
 
   try {
-    try {
-      const isolated = await isolatedResourceModule();
+    {
+      // SAFETY: The spy delegates to the real overload except for the injected fixture fault.
+      using _lstatSyncSpy = spyOn(fs, 'lstatSync').mockImplementation(((
+        file: Parameters<typeof fs.lstatSync>[0],
+        options: Parameters<typeof fs.lstatSync>[1],
+      ) => {
+        if (
+          identityFailureRoot &&
+          String(file).startsWith(identityFailureRoot + path.sep) &&
+          path.basename(String(file)).startsWith('.pending-')
+        )
+          throw undefined;
 
-      assert.strictEqual(await rejectionReason(isolated.materializeResources(identityFailure)), undefined);
+        return originalFsExports.lstatSync(file, options);
+      }) as typeof fs.lstatSync);
+
+      using _rmSyncSpy = spyOn(fs, 'rmSync').mockImplementation(
+        (file: Parameters<typeof fs.rmSync>[0], options: Parameters<typeof fs.rmSync>[1]) => {
+          if (
+            cleanupFailureRoot &&
+            String(file).startsWith(cleanupFailureRoot + path.sep) &&
+            path.basename(String(file)).startsWith('.pending-')
+          )
+            throw null;
+
+          return originalFsExports.rmSync(file, options);
+        },
+      );
+
+      assert.strictEqual(await rejectionReason(materializeResources(identityFailure)), undefined);
       const stageName = readdirSync(identityFailure.cache).find((name) => name.startsWith('.pending-'));
       assert.ok(stageName);
-      assert.ok(fs.lstatSync(path.join(identityFailure.cache, stageName)).isDirectory());
+      assert.ok(originalFsExports.lstatSync(path.join(identityFailure.cache, stageName)).isDirectory());
       assert.equal(readdirSync(identityFailure.cache).filter((name) => name.endsWith('.lock')).length, 1);
 
       identityFailureRoot = undefined;
@@ -216,7 +199,7 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
       cleanupFailureRoot = cleanupFailure.cache;
 
       const materializationError = await rejectionReason(
-        isolated.materializeResources({
+        materializeResources({
           ...cleanupFailure,
           loadFiles: async () => {
             throw undefined;
@@ -230,12 +213,6 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
       assert.equal(readdirSync(cleanupFailure.cache).filter((name) => name.endsWith('.lock')).length, 1);
       cleanupFailureRoot = undefined;
       originalFsExports.rmSync(cleanupFailure.cache, { recursive: true, force: true });
-    } finally {
-      try {
-        await mock.module('node:fs', () => originalFsExports);
-      } finally {
-        mock.restore();
-      }
     }
 
     const restoredFs = await import('node:fs');
@@ -265,32 +242,33 @@ test('readResource preserves primary and close failures after the native descrip
   let closeAttempts = 0;
 
   try {
-    await mock.module('node:fs', () => ({
-      ...originalFsExports,
-      openSync(...args: Parameters<typeof fs.openSync>) {
-        descriptor = originalFsExports.openSync(...args);
+    using _openSyncSpy = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
+      descriptor = originalFsExports.openSync(...args);
 
-        return descriptor;
-      },
-      readFileSync(...args: Parameters<typeof fs.readFileSync>) {
-        if (isNumberValue(args[0]) && fault) throw fault.error;
+      return descriptor;
+    });
 
-        return originalFsExports.readFileSync(...args);
-      },
-      closeSync(fd: number) {
-        closeAttempts++;
-        originalFsExports.closeSync(fd);
+    // SAFETY: The spy delegates to the real overload except for the injected fixture fault.
+    using _readFileSyncSpy = spyOn(fs, 'readFileSync').mockImplementation(((
+      ...args: Parameters<typeof fs.readFileSync>
+    ) => {
+      if (isNumberValue(args[0]) && fault) throw fault.error;
 
-        if (failClose) throw closeError;
-      },
-    }));
-    const isolated = await isolatedResourceModule();
+      return originalFsExports.readFileSync(...args);
+    }) as typeof fs.readFileSync);
+
+    using _closeSyncSpy = spyOn(fs, 'closeSync').mockImplementation((fd: number) => {
+      closeAttempts++;
+      originalFsExports.closeSync(fd);
+
+      if (failClose) throw closeError;
+    });
 
     for (fault of [{ error: primary }, { error: undefined }, undefined]) {
       for (failClose of [true, false]) {
         descriptor = undefined;
         closeAttempts = 0;
-        const read = () => isolated.readResource(value.cache, 'instructions/owned.md');
+        const read = () => readResource(value.cache, 'instructions/owned.md');
 
         if (fault || failClose) {
           assert.throws(read, (error) => {
@@ -312,13 +290,7 @@ test('readResource preserves primary and close failures after the native descrip
       }
     }
   } finally {
-    try {
-      await mock.module('node:fs', () => originalFsExports);
-    } finally {
-      mock.restore();
-      originalFsExports.rmSync(value.cache, { recursive: true, force: true });
-    }
-
+    originalFsExports.rmSync(value.cache, { recursive: true, force: true });
     const restoredFs = await import('node:fs');
     assert.strictEqual(restoredFs.closeSync, originalFsExports.closeSync);
     assert.strictEqual(restoredFs.readFileSync, originalFsExports.readFileSync);
@@ -339,47 +311,45 @@ test('indexed reads handle partial reads and refuse the wrong size before openin
   let returnEof = false;
 
   try {
-    await mock.module('node:fs', () => ({
-      ...originalFsExports,
-      openSync(...args: Parameters<typeof fs.openSync>) {
-        if (args[0] === file) opens++;
+    using _openSyncSpy = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
+      if (args[0] === file) opens++;
 
-        return originalFsExports.openSync(...args);
-      },
-      readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null) {
-        reads++;
+      return originalFsExports.openSync(...args);
+    });
 
-        if (returnEof) return 0;
-        const count = originalFsExports.readSync(fd, buffer, offset, Math.min(length, 4), position);
-        bytesRead += count;
+    // SAFETY: The spy delegates to the real overload except for the injected fixture fault.
+    using _readSyncSpy = spyOn(fs, 'readSync').mockImplementation(((
+      fd: number,
+      buffer: Uint8Array,
+      offset: number,
+      length: number,
+      position: number | null,
+    ) => {
+      reads++;
 
-        return count;
-      },
-    }));
+      if (returnEof) return 0;
+      const count = originalFsExports.readSync(fd, buffer, offset, Math.min(length, 4), position);
+      bytesRead += count;
 
-    const isolated = await isolatedResourceModule();
+      return count;
+    }) as typeof fs.readSync);
 
-    assert.equal(isolated.verifyResourceTree(value.cache, value.index), value.cache);
+    assert.equal(verifyResourceTree(value.cache, value.index), value.cache);
     assert.equal(opens, 1);
     assert.ok(reads > 1);
     assert.equal(bytesRead, entry.bytes);
 
     const completedReads = reads;
     writeFileSync(file, original + ' extra');
-    assert.throws(() => isolated.verifyResourceTree(value.cache, value.index), /Resource payload differs/);
+    assert.throws(() => verifyResourceTree(value.cache, value.index), /Resource payload differs/);
     assert.deepEqual({ opens, reads }, { opens: 1, reads: completedReads });
 
     writeFileSync(file, original);
     returnEof = true;
-    assert.throws(() => isolated.verifyResourceTree(value.cache, value.index), /Resource changed during read/);
+    assert.throws(() => verifyResourceTree(value.cache, value.index), /Resource changed during read/);
     assert.deepEqual({ opens, reads }, { opens: 2, reads: completedReads + 1 });
   } finally {
-    try {
-      await mock.module('node:fs', () => originalFsExports);
-    } finally {
-      mock.restore();
-      originalFsExports.rmSync(value.cache, { recursive: true, force: true });
-    }
+    originalFsExports.rmSync(value.cache, { recursive: true, force: true });
   }
 });
 
