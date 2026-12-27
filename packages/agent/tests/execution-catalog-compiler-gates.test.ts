@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
-import type { WorkflowObligationGate } from '../src/orchestration/workflow-obligations.ts';
+import { deriveWorkflowObligations, type WorkflowObligationGate } from '../src/orchestration/workflow-obligations.ts';
 import {
+  firstAssignment,
   obligationActor,
   obligationGraph,
   obligationStage,
@@ -80,4 +81,48 @@ test('catalog-t01-refuse-sequential-second-develop', () => {
     ),
   );
   expect(() => validateObligations(graph)).toThrow('Workflow requires exactly one develop stage.');
+});
+
+test('delivery preparation requires a capable producer and the independent Source test receipt', () => {
+  for (const effect of ['delivery_prepare', 'delivery_execute'] as const) {
+    const obligations = deriveWorkflowObligations({ risk: 'low', effects: [effect], completion: 'source_only' });
+    const delivery = stageById(obligationGraph(), 'prepare_delivery');
+    delivery.consumes = [];
+    delivery.required_after = [];
+    expect(() => validateObligations({ obligations, stages: [delivery] })).not.toThrow();
+    expect(() => validateObligations({ obligations, stages: [] })).toThrow(/DeliveryInstruction/);
+  }
+
+  const graph = obligationGraph('high');
+  const delivery = stageById(graph, 'prepare_delivery');
+  graph.stages = graph.stages.filter((stage) => stage !== delivery);
+
+  for (const completion of ['source_only', 'artifact', 'deployment'] as const) {
+    graph.obligations = deriveWorkflowObligations({ risk: 'high', effects: ['source_write'], completion });
+
+    if (completion === 'source_only') expect(() => validateObligations(graph)).not.toThrow();
+    else expect(() => validateObligations(graph)).toThrow(/DeliveryInstruction/);
+  }
+
+  graph.stages.push(delivery);
+  delivery.consumes = delivery.consumes.filter((name) => name !== 'TestReceipt/v1');
+  expect(() => validateObligations(graph)).toThrow(/TestReceipt/);
+  delivery.consumes.push('TestReceipt/v1');
+  delivery.required_after = ['focused'];
+  expect(() => validateObligations(graph)).toThrow(/TestReceipt.*upstream/);
+  delivery.required_after = ['independent_test'];
+  expect(() => validateObligations(graph)).not.toThrow();
+  const planner = firstAssignment(delivery).actor;
+  planner.allowed_effects = ['read'];
+  expect(() => validateObligations(graph)).toThrow(/delivery_prepare/);
+  planner.allowed_effects.push('delivery_prepare');
+  planner.capabilities = [];
+  expect(() => validateObligations(graph)).toThrow(/delivery_prepare/);
+
+  graph.obligations = deriveWorkflowObligations({ risk: 'high', effects: ['source_write'], completion: 'source_only' });
+  delivery.mode = 'parallel';
+  delivery.assignments.push(
+    plainAssignment(obligationActor('other', 'delivery_planner', ['delivery_prepare'], ['read']), 'other'),
+  );
+  expect(() => validateObligations(graph)).toThrow(/delivery_prepare/);
 });

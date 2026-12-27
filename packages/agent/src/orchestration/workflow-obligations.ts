@@ -708,6 +708,26 @@ function validateSourceObligations(
   validateGateOrder(index, gates, writer, authors);
 }
 
+function assertDeliveryPreparation(index: GraphIndex, obligations: WorkflowObligations): void {
+  const producers = producerStages(index, 'DeliveryInstruction/v1');
+
+  if (obligations.delivery_prepare && producers.length === 0)
+    refuse('Workflow delivery_prepare requires DeliveryInstruction/v1.');
+
+  for (const stage of producers) {
+    const authorized = stage.assignments.some(
+      ({ actor }) =>
+        actor.capabilities.includes('delivery_prepare') && actor.allowed_effects.includes('delivery_prepare'),
+    );
+
+    if (stage.kind !== 'deliver' || !authorized)
+      refuse('DeliveryInstruction/v1 requires a deliver stage with delivery_prepare capability and effect.');
+
+    if (obligations.source_effect && !stage.consumes.includes('TestReceipt/v1'))
+      refuse('Source delivery preparation requires TestReceipt/v1.');
+  }
+}
+
 export function validateWorkflowObligations(input: WorkflowObligationGraph): void {
   const index = buildGraphIndex(input.stages);
   assertAssignmentClasses(index);
@@ -715,4 +735,5 @@ export function validateWorkflowObligations(input: WorkflowObligationGraph): voi
   const gates = gateEntries(index);
   assertAuthoritativeOutputs(index);
   validateSourceObligations(index, input.obligations, gates);
+  assertDeliveryPreparation(index, input.obligations);
 }

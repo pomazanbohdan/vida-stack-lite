@@ -456,12 +456,13 @@ Coverage, frozen CRAP, мутації й поставка мають окрем�
 
 #### Execution Catalog Task 1 — YAML і завершення кваліфікації
 
-До ввімкнення Catalog перевірити три відтворені випадки на `d3090be2b`.
-Маршрутизатор прийняв задачу запису з `mutation_scope: none` та окремо
-з `source_write` у `prohibited_effects`. Валідатор прийняв граф без
-`prepare_delivery` для `artifact` і `deployment`. Звірити обмеження профілю,
-ролі та вимоги до доставки з контрактом. Контрольні проби збережено в
-`.agent/work/vida-a3b-ordinary/roles34.tar.xz`. Вплив на Runtime не перевірено.
+[Маршрутизатор](../src/config/execution-routing.ts) відхиляє обов’язковий
+ефект із `prohibited_effects` ролі та запис у Source без профілю
+`repository_source`. [Валідатор графа](../src/orchestration/workflow-obligations.ts)
+вимагає `DeliveryInstruction/v1` для `artifact`, `deployment` і явних ефектів
+доставки. Для змін Source етап підготовки споживає `TestReceipt/v1`
+незалежного тестувальника. У Task 7 окремо перевірити фактичну ціль
+розгортання. Увімкнення Catalog у Runtime залишається відкритим.
 
 **P2 · контракти й скінченні obligations є на main; регресію `decision_equals` перенесено до Task 6.** На `8d4e9a2a0` випадки з кроків 1–3 [плану Task 1](plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations) є в `tests/execution-catalog-{contract,compiler,compiler-gates}.test.ts`. Перевірено відмови для high-risk графа без `independent_test`, `focused_correctness` чи `focused_requirements` та другого послідовного `develop`.
 Після `bun run build` три набори каталогу й `workflow-plan-contract` пройшли
