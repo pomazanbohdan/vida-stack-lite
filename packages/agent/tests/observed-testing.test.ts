@@ -18,6 +18,7 @@ import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.t
 import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import { issueObservedTestReceipt } from '../src/orchestration/observed-testing.ts';
+import { validateObservedEvidenceReferences } from '../src/orchestration/observed-evidence-references.ts';
 import { parseObservedTesterVerdict } from '../src/orchestration/observed-verdicts.ts';
 import type { AgentRuntimeConfig, WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { HostStateStore } from '../src/host-state.ts';
@@ -255,6 +256,19 @@ function hostSnapshot(
     maintenanceGeneration: 0,
   };
 }
+
+test('citation bounds and traversal apply to every entry before a report is accepted', () => {
+  const longest = 'a'.repeat(512);
+  const full = Array<string>(64).fill(longest);
+  expect(() => validateObservedEvidenceReferences(full)).not.toThrow();
+  expect(() => validateObservedEvidenceReferences([...full, 'a'])).toThrow(/missing or unbounded/);
+  expect(() => validateObservedEvidenceReferences(['a', longest + 'b'])).toThrow(/reference is invalid/);
+  expect(() => validateObservedEvidenceReferences(new Array<string>(1))).toThrow(/reference is invalid/);
+  expect(() => validateObservedEvidenceReferences(['a#L1:2', 'artifact://a//b', '.hidden'])).not.toThrow();
+
+  for (const unsafe of ['artifact://a/../b://c', 'local://a#./b', 'a#b://c'])
+    expect(() => validateObservedEvidenceReferences(['a', unsafe])).toThrow(/safe internal citation/);
+});
 
 test('Tester verdicts bind only their own role, status and observed references', () => {
   const failed = JSON.stringify({ schema: 'VidaTesterVerdict/v1', status: 'fail', evidence_refs: evidenceRefs });

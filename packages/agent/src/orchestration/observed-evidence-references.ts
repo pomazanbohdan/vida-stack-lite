@@ -1,6 +1,17 @@
 import { isStringValue } from '../contracts/predicate-primitives.js';
+
 const internalReference = /^(?:agent|artifact|history|issue|local|mcp|pr):\/\/[A-Za-z0-9][A-Za-z0-9._~:/#-]*$/;
 const relativePath = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*(?:#[A-Za-z0-9._~:/;=-]+)?$/;
+
+function isSafeCitation(reference: string): boolean {
+  const separator = reference.indexOf('://');
+  const pattern = separator < 0 ? relativePath : internalReference;
+
+  if (!pattern.test(reference) || reference.includes('\\')) return false;
+  const locator = separator < 0 ? reference : reference.slice(separator + 3);
+
+  return !locator.split(/[/#]/).some((part) => part === '.' || part === '..');
+}
 
 /** Native citations are report data. Reject unsafe locators before their observation is committed. */
 export function validateObservedEvidenceReferences(references: readonly string[]): void {
@@ -10,10 +21,7 @@ export function validateObservedEvidenceReferences(references: readonly string[]
   for (const reference of references) {
     if (!isStringValue(reference) || reference.length < 1 || reference.length > 512)
       throw new Error('observed evidence reference is invalid');
-    const locator = reference.includes('://') ? reference.slice(reference.indexOf('://') + 3) : reference;
-    const valid = reference.includes('://') ? internalReference.test(reference) : relativePath.test(reference);
 
-    if (!valid || reference.includes('\\') || locator.split(/[/#]/).some((part) => part === '.' || part === '..'))
-      throw new Error('observed evidence reference is not a safe internal citation');
+    if (!isSafeCitation(reference)) throw new Error('observed evidence reference is not a safe internal citation');
   }
 }

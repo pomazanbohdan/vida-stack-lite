@@ -106,8 +106,10 @@ function entries(value: unknown): unknown[] {
 
 function isCanonicalRecord(value: unknown): value is Record<string, CanonicalJsonValue> {
   if (!evidenceRecord(value)) return false;
+
   try {
     structuredJsonValue(value);
+
     return true;
   } catch {
     return false;

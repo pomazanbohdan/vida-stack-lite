@@ -792,11 +792,6 @@
       "count": 7
     }
   },
-  "src/orchestration/observed-evidence-references.ts": {
-    "anti-slop/require-readable-spacing": {
-      "count": 1
-    }
-  },
   "src/orchestration/observed-research-result.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -931,9 +926,6 @@
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
-    },
-    "anti-slop/require-readable-spacing": {
-      "count": 1
     }
   },
   "src/work-items/store.ts": {
@@ -1783,9 +1775,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
-    },
-    "anti-slop/require-readable-spacing": {
-      "count": 2
     }
   },
   "tooling/mutation-gate.ts": {

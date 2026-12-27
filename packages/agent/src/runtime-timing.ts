@@ -1,4 +1,5 @@
 import { isBigIntValue, isFunctionValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
+
 export const RUNTIME_TIMING_THRESHOLD_MS = 2_000;
 
 export const RUNTIME_TIMING_OPERATIONS = [
