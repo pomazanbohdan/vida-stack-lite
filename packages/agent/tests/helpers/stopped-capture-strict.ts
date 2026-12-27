@@ -427,7 +427,7 @@ const denyWriterDrift = async () => {
 
 const bindSnapshot = async () => {
   await withReleaseFixture({}, (f) => {
-    const c = f.captureInput(),
+    const c = f.captureInput({ containedReviews: false }),
       ownedCandidate = structuredClone(c.operation.candidateSnapshot);
 
     const observation = c.operation.observation;
@@ -485,7 +485,7 @@ const bindSnapshot = async () => {
 
 const rejectForeign = async () => {
   await withReleaseFixture({}, (f) => {
-    const c = f.captureInput(),
+    const c = f.captureInput({ containedReviews: false }),
       before = f.inspect();
 
     for (const change of [
@@ -505,7 +505,7 @@ const rejectForeign = async () => {
 
 const blockUncertain = async () => {
   await withReleaseFixture({}, (f) => {
-    const c = f.captureInput(),
+    const c = f.captureInput({ containedReviews: false }),
       host = completeHost(f.store.readHostStateSnapshot(f.identity)),
       activeLease = required(host.work.lease, 'Active stopped-source writer lease'),
       receipt = f.store.claimWorkflowAttempt({

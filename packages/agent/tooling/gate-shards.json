@@ -434,17 +434,15 @@
     ],
     "tests/stopped-source-capture.test.ts": [
       [
-        "retired Source capture rejects foreign retirement, stale CAS and an active overlapping writer",
-        "strict stopped capture preserves byte-v1 and presence-v2 compatibility",
         "A2b post-capture drift denies on both baselines before artifact writes; unchanged capture-time readonly event passes",
         "strict stopped capture public Source entrypoint verifies terminal evidence before inspect and plan",
         "A2b capture-created zero-change with readonly drift is fenced at correction admission; no full-set grant",
-        "strict stopped capture releases its own rights after separately evidenced readonly drift",
-        "A2b gen-N: a second writer authorization after generation 1 is fenced",
         "A2b owned artifacts: parent replacement between create and cleanup surfaces unresolved drift and preserves the originals",
         "direct stopped Source capture succeeds without synthesis proposal fields",
         "exact stopped capture retry permits disjoint progress but rejects later overlapping active and released rights",
-        "public stopped capture preserves failure, rolls back all fields and DDL, then retries without new rights"
+        "public stopped capture preserves failure, rolls back all fields and DDL, then retries without new rights",
+        "completed configured readonly egress can release with a fully inert unissued develop wave",
+        "completed readonly release rejects absent and null engine completion evidence"
       ],
       [
         "A2b F1 chain: recorded zero-change capture reacquires, authorizes PLAN->PLAN, corrective writer changes bytes, downstream validators pass",
@@ -457,7 +455,8 @@
         "A2b F3b control: recorded partial failure stays denied and fenced with no correction generation files",
         "strict stopped capture rejects incomplete terminal and foreign external proofs atomically",
         "A2b FIFO overlap denies reacquisition at the reacquisition boundary, work remains suspended without a ticket",
-        "A2b late conflicting artifact bytes inserted during projection deny and restore this invocation files"
+        "A2b late conflicting artifact bytes inserted during projection deny and restore this invocation files",
+        "A2b gen-N retry-fail: a second writer FAIL after generation 1 is fenced at capture and admission"
       ]
     ],
     "tests/release-retarget-state.test.ts": [

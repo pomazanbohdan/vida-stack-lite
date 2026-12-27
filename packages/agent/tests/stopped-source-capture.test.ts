@@ -176,14 +176,26 @@ const releaseCases: Parameters<typeof test>[] = [
     'stopped capture keeps the persisted candidate snapshot bound to the owned request after verification',
     bindSnapshot,
     60000,
+    { sourceOnly: true },
   ],
-  ['foreign identities and stale capture versions cannot settle protected stopped Source', rejectForeign, 60000],
-  ['another started or unknown Host effect blocks capture without fabricating task success', blockUncertain, 60000],
+  [
+    'foreign identities and stale capture versions cannot settle protected stopped Source',
+    rejectForeign,
+    60000,
+    { sourceOnly: true },
+  ],
+  [
+    'another started or unknown Host effect blocks capture without fabricating task success',
+    blockUncertain,
+    60000,
+    { sourceOnly: true },
+  ],
   ['completed configured readonly egress can release with a fully inert unissued develop wave', readonlyEgress, 60000],
   [
     'completed readonly release tolerates package and declared-source drift while releasing only the old owner',
     tolerateDrift,
     60000,
+    { sourceOnly: true },
   ],
   ['completed readonly release rejects absent and null engine completion evidence', requireCompletion, 60000],
   [
@@ -191,7 +203,7 @@ const releaseCases: Parameters<typeof test>[] = [
     retryDisjoint,
     60000,
   ],
-  ['completed readonly release denies started and uncertain writer activity', denyActive, 60000],
+  ['completed readonly release denies started and uncertain writer activity', denyActive, 60000, { sourceOnly: true }],
 ];
 
 for (const [title, runCase, timeout, options] of releaseCases) test(title, runCase, timeout, options);
