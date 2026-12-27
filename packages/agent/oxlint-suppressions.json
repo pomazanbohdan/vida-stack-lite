@@ -1027,17 +1027,6 @@
       "count": 1
     }
   },
-  "tests/bun/service-operation-launch-capability.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 4
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
-    }
-  },
   "tests/bun/task-source-coordination.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
@@ -1075,23 +1064,6 @@
   },
   "tests/coverage-producer-map-custody.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
-  "tests/delivered-work-continuation.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 9
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
