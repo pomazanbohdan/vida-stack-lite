@@ -1,4 +1,5 @@
 import { parse } from '@babel/parser';
+import { functionInventory } from './function-inventory.js';
 import { isReferenced, traverse, type Node } from '@babel/types';
 import { testRegistrationSites } from './test-function-audit.js';
 import path from 'node:path';
@@ -51,7 +52,7 @@ const ambient = new Set([
   'Function',
 ]);
 
-function moduleFacts(file: string, text: string) {
+function moduleFacts(file: string, text: string, measure = false) {
   const ast = tree(file, text);
   const imports = new Set<string>();
   const suite = /\.(?:test|spec)\.[cm]?tsx?$/u.test(file);
@@ -239,6 +240,14 @@ function moduleFacts(file: string, text: string) {
   const generated = imports.has('fast-check') && property;
 
   return {
+    functions: measure
+      ? functionInventory(text, file, ast).map(({ identity, line, complexity, start, end }) => ({
+          identity,
+          line,
+          complexity,
+          source: text.slice(start, end),
+        }))
+      : [],
     imports,
     preloads,
     effect,
@@ -267,6 +276,48 @@ function resolve(file: string, spec: string, tracked: Set<string>) {
   ].find((candidate) => tracked.has(candidate) && /\.[cm]?tsx?$/u.test(candidate));
 }
 
+type Functions = ReturnType<typeof moduleFacts>['functions'];
+
+function repeatedScopes(rows: Functions) {
+  const repeated = new Set<string>();
+
+  for (const row of rows) {
+    if (!row.identity.endsWith('#0')) repeated.add(row.identity.slice(0, row.identity.lastIndexOf('#')));
+  }
+
+  return repeated;
+}
+
+function checkComplexity(before: Functions, after: Functions) {
+  const prior = new Map(before.map((row) => [row.identity, row]));
+  const repeated = [...new Set([...repeatedScopes(before), ...repeatedScopes(after)])];
+  let aboveTarget = 0;
+  let reduced = 0;
+
+  for (const row of after) {
+    const old = prior.get(row.identity);
+
+    const ambiguous =
+      old &&
+      old.complexity > 10 &&
+      (row.identity.includes('closure:') || repeated.some((scope) => row.identity.startsWith(scope + '#')));
+
+    const baseline = old && (!ambiguous || old.source === row.source) ? old.complexity : 0;
+    const limit = Math.max(10, baseline);
+
+    if (row.complexity > limit)
+      throw new Error(
+        `Cyclomatic complexity exceeds ${limit}: ${row.identity} at line ${row.line} (base ${baseline || 'new or ambiguous'}, staged ${row.complexity}).`,
+      );
+
+    if (row.complexity > 10) aboveTarget++;
+
+    if (baseline > 10 && row.complexity < baseline) reduced++;
+  }
+
+  return { checked: after.length, aboveTarget, reduced };
+}
+
 export function architecture(
   snapshot: StagedGitSnapshotContext,
   sources: string[],
@@ -276,14 +327,14 @@ export function architecture(
   const tracked = new Set(snapshot.trackedFiles);
   const cache = new Map<string, ReturnType<typeof moduleFacts>>();
 
-  const facts = (file: string) => {
+  const facts = (file: string, measure = false) => {
     const cached = cache.get(file);
 
     if (cached) return cached;
     const text = snapshot.stagedText(file);
 
     if (text === undefined) throw new Error('Missing staged module: ' + file);
-    const result = moduleFacts(file, text);
+    const result = moduleFacts(file, text, measure);
     cache.set(file, result);
 
     return result;
@@ -294,11 +345,15 @@ export function architecture(
   const runtime = new Set<string>();
   const schemas = new Set<string>();
   const transitions = new Set<string>();
+  const complexity = [];
 
   for (const file of sources) {
-    const current = facts(file);
+    const measure = /^packages\/agent\/(?:src|bin)\//u.test(file);
+    const current = facts(file, measure);
     const id = previous.get(file);
-    const prior = id ? moduleFacts(file, snapshot.previousBlob(id)) : undefined;
+    const prior = id ? moduleFacts(file, snapshot.previousBlob(id), measure) : undefined;
+
+    if (measure) complexity.push({ file, ...checkComplexity(prior?.functions ?? [], current.functions) });
 
     if (current.types && (!prior || prior.types)) {
       types.push(file);
@@ -376,5 +431,5 @@ export function architecture(
 
   if (transitions.size) throw new Error('Missing fast-check transition model: ' + [...transitions].join(', '));
 
-  return { links, types, runtime, schemas, automatic, generated };
+  return { links, types, runtime, schemas, automatic, generated, complexity };
 }

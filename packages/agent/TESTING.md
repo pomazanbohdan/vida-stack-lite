@@ -1,5 +1,32 @@
 # Agent verification
 
+## Dynamic complexity gate
+
+Pre-commit and `bun run quality:task` compare changed TypeScript files under
+`packages/agent/src` and `packages/agent/bin` with their previous Git blobs.
+Only the staged bytes count. The [architecture check](tooling/task-architecture.ts)
+uses the [function inventory](tooling/function-inventory.ts) on both syntax trees.
+Each function starts at 1. Conditions, loops, catch clauses, non-default cases and
+logical operators add decisions. Nested functions get independent scores.
+
+| Staged function | Maximum cyclomatic complexity (CC) |
+| --- | --- |
+| New, renamed or moved to a different file | 10 |
+| Same unambiguous identity | Greater of 10 and previous CC |
+| Anonymous callback or repeated scope | 10 unless identity and function text are unchanged |
+
+A committed reduction from 14 to 12 makes 12 the next ceiling. Reducing one
+function never pays for an increase above another's ceiling. When an ambiguous
+callback needs edits, give it a clear responsibility and bring it within 10.
+Do not split code solely to move branches elsewhere.
+
+On failure, inspect the reported file, identity, line, previous score, staged
+score and ceiling. Review `git diff --cached`, stage the correction and rerun.
+Missing required blobs and parse errors block the check. The staged task JSON
+reports `complexity` by file with functions checked, functions still above 10
+(`aboveTarget`) and matched functions reduced from above 10 (`reduced`).
+This local check does not measure coverage or replace frozen CRAP qualification.
+
 ## Development task
 
 One development leaf owns one observable outcome and its smallest sufficient proof.

@@ -828,6 +828,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
   return {
     changes,
     types: analysis.types,
+    complexity: analysis.complexity,
     schemas: [...analysis.schemas],
     automatic: [...analysis.automatic],
     generated: [...analysis.generated],
@@ -870,6 +871,7 @@ export function requireExecutedProof(registered: number, passed: number, observa
 
 export const taskProofControls = [
   'tests/task-architecture.test.ts',
+  'tests/task-complexity.test.ts',
   'tests/campaign-evidence.test.ts',
   'tests/contour-measurements.test.ts',
   'tests/final-crap-evidence.test.ts',
@@ -1087,6 +1089,7 @@ export function runTaskProof(
     fullQualification: false,
     mutationExecuted: mutationRequested,
     typeOnly: proof.types,
+    complexity: proof.complexity,
     schemas: proof.schemas,
     automatic: proof.automatic,
     reused: proof.declarations,

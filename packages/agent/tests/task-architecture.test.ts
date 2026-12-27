@@ -278,6 +278,7 @@ test('type-only tasks retain gate controls once without requesting mutation', ()
       'tests/contour-measurements.test.ts',
       'tests/final-crap-evidence.test.ts',
       selected,
+      'tests/task-complexity.test.ts',
     ]);
     run(['tests/run-entrypoint-prepared-work.test.ts', 'tests/run-entrypoint.test.ts']);
     expect(builds).toBe(1);
