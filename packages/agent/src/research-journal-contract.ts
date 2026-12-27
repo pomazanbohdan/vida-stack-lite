@@ -396,16 +396,6 @@ const activationUseSchema = z.strictObject({
   digest: z.string().regex(DIGEST),
 });
 
-function activationTextBasicValid(value: unknown, maximum: number): value is string {
-  return isStringValue(value) && value.trim().length > 0 && value.length <= maximum && !/[\r\n]/u.test(value);
-}
-
-function failActivationTextField(name: string, secret: boolean): never {
-  if (secret) fail(name + ' contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  fail(name + ' invalid');
-}
-
 function failedJournalFields(error: z.ZodError | undefined): ReadonlySet<string> | undefined {
   return error && new Set(error.issues.map((issue) => String(issue.path[0])));
 }
@@ -549,10 +539,6 @@ const observedBindingSchema = z.strictObject({
   lease_thread_id: journalTextSchema(256),
   lease_generation: z.number().refine((n) => Number.isSafeInteger(n) && n >= 1),
 });
-
-function bindingTextBasicValid(value: unknown, maximum: number): value is string {
-  return isStringValue(value) && value.trim().length > 0 && value.length <= maximum && !/[\r\n]/u.test(value);
-}
 
 function failObservedDigest(failed: ReadonlySet<string> | undefined, order: readonly string[]) {
   const field = order.find((key) => failed?.has(key));
@@ -1389,21 +1375,11 @@ export function optionIds(
   return seen;
 }
 
-// the strict schema owns the own-field structure, staged by the imperative cross-field gates: the head fields
-// (source_id, source_kind, locator) are proven before the whitespace/URL/independence gates, and the tail fields
-// (title, claim, retrieved_at, version_or_date, digest) after the source_id uniqueness gate; the cross-field gates,
-// the uniqueness gate and the privacy/date re-checks stay imperative at their legacy positions
-function sourceRefTextFieldSchema(maximum: number) {
-  return z
-    .string()
-    .max(maximum)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v));
-}
-
+// Validate identity before locator independence, then validate descriptive fields after ID uniqueness.
 const sourceRefHeadSchema = z.strictObject({
   source_id: z.string().regex(SOURCE_ID),
   source_kind: z.enum(['internal', 'external']),
-  locator: sourceRefTextFieldSchema(2048),
+  locator: journalTextSchema(2048),
   // the tail fields are not checked at the head stage; they carry through as optional unknowns so the strict key set holds
   title: z.unknown().optional(),
   version_or_date: z.unknown().optional(),
@@ -1417,19 +1393,58 @@ const sourceRefTailSchema = z.strictObject({
   source_id: z.unknown().optional(),
   source_kind: z.unknown().optional(),
   locator: z.unknown().optional(),
-  title: sourceRefTextFieldSchema(512),
-  version_or_date: sourceRefTextFieldSchema(256).nullish(),
-  claim: sourceRefTextFieldSchema(4096),
+  title: journalTextSchema(512),
+  version_or_date: journalTextSchema(256).nullish(),
+  claim: journalTextSchema(4096),
   // the schema proves only the basic text shape; the compound date guards re-invoke for the timestamp and future gates
-  retrieved_at: sourceRefTextFieldSchema(64),
+  retrieved_at: journalTextSchema(64),
   independence_group: z.unknown().optional(),
   digest: z.string().regex(DIGEST).nullish(),
 });
 
-function failSourceTextField(name: string, secret: boolean): never {
-  if (secret) fail(name + ' contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+function validateSourceHead(source: JsonRecord) {
+  const head = sourceRefHeadSchema.safeParse(source);
+  const failed = failedJournalFields(head.error);
 
-  fail(name + ' invalid');
+  if (failed?.has('source_id')) fail('source_id invalid');
+
+  if (failed?.has('source_kind')) fail('source_kind invalid');
+  const locator = text(source.locator, 'source locator', 2048);
+
+  if (!head.success) fail('source ref shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+
+  if (locator !== locator.trim()) fail('source locator contains surrounding whitespace', 'GAP-WVP-SOURCE-LOCATOR-001');
+
+  if (/^https?:\/\//i.test(locator) && head.data.source_kind !== 'external')
+    fail('external URL source must be typed external', 'GAP-WVP-SOURCE-TYPE-001');
+
+  return head.data;
+}
+
+function requireExternalLocator(locator: string) {
+  let parsed: URL | undefined;
+
+  try {
+    parsed = new URL(locator);
+  } catch {
+    parsed = undefined;
+  }
+
+  if (!parsed || parsed.protocol.toLowerCase() !== 'https:' || !parsed.hostname || parsed.username || parsed.password)
+    fail('external source locator must be a valid HTTPS URL', 'GAP-WVP-SOURCE-LOCATOR-001');
+}
+
+function validateSourceTail(source: JsonRecord) {
+  const tail = sourceRefTailSchema.safeParse(source);
+  text(source.title, 'source title', 512);
+  text(source.claim, 'source claim', 4096);
+  date(source.retrieved_at, 'source retrieved_at');
+  optionalText(source.version_or_date, 'source version_or_date', 256);
+
+  if (!tail.success) {
+    if (failedJournalFields(tail.error)?.has('digest')) fail('source digest invalid');
+    fail('source ref shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
 }
 
 function validateSources(value: CanonicalJsonValue | undefined): Set<string> {
@@ -1442,56 +1457,10 @@ function validateSources(value: CanonicalJsonValue | undefined): Set<string> {
     const source = asRecord(item, 'source ref');
     exactKeys(source, SOURCE_KEYS, 'source ref');
 
-    const head = sourceRefHeadSchema.safeParse(source);
-
-    if (!head.success) {
-      const failed = new Set(head.error.issues.map((issue) => String(issue.path[0])));
-
-      // first issue by legacy field order maps to the legacy message and code
-      if (failed.has('source_id')) fail('source_id invalid');
-
-      if (failed.has('source_kind')) fail('source_kind invalid');
-
-      const locatorSecret = bindingTextBasicValid(source.locator, 2048) && sensitiveMaterial(source.locator);
-
-      if (failed.has('locator') || locatorSecret) failSourceTextField('source locator', locatorSecret);
-
-      // every schema issue maps above; this guard keeps the branch total
-      fail('source ref shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-    }
-
-    const sourceId = head.data.source_id;
-    const sourceKind = head.data.source_kind;
-    const locator = head.data.locator;
-
-    // the schema proved the head own-field basic text shape; the locator privacy gate re-invokes at its legacy position
-    if (sensitiveMaterial(locator))
-      fail('source locator contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-    if (locator !== locator.trim())
-      fail('source locator contains surrounding whitespace', 'GAP-WVP-SOURCE-LOCATOR-001');
-    const httpLocator = /^https?:\/\//i.test(locator);
-
-    if (httpLocator && sourceKind !== 'external')
-      fail('external URL source must be typed external', 'GAP-WVP-SOURCE-TYPE-001');
+    const { source_id: sourceId, source_kind: sourceKind, locator } = validateSourceHead(source);
 
     if (sourceKind === 'external') {
-      let parsed: URL | undefined;
-
-      try {
-        parsed = new URL(locator);
-      } catch {
-        parsed = undefined;
-      }
-
-      if (
-        !parsed ||
-        parsed.protocol.toLowerCase() !== 'https:' ||
-        !parsed.hostname ||
-        parsed.username ||
-        parsed.password
-      )
-        fail('external source locator must be a valid HTTPS URL', 'GAP-WVP-SOURCE-LOCATOR-001');
+      requireExternalLocator(locator);
 
       if (externalLocators.has(locator)) fail('external source locators must be distinct', 'GAP-WVP-INDEPENDENCE-001');
       externalLocators.add(locator);
@@ -1508,52 +1477,7 @@ function validateSources(value: CanonicalJsonValue | undefined): Set<string> {
 
     uniqueIdentifier(ids, sourceId, 'source refs contain duplicate source_id');
 
-    const tail = sourceRefTailSchema.safeParse(source);
-
-    if (!tail.success) {
-      const failed = new Set(tail.error.issues.map((issue) => String(issue.path[0])));
-
-      // first issue by legacy field order maps to the legacy message and code
-      const titleSecret = bindingTextBasicValid(source.title, 512) && sensitiveMaterial(source.title);
-
-      if (failed.has('title') || titleSecret) failSourceTextField('source title', titleSecret);
-
-      const claimSecret = bindingTextBasicValid(source.claim, 4096) && sensitiveMaterial(source.claim);
-
-      if (failed.has('claim') || claimSecret) failSourceTextField('source claim', claimSecret);
-
-      if (failed.has('retrieved_at')) {
-        const retrievedAtSecret =
-          bindingTextBasicValid(source.retrieved_at, 64) && sensitiveMaterial(source.retrieved_at);
-
-        if (retrievedAtSecret)
-          fail('source retrieved_at contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-        fail('source retrieved_at invalid');
-      }
-
-      // the compound date guards re-invoke in legacy order; the schema proved only the basic text shape
-      date(source.retrieved_at, 'source retrieved_at');
-
-      const versionSecret =
-        source.version_or_date !== null &&
-        source.version_or_date !== undefined &&
-        bindingTextBasicValid(source.version_or_date, 256) &&
-        sensitiveMaterial(source.version_or_date);
-
-      if (failed.has('version_or_date') || versionSecret) failSourceTextField('source version_or_date', versionSecret);
-
-      if (failed.has('digest')) fail('source digest invalid');
-
-      // every schema issue maps above; this guard keeps the branch total
-      fail('source ref shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-    }
-
-    // the schema proved the tail own-field structure; the privacy and date gates re-invoke at their legacy positions
-    text(source.title, 'source title', 512);
-    text(source.claim, 'source claim', 4096);
-    date(source.retrieved_at, 'source retrieved_at');
-    optionalText(source.version_or_date, 'source version_or_date', 256);
+    validateSourceTail(source);
   });
 
   return ids;
@@ -2011,99 +1935,38 @@ function activationUseMatchesResolution(
   );
 }
 
-export function validateRecordInstructionActivation(
-  record: JsonRecord,
-  context?: DecisionValidationContext,
-): asserts record is JsonRecord & { readonly instruction_activation: RecordInstructionActivation } {
-  const activation = asRecord(record.instruction_activation, 'instruction activation');
-  const isDecision = record.schema === 'DecisionRecord/v1';
-  const label = isDecision ? 'decision instruction activation' : 'research instruction activation';
-  exactKeys(activation, RECORD_ACTIVATION_KEYS, label);
+const recordInstructionIds = z.array(journalTextSchema(128).refine((v) => !sensitiveMaterial(v))).max(64);
 
-  // the pre-parse gates own the record shape and the strict key set; the trigger enum is conditional on the
-  // decision flag, so the strict schema is built per call; the strict schema keeps the own-field checks exact
-  // (the use_id pattern, the three enums, the lane text shape, both id arrays' bounds, density and item shape,
-  // and the registry digest); the strings gates re-invoke verbatim at their legacy positions for the uniqueness
-  // and density rules and their distinct duplicates message, and the per-item id pattern delegates and the
-  // source_digests composite gates stay imperative at their legacy positions
-  const recordActivationSchema = z.strictObject({
-    use_id: z.string().regex(USE_ID),
-    risk: z.enum(['low', 'medium', 'high']),
-    phase: z.enum(ACTIVATION_PHASES),
-    lane: z
-      .string()
-      .max(128)
-      .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
-    trigger: z.enum([...(isDecision ? DECISION_ACTIVATION_TRIGGERS : RESEARCH_ACTIVATION_TRIGGERS)]),
-    required_instruction_ids: z
-      .array(
-        z
-          .string()
-          .max(128)
-          .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v) && !sensitiveMaterial(v)),
-      )
-      .max(64),
-    instruction_ids: z
-      .array(
-        z
-          .string()
-          .max(128)
-          .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v) && !sensitiveMaterial(v)),
-      )
-      .min(1)
-      .max(64),
-    registry_digest: z.string().regex(DIGEST),
-    // the key is wholly owned by the imperative source_digests gates: optional keeps a missing key out of the
-    // schema so the incomplete gate fires at its legacy position exactly as legacy runs it
-    source_digests: z.unknown().optional(),
-  });
+const recordActivationSchema = z.strictObject({
+  use_id: z.string().regex(USE_ID),
+  risk: z.enum(['low', 'medium', 'high']),
+  phase: z.enum(ACTIVATION_PHASES),
+  lane: journalTextSchema(128),
+  trigger: z.enum(RESEARCH_ACTIVATION_TRIGGERS),
+  required_instruction_ids: recordInstructionIds,
+  instruction_ids: recordInstructionIds.min(1),
+  registry_digest: z.string().regex(DIGEST),
+  // Missing source digests must report incomplete bindings after the field checks.
+  source_digests: z.unknown().optional(),
+});
 
-  const parsed = recordActivationSchema.safeParse(activation);
+const decisionActivationSchema = recordActivationSchema.extend({ trigger: z.enum(DECISION_ACTIVATION_TRIGGERS) });
 
-  if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+function validateRecordActivationFields(activation: JsonRecord, label: string, isDecision: boolean) {
+  const parsed = (isDecision ? decisionActivationSchema : recordActivationSchema).safeParse(activation);
+  const failed = failedJournalFields(parsed.error);
 
-    // first issue by legacy field order maps to the legacy message and code
-    if (failed.has('use_id')) fail(label + ' use_id invalid');
+  if (failed?.has('use_id')) fail(label + ' use_id invalid');
 
-    if (failed.has('risk')) fail(label + ' risk invalid');
+  if (failed?.has('risk')) fail(label + ' risk invalid');
 
-    if (failed.has('phase')) fail(label + ' phase invalid', 'GAP-RESEARCH-ACTIVATION-001');
+  if (failed?.has('phase')) fail(label + ' phase invalid', 'GAP-RESEARCH-ACTIVATION-001');
 
-    const laneSecret = activationTextBasicValid(activation.lane, 128) && sensitiveMaterial(activation.lane);
+  text(activation.lane, label + ' lane', 128);
 
-    if (failed.has('lane') || laneSecret) failActivationTextField(label + ' lane', laneSecret);
+  if (failed?.has('trigger')) fail(label + ' trigger invalid');
 
-    if (failed.has('trigger')) fail(label + ' trigger invalid');
-
-    if (failed.has('required_instruction_ids')) fail(label + ' required_instruction_ids invalid');
-
-    // the strings gate re-invokes verbatim and the id-pattern delegate fires at the legacy position
-    const requiredInstructionIds = strings(
-      activation.required_instruction_ids,
-      label + ' required_instruction_ids',
-      64,
-      0,
-      128,
-    );
-
-    requiredInstructionIds.forEach((instructionId) => id(instructionId, label + ' required instruction_id'));
-
-    if (failed.has('instruction_ids')) fail(label + ' instruction_ids invalid');
-
-    const instructionIds = strings(activation.instruction_ids, label + ' instruction_ids', 64, 1, 128);
-
-    instructionIds.forEach((instructionId) => id(instructionId, label + ' instruction_id'));
-
-    if (failed.has('registry_digest')) fail(label + ' registry_digest invalid');
-
-    // every schema issue maps above; this guard keeps the branch total
-    fail(label + ' shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  }
-
-  // the schema proved use_id, risk, phase, the lane shape, the conditional trigger, both id arrays and the
-  // registry digest; the lane privacy gate and the strings gates re-invoke at their legacy positions
-  if (sensitiveMaterial(parsed.data.lane)) failActivationTextField(label + ' lane', true);
+  if (failed?.has('required_instruction_ids')) fail(label + ' required_instruction_ids invalid');
 
   const requiredInstructionIds = strings(
     activation.required_instruction_ids,
@@ -2114,8 +1977,30 @@ export function validateRecordInstructionActivation(
   );
 
   requiredInstructionIds.forEach((instructionId) => id(instructionId, label + ' required instruction_id'));
+
+  if (failed?.has('instruction_ids')) fail(label + ' instruction_ids invalid');
+
   const instructionIds = strings(activation.instruction_ids, label + ' instruction_ids', 64, 1, 128);
+
   instructionIds.forEach((instructionId) => id(instructionId, label + ' instruction_id'));
+
+  if (failed?.has('registry_digest')) fail(label + ' registry_digest invalid');
+
+  if (!parsed.success) fail(label + ' shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+
+  return { requiredInstructionIds, instructionIds };
+}
+
+export function validateRecordInstructionActivation(
+  record: JsonRecord,
+  context?: DecisionValidationContext,
+): asserts record is JsonRecord & { readonly instruction_activation: RecordInstructionActivation } {
+  const activation = asRecord(record.instruction_activation, 'instruction activation');
+  const isDecision = record.schema === 'DecisionRecord/v1';
+  const label = isDecision ? 'decision instruction activation' : 'research instruction activation';
+  exactKeys(activation, RECORD_ACTIVATION_KEYS, label);
+
+  const { requiredInstructionIds, instructionIds } = validateRecordActivationFields(activation, label, isDecision);
 
   if (!Array.isArray(activation.source_digests))
     fail(label + ' source_digests are incomplete', 'GAP-RESEARCH-ACTIVATION-001');
@@ -2131,7 +2016,7 @@ export function validateRecordInstructionActivation(
   const sourceIds = new Set<string>();
   sourceDigests.forEach((item) => {
     const source = asRecord(item, label + ' source digest');
-    exactKeys(source, new Set(['instruction_id', 'source_sha256']), label + ' source digest');
+    exactKeys(source, activationSourceKeys, label + ' source digest');
     const instructionId = id(source.instruction_id, label + ' source instruction_id');
 
     if (sourceIds.has(instructionId) || !instructionIds.includes(instructionId))
@@ -2353,17 +2238,9 @@ export function validateResult(
   assertDigest(value, 'ResearchResult');
 }
 
-// the pre-parse gates own the record shape and the strict key set, and the membership cross-field gate fires
-// before the strict schema exactly as the legacy order runs it; the strict schema keeps the own-field
-// structure exact (the option_id shape, the rationale text shape and the evidence_refs array-item shape);
-// the strings gate re-invokes verbatim at its legacy position for the uniqueness and density rules and their
-// distinct duplicates message, and the provenance gate stays imperative at its legacy position
 const recommendationSchema = z.strictObject({
   option_id: z.string().regex(RESULT_ID),
-  rationale: z
-    .string()
-    .max(4096)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  rationale: journalTextSchema(4096),
   evidence_refs: z
     .array(
       z
@@ -2373,6 +2250,20 @@ const recommendationSchema = z.strictObject({
     )
     .max(64),
 });
+
+function recommendationEvidence(value: JsonRecord) {
+  const parsed = recommendationSchema.safeParse(value);
+  const failed = failedJournalFields(parsed.error);
+
+  if (failed?.has('option_id')) fail('recommendation option_id invalid');
+  text(value.rationale, 'recommendation rationale', 4096);
+
+  if (failed?.has('evidence_refs')) fail('recommendation evidence_refs invalid');
+
+  if (!parsed.success) fail('recommendation shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+
+  return strings(value.evidence_refs, 'recommendation evidence_refs', 64, 0, 512);
+}
 
 function validateRecommendation(
   options: CanonicalJsonValue | undefined,
@@ -2388,35 +2279,7 @@ function validateRecommendation(
   // the membership cross-field gate fires before the own-field shape checks, exactly as legacy
   if (!optionSet.has(researchKey.parse(value.option_id))) fail('recommendation option missing');
 
-  const parsed = recommendationSchema.safeParse(value);
-
-  if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
-
-    // first issue by legacy field order maps to the legacy message and code
-    if (failed.has('option_id')) fail('recommendation option_id invalid');
-
-    if (failed.has('rationale') || (bindingTextBasicValid(value.rationale, 4096) && sensitiveMaterial(value.rationale)))
-      fail(
-        bindingTextBasicValid(value.rationale, 4096)
-          ? 'recommendation rationale contains sensitive material'
-          : 'recommendation rationale invalid',
-        bindingTextBasicValid(value.rationale, 4096) ? 'GAP-RESEARCH-DECISION-PRIVACY-001' : undefined,
-      );
-
-    if (failed.has('evidence_refs')) fail('recommendation evidence_refs invalid');
-
-    // every schema issue maps above; this guard keeps the branch total
-    fail('recommendation shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  }
-
-  // the schema proved the own-field text shape; the rationale privacy gate re-invokes at its legacy position
-  if (sensitiveMaterial(parsed.data.rationale))
-    fail('recommendation rationale contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  // the strings gate re-invokes verbatim: the uniqueness rule cannot be expressed by the schema and keeps its
-  // distinct duplicates message at the legacy position
-  const evidenceRefs = strings(value.evidence_refs, 'recommendation evidence_refs', 64, 0, 512);
+  const evidenceRefs = recommendationEvidence(value);
 
   if (evidenceIds && evidenceRefs.some((sourceId) => !evidenceIds.has(sourceId)))
     fail('recommendation evidence_refs contains unknown source', 'GAP-RESEARCH-REFERENCE-001');
@@ -2580,11 +2443,6 @@ export function validateSynthesis(
   assertDigest(value, 'ResearchSynthesis');
 }
 
-// the strict schema keeps the entry own-field checks exact -- the revision integer floor, the candidate-authority
-// source binding, the three slug lists' element pattern and bounds, the output schema reference and the
-// max_bytes window -- with each field mapped to its distinct legacy message in legacy field order; the shape
-// gate, the key set and the shared delegates (id, text, pointer, digest, enum, strings) stay imperative at
-// identical positions, and the content composite gates need the normalized delegate values so they stay too
 const INSTRUCTION_TRIGGER_PATTERN = /^[a-z][a-z0-9._-]{0,127}$/;
 
 const INSTRUCTION_SOURCE_BINDING =
@@ -2617,106 +2475,49 @@ const instructionEntrySchema = z.strictObject({
   content: z.unknown(),
 });
 
+const instructionEntryKeys = new Set(Object.keys(instructionEntrySchema.shape));
+
+function instructionSelectors(item: JsonRecord, failed: ReadonlySet<string> | undefined) {
+  const triggers = strings(item.triggers, 'instruction triggers', 32, 0, 128);
+
+  if (failed?.has('triggers')) fail('instruction trigger invalid');
+  const phases = strings(item.phases, 'instruction phases', 16, 0, 128);
+
+  if (failed?.has('phases')) fail('instruction phase invalid');
+  const lanes = strings(item.lanes, 'instruction lanes', 16, 0, 128);
+
+  if (failed?.has('lanes')) fail('instruction lane invalid');
+
+  return { triggers, phases, lanes };
+}
+
 function validateInstructionEntry(value: CanonicalJsonValue): ResearchDecisionInstruction {
   const item = asRecord(value, 'instruction');
 
-  const allowed = new Set([
-    'instruction_id',
-    'owner',
-    'revision',
-    'source_path',
-    'source_sha256',
-    'summary_sha256',
-    'activation_class',
-    'triggers',
-    'phases',
-    'lanes',
-    'output_schema',
-    'max_bytes',
-    'privacy',
-    'status',
-    'content',
-  ]);
-
-  exactKeys(item, allowed, 'instruction');
+  exactKeys(item, instructionEntryKeys, 'instruction');
 
   const parsed = instructionEntrySchema.safeParse(item);
 
-  if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
-
-    // first issue by legacy field order maps to the legacy message and code; the delegates the schema does
-    // not own re-invoke at their legacy positions
-    id(item.instruction_id, 'instruction_id');
-    text(item.owner, 'instruction owner', 256);
-
-    if (failed.has('revision')) fail('instruction revision invalid');
-
-    const sourcePath = safePointer(item.source_path, 'instruction source_path');
-
-    if (!INSTRUCTION_SOURCE_BINDING.test(sourcePath))
-      fail('instruction source binding escapes candidate authority', 'GAP-INSTRUCTION-REGISTRY-SECURITY-001');
-
-    const sourceDigest = hash(item.source_sha256, 'instruction source_sha256');
-    const summaryDigest = hash(item.summary_sha256, 'instruction summary_sha256');
-
-    enumValue(item.activation_class, ACTIVE_CLASSES, 'activation_class');
-
-    const triggers = strings(item.triggers, 'instruction triggers', 32, 0, 128);
-
-    triggers.forEach((trigger) => {
-      if (!INSTRUCTION_TRIGGER_PATTERN.test(trigger)) fail('instruction trigger invalid');
-    });
-    const phases = strings(item.phases, 'instruction phases', 16, 0, 128);
-
-    phases.forEach((phase) => {
-      if (!INSTRUCTION_TRIGGER_PATTERN.test(phase)) fail('instruction phase invalid');
-    });
-    const lanes = strings(item.lanes, 'instruction lanes', 16, 0, 128);
-
-    lanes.forEach((lane) => {
-      if (!INSTRUCTION_TRIGGER_PATTERN.test(lane)) fail('instruction lane invalid');
-    });
-    const outputSchema = text(item.output_schema, 'instruction output_schema', 256);
-
-    if (!INSTRUCTION_OUTPUT_SCHEMA_PATTERN.test(outputSchema)) fail('instruction output_schema invalid');
-
-    if (failed.has('max_bytes')) fail('instruction max_bytes invalid');
-
-    enumValue(item.privacy, ['public', 'internal', 'sensitive_redacted'], 'instruction privacy');
-    enumValue(item.status, ['active', 'disabled'], 'instruction status');
-
-    const content = text(item.content, 'instruction content', 65_536);
-
-    if (Buffer.byteLength(content, 'utf8') > Number(item.max_bytes))
-      fail('instruction content exceeds max_bytes', 'GAP-INSTRUCTION-SOURCE-BOUND-001');
-
-    if (content.includes('/vida-'))
-      fail('instruction content contains forbidden command alias', 'GAP-INSTRUCTION-REGISTRY-SECURITY-001');
-
-    if (sha256(content) !== sourceDigest)
-      fail('instruction source digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
-
-    if (sha256(content.slice(0, 512)) !== summaryDigest)
-      fail('instruction summary digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
-
-    // every schema issue maps above; this guard keeps the branch total
-    fail('instruction entry shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  }
-
-  // the schema proved the revision floor, the source binding, the three slug lists, the output schema
-  // reference and the max_bytes window; the delegates re-invoke at their legacy positions and the content
-  // composite gates stay imperative
+  const failed = failedJournalFields(parsed.error);
   const instructionId = id(item.instruction_id, 'instruction_id');
   const owner = text(item.owner, 'instruction owner', 256);
+
+  if (failed?.has('revision')) fail('instruction revision invalid');
   const sourcePath = safePointer(item.source_path, 'instruction source_path');
+
+  if (failed?.has('source_path'))
+    fail('instruction source binding escapes candidate authority', 'GAP-INSTRUCTION-REGISTRY-SECURITY-001');
+
   const sourceDigest = hash(item.source_sha256, 'instruction source_sha256');
   const summaryDigest = hash(item.summary_sha256, 'instruction summary_sha256');
   const activationClass = enumValue(item.activation_class, ACTIVE_CLASSES, 'activation_class');
-  const triggers = strings(item.triggers, 'instruction triggers', 32, 0, 128);
-  const phases = strings(item.phases, 'instruction phases', 16, 0, 128);
-  const lanes = strings(item.lanes, 'instruction lanes', 16, 0, 128);
+  const { triggers, phases, lanes } = instructionSelectors(item, failed);
   const outputSchema = text(item.output_schema, 'instruction output_schema', 256);
+
+  if (failed?.has('output_schema')) fail('instruction output_schema invalid');
+
+  if (failed?.has('max_bytes')) fail('instruction max_bytes invalid');
+
   const privacy = enumValue(item.privacy, ['public', 'internal', 'sensitive_redacted'], 'instruction privacy');
   const status = enumValue(item.status, ['active', 'disabled'], 'instruction status');
   const content = text(item.content, 'instruction content', 65_536);
@@ -2729,8 +2530,11 @@ function validateInstructionEntry(value: CanonicalJsonValue): ResearchDecisionIn
 
   if (sha256(content) !== sourceDigest) fail('instruction source digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
 
-  if (sha256(content.slice(0, 512)) !== summaryDigest)
-    fail('instruction summary digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
+  const summaryHash = content.length <= 512 ? sourceDigest : sha256(content.slice(0, 512));
+
+  if (summaryHash !== summaryDigest) fail('instruction summary digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
+
+  if (!parsed.success) fail('instruction entry shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 
   return {
     instruction_id: instructionId,
@@ -2766,15 +2570,9 @@ const instructionRegistrySchema = z.strictObject({
     .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/)
     .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
   revision: z.number().refine((n) => Number.isInteger(n) && n >= 1),
-  source_revision: z
-    .string()
-    .max(2048)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  source_revision: journalTextSchema(2048),
   instructions: z.array(z.unknown()).min(1).max(64),
-  updated_at: z
-    .string()
-    .max(64)
-    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  updated_at: journalTextSchema(64),
   digest: z.string().regex(DIGEST),
 });
 
@@ -2809,52 +2607,21 @@ export function validateInstructionRegistry(
 
   const parsed = instructionRegistrySchema.safeParse(registry);
 
-  if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+  const failed = failedJournalFields(parsed.error);
+  text(registry.registry_id, 'registry_id', 256);
 
-    // first issue by legacy field order maps to the legacy message and code
-    const registryIdSecret =
-      activationTextBasicValid(registry.registry_id, 256) && sensitiveMaterial(registry.registry_id);
+  if (failed?.has('registry_id')) fail('registry_id invalid');
 
-    if (failed.has('registry_id') || registryIdSecret) {
-      if (registryIdSecret) fail('registry_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-      fail('registry_id invalid');
-    }
-
-    if (failed.has('revision')) fail('registry revision invalid');
-
-    const sourceRevisionSecret =
-      activationTextBasicValid(registry.source_revision, 2048) && sensitiveMaterial(registry.source_revision);
-
-    if (failed.has('source_revision') || sourceRevisionSecret)
-      failActivationTextField('registry source_revision', sourceRevisionSecret);
-
-    // the compound date guards re-invoke in legacy order; the instructions block re-invokes below
-    date(registry.updated_at, 'registry updated_at');
-
-    if (failed.has('instructions')) fail('registry instructions invalid');
-
-    validateRegistryInstructionEntries(registry.instructions);
-
-    if (failed.has('digest')) fail('registry digest invalid');
-
-    // every schema issue maps above; this guard keeps the branch total
-    fail('instruction registry shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  }
-
-  const data = parsed.data;
-
-  // imperative checks the schema cannot express, in legacy field order
-  if (sensitiveMaterial(data.registry_id))
-    fail('registry_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  if (sensitiveMaterial(data.source_revision))
-    fail('registry source_revision contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
-
-  date(data.updated_at, 'registry updated_at');
+  if (failed?.has('revision')) fail('registry revision invalid');
+  text(registry.source_revision, 'registry source_revision', 2048);
+  date(registry.updated_at, 'registry updated_at');
 
   const instructions = validateRegistryInstructionEntries(registry.instructions);
+
+  if (failed?.has('digest')) fail('registry digest invalid');
+
+  if (!parsed.success) fail('instruction registry shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  const data = parsed.data;
 
   const base = {
     schema: 'InstructionRegistry/v1' as const,
