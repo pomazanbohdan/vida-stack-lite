@@ -1673,6 +1673,26 @@ function hasExactSourceCandidateKeys<R extends Record<string, unknown>>(
   return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
+function validPresentMetadata(entry: StoppedSourceCandidatePresenceEntry): boolean {
+  return (
+    isStringValue(entry.sha256) &&
+    hashPattern.test(entry.sha256) &&
+    Number.isSafeInteger(entry.size) &&
+    isNumberValue(entry.size) &&
+    entry.size >= 0
+  );
+}
+
+function validSourcePresenceEntry(entry: StoppedSourceCandidatePresenceEntry): boolean {
+  return (
+    isPlainRecord(entry) &&
+    hasExactSourceCandidateKeys(entry, ['path', 'presence', 'sha256', 'size']) &&
+    isStringValue(entry.path) &&
+    ((entry.presence === 'present' && validPresentMetadata(entry)) ||
+      (entry.presence === 'absent' && entry.sha256 === null && entry.size === null))
+  );
+}
+
 function historicalCapturedPendingRequestMatches(
   item: MastraLedgerItem,
   work: WorkState,
@@ -20798,19 +20818,7 @@ export class HostStateStore {
               ? ['external_changes', 'source_io_ended_at', 'terminal_inventory']
               : []),
           ]) &&
-          candidate.entries.every(
-            (entry) =>
-              isPlainRecord(entry) &&
-              hasExactSourceCandidateKeys(entry, ['path', 'presence', 'sha256', 'size']) &&
-              isStringValue(entry.path) &&
-              ((entry.presence === 'present' &&
-                isStringValue(entry.sha256) &&
-                hashPattern.test(entry.sha256) &&
-                Number.isSafeInteger(entry.size) &&
-                isNumberValue(entry.size) &&
-                entry.size >= 0) ||
-                (entry.presence === 'absent' && entry.sha256 === null && entry.size === null)),
-          ),
+          candidate.entries.every((entry) => validSourcePresenceEntry(entry)),
         'presence candidate inventory invalid',
       );
 
@@ -20823,18 +20831,8 @@ export class HostStateStore {
             hasExactSourceCandidateKeys(drift.terminal_inventory, ['actors', 'entries', 'schema']) &&
             drift.terminal_inventory.schema === 'StoppedSourceTerminalActorInventory/v1' &&
             Array.isArray(drift.terminal_inventory.entries) &&
-            drift.terminal_inventory.entries.every(
-              (entry) =>
-                isPlainRecord(entry) &&
-                hasExactSourceCandidateKeys(entry, ['path', 'presence', 'sha256', 'size']) &&
-                isStringValue(entry.path) &&
-                ((entry.presence === 'present' &&
-                  isStringValue(entry.sha256) &&
-                  hashPattern.test(entry.sha256) &&
-                  Number.isSafeInteger(entry.size) &&
-                  isNumberValue(entry.size) &&
-                  entry.size >= 0) ||
-                  (entry.presence === 'absent' && entry.sha256 === null && entry.size === null)),
+            drift.terminal_inventory.entries.every((entry: StoppedSourceCandidatePresenceEntry) =>
+              validSourcePresenceEntry(entry),
             ) &&
             Array.isArray(drift.terminal_inventory.actors) &&
             drift.terminal_inventory.actors.length > 0 &&
@@ -20852,7 +20850,7 @@ export class HostStateStore {
               .size === drift.terminal_inventory.actors.length &&
             Array.isArray(drift.external_changes) &&
             drift.external_changes.every(
-              (change) =>
+              (change: StoppedSourceDriftCandidate['external_changes'][number]) =>
                 isPlainRecord(change) &&
                 hasExactSourceCandidateKeys(change, [
                   'actor_id',
@@ -20868,19 +20866,7 @@ export class HostStateStore {
                 isStringValue(change.event_ref) &&
                 isStringValue(change.observed_at) &&
                 Number.isFinite(Date.parse(change.observed_at)) &&
-                [change.before, change.terminal, change.current].every(
-                  (entry) =>
-                    isPlainRecord(entry) &&
-                    hasExactSourceCandidateKeys(entry, ['path', 'presence', 'sha256', 'size']) &&
-                    isStringValue(entry.path) &&
-                    ((entry.presence === 'present' &&
-                      isStringValue(entry.sha256) &&
-                      hashPattern.test(entry.sha256) &&
-                      Number.isSafeInteger(entry.size) &&
-                      isNumberValue(entry.size) &&
-                      entry.size >= 0) ||
-                      (entry.presence === 'absent' && entry.sha256 === null && entry.size === null)),
-                ),
+                [change.before, change.terminal, change.current].every((entry) => validSourcePresenceEntry(entry)),
             ),
           'stopped-source drift evidence invalid',
         );

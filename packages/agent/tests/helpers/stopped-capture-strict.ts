@@ -193,6 +193,32 @@ const rejectTerminal = async () => {
       terminal_inventory: { ...terminal, actors: [changed] },
     });
 
+    const present = { path: first.path, presence: 'present' as const, sha256: '0'.repeat(64), size: 0 };
+    const absent = { path: first.path, presence: 'absent' as const, sha256: null, size: null };
+
+    for (const invalid of [
+      { ...present, sha256: 'x'.repeat(64) },
+      { ...present, size: -1 },
+      { ...present, size: 0.5 },
+      { ...absent, extra: null },
+      Object.assign({ ...absent }, { size: 0 }),
+    ]) {
+      for (const [candidateSnapshot, reason] of [
+        [{ ...candidate, entries: [invalid] }, 'presence candidate inventory invalid'],
+        [withEntries([invalid]), 'stopped-source drift evidence invalid'],
+        [{ ...candidate, external_changes: [{ ...event, current: invalid }] }, 'stopped-source drift evidence invalid'],
+      ] as const) {
+        expect(() =>
+          f.store.captureStoppedSourceObservation({
+            ...c.operation,
+            candidateSnapshot,
+            verifyCurrent: c.verifyCurrent,
+          }),
+        ).toThrow(reason);
+        assertUnchanged();
+      }
+    }
+
     const variants: (typeof candidate)[] = [
       withEntries(terminal.entries.slice(1)),
       withEntries(terminal.entries.map(() => first)),
