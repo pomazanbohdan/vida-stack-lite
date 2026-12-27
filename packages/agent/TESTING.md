@@ -114,6 +114,16 @@ Keep both lockfiles unchanged. SDK declarations require the package's
 ## Full test run
 
 From `packages/agent`, use `bun run test` or `bun run test:targeted ./tests/...`.
+
+For a slow suite, run `bun run test:parallel ./tests/run-entrypoint-recovery.test.ts`.
+Supply one or more distinct files from the full gate. Filters, flags, excluded
+files and partial canary pairs are rejected. The runner uses the full gate's
+shards, isolation rules, SDK checks and worker limits. Set `VIDA_TEST_JOBS` to
+limit parallelism. It prints the executed case count and a unique temporary
+directory containing JUnit reports and logs. Zero executed cases fail the run.
+This focused result covers only the selected files. Use `bun run test` for
+the full gate.
+
 The parent gate verifies SDK inputs before launching workers and reuses a current
 `dist`. Missing, incomplete or stale SDK outputs are rebuilt under the SDK lock.
 Explicit test paths skip preparation when no selected suite uses the SDK.

@@ -11,8 +11,8 @@
 // or in a separate two-worker phase qualified on Windows, before the pool.
 // Every shard but the last selects listed case names;
 // the last selects the complement, so a new or renamed case still runs.
-import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { availableParallelism, freemem } from 'node:os';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { availableParallelism, freemem, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -311,27 +311,35 @@ export function gateWaves(units: readonly GateUnit[], platform: NodeJS.Platform,
   ].filter(({ queue }) => queue.length > 0);
 }
 
-async function main(): Promise<void> {
+export async function runParallelGate(select?: (available: readonly string[]) => readonly string[]): Promise<void> {
   const plan = readShardPlan();
   const manifest = readFileSync(path.join(packageRoot, 'package.json'), 'utf8');
-  const files = gateFiles(manifest, discoverTestFiles(), plan.excluded);
+  const available = gateFiles(manifest, discoverTestFiles(), plan.excluded);
 
-  if (interferenceCanaryPair.some((file) => !files.includes(file)))
+  if (interferenceCanaryPair.some((file) => !available.includes(file)))
     throw new Error('gate-parallel: the interference canary pair is not scheduled');
 
-  const units = parallelPlan(files, plan);
-
-  const unknown = [...plan.exclusive, ...Object.keys(plan.shards)].filter((file) => !files.includes(file));
+  const unknown = [...plan.exclusive, ...Object.keys(plan.shards)].filter((file) => !available.includes(file));
 
   if (unknown.length > 0)
     throw new Error(`gate-parallel: gate-shards.json names unscheduled files: ${unknown.join(', ')}`);
 
+  const files = select ? select(available) : available;
+  const units = parallelPlan(files, plan);
   const jobs = jobCount(freemem(), availableParallelism(), process.env.VIDA_TEST_JOBS);
   await prepareGateInputs(files);
   const waves = gateWaves(units, process.platform, jobs);
-  const logs = path.join(packageRoot, '.tmp', 'gate-parallel');
-  rmSync(logs, { recursive: true, force: true });
-  mkdirSync(logs, { recursive: true });
+
+  const logs = select
+    ? mkdtempSync(path.join(tmpdir(), 'vida-focused-'))
+    : path.join(packageRoot, '.tmp', 'gate-parallel');
+
+  if (!select) {
+    rmSync(logs, { recursive: true, force: true });
+    mkdirSync(logs, { recursive: true });
+  }
+
+  if (select) console.log('gate-parallel: focused selection only');
   console.log(
     `gate-parallel: ${files.length} files, ${units.length} processes, ${waves.map(({ queue, workers }) => `${queue.length} on ${workers} worker(s)`).join(', then ')}`,
   );
@@ -339,6 +347,7 @@ async function main(): Promise<void> {
   const started = performance.now();
   const shardReports = new Map<string, (readonly CaseOutcome[])[]>();
   const failures: string[] = [];
+  let executed = 0;
 
   const worker = async (queue: number[]): Promise<void> => {
     for (let index = queue.shift(); index !== undefined; index = queue.shift()) {
@@ -360,6 +369,7 @@ async function main(): Promise<void> {
       try {
         const cases = gateReportCases(unit, await Bun.file(report).text());
         const [file] = unit.files;
+        executed += cases.filter((entry) => entry.executed).length;
 
         if (unit.pattern && file) shardReports.set(file, [...(shardReports.get(file) ?? []), cases]);
       } catch (error) {
@@ -372,13 +382,17 @@ async function main(): Promise<void> {
 
   for (const [file, reports] of shardReports) failures.push(...shardCoverageFailures(file, reports));
 
+  if (select && !executed) failures.push('No selected cases executed');
+
   const wall = ((performance.now() - started) / 1000).toFixed(1);
 
   for (const failure of failures) console.error(`gate-parallel: FAILED ${failure}`);
 
   console.log(`gate-parallel: ${failures.length > 0 ? 'FAILED' : 'passed'} in ${wall}s; logs in ${logs}`);
 
+  if (select) console.log(`gate-parallel: ${executed} focused cases executed`);
+
   if (failures.length > 0) process.exitCode = 1;
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) await runParallelGate();

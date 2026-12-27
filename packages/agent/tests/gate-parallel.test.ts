@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { interferenceCanaryPair, selectedGateFiles, targetedIsolationPlan } from '../tooling/gate-isolation.js';
+import { focusedGateFiles } from '../tooling/gate-focused.js';
 import { selectedTestsRequireSdkArtifacts } from '../tooling/bun-coverage-evidence.ts';
 import {
   discoverTestFiles,
@@ -19,6 +20,26 @@ const manifest = readFileSync(path.resolve(import.meta.dirname, '../package.json
 const discovered = discoverTestFiles();
 
 const { excluded } = readShardPlan();
+
+test('focused parallel runs select every recovery shard and refuse broad or excluded input', () => {
+  const file = 'tests/run-entrypoint-recovery.test.ts';
+  const available = gateFiles(manifest, discovered, excluded);
+  const selected = focusedGateFiles(['./' + file], available);
+  const units = parallelPlan(selected, readShardPlan());
+
+  expect(selected).toEqual([file]);
+  expect(units.length).toBeGreaterThan(1);
+  expect(units.every((unit) => unit.files.length === 1 && unit.files[0] === file && unit.pattern)).toBe(true);
+  expect(() => focusedGateFiles([file], [])).toThrow('exact scheduled');
+
+  for (const args of [[], ['tests'], [file, '-t', 'one'], ['--timeout', '5000', file]])
+    expect(() => focusedGateFiles(args, available)).toThrow('exact scheduled');
+
+  expect(() => parallelPlan(focusedGateFiles([file, file], available), readShardPlan())).toThrow('duplicate');
+  expect(() => parallelPlan(focusedGateFiles([interferenceCanaryPair[0]!], available), readShardPlan())).toThrow(
+    'whole',
+  );
+});
 
 test('focused gates resolve SDK consumers before launch and keep broad selections conservative', () => {
   const sdk = 'tests/scoped-source-snapshot.test.ts';

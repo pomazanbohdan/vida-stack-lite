@@ -453,6 +453,8 @@
     "test:config:pinned": "bun test --timeout 5000 tests/runtime-config-yaml.test.ts tests/runtime-config-repair-boundary.test.ts tests/runtime-package-layout.test.ts",
     "test:targeted": "bun bin/bun.ts run test:targeted:pinned",
     "test:targeted:pinned": "bun bin/bun.ts tooling/gate-isolation.ts targeted",
+    "test:parallel": "bun bin/bun.ts run test:parallel:pinned",
+    "test:parallel:pinned": "bun bin/bun.ts tooling/gate-focused.ts",
     "quality:task:mutation": "bun bin/bun.ts run quality:task:mutation:pinned",
     "quality:task:mutation:pinned": "bun bin/bun.ts tooling/git-quality-hooks.ts task-mutation",
     "quality:test-size": "bun bin/bun.ts run quality:test-size:pinned",
