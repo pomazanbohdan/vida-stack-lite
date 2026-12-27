@@ -162,12 +162,7 @@ function verifyContinuationEngineSnapshot(
   }
 
   requireContinuation(configured, 'configured continuation evidence unavailable');
-  readConfiguredContinuationSessionEngineSnapshot(
-    binding,
-    configured.original,
-    configured.recovery,
-    configured.runtimeCodeContinuations,
-  );
+  readConfiguredContinuationSessionEngineSnapshot(binding, configured.original, configured.runtimeCodeContinuations);
 }
 
 /** Existing code-rebind owner; adoption never starts or reissues a workflow action. */
@@ -201,9 +196,7 @@ function qualifiedOldRuntimePaths(
   if (endpoint) return endpoint.currentRuntimeCodePaths;
 
   if (configured) {
-    const sourceTransition =
-      configured.recovery?.request.sourceTransition.transition ??
-      configured.original.request.sourceTransition.transition;
+    const sourceTransition = configured.original.request.sourceTransition.transition;
 
     requireContinuation(
       sourceTransition.schema === 'ConfiguredRuntimeEndpointTransition/v1' &&

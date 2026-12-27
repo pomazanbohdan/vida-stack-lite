@@ -40,7 +40,7 @@ import type { MastraSessionLedgerSnapshot, MastraSessionLedgerState } from './pe
 import { parseScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { projectConfiguredPrewriterContinuationRequests } from './delivered-work-continuation.js';
 import type { ConfiguredFrontierReceipt } from './delivered-work-continuation-repair.js';
-import { effectiveConfiguredFrontier, type FailedPrewriterRecoveryReceipt } from './failed-prewriter-transition.js';
+import { effectiveConfiguredFrontier } from './failed-prewriter-transition.js';
 import {
   validateInitialSourceContinuationReceipt,
   type InitialSourceContinuationReceipt,
@@ -764,7 +764,6 @@ export function readRetainedUnissuedSessionEngineSnapshot(
 export function readConfiguredContinuationSessionEngineSnapshot(
   binding: SessionEngineBinding,
   receipt: ConfiguredFrontierReceipt,
-  recovery: FailedPrewriterRecoveryReceipt | null = null,
   runtimeCodeContinuations?: readonly QualifiedRuntimeCodeContinuationReceipt[],
 ): SessionBridgeSnapshot {
   requireEngine(
@@ -787,7 +786,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     'configured continuation receipt identity or integrity binding differs',
   );
 
-  const frontierView: Parameters<typeof effectiveConfiguredFrontier>[0] = { original: receipt, recovery };
+  const frontierView: Parameters<typeof effectiveConfiguredFrontier>[0] = { original: receipt };
 
   if (runtimeCodeContinuations !== undefined) Object.assign(frontierView, { runtimeCodeContinuations });
   const effective = effectiveConfiguredFrontier(frontierView);
@@ -1013,7 +1012,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   });
 
   requireEngine(
-    (recovery?.successor_journal ?? receipt.successor_journal).step_id === boundaryStep &&
+    receipt.successor_journal.step_id === boundaryStep &&
       effective.requests.length === currentRequests.length &&
       currentRequests.every((entry, index) => isDeepStrictEqual(entry, effective.requests[index])),
     'configured continuation receipt current prewriter requests differ',
@@ -1226,7 +1225,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   );
   parseRequests(
     beforeStep.suspendPayload?.requests,
-    recovery ? normalizedBeforeImage.requests : currentRequests,
+    currentRequests,
     'configured continuation current prewriter requests differ',
     true,
   );

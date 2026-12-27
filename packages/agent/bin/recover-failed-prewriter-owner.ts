@@ -13,7 +13,12 @@ import {
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
 import type { CanonicalJsonObject } from '../src/contracts/canonical-json-core.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
+import {
+  loadRuntimeConfig,
+  runtimeConfigDigest,
+  runtimePackageAccess,
+  runtimePackageCodePaths,
+} from '../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
@@ -22,7 +27,13 @@ import { readLocalSourceWriteAuthorization } from '../src/orchestration/local-so
 import { validateFailedPrewriterRecoveryBasis } from '../src/orchestration/failed-prewriter-recovery.ts';
 import type { StateVersion, WorkIdentity, WorkState } from '../src/host-state.ts';
 import type { MastraSessionLedgerState } from '../src/orchestration/persistent-session-handoff.ts';
-import type { ConfiguredFrontierReceipt } from '../src/orchestration/delivered-work-continuation-repair.ts';
+import { sha256Hex } from '../src/contracts/check-primitives.ts';
+import { snapshotDeclaredSources, snapshotRuntimePackageSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { readSessionEngineSnapshot } from '../src/orchestration/session-engine-snapshot.ts';
+import { buildSessionBridgeRequest, sessionBridgeRunId } from '../src/orchestration/mastra-session-bridge-contract.ts';
+import { configuredContextForStage } from '../src/orchestration/configured-context.ts';
+import { createSessionActionProjector } from '../src/orchestration/session-handoff.ts';
+import { parseWorkItemSelection } from './continue-initial-source.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type RecoveryBase = {
@@ -124,6 +135,136 @@ function recoveryRequestEnvelope<T extends RecoveryRequest>(request: T): Omit<T,
   return envelope;
 }
 
+export function verifyFailedPrewriterCurrent(
+  root: string,
+  request: Pick<RecoveryBase, 'identity' | 'attempt' | 'nativeSessionHandle'>,
+  projectDigest: string,
+  work: WorkState,
+  journal: MastraSessionLedgerState,
+): void {
+  const { identity, attempt, nativeSessionHandle } = request;
+  const { binding } = work;
+  const config = loadRuntimeConfig(root);
+  const project = loadProjectSetContext(root, config, identity.repository_id, identity.project_ids);
+  const intake = readAdmittedSessionIntakeForWork(root, work);
+  const selection = parseWorkItemSelection(intake.work_item, binding.team_id);
+  requireRecovery(
+    runtimeConfigDigest(config) === binding.config_digest &&
+      project.project_context_digest === projectDigest &&
+      project.integrations_digest === identity.integrations_digest &&
+      same(project.project_ids, [selection.project]) &&
+      deriveWorkspaceId(project.repository_id, root) === work.workspace_id &&
+      intake.native_session_handle === nativeSessionHandle,
+    'original context or current configuration differs',
+  );
+  const approval = retainedSourceApproval(work, intake);
+  const retained = readLocalSourceWriteAuthorization(root, approval.path);
+  const authority = retained.authorization;
+  requireRecovery(
+    retained.sha256 === approval.sha256 &&
+      authority.action === 'source.write' &&
+      authority.work_id === identity.work_id &&
+      authority.attempt === attempt &&
+      authority.native_session_handle === nativeSessionHandle &&
+      authority.scope_digest === binding.work_source_revision &&
+      authority.config_digest === binding.config_digest &&
+      authority.workflow_id === binding.workflow_id &&
+      authority.user_instruction_ref === approval.record_id &&
+      approval.principal === `local-session:${canonicalJsonDigest(nativeSessionHandle)}` &&
+      same([...authority.implementation_paths].sort(), [...binding.implementation_paths].sort()),
+    'retained human permission, owner or exact Source scope differs',
+  );
+  const access = requireSafeRepositoryAccess(root);
+  const { scope, acceptance } = work.contracts;
+  const source = snapshotDeclaredSources(access, work.lifecycle.scope.allowed_paths);
+  requireRecovery(
+    scope.sha256 === binding.scope_contract_digest &&
+      acceptance.sha256 === binding.acceptance_manifest_digest &&
+      sha256Hex(access.readBytes(scope.path, 'accepted scope')) === scope.sha256 &&
+      sha256Hex(access.readBytes(acceptance.path, 'accepted manifest')) === acceptance.sha256 &&
+      source.digest === binding.work_source_revision &&
+      same(source, journal.source_scope),
+    'accepted contracts or current Source differ',
+  );
+  const packageAccess = runtimePackageAccess();
+  const bundle = config.runtime.bundle;
+  const paths = runtimePackageCodePaths(bundle, packageAccess);
+  const runtime = snapshotRuntimePackageSources(packageAccess, bundle, paths);
+  requireRecovery(
+    same(
+      runtime.entries.map((entry) => entry.path),
+      intake.runtime_code_paths,
+    ) &&
+      runtime.digest === binding.runtime_code_digest &&
+      runtime.digest === binding.runtime_source_revision &&
+      runtime.entries.find((entry) => entry.path === bundle + '/schemas/agent-runtime-config.v1.schema.json')
+        ?.sha256 === binding.schema_digest,
+    'admitted runtime inventory or bytes differ',
+  );
+  const context = { work_id: identity.work_id, attempt, scope_digest: source.digest };
+
+  const engine = readSessionEngineSnapshot({
+    repositoryRoot: root,
+    config,
+    selection,
+    context,
+    workflowId: binding.workflow_id,
+    runId: sessionBridgeRunId(work.workspace_id, context, binding.workflow_id),
+    lifecycleRisk: work.lifecycle.risk,
+  });
+
+  requireRecovery(
+    engine?.status === 'suspended' &&
+      engine.run_id === journal.run_id &&
+      engine.step_id === journal.step_id &&
+      same(
+        engine.requests,
+        journal.items.map((item) => item.request),
+      ) &&
+      same(
+        engine.observations,
+        journal.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
+      ),
+    'suspended Mastra run or prewriter history differs',
+  );
+  const projector = createSessionActionProjector(config, selection, binding.workflow_id, work.lifecycle.risk);
+  const waves = projector.executableWaveIndices();
+  requireRecovery(engine.step_id === 'wave-' + waves[journal.completed.length], 'completed wave count differs');
+  let offset = 0;
+
+  for (const [position, wave] of journal.completed.entries()) {
+    const waveIndex = waves[position];
+    requireRecovery(waveIndex !== undefined && wave.step_id === 'wave-' + waveIndex, 'completed wave order differs');
+    const actions = projector.actionsForWave(context, waveIndex, []);
+    const priorResults = engine.observations.slice(0, offset);
+    requireRecovery(actions.length > 0 && actions.length === wave.items.length, 'completed assignments differ');
+
+    for (const [index, action] of actions.entries()) {
+      const item = wave.items[index]!;
+
+      const expected = buildSessionBridgeRequest({
+        runId: engine.run_id,
+        workflowId: binding.workflow_id,
+        configDigest: binding.config_digest,
+        context,
+        waveIndex,
+        action,
+        configuredContext: configuredContextForStage(root, config, binding.workflow_id, action.stage_id, context),
+        priorResults,
+      });
+
+      requireRecovery(
+        same(item.request, expected) &&
+          item.observation?.action_id === expected.action_id &&
+          item.observation.issue_id === item.issue_id,
+        'completed Mastra request or issuance differs',
+      );
+    }
+
+    offset += actions.length;
+  }
+}
+
 export function recoverFailedPrewriterOwner(args: readonly string[]) {
   requireRecovery(args.length === 6, 'mode, root and request are required');
   const values = new Map<string, string>();
@@ -173,40 +314,8 @@ export function recoverFailedPrewriterOwner(args: readonly string[]) {
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
 
-    const verifyCurrent = (
-      work: WorkState,
-      journal: MastraSessionLedgerState,
-      original: ConfiguredFrontierReceipt,
-    ): void => {
-      const currentConfig = loadRuntimeConfig(root);
-      const intake = readAdmittedSessionIntakeForWork(root, work);
-      requireRecovery(
-        runtimeConfigDigest(currentConfig) === work.binding.config_digest &&
-          intake.native_session_handle === request.nativeSessionHandle &&
-          original.request.nativeSessionHandle === request.nativeSessionHandle &&
-          original.attempt === request.attempt &&
-          original.request.action.kind === 'configured_frontier' &&
-          journal.run_id === original.prior_work.execution.run_id,
-        'original context or current configuration differs',
-      );
-      const anchor = original.prior_work;
-      const approval = retainedSourceApproval(anchor, intake);
-      const retained = readLocalSourceWriteAuthorization(root, approval.path);
-      const authority = retained.authorization;
-      requireRecovery(
-        retained.sha256 === approval.sha256 &&
-          authority.action === 'source.write' &&
-          authority.work_id === request.identity.work_id &&
-          authority.attempt === request.attempt &&
-          authority.native_session_handle === request.nativeSessionHandle &&
-          authority.scope_digest === anchor.binding.work_source_revision &&
-          authority.config_digest === anchor.binding.config_digest &&
-          authority.workflow_id === anchor.binding.workflow_id &&
-          authority.user_instruction_ref === approval.record_id &&
-          approval.principal === `local-session:${canonicalJsonDigest(request.nativeSessionHandle)}` &&
-          same([...authority.implementation_paths].sort(), [...work.binding.implementation_paths].sort()),
-        'retained human permission, owner or exact Source scope differs',
-      );
+    const verifyCurrent = (work: WorkState, journal: MastraSessionLedgerState): void => {
+      verifyFailedPrewriterCurrent(root, request, project.project_context_digest, work, journal);
       requireRecovery(access.readBytes(requestPath, 'recovery request stability').equals(bytes), 'request changed');
     };
 
@@ -214,20 +323,20 @@ export function recoverFailedPrewriterOwner(args: readonly string[]) {
       const captured = store.readWorkSessionSnapshot(request.identity, request.attempt);
       const host = captured.host;
       const journal = captured.journal;
-      const configured = store.readConfiguredFrontierRecoveryView(request.identity, request.attempt);
       requireRecovery(
-        host.work !== null && host.ledger !== null && journal !== null && configured !== null,
+        host.work && host.ledger && host.workVersion && host.ledgerVersion && journal,
         'original work unavailable',
       );
       validateFailedPrewriterRecoveryBasis({
-        original: configured.original,
+        identity: request.identity,
+        attempt: request.attempt,
         work: host.work,
         ledger: host.ledger,
         journal: journal.state,
         nativeSessionHandle: request.nativeSessionHandle,
         now: Date.now(),
       });
-      verifyCurrent(host.work, journal.state, configured.original);
+      verifyCurrent(host.work, journal.state);
 
       return {
         status: 'failed_prewriter_owner_recovery_ready',

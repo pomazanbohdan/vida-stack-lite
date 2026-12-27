@@ -17,11 +17,6 @@ import type { SessionBridgeObservation } from '../../src/orchestration/mastra-se
 import type { SessionHandoffContext } from '../../src/orchestration/session-handoff.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
 import {
-  runtimeCodeContinuationProtectedWorkDigest,
-  validateQualifiedRuntimeCodeContinuationRequest,
-  validateQualifiedRuntimeCodeContinuationReceipt,
-} from '../../src/orchestration/qualified-runtime-code-continuation.ts';
-import {
   continuationFixture,
   continuationRequestFor,
   runtimeRoot,
@@ -512,122 +507,6 @@ const joinHistory = () => {
   expect(() => continuationRepair.validateConfiguredFrontierReceiptStructure({ receipt })).toThrow();
 };
 
-/** Seed validated code history in an isolated reader fixture; this is not native adoption proof. */
-function seedQualifiedCodeReaderHop(f: Awaited<ReturnType<typeof continuationFixture>>, label: 'H1' | 'H2') {
-  const current = f.store.readHostStateSnapshot(f.identity),
-    journal = requireFixtureValue(f.store.readWorkSessionJournal(f.identity), 'code reader journal');
-
-  const work = requireFixtureValue(current.work, 'code reader work'),
-    lease = requireFixtureValue(work.lease, 'code reader work lease'),
-    journalSourceScope = requireFixtureValue(journal.state.source_scope, 'code reader journal source scope'),
-    currentWorkVersion = requireFixtureValue(current.workVersion, 'code reader work version'),
-    currentLedgerVersion = requireFixtureValue(current.ledgerVersion, 'code reader ledger version'),
-    prior = f.store.readQualifiedRuntimeCodeContinuations(f.identity, 1).at(-1);
-
-  const paths = prior?.request.currentRuntimeCodePaths ?? ['packages/agent/bin/run.mjs'];
-
-  const request = validateQualifiedRuntimeCodeContinuationRequest({
-    schema: 'QualifiedRuntimeCodeContinuationRequest/v1',
-    identity: f.identity,
-    attempt: 1,
-    nativeSessionHandle: lease.thread_id,
-    leaseGeneration: lease.generation,
-    expectedWork: currentWorkVersion,
-    expectedLedger: currentLedgerVersion,
-    expectedJournal: journal.version,
-    expectedMaintenanceGeneration: current.maintenanceGeneration,
-    originalSourceScopeDigest: work.binding.work_source_revision,
-    journalSourceScopeDigest: journalSourceScope.digest,
-    oldRuntimeCodeDigest: work.binding.runtime_code_digest,
-    currentRuntimeCodeDigest: canonicalJsonDigest('fixture-code-' + label),
-    oldRuntimeCodePaths: paths,
-    currentRuntimeCodePaths: paths,
-    oldManifestRef: prior?.request.currentManifestRef ?? '.tmp/fixture/old-manifest.json',
-    oldManifestDigest: prior?.request.currentManifestDigest ?? canonicalJsonDigest('fixture-old-manifest'),
-    oldInstallRef: prior?.request.currentInstallRef ?? '.tmp/fixture/old-install.json',
-    currentManifestRef: '.tmp/fixture/' + label + '-manifest.json',
-    currentManifestDigest: canonicalJsonDigest(label + '-manifest'),
-    currentInstallRef: '.tmp/fixture/' + label + '-install.json',
-    systemUpdateRef: '.tmp/fixture/' + label + '-install.json',
-    systemUpdateOperationId: 'fixture-update-' + label,
-    nativeSelfAttestationDigest: canonicalJsonDigest(label + '-self'),
-  });
-
-  const next = {
-    ...work,
-    revision: work.revision + 1,
-    binding: {
-      ...work.binding,
-      runtime_code_digest: request.currentRuntimeCodeDigest,
-      runtime_source_revision: request.currentRuntimeCodeDigest,
-    },
-    lifecycle: {
-      ...work.lifecycle,
-      revision: work.revision + 1,
-      config_binding: { ...work.lifecycle.config_binding, runtime_code_digest: request.currentRuntimeCodeDigest },
-    },
-  };
-
-  const endpoint = (current: boolean) =>
-    current
-      ? {
-          codeDigest: request.currentRuntimeCodeDigest,
-          codePaths: request.currentRuntimeCodePaths,
-          manifestRef: request.currentManifestRef,
-          manifestDigest: request.currentManifestDigest,
-          installRef: request.currentInstallRef,
-        }
-      : {
-          codeDigest: request.oldRuntimeCodeDigest,
-          codePaths: request.oldRuntimeCodePaths,
-          manifestRef: request.oldManifestRef,
-          manifestDigest: request.oldManifestDigest,
-          installRef: request.oldInstallRef,
-        };
-
-  const receipt = validateQualifiedRuntimeCodeContinuationReceipt({
-    schema: 'QualifiedRuntimeCodeContinuationReceipt/v1',
-    request,
-    request_digest: canonicalJsonDigest(request),
-    protected_work_digest: runtimeCodeContinuationProtectedWorkDigest(work),
-    work_version: { revision: next.revision, digest: canonicalJsonDigest(next) },
-    endpoint_proof: {
-      oldRuntime: endpoint(false),
-      currentRuntime: endpoint(true),
-      systemUpdate: { ref: request.systemUpdateRef, operationId: request.systemUpdateOperationId },
-      nativeSelfAttestationDigest: request.nativeSelfAttestationDigest,
-    },
-    status: 'adopted',
-    rights_granted: false,
-    accepted_result: false,
-    runtime_acceptance: false,
-  });
-
-  f.db
-    .transaction(() => {
-      f.db.exec(
-        'CREATE TABLE IF NOT EXISTS agent_host_qualified_runtime_code_continuation (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,request_id TEXT NOT NULL,work_revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt,request_id),UNIQUE(workspace_id,work_id,work_revision))',
-      );
-      f.db
-        .query("UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='work'")
-        .run(next.revision, canonicalJson(next), canonicalJsonDigest(next), f.workspaceId);
-      f.db
-        .query('INSERT INTO agent_host_qualified_runtime_code_continuation VALUES(?,?,?,?,?,?,?)')
-        .run(
-          f.workspaceId,
-          f.identity.work_id,
-          1,
-          receipt.request_digest,
-          next.revision,
-          canonicalJson(receipt),
-          canonicalJsonDigest(receipt),
-        );
-    })
-    .immediate();
-
-  return receipt;
-}
-
 const historyRead = async () => {
   const input = configuredFrontierRepairFixture(true);
   const f = await continuationFixture({ identity: input.receipt.request.identity });
@@ -691,7 +570,7 @@ if(traceEnabled){
 let profileOne;
 if(process.env.VIDA_FRONTIER_CPU_PROFILE_PATH){const {profile}=await import('bun:jsc');let sampled=false;profileOne=(label,call)=>{if(label!=='host.assertSessionProducerCurrent'||sampled)return call();sampled=true;let result;const report=profile(()=>{result=call()},1000);fs.writeFileSync(process.env.VIDA_FRONTIER_CPU_PROFILE_PATH,JSON.stringify(report),{flag:'wx'});return result}};
 const traceMethod=(owner,name,label,asyncResult=false)=>{const original=owner[name];if(typeof original!=='function')throw Error('Fixture trace method is missing: '+label);owner[name]=function(...args){const call=()=>original.call(this,...args);return asyncResult?timedAsync(label,call):timed(label,()=>profileOne?profileOne(label,call):call())}};
-for(const name of ['readDeliveredWorkContinuationReceipt','readFailedPrewriterRecoveryReceipt','readQualifiedRuntimeCodeContinuations','readHostStateSnapshot','assertSessionProducerCurrent','settleSessionProducer'])traceMethod(HostStateStore.prototype,name,'host.'+name);
+for(const name of ['readDeliveredWorkContinuationReceipt','readQualifiedRuntimeCodeContinuations','readHostStateSnapshot','assertSessionProducerCurrent','settleSessionProducer'])traceMethod(HostStateStore.prototype,name,'host.'+name);
 for(const name of ['beginSessionProducer','syncFromSessionProducer','resume'])traceMethod(MastraSessionLedger.prototype,name,'ledger.'+name);
 traceMethod(MastraSessionBridge.prototype,'snapshot','bridge.inner-snapshot',true);
 const {LibSQLStore}=await import('@mastra/libsql');traceMethod(LibSQLStore.prototype,'init','storage.init',true);
@@ -755,6 +634,5 @@ export {
   successorDrift,
   joinHistory,
   historyRead,
-  seedQualifiedCodeReaderHop,
   resumeFrontierBridgeFixture,
 };

@@ -299,14 +299,16 @@ import {
   type QualifiedRuntimeCodeContinuationRequest,
   type QualifiedRuntimeCodeEndpoints,
 } from './orchestration/qualified-runtime-code-continuation.js';
-import { validateFailedPrewriterRecoveryBasis } from './orchestration/failed-prewriter-recovery.js';
+import {
+  validateFailedPrewriterRecoveryBasis,
+  failedPrewriterDecision,
+} from './orchestration/failed-prewriter-recovery.js';
 import {
   validateFailedPrewriterRecoveryReceipt,
-  projectConfiguredRuntimeCodeAncestor,
-  projectRecoveryRuntimeCodeAncestor,
+  prewriterSuccessor,
+  projectDeliveredRuntimeCodeAncestor,
   validateFailedPrewriterTransitionRequest,
   failedPrewriterRecoveryRecord,
-  snapshotFailedPrewriterRecoveryReceipt,
   type FailedPrewriterRecoveryReceipt,
   type FailedPrewriterTransitionRequest,
   type ConfiguredFrontierRecoveryView,
@@ -323,7 +325,6 @@ import type {
   HostStateSnapshot,
   HostWorkSessionSnapshot,
   InitialSourceBindingCheckpoint,
-  InterruptedSourceRetirementEvidence,
   InterruptedSourceRetirementRequest,
   InterruptedSourceRetirementResult,
   MigrationRebindReceipt,
@@ -1126,7 +1127,6 @@ export interface DeliveredWorkContinuationResult {
 
 export interface DeliveredWorkContinuationLookup {
   readonly receipt: DeliveredWorkContinuationReceipt;
-  readonly recovery?: FailedPrewriterRecoveryReceipt | null;
   readonly snapshot: HostStateSnapshot;
   readonly journal: {
     readonly version: StateVersion;
@@ -3770,41 +3770,47 @@ function completedReportRecoveryHistoryRecords(
   return records;
 }
 
-function failedPrewriterHistoryRecords(
+type FailedPrewriterRow = { attempt: number; recovery_id: string; payload: string; digest: string };
+
+function storedFailedPrewriters(
   database: Database,
   workspaceId: string,
   workId: string,
-  availableTables: ReadonlySet<string>,
-): StoredWorkHistoryRecord[] {
-  const records: StoredWorkHistoryRecord[] = [];
+  attempt?: number,
+  availableTables?: ReadonlySet<string>,
+): FailedPrewriterRecoveryReceipt[] {
+  if (!historyTableExists(database, 'agent_host_failed_prewriter_recovery', availableTables)) return [];
 
-  if (historyTableExists(database, 'agent_host_failed_prewriter_recovery', availableTables)) {
-    const rows = database
-      .query<{ payload: string; digest: string }, [string, string]>(
-        'SELECT payload,digest FROM agent_host_failed_prewriter_recovery WHERE workspace_id=? AND work_id=?',
-      )
-      .all(workspaceId, workId);
+  const sql =
+    'SELECT attempt,recovery_id,payload,digest FROM agent_host_failed_prewriter_recovery WHERE workspace_id=? AND work_id=?';
 
-    for (const row of rows) {
-      const receiptValue: unknown = JSON.parse(row.payload);
+  const rows =
+    attempt === undefined
+      ? database.query<FailedPrewriterRow, [string, string]>(sql).all(workspaceId, workId)
+      : database
+          .query<FailedPrewriterRow, [string, string, number]>(sql + ' AND attempt=? LIMIT 2')
+          .all(workspaceId, workId, attempt);
 
-      requireState(
-        isFailedPrewriterRecoveryReceiptValue(receiptValue),
-        'failed prewriter recovery history checksum differs',
-      );
+  const seen = new Set<number>();
 
-      const receipt = receiptValue,
-        encoded = failedPrewriterRecoveryRecord(receipt);
+  return rows.map((row) => {
+    requireState(!seen.has(row.attempt), 'failed prewriter recovery identity is ambiguous');
+    seen.add(row.attempt);
+    const receipt: unknown = JSON.parse(row.payload);
+    requireState(isFailedPrewriterRecoveryReceiptValue(receipt), 'failed prewriter recovery row malformed');
+    const encoded = failedPrewriterRecoveryRecord(receipt);
+    requireState(
+      row.payload === encoded.payload &&
+        row.digest === encoded.digest &&
+        receipt.prior_work.workspace_id === workspaceId &&
+        receipt.request.identity.work_id === workId &&
+        receipt.request.attempt === row.attempt &&
+        receipt.request.recovery_id === row.recovery_id,
+      'failed prewriter recovery row identity or checksum differs',
+    );
 
-      requireState(
-        row.payload === encoded.payload && row.digest === encoded.digest,
-        'failed prewriter recovery history checksum differs',
-      );
-      records.push({ kind: 'failed-prewriter', receipt });
-    }
-  }
-
-  return records;
+    return validateFailedPrewriterRecoveryReceipt(receipt);
+  });
 }
 
 const taskSourceResourceTransitionTable = 'agent_host_task_source_resource_transition';
@@ -4149,7 +4155,10 @@ function loadStoredWorkHistory(
       ...initialSourceContinuationHistoryRecords(database, workspaceId, workId, availableTables),
       ...initialFrontierCodeHistoryRecords(database, workspaceId, workId, availableTables),
       ...completedReportRecoveryHistoryRecords(database, workspaceId, workId, availableTables),
-      ...failedPrewriterHistoryRecords(database, workspaceId, workId, availableTables),
+      ...storedFailedPrewriters(database, workspaceId, workId, undefined, availableTables).map((receipt) => ({
+        kind: 'failed-prewriter' as const,
+        receipt,
+      })),
       ...historicalCorrectiveHistoryRecords(database, workspaceId, workId, availableTables),
       ...qualifiedRuntimeCodeContinuations.map((receipt) => ({ kind: 'qualified-runtime-code', receipt }) as const),
     ],
@@ -4405,8 +4414,7 @@ function checkedStoredWork(
 
   assertTaskSourceResourcePendingBoundary(pendingReceipt, history.records);
 
-  const records: StoredWorkHistoryRecord[] = [...history.records],
-    qualifiedRuntimeCodeContinuations = history.qualifiedRuntimeCodeContinuations;
+  const records: StoredWorkHistoryRecord[] = [...history.records];
 
   if (pendingReceipt) records.push(pendingWorkHistoryRecord(pendingReceipt));
   const hasResourceHistory = assertTaskSourceResourceHistoryOrder(records);
@@ -4458,43 +4466,18 @@ function checkedStoredWork(
     }
 
     if (record.kind === 'failed-prewriter') {
-      const receipt = validateFailedPrewriterRecoveryReceipt(
-        record.receipt,
-        qualifiedRuntimeCodeHistoryForAttempt(qualifiedRuntimeCodeContinuations, record.receipt.request.attempt),
-      );
-
-      const original = database
-        .query<{ payload: string; digest: string }, [string, string, number, string]>(
-          'SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
-        )
-        .get(
-          workspaceId,
-          receipt.request.identity.work_id,
-          receipt.request.attempt,
-          receipt.original.request.action.request.action_id,
-        );
-
+      const receipt = record.receipt;
       validateLifecycleReferencePreservation(
         receipt.successor_work.lifecycle.references,
         candidate.lifecycle.references,
       );
-
-      if (
-        !(
-          original &&
-          original.payload === canonicalJson(receipt.original) &&
-          original.digest === receipt.request.original_receipt_digest &&
+      requireState(
+        receipt.prior_work.workspace_id === workspaceId &&
           sameJson(receipt.request.identity, workIdentity(candidate)) &&
           sameJson(receipt.successor_work.binding, expected) &&
-          sameJson(candidate.contracts, receipt.prior_work.contracts) &&
-          sameJson(
-            candidate.execution.assignment_attempts.slice(0, receipt.prior_work.execution.assignment_attempts.length),
-            receipt.prior_work.execution.assignment_attempts,
-          )
-        )
-      )
-        throw new HostStateError('failed prewriter binding history is not continuous');
-      expected = receipt.prior_work.binding;
+          sameJson(candidate.contracts, receipt.prior_work.contracts),
+        'failed prewriter binding history is not continuous',
+      );
       continue;
     }
 
@@ -8379,9 +8362,6 @@ export class HostStateStore {
     const continuation = delivered?.receipt;
     const configuredContinuation = continuation?.request.action.kind === 'configured_frontier' ? continuation : null;
 
-    const configuredRecovery =
-      delivered?.receipt.request.action.kind === 'configured_frontier' ? delivered.recovery : null;
-
     const initialContinuation = this.#readInitialSourceContinuationReceipt(identity, input.context.attempt, host);
     requireState(
       !(configuredContinuation && initialContinuation),
@@ -8427,8 +8407,7 @@ export class HostStateStore {
         (configuredContinuation !== null &&
           configuredContinuation.prior_work.execution.run_id === work.execution.run_id &&
           configuredContinuation.request.action.request.run_id === input.runId &&
-          (configuredRecovery?.request.currentSourceScope.digest ??
-            configuredContinuation.request.currentSourceScope.digest) === input.context.scope_digest &&
+          configuredContinuation.request.currentSourceScope.digest === input.context.scope_digest &&
           configuredContinuation.request.targetConfigDigest === runtimeConfigDigest(currentConfig)) ||
         (initialContinuation !== null &&
           initialContinuation.prior_work.execution.run_id === work.execution.run_id &&
@@ -8512,7 +8491,6 @@ export class HostStateStore {
       return readConfiguredContinuationSessionEngineSnapshot(
         binding,
         frontierReceipt,
-        this.#readFailedPrewriterRecoveryReceipt(identity, binding.context.attempt),
         storedQualifiedRuntimeCodeContinuations(
           this.#database,
           this.#workspaceId,
@@ -11317,14 +11295,12 @@ export class HostStateStore {
 
       let configured: {
         readonly original: ConfiguredFrontierReceipt;
-        readonly recovery: FailedPrewriterRecoveryReceipt | null;
       } | null = null;
 
       if (original?.request.action.kind === 'configured_frontier') {
         assertConfiguredFrontierReceipt(original, 'configured-frontier receipt is missing its snapshot');
         configured = {
           original,
-          recovery: this.#readFailedPrewriterRecoveryReceipt(request.identity, request.attempt),
         };
       }
 
@@ -17200,56 +17176,10 @@ export class HostStateStore {
     return this.#database.transaction(() => this.#readFailedPrewriterRecoveryReceipt(identity, attempt)).deferred();
   }
   #readFailedPrewriterRecoveryReceipt(identity: WorkIdentity, attempt: number): FailedPrewriterRecoveryReceipt | null {
-    const table = this.#database
-      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_failed_prewriter_recovery'")
-      .get();
+    const [receipt] = storedFailedPrewriters(this.#database, this.#workspaceId, identity.work_id, attempt);
 
-    if (!table) return null;
-
-    const rows = this.#database
-      .query<{ payload: string; digest: string; recovery_id: string }, [string, string, number]>(
-        'SELECT payload,digest,recovery_id FROM agent_host_failed_prewriter_recovery WHERE workspace_id=? AND work_id=? AND attempt=?',
-      )
-      .all(this.#workspaceId, identity.work_id, attempt);
-
-    requireState(rows.length <= 1, 'failed prewriter recovery identity is ambiguous');
-
-    if (rows.length === 0) return null;
-
-    const row = rows[0]!;
-    const receiptValue: unknown = JSON.parse(row.payload);
-
-    requireState(
-      isFailedPrewriterRecoveryReceiptValue(receiptValue),
-      'failed prewriter recovery row identity or checksum differs',
-    );
-    const receipt = receiptValue;
-
-    const encoded = failedPrewriterRecoveryRecord(receipt);
-    requireState(
-      row.payload === encoded.payload &&
-        row.digest === encoded.digest &&
-        sameJson(receipt.request.identity, identity) &&
-        receipt.request.attempt === attempt &&
-        receipt.request.recovery_id === row.recovery_id,
-      'failed prewriter recovery row identity or checksum differs',
-    );
-    validateFailedPrewriterRecoveryReceipt(
-      receipt,
-      storedQualifiedRuntimeCodeContinuations(this.#database, this.#workspaceId, identity.work_id, attempt),
-    );
-
-    const original = this.#database
-      .query<{ payload: string; digest: string }, [string, string, number, string]>(
-        'SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
-      )
-      .get(this.#workspaceId, identity.work_id, attempt, receipt.original.request.action.request.action_id);
-
-    requireState(
-      original?.payload === canonicalJson(receipt.original) &&
-        original.digest === receipt.request.original_receipt_digest,
-      'failed prewriter recovery original custody differs',
-    );
+    if (!receipt) return null;
+    requireState(sameJson(receipt.request.identity, identity), 'failed prewriter recovery identity differs');
 
     return snapshotEncoded(receipt, (candidate) => failedPrewriterRecoveryRecord(candidate).payload);
   }
@@ -17848,7 +17778,6 @@ export class HostStateStore {
 
     const recoveryView: ConfiguredFrontierRecoveryView = {
       original: receipt,
-      recovery: captured.recovery,
     };
 
     if (runtimeCodeContinuations.length)
@@ -17902,7 +17831,6 @@ export class HostStateStore {
     captured?: HostStateSnapshot,
   ): {
     readonly receipt: DeliveredWorkContinuationReceipt;
-    readonly recovery: FailedPrewriterRecoveryReceipt | null;
     readonly current: HostStateSnapshot;
   } | null {
     this.#assertNoPendingDeliveredContinuationRepair();
@@ -17933,7 +17861,6 @@ export class HostStateStore {
 
     const receipt = receiptValue,
       action = receipt.request.action,
-      recovery = this.#readFailedPrewriterRecoveryReceipt(identity, attempt),
       payload = serializeDeliveredWorkContinuationReceipt(receipt);
 
     const resolveConfiguredFrontier = (): ConfiguredFrontierReceipt | undefined => {
@@ -17950,14 +17877,13 @@ export class HostStateStore {
         receipt.attempt === attempt &&
         receipt.request_digest === canonicalJsonDigest(receipt.request) &&
         sameJson(
-          projectRecoveryRuntimeCodeAncestor(
+          projectDeliveredRuntimeCodeAncestor(
             current.work,
             current.runtimeCodeContinuations,
-            recovery?.work_version.revision ?? receipt.work_version.revision,
-            recovery,
+            receipt.work_version.revision,
             resolveConfiguredFrontier(),
           ).binding,
-          recovery?.successor_work.binding ?? receipt.successor_binding,
+          receipt.successor_binding,
         ) &&
         (action.kind === 'configured_frontier'
           ? action.request.action_id === row.action_id
@@ -17965,7 +17891,7 @@ export class HostStateStore {
       'delivered-work receipt or current binding differs',
     );
 
-    return { receipt: snapshotEncoded(receipt, serializeDeliveredWorkContinuationReceipt), recovery, current };
+    return { receipt: snapshotEncoded(receipt, serializeDeliveredWorkContinuationReceipt), current };
   }
   /** Read the current retained review/prewriter wave for this original Work attempt. */
   readDeliveredWorkContinuation(identity: WorkIdentity, attempt: number): DeliveredWorkContinuationLookup | null {
@@ -17997,8 +17923,7 @@ export class HostStateStore {
 
     assertDeliveredWorkContinuationReceipt(receiptValue);
 
-    const receipt = receiptValue,
-      bindingRecovery = this.#readFailedPrewriterRecoveryReceipt(identity, attempt);
+    const receipt = receiptValue;
 
     const resolveConfiguredFrontier = (): ConfiguredFrontierReceipt | undefined => {
       if (receipt.request.action.kind !== 'configured_frontier') return undefined;
@@ -18026,19 +17951,17 @@ export class HostStateStore {
             receipt.request.action.request.action_id === row.action_id)) &&
         current.work.binding &&
         sameJson(
-          projectRecoveryRuntimeCodeAncestor(
+          projectDeliveredRuntimeCodeAncestor(
             current.work,
             current.runtimeCodeContinuations,
-            bindingRecovery?.work_version.revision ?? receipt.work_version.revision,
-            bindingRecovery,
+            receipt.work_version.revision,
             resolveConfiguredFrontier(),
           ).binding,
-          bindingRecovery?.successor_work.binding ?? receipt.successor_binding,
+          receipt.successor_binding,
         ),
       'delivered-work continuation lookup receipt or current Work binding differs',
     );
-    const recovery = receipt.request.action.kind === 'configured_frontier' ? bindingRecovery : null;
-    const currentSourceScope = recovery?.request.currentSourceScope ?? receipt.request.currentSourceScope;
+    const currentSourceScope = receipt.request.currentSourceScope;
 
     const work = current.work!,
       ledger = current.ledger,
@@ -18167,7 +18090,6 @@ export class HostStateStore {
               runId: frontier.prior_work.execution.run_id!,
             },
             frontier,
-            recovery,
             current.runtimeCodeContinuations,
           );
 
@@ -18218,7 +18140,6 @@ export class HostStateStore {
 
       return Object.freeze({
         receipt: snapshotEncoded(receipt, serializeDeliveredWorkContinuationReceipt),
-        recovery: recovery ? snapshotFailedPrewriterRecoveryReceipt(recovery) : null,
         snapshot: current,
         journal: frozenJournal,
         item: frozenJournal.state.items[0]!,
@@ -18291,46 +18212,18 @@ export class HostStateStore {
     attempt: number,
     observation: { action_id: string; issue_id: string },
   ): MastraSessionLedgerState['items'][number] | null {
-    const failedTable = this.#database
-      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_failed_prewriter_recovery'")
-      .get();
+    const [receipt] = storedFailedPrewriters(this.#database, this.#workspaceId, workId, attempt);
+    const archived = receipt?.prior_journal.items.find((item) => item.request.action_id === observation.action_id);
 
-    if (failedTable) {
-      const rows = this.#database
-        .query<{ payload: string; digest: string }, [string, string, number]>(
-          'SELECT payload,digest FROM agent_host_failed_prewriter_recovery WHERE workspace_id=? AND work_id=? AND attempt=?',
-        )
-        .all(this.#workspaceId, workId, attempt);
+    if (archived) {
+      requireState(
+        archived.issue_id === observation.issue_id &&
+          archived.observation !== null &&
+          canonicalJson(archived.observation) === canonicalJson(observation),
+        'archived failed prewriter report retry differs',
+      );
 
-      for (const row of rows) {
-        const receiptValue: unknown = JSON.parse(row.payload);
-
-        requireState(isFailedPrewriterRecoveryReceiptValue(receiptValue), 'failed prewriter archive checksum differs');
-        const receipt = receiptValue;
-        const encoded = failedPrewriterRecoveryRecord(receipt);
-        requireState(
-          row.payload === encoded.payload && row.digest === encoded.digest,
-          'failed prewriter archive checksum differs',
-        );
-        validateFailedPrewriterRecoveryReceipt(
-          receipt,
-          storedQualifiedRuntimeCodeContinuations(this.#database, this.#workspaceId, workId, attempt),
-        );
-        const item = receipt.prior_journal.items.find((item) => item.request.action_id === observation.action_id);
-
-        if (!item) continue;
-
-        if (
-          !(
-            item.issue_id === observation.issue_id &&
-            item.observation &&
-            canonicalJson(item.observation) === canonicalJson(observation)
-          )
-        )
-          throw new HostStateError('archived failed prewriter report retry differs');
-
-        return snapshot(item);
-      }
+      return snapshot(archived);
     }
 
     if (
@@ -21934,7 +21827,7 @@ export class HostStateStore {
   /** Correct a known-failed readonly wave under its original owner, attempt and immutable engine boundary. */
   transitionFailedPrewriter(input: {
     request: FailedPrewriterTransitionRequest;
-    verifyCurrent: (request: FailedPrewriterTransitionRequest, original: ConfiguredFrontierReceipt) => void;
+    verifyCurrent: (work: WorkState, journal: MastraSessionLedgerState) => void;
   }): HostStateSnapshot {
     requireState(
       isFunctionValue(input.verifyCurrent) &&
@@ -21952,16 +21845,7 @@ export class HostStateStore {
       const before = this.#read(request.identity);
       matchesExpected(before.workVersion, request.expectedWork);
       matchesExpected(before.ledgerVersion, request.expectedLedger);
-      const original = this.#readDeliveredWorkContinuationReceipt(request.identity, request.attempt);
-
-      requireState(
-        original?.request.action.kind === 'configured_frontier',
-        'failed prewriter original receipt missing',
-      );
-      assertConfiguredFrontierReceipt(original, 'failed prewriter original receipt missing');
-      const configuredOriginal = original;
-
-      validateFailedPrewriterTransitionRequest(request, configuredOriginal);
+      validateFailedPrewriterTransitionRequest(request);
 
       const row = readWorkspaceMastraSqlRow(
         this.#database,
@@ -21983,8 +21867,9 @@ export class HostStateStore {
         now = Date.now();
 
       validateFailedPrewriterRecoveryBasis({
-        original: configuredOriginal,
-        work: projectConfiguredRuntimeCodeAncestor(work, before.runtimeCodeContinuations, configuredOriginal),
+        identity: request.identity,
+        attempt: request.attempt,
+        work,
         ledger,
         journal,
         nativeSessionHandle: request.nativeSessionHandle,
@@ -21992,126 +21877,16 @@ export class HostStateStore {
         leaseState: 'live',
       });
       requireSynchronousVerification(
-        input.verifyCurrent(request, snapshot(configuredOriginal)),
-        'failed prewriter current endpoint proof must finish synchronously',
+        input.verifyCurrent(snapshot(work), snapshot(journal)),
+        'failed prewriter current proof must finish synchronously',
       );
-      const binding = this.#configuredFrontierRepairBinding(configuredOriginal);
-
-      const engine = readConfiguredContinuationSessionEngineSnapshot(
-        { ...binding, runId: original.prior_work.execution.run_id! },
-        configuredOriginal,
-      );
-
-      requireState(
-        engine.status === 'suspended' && engine.step_id === journal.step_id,
-        'original physical engine is no longer suspended',
-      );
-
-      const originalEngine = parseSessionBridgeSnapshotValue(
-        JSON.parse(Buffer.from(configuredOriginal.frontier_snapshot.snapshot_bytes_base64, 'base64').toString('utf8')),
-      );
-
-      const requests = projectConfiguredPrewriterContinuationRequests({
-        ...binding,
-        context: { ...binding.context, scope_digest: request.currentSourceScope.digest },
-        engine: originalEngine,
-        journal: original.prior_journal,
-        currentSourceScope: request.currentSourceScope,
-        lifecycleRisk: original.prior_work.lifecycle.risk,
-      });
-
-      const priorTicket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id)!;
-
-      const priorClaim = ledger.claims.find(
-        (item) => item.ticket_id === priorTicket.ticket_id && item.status === 'active',
-      )!;
-
-      const ticketId = 'ticket-' + randomUUID(),
-        claimId = 'claim-' + randomUUID();
-
-      const createdAt = new Date(now).toISOString(),
-        expiry = new Date(now + 60 * 60 * 1000).toISOString();
-
-      const ticket = {
-        ...priorTicket,
-        ticket_id: ticketId,
-        sequence: ledger.next_sequence,
-        generation: ledger.open_generation,
-        source_revision: request.currentSourceScope.digest,
-        claim_ids: [claimId],
-        expires_at: expiry,
-        created_at: createdAt,
-      };
-
-      const claim = {
-        ...priorClaim,
-        claim_id: claimId,
-        ticket_id: ticketId,
-        generation: ledger.open_generation,
-        lease_expires_at: expiry,
-        created_at: createdAt,
-        renewed_at: createdAt,
-      };
-
-      const nextLedger = checkedLedger({
-        ...ledger,
-        revision: ledger.revision + 1,
-        next_sequence: ledger.next_sequence + 1,
-        tickets: [
-          ...ledger.tickets.map((item) =>
-            item.ticket_id === priorTicket.ticket_id
-              ? { ...item, status: 'read_only', active_resources: [], blocked_resources: [], expires_at: null }
-              : item,
-          ),
-          ticket,
-        ],
-        claims: [
-          ...ledger.claims.map((item) =>
-            item.claim_id === priorClaim.claim_id ? { ...item, status: 'recovered' } : item,
-          ),
-          claim,
-        ],
-      });
-
-      const endpoint = request.sourceTransition.transition;
-
-      const nextBinding = {
-        ...work.binding,
-        work_source_revision: request.currentSourceScope.digest,
-        config_digest: endpoint.target_config_digest,
-        schema_digest: endpoint.target_schema_digest,
-        runtime_code_digest: endpoint.target_runtime_code_digest,
-        runtime_source_revision: endpoint.target_runtime_code_digest,
-      };
-
-      const nextWork: WorkState = {
-        ...work,
-        revision: work.revision + 1,
-        binding: nextBinding,
-        lease: { ticket_id: ticketId, thread_id: request.nativeSessionHandle, generation: ledger.open_generation },
-        lifecycle: {
-          ...work.lifecycle,
-          revision: work.revision + 1,
-          source_revision: request.currentSourceScope.digest,
-          config_binding: {
-            config_digest: endpoint.target_config_digest,
-            schema_digest: endpoint.target_schema_digest,
-            runtime_code_digest: endpoint.target_runtime_code_digest,
-          },
-        },
-      };
-
-      const nextJournal: MastraSessionLedgerState = {
-        ...journal,
-        source_scope: request.currentSourceScope,
-        items: requests.map((request) => ({ request, issue_id: null, observation: null })),
-      };
+      const createdAt = new Date(Date.now()).toISOString();
+      const { work: nextWork, ledger: nextLedger, journal: nextJournal } = prewriterSuccessor(work, ledger, journal);
 
       const receipt: FailedPrewriterRecoveryReceipt = {
         schema: 'FailedPrewriterRecoveryReceipt/v1',
         request,
         request_digest: canonicalJsonDigest(request),
-        original: configuredOriginal,
         prior_work: work,
         prior_ledger: ledger,
         prior_journal: journal,
@@ -22130,11 +21905,11 @@ export class HostStateStore {
         runtime_acceptance: false,
       };
 
-      validateFailedPrewriterRecoveryReceipt(receipt, before.runtimeCodeContinuations);
+      validateFailedPrewriterRecoveryReceipt(receipt);
       requireState(sameJson(this.#checkedWork(nextWork, receipt), nextWork), 'failed prewriter successor Work invalid');
       validatePair(nextWork, nextLedger);
       this.#database.exec(
-        'CREATE TABLE IF NOT EXISTS agent_host_failed_prewriter_recovery (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,recovery_id TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt,recovery_id))',
+        'CREATE TABLE IF NOT EXISTS agent_host_failed_prewriter_recovery (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,recovery_id TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt))',
       );
       requireState(
         !this.#database
@@ -22196,7 +21971,7 @@ export class HostStateStore {
   }
 
   /** Restore the exact failed readonly owner's lease; failed reports and all execution bindings stay unchanged. */
-  recoverFailedPrewriterOwner(input: {
+  recoverFailedPrewriterOwner(options: {
     identity: WorkIdentity;
     attempt: number;
     nativeSessionHandle: string;
@@ -22204,8 +21979,11 @@ export class HostStateStore {
     expectedLedger: StateVersion;
     expectedJournal: StateVersion;
     expectedMaintenanceGeneration: number;
-    verifyCurrent: (work: WorkState, journal: MastraSessionLedgerState, original: ConfiguredFrontierReceipt) => void;
+    verifyCurrent: (work: WorkState, journal: MastraSessionLedgerState) => void;
   }): HostStateSnapshot & { readonly journalVersion: StateVersion } {
+    const { verifyCurrent, ...fields } = options;
+    const input = { ...snapshot(fields), verifyCurrent };
+
     requireState(
       Number.isSafeInteger(input.attempt) &&
         input.attempt > 0 &&
@@ -22223,14 +22001,11 @@ export class HostStateStore {
       const before = this.#read(input.identity);
       matchesExpected(before.workVersion, input.expectedWork);
       matchesExpected(before.ledgerVersion, input.expectedLedger);
-      const original = this.#readDeliveredWorkContinuationReceipt(input.identity, input.attempt);
-
       requireState(
-        original?.request.action.kind === 'configured_frontier',
-        'failed prewriter original continuation missing',
+        !this.#readFailedPrewriterRecoveryReceipt(input.identity, input.attempt),
+        'failed prewriter recovery already recorded',
       );
-      assertConfiguredFrontierReceipt(original, 'failed prewriter original continuation missing');
-      const configuredOriginal = original;
+
       const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
 
       if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
@@ -22246,15 +22021,16 @@ export class HostStateStore {
         now = Date.now();
 
       validateFailedPrewriterRecoveryBasis({
-        original: configuredOriginal,
-        work: projectConfiguredRuntimeCodeAncestor(work, before.runtimeCodeContinuations, configuredOriginal),
+        identity: input.identity,
+        attempt: input.attempt,
+        work,
         ledger,
         journal,
         nativeSessionHandle: input.nativeSessionHandle,
         now,
       });
 
-      const verification = input.verifyCurrent(snapshot(work), snapshot(journal), snapshot(configuredOriginal));
+      const verification = input.verifyCurrent(snapshot(work), snapshot(journal));
 
       requireSynchronousVerification(verification, 'failed prewriter current proof must finish synchronously');
       const ticket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id)!;
@@ -22293,20 +22069,26 @@ export class HostStateStore {
         lifecycle: { ...work.lifecycle, revision: work.revision + 1 },
       });
 
+      const previousTicket = {
+        ...ticket,
+        status: 'read_only' as const,
+        active_resources: [],
+        blocked_resources: [],
+        expires_at: null,
+      };
+
+      const previousClaim = { ...claim, status: 'recovered' as const };
+
       const nextLedger = checkedLedger({
         ...ledger,
         revision: ledger.revision + 1,
         next_sequence: ledger.next_sequence + 1,
         tickets: [
-          ...ledger.tickets.map((item) =>
-            item.ticket_id === ticket.ticket_id
-              ? { ...item, status: 'read_only', active_resources: [], blocked_resources: [], expires_at: null }
-              : item,
-          ),
+          ...ledger.tickets.map((item) => (item.ticket_id === ticket.ticket_id ? previousTicket : item)),
           successorTicket,
         ],
         claims: [
-          ...ledger.claims.map((item) => (item.claim_id === claim.claim_id ? { ...item, status: 'recovered' } : item)),
+          ...ledger.claims.map((item) => (item.claim_id === claim.claim_id ? previousClaim : item)),
           successorClaim,
         ],
         rebinds: [
@@ -22325,7 +22107,12 @@ export class HostStateStore {
             retired_claim_ids: [claim.claim_id],
             reason: 'expired known-failed readonly owner recovery',
             decided_by: input.nativeSessionHandle,
-            decision_pointer: original.request.originalRequestPointer,
+            decision_pointer: failedPrewriterDecision(input.identity, input.attempt, journal, {
+              previousTicket,
+              previousClaim,
+              ticket: successorTicket,
+              claim: successorClaim,
+            }),
             from_ledger_revision: ledger.revision,
             to_ledger_revision: ledger.revision + 1,
             created_at: timestampNow,

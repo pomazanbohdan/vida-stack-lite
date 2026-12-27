@@ -314,10 +314,7 @@
   },
   "bin/transition-failed-prewriter.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
+      "count": 3
     }
   },
   "bin/vida-agent.ts": {
@@ -642,9 +639,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 12
-    },
-    "no-unused-vars": {
-      "count": 1
     }
   },
   "src/lifecycle/runtime-facade.ts": {

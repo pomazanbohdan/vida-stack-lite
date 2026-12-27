@@ -23,12 +23,6 @@ function isDatabaseClose(value: unknown): value is Database['close'] {
   return isFunctionValue(value);
 }
 
-type NestedContinuationValue = null | { v: NestedContinuationValue };
-
-function assertFixtureValue<T>(value: T | null | undefined, label: string): asserts value is T {
-  if (value === null || value === undefined) throw new Error(`Fixture is missing ${label}`);
-}
-
 function requireFixtureTextColumn<T>(row: T, column: string): string {
   if (!isPlainRecord(row)) throw new Error(`Fixture query returned no row for ${column}`);
   const value: unknown = row[column];
@@ -105,8 +99,6 @@ export {
   depth,
   requireFixtureTextColumn,
   requireFixtureValue,
-  assertFixtureValue,
-  type NestedContinuationValue,
   requireFixtureJournalRow,
   requireFixturePayloadDigest,
   requireSessionBridgeSnapshot,

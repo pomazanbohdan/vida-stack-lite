@@ -9,17 +9,8 @@ import { currentJournal as initialSourceJournal } from '../helpers/initial-sourc
 import {
   buildRebindRequest,
   prepareReadonlyReplacement,
-  runArchiveCorpus,
-  runCasAndProofDenials,
-  runEngineAndArchiveLoops,
-  runHappyTransition,
-  runInvalidVerifiersAndTrigger,
   runRebindDenialAndCommit,
-  runRecoveryFields,
-  runRecoveryViews,
   runResumeAndApprovals,
-  runStaleRetryDenial,
-  withPrewriterStage,
   withReadonlyReplacementStage,
 } from '../helpers/prewriter-stages.ts';
 import {
@@ -27,25 +18,6 @@ import {
   withReadonlyDispatchHostFixture,
 } from '../helpers/readonly-dispatch-host-fixture.ts';
 import { readonlyDispatchRepairRows } from '../helpers/host-state-sql-readers.ts';
-
-test(
-  'Host failed prewriter transition atomically retains failed reports and original receipt while binding fresh requests',
-  async () => {
-    await withPrewriterStage(async (stage) => {
-      const denials = runCasAndProofDenials(stage);
-
-      await runInvalidVerifiersAndTrigger(stage, denials);
-      const result = runHappyTransition(stage);
-      const views = runRecoveryViews(stage);
-
-      runArchiveCorpus(stage, views);
-      runRecoveryFields(stage, views, result);
-      runEngineAndArchiveLoops(stage, views);
-      runStaleRetryDenial(stage, denials);
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
 
 test('native readonly dispatch repair retains its issued UNKNOWN through deterministic intent and exact retry', async () => {
   await withReadonlyDispatchHostFixture(async (current, deadline) => {

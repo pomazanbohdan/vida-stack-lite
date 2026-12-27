@@ -9,15 +9,11 @@ import {
   buildDigestRepairPlan,
   prepareDigestRepairPrefix,
   prepareLookupPrefix,
-  prepareOwnerRecoveryPrefix,
   runAppliedRepairArc,
   runControlledJournalVariants,
   runInvalidRepairPlanBattery,
   runLookupDenials,
   runNativeIssueReportArc,
-  runOwnerRecoveryArc,
-  runOwnerRecoveryDenials,
-  runOwnerRecoveryTrigger,
   runPeerSerialization,
   runProducerFence,
   runTriggerUnknownArc,
@@ -84,13 +80,3 @@ test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
     });
   },
 );
-
-test('failed prewriter owner recovery atomically reacquires full resources without changing reports, bindings or the original receipt', async () => {
-  await withConfiguredContinuationStage((stage) => {
-    const prefix = prepareOwnerRecoveryPrefix(stage);
-
-    runOwnerRecoveryDenials(prefix);
-    runOwnerRecoveryTrigger(prefix);
-    runOwnerRecoveryArc(prefix);
-  });
-});

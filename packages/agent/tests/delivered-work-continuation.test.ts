@@ -1,10 +1,6 @@
-import { afterEach, expect, test } from 'bun:test';
-import fc from 'fast-check';
-import { transitionFailedPrewriter } from '../bin/transition-failed-prewriter.ts';
-import { assertProperty } from './helpers/assert-property.js';
+import { afterEach, test } from 'bun:test';
 import { cleanupContinuationFixtures } from './helpers/delivered-work-continuation-fixture.ts';
 import { depth } from './helpers/continuation-case-checks.ts';
-import { failedWave, ownerRecovery, recoveryBasis } from './helpers/continuation-case-prewriter.ts';
 import {
   releasedCustody,
   suspendedPhase,
@@ -55,57 +51,6 @@ import {
 } from './helpers/continuation-case-projection.ts';
 
 test('canonical envelope depth keeps exact ordinary component node and byte budgets', depth);
-
-test.each([0, 12])(
-  'failed prewriter transition preserves the failed wave and original receipt while binding fresh current Source reviewers [shared ledger %i]',
-  (tickets) =>
-    failedWave(tickets, (fixture) => {
-      const fields = [
-        'sourceTransitionId',
-        'parentManifestRef',
-        'successorManifestRef',
-        'systemUpdateRef',
-        'sourceCorrectionRef',
-        null,
-      ];
-
-      assertProperty(
-        fc.property(fc.shuffledSubarray(fields, { minLength: fields.length }), (order) => {
-          const commands = order.map((field): fc.Command<{ status: string }, typeof fixture> => ({
-            check: () => true,
-            toString: () => field ?? 'exact retry',
-            run(model, real) {
-              const args = real.prepare(field);
-              const apply = () => transitionFailedPrewriter(args);
-
-              if (field === null) expect(apply()).toMatchObject({ status: model.status, effects_reissued: false });
-              else expect(apply).toThrow(/recorded recovery intent differs/);
-              real.expectUnchanged();
-            },
-          }));
-
-          fc.modelRun(() => ({ model: { status: 'failed_prewriter_transition_recorded' }, real: fixture }), commands);
-        }),
-        { seed: 20261227, numRuns: 1 },
-      );
-    }),
-  90_000,
-);
-
-const prewriterChecks = [
-  [
-    'public failed prewriter owner recovery inspects, denies a changed owner and applies without rewriting failed reports',
-    ownerRecovery,
-    60_000,
-  ],
-  [
-    'failed prewriter recovery basis preserves full resources and rejects unknown outcomes, foreign FIFO and stale cohorts',
-    recoveryBasis,
-    undefined,
-  ],
-] as const;
-
-for (const [title, runCase, timeout] of prewriterChecks) test(title, runCase, timeout);
 
 afterEach(() => cleanupContinuationFixtures());
 

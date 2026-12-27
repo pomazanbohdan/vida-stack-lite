@@ -44,11 +44,7 @@ import {
   type SessionEngineBinding,
 } from './session-engine-snapshot.js';
 import type { ConfiguredFrontierReceipt } from './delivered-work-continuation-repair.js';
-import {
-  effectiveConfiguredFrontier,
-  type FailedPrewriterRecoveryReceipt,
-  type ConfiguredFrontierRecoveryView,
-} from './failed-prewriter-transition.js';
+import { effectiveConfiguredFrontier, type ConfiguredFrontierRecoveryView } from './failed-prewriter-transition.js';
 import type { ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import {
   sessionBridgeRunId,
@@ -359,7 +355,6 @@ export class MastraSessionBridge {
     }
 
     let configuredReceipt: ConfiguredFrontierReceipt | undefined;
-    let configuredRecovery: FailedPrewriterRecoveryReceipt | null = null;
     let runId = correctiveExecution?.engine_run_id ?? initialReceipt?.prior_work.execution.run_id ?? baseRunId;
 
     if (configuredFrontier) {
@@ -381,12 +376,10 @@ export class MastraSessionBridge {
         isConfiguredFrontierReceipt(stored),
         'configured-frontier receipt binding differs from the current producer request',
       );
-      configuredRecovery = ledger.hostState.readFailedPrewriterRecoveryReceipt(identity, attempt);
       const runtimeCodeContinuations = ledger.hostState.readQualifiedRuntimeCodeContinuations(identity, attempt);
 
       const effective = effectiveConfiguredFrontier({
         original: stored,
-        recovery: configuredRecovery,
         runtimeCodeContinuations,
       });
 
@@ -431,7 +424,6 @@ export class MastraSessionBridge {
       const preflight = readConfiguredContinuationSessionEngineSnapshot(
         binding,
         configuredReceipt,
-        configuredRecovery,
         runtimeCodeContinuations,
       );
 
@@ -695,12 +687,7 @@ export class MastraSessionBridge {
     const view = this.#configuredFrontier ? this.#readConfiguredFrontierView() : null;
 
     const snapshot = this.#configuredFrontier
-      ? readConfiguredContinuationSessionEngineSnapshot(
-          this.#binding,
-          view!.original,
-          view!.recovery,
-          view!.runtimeCodeContinuations,
-        )
+      ? readConfiguredContinuationSessionEngineSnapshot(this.#binding, view!.original, view!.runtimeCodeContinuations)
       : this.#initialSourceContinuation
         ? this.#readInitialSourceContinuationView()
         : readSessionEngineSnapshot({ ...this.#binding, correctiveExecution: this.#correctiveExecution });
@@ -719,7 +706,6 @@ export class MastraSessionBridge {
       isConfiguredFrontierReceipt(receipt),
       'configured-frontier Host receipt changed or is no longer applicable',
     );
-    const recovery = this.#ledger.hostState.readFailedPrewriterRecoveryReceipt(key.identity, key.attempt);
 
     const runtimeCodeContinuations = this.#ledger.hostState.readQualifiedRuntimeCodeContinuations(
       key.identity,
@@ -728,7 +714,6 @@ export class MastraSessionBridge {
 
     const effective = effectiveConfiguredFrontier({
       original: receipt,
-      recovery,
       runtimeCodeContinuations,
     });
 
@@ -756,7 +741,7 @@ export class MastraSessionBridge {
       'configured-frontier current Work no longer matches its stored receipt',
     );
 
-    return { original: receipt, recovery, runtimeCodeContinuations };
+    return { original: receipt, runtimeCodeContinuations };
   }
 
   #reserve(

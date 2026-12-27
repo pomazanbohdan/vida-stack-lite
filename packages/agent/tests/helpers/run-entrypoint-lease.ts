@@ -49,8 +49,8 @@ const checkLeaseRecovery = async () => {
     'issued writer outcome must settle before expired lease recovery',
     'issued writer-bound wave must advance before expired lease recovery',
     'expired recovery requires an entirely unissued current wave',
-    'failed prewriter recovery: exact expired full-resource ticket and claim differ',
-    'failed prewriter owner recovery: retained human Source authority missing',
+    'failed prewriter recovery: execution-only ticket or claim differs',
+    'failed prewriter owner recovery: retained human Source authority differs from the protected intake',
   ]) {
     const result = await diagnose(message);
     expect(result.message).toContain('Phase: recovery eligibility.');

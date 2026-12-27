@@ -1,4 +1,3 @@
-import type { Database } from 'bun:sqlite';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import {
   HostStateStore,
@@ -84,15 +83,4 @@ export function reserveRequiredOperation(
   if (!reservation) throw new Error('expected operation reservation fixture');
 
   return reservation;
-}
-
-export function continuationReceiptPayload(db: Database, workspaceId: string, label: string): string {
-  return requiredValue(
-    db
-      .query<{ payload: string }, [string]>(
-        'SELECT payload FROM agent_host_delivered_work_continuation WHERE workspace_id=?',
-      )
-      .get(workspaceId),
-    label,
-  ).payload;
 }

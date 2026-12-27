@@ -12,7 +12,7 @@ import {
   projectConfiguredPrewriterContinuationRequests,
   type DeliveredWorkContinuationRequest,
 } from '../../src/orchestration/delivered-work-continuation.ts';
-import { projectRecoveryRuntimeCodeAncestor } from '../../src/orchestration/failed-prewriter-transition.ts';
+import { projectConfiguredRuntimeCodeAncestor } from '../../src/orchestration/failed-prewriter-transition.ts';
 import { acquireLocalSourceWriterLease } from '../../src/orchestration/local-work-admission.ts';
 import { MastraSessionBridge, sessionBridgeRunId } from '../../src/orchestration/mastra-session-bridge.ts';
 import { MastraSessionLedger } from '../../src/orchestration/persistent-session-handoff.ts';
@@ -805,14 +805,11 @@ export function runLineageProjection(stage: LegacyFrontierContinued) {
 
   expect(codeView.runtimeCodeContinuations).toEqual([firstCode, restoredCode]);
   expect(canonicalJson(codeView.original)).toBe(canonicalJson(result.receipt));
-  expect(codeView.recovery).toBeNull();
   expect(readFixtureHostRows(db)).toEqual(codeViewRows);
 
-  const projected = projectRecoveryRuntimeCodeAncestor(
+  const projected = projectConfiguredRuntimeCodeAncestor(
     requiredValue(result.snapshot.work, 'Configured code successor'),
     codeView.runtimeCodeContinuations,
-    codeView.original.work_version.revision,
-    null,
     codeView.original,
   );
 
@@ -821,11 +818,9 @@ export function runLineageProjection(stage: LegacyFrontierContinued) {
   const reversedHistory = [...requiredValue(codeView.runtimeCodeContinuations, 'Produced code history')].reverse();
 
   expect(() =>
-    projectRecoveryRuntimeCodeAncestor(
+    projectConfiguredRuntimeCodeAncestor(
       requiredValue(result.snapshot.work, 'Configured code successor'),
       reversedHistory,
-      codeView.original.work_version.revision,
-      null,
       codeView.original,
     ),
   ).toThrow('configured code history order, owner or transition boundary differs');
@@ -833,11 +828,9 @@ export function runLineageProjection(stage: LegacyFrontierContinued) {
   foreignCode.request.nativeSessionHandle += '-foreign';
   foreignCode.request_digest = canonicalJsonDigest(foreignCode.request);
   expect(() =>
-    projectRecoveryRuntimeCodeAncestor(
+    projectConfiguredRuntimeCodeAncestor(
       requiredValue(result.snapshot.work, 'Configured code successor'),
       [foreignCode, restoredCode],
-      codeView.original.work_version.revision,
-      null,
       codeView.original,
     ),
   ).toThrow('configured code history order, owner or transition boundary differs');

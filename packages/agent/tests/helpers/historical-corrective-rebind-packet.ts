@@ -203,7 +203,6 @@ export async function packetJoinScenario(staleInventory: boolean): Promise<void>
         f.store.snapshotCurrentTaskSourceSources(identity, threadId, paths, attempt),
       readHistoricalCorrectiveSuccessor: () => successor,
       readDeliveredWorkContinuationReceipt: () => configured,
-      readFailedPrewriterRecoveryReceipt: () => null,
       readInitialSourceContinuationLineageView: () => null,
       readInitialSourceContinuationReceipt: () => null,
       readInitialSourceFrontierCodeRebindReceipt: () => null,

@@ -30,7 +30,10 @@ import { isRecord as isPacketRecord } from '../contracts/forward-controller-valu
 
 const isArrayValue = (value: unknown): boolean => Array.isArray(value);
 
-import type { ConfiguredFrontierRecoveryView } from './failed-prewriter-transition.js';
+import {
+  projectConfiguredRuntimeCodeAncestor,
+  type ConfiguredFrontierRecoveryView,
+} from './failed-prewriter-transition.js';
 import {
   validateInitialSourceContinuationReceipt,
   type InitialSourceContinuationReceipt,
@@ -45,11 +48,6 @@ import {
   type CompletedSourceReportRecoveryReceipt,
 } from './completed-source-report-recovery.js';
 import {
-  projectRecoveryRuntimeCodeAncestor,
-  validateFailedPrewriterRecoveryReceipt,
-} from './failed-prewriter-transition.js';
-import {
-  serializeDeliveredWorkContinuationReceipt,
   validateConfiguredFrontierReceiptStructure,
   type ConfiguredFrontierReceipt,
 } from './delivered-work-continuation-repair.js';
@@ -113,7 +111,6 @@ export interface AdmittedDevelopmentPacketInput {
       Pick<
         HostStateStore,
         | 'readDeliveredWorkContinuationReceipt'
-        | 'readFailedPrewriterRecoveryReceipt'
         | 'readInitialSourceContinuationLineageView'
         | 'readInitialSourceContinuationReceipt'
         | 'readInitialSourceFrontierCodeRebindReceipt'
@@ -702,7 +699,7 @@ export function acceptedSourceAuthorizationRevision(
         initial.runtimeCodeContinuations,
         initial.bindingCheckpoint,
       ).prior_work.binding.work_source_revision
-    : continuation && 'original' in continuation && 'recovery' in continuation
+    : continuation && 'original' in continuation
       ? acceptedContractSourceRevision(work, { state: requireMastraSessionLedgerState(journalValue) }, continuation)
       : work.binding.work_source_revision;
 
@@ -739,18 +736,11 @@ export function acceptedContractSourceRevision(
     return receipt.prior_work.binding.work_source_revision;
   }
 
-  requirePacket('original' in view && 'recovery' in view, 'configured continuation view is missing');
-  const { original, recovery } = view;
+  requirePacket('original' in view, 'configured continuation view is missing');
+  const { original } = view;
   validateConfiguredFrontierReceiptStructure({ receipt: original });
 
-  if (recovery) validateFailedPrewriterRecoveryReceipt(recovery, view.runtimeCodeContinuations);
-  work = projectRecoveryRuntimeCodeAncestor(
-    work,
-    view.runtimeCodeContinuations,
-    recovery?.work_version.revision ?? original.work_version.revision,
-    recovery,
-    original,
-  );
+  work = projectConfiguredRuntimeCodeAncestor(work, view.runtimeCodeContinuations, original);
   requirePacket(
     original.attempt === ledger.state.attempt &&
       original.request.identity.work_id === work.binding.lifecycle_work_id &&
@@ -759,11 +749,7 @@ export function acceptedContractSourceRevision(
       ledger.state.work_id === work.binding.lifecycle_work_id &&
       ledger.state.run_id === work.execution.run_id &&
       original.prior_work.execution.run_id === work.execution.run_id &&
-      canonicalJsonDigest(recovery?.successor_work.binding ?? original.successor_binding) ===
-        canonicalJsonDigest(work.binding) &&
-      (!recovery ||
-        serializeDeliveredWorkContinuationReceipt(recovery.original) ===
-          serializeDeliveredWorkContinuationReceipt(original)) &&
+      canonicalJsonDigest(original.successor_binding) === canonicalJsonDigest(work.binding) &&
       canonicalJsonDigest(original.prior_work.contracts) === canonicalJsonDigest(work.contracts) &&
       canonicalJsonDigest(ledger.state.completed.slice(0, original.prior_journal.completed.length)) ===
         canonicalJsonDigest(original.prior_journal.completed),
@@ -1015,7 +1001,6 @@ export function buildAdmittedDevelopmentPacket(
 
   const original = isConfiguredFrontierReceipt(continuation) ? continuation : null;
 
-  const recovery = original && input.sourceStore?.readFailedPrewriterRecoveryReceipt?.(identity, ledger.state.attempt);
   const initial = readInitialSourceContinuationLineageView(input.sourceStore ?? {}, identity, ledger.state.attempt);
 
   if (initial?.completedSourceReportRecovery) {
@@ -1045,7 +1030,6 @@ export function buildAdmittedDevelopmentPacket(
     (original
       ? {
           original,
-          recovery: recovery || null,
           runtimeCodeContinuations:
             input.sourceStore?.readQualifiedRuntimeCodeContinuations?.(identity, ledger.state.attempt) ??
             input.host.runtimeCodeContinuations ??

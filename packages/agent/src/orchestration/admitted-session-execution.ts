@@ -1,4 +1,4 @@
-import { projectRecoveryRuntimeCodeAncestor } from './failed-prewriter-transition.js';
+import { projectConfiguredRuntimeCodeAncestor } from './failed-prewriter-transition.js';
 import {
   loadRuntimeConfig,
   readRuntimePackageResourceBytes,
@@ -170,10 +170,9 @@ export function assertAdmittedRuntimeCodeCurrent(
         'admitted runtime inventory differs; qualified runtime repair/rebind is required',
       );
       validateConfiguredFrontierReceiptStructure({ receipt });
-      const recovery = configuredContinuation?.recovery ?? null;
 
       const request = receipt.request,
-        transition = recovery?.request.sourceTransition.transition ?? request.sourceTransition.transition,
+        transition = request.sourceTransition.transition,
         intakeRef = work.artifacts.find(
           (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
         ),
@@ -195,20 +194,14 @@ export function assertAdmittedRuntimeCodeCurrent(
           receipt.prior_work.execution.run_id === work.execution.run_id &&
           receipt.prior_work.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
           receipt.prior_work.binding.config_digest === request.priorConfigDigest &&
-          (recovery?.successor_work.binding.runtime_code_digest ?? request.targetRuntimeCodeDigest) ===
-            projectRecoveryRuntimeCodeAncestor(
-              work,
-              host.runtimeCodeContinuations,
-              recovery?.work_version.revision ?? receipt.work_version.revision,
-              recovery,
-              receipt,
-            ).binding.runtime_code_digest &&
+          request.targetRuntimeCodeDigest ===
+            projectConfiguredRuntimeCodeAncestor(work, host.runtimeCodeContinuations, receipt).binding
+              .runtime_code_digest &&
           request.targetConfigDigest === runtimeConfigDigest(config) &&
           request.targetConfigDigest === work.binding.config_digest &&
-          (recovery?.successor_work.binding.schema_digest ?? request.targetSchemaDigest) === schemaDigest &&
+          request.targetSchemaDigest === schemaDigest &&
           schemaDigest === work.binding.schema_digest &&
-          (recovery?.request.targetProjectContextDigest ?? request.targetProjectContextDigest) ===
-            project.project_context_digest,
+          request.targetProjectContextDigest === project.project_context_digest,
         'admitted runtime continuation does not bind the protected intake and current endpoint',
       );
     }

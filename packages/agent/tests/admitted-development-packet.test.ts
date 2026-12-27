@@ -182,7 +182,7 @@ describe('admitted development packet', () => {
     expect(buildAdmittedDevelopmentPacket({ ...current, sourceStore: configuredStore }).source_revision).toBe(
       source.digest,
     );
-    const baseView = { original: receipt, recovery: null };
+    const baseView = { original: receipt };
     expect(configuredFrontierRecoveryViewDigest({ ...baseView, runtimeCodeContinuations: [] })).toBe(
       configuredFrontierRecoveryViewDigest(baseView),
     );

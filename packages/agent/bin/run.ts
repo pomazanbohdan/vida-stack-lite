@@ -6918,8 +6918,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter Journal version is stale.');
         }
 
-        const effectiveScope =
-          current.recovery?.request.currentSourceScope ?? current.receipt.request.currentSourceScope;
+        const effectiveScope = current.receipt.request.currentSourceScope;
 
         const sourcePaths = effectiveScope.entries.map((entry) => entry.path);
         const owner = admissionWork.lease?.thread_id;
@@ -9213,7 +9212,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
         ? readConfiguredContinuationSessionEngineSnapshot(
             engineBinding,
             configuredContinuation,
-            requireRunData(configuredViewForEngine, 'Configured frontier recovery view is unavailable.').recovery,
             requireRunData(configuredViewForEngine, 'Configured frontier recovery view is unavailable.')
               .runtimeCodeContinuations,
           )

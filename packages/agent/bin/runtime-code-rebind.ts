@@ -1375,7 +1375,7 @@ function verifyPublishedTaskSource(
 
 /** Shared exact native/Source endpoint verification; this grants no Host rights. */
 
-export function verifyConfiguredNativeEndpoint({
+function verifyConfiguredNativeEndpoint({
   root,
   config,
   workspaceId,

@@ -1,10 +1,25 @@
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { CoordinationLedger } from '../contracts/envelopes.js';
-import type { WorkState } from '../host-state-types.js';
+import type { WorkState, WorkIdentity } from '../host-state-types.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseSessionBridgeObservation } from './mastra-session-bridge-contract.js';
-import type { ConfiguredFrontierReceipt } from './delivered-work-continuation-repair.js';
-import { validateConfiguredFrontierReceiptStructure } from './delivered-work-continuation-repair.js';
+import { isNumberValue } from '../contracts/predicate-primitives.js';
+
+export function failedPrewriterDecision(
+  identity: WorkIdentity,
+  attempt: number,
+  journal: MastraSessionLedgerState,
+  ownership: {
+    previousTicket: CoordinationLedger['tickets'][number];
+    previousClaim: CoordinationLedger['claims'][number];
+    ticket: CoordinationLedger['tickets'][number];
+    claim: CoordinationLedger['claims'][number];
+  },
+) {
+  return (
+    'prewriter:' + canonicalJsonDigest({ identity, attempt, journalDigest: canonicalJsonDigest(journal), ownership })
+  );
+}
 
 const same = (left: unknown, right: unknown) => canonicalJsonDigest(left) === canonicalJsonDigest(right);
 
@@ -14,7 +29,8 @@ function requireRecovery(condition: unknown, message: string): asserts condition
 
 /** Validate the finite known-failed readonly case. This neither writes nor grants rights. */
 export function validateFailedPrewriterRecoveryBasis(input: {
-  readonly original: ConfiguredFrontierReceipt;
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
   readonly work: WorkState;
   readonly ledger: CoordinationLedger;
   readonly journal: MastraSessionLedgerState;
@@ -22,19 +38,20 @@ export function validateFailedPrewriterRecoveryBasis(input: {
   readonly now: number;
   readonly leaseState?: 'expired' | 'live';
 }): void {
-  const { original, work, ledger, journal, nativeSessionHandle, now } = input;
-  validateConfiguredFrontierReceiptStructure({ receipt: original });
+  const { identity, attempt, work, ledger, journal, nativeSessionHandle, now } = input;
   requireRecovery(Number.isFinite(now), 'observation time invalid');
-  const identity = original.request.identity;
   requireRecovery(
-    original.request.nativeSessionHandle === nativeSessionHandle &&
-      work.workspace_id === original.prior_work.workspace_id &&
+    same(identity, {
+      work_id: work.binding.lifecycle_work_id,
+      repository_id: work.binding.repository_id,
+      project_ids: work.binding.project_ids,
+      integrations_digest: work.binding.integrations_digest,
+    }) &&
       ledger.workspace_id === work.workspace_id &&
-      same(work.binding, original.successor_binding) &&
-      same(work.contracts, original.prior_work.contracts) &&
+      work.binding.work_source_revision === work.lifecycle.source_revision &&
       work.lease?.thread_id === nativeSessionHandle &&
       work.execution.status === 'active' &&
-      work.execution.phase === 'review' &&
+      work.execution.phase === 'implementation' &&
       work.execution.assignment_attempts.length === 0 &&
       work.lifecycle.phase === 'INTAKE' &&
       work.lifecycle.seal === null &&
@@ -45,10 +62,8 @@ export function validateFailedPrewriterRecoveryBasis(input: {
   const ticket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id);
   const claims = ledger.claims.filter((item) => item.ticket_id === work.lease!.ticket_id && item.status === 'active');
 
-  const resources = [
-    'execution:' + identity.work_id,
-    ...original.prior_work.binding.implementation_paths.map((file) => 'file:' + file),
-  ].sort();
+  const resources = ['execution:' + identity.work_id];
+  const originalId = 'ticket-' + canonicalJsonDigest({ identity, nativeSessionHandle }).slice(0, 40);
 
   requireRecovery(
     ticket?.status === 'active' &&
@@ -65,13 +80,62 @@ export function validateFailedPrewriterRecoveryBasis(input: {
       ticket.expires_at !== null &&
       (input.leaseState === 'live' ? Date.parse(ticket.expires_at) > now : Date.parse(ticket.expires_at) <= now) &&
       claims.length === 1 &&
+      same(ticket.claim_ids, [claims[0]!.claim_id]) &&
       claims[0]!.thread_id === nativeSessionHandle &&
       claims[0]!.work_id === identity.work_id &&
       claims[0]!.generation === ticket.generation &&
       same(claims[0]!.resources, resources) &&
       claims[0]!.lease_expires_at === ticket.expires_at,
-    'exact expired full-resource ticket and claim differ',
+    'execution-only ticket or claim differs',
   );
+
+  if (input.leaseState === 'live') {
+    const proof = ledger.rebinds.filter((entry) => entry.ticket_id === ticket.ticket_id);
+    const edge = proof[0];
+    const prior = ledger.tickets.find((entry) => entry.ticket_id === originalId);
+    const retired = ledger.claims.filter((entry) => entry.ticket_id === originalId);
+    requireRecovery(
+      proof.length === 1 &&
+        edge?.previous_ticket_id === originalId &&
+        edge.work_id === identity.work_id &&
+        edge.thread_id === nativeSessionHandle &&
+        edge.decided_by === nativeSessionHandle &&
+        edge.created_at === ticket.created_at &&
+        Date.parse(ticket.created_at) <= now &&
+        isNumberValue(edge.to_ledger_revision) &&
+        edge.to_ledger_revision <= ledger.revision &&
+        edge.previous_source_revision === ticket.source_revision &&
+        edge.source_revision === ticket.source_revision &&
+        same(edge.resources, resources) &&
+        same(edge.claimed_resources, resources) &&
+        prior?.status === 'read_only' &&
+        prior.repository_id === identity.repository_id &&
+        same(prior.project_ids, identity.project_ids) &&
+        prior.integrations_digest === identity.integrations_digest &&
+        prior.thread_id === nativeSessionHandle &&
+        prior.work_id === identity.work_id &&
+        prior.source_revision === ticket.source_revision &&
+        same(prior.exclusive_resources, resources) &&
+        retired.length === 1 &&
+        retired[0]?.status === 'recovered' &&
+        retired[0].thread_id === nativeSessionHandle &&
+        retired[0].work_id === identity.work_id &&
+        retired[0].generation === prior.generation &&
+        same(retired[0].resources, resources) &&
+        same(prior.claim_ids, [retired[0].claim_id]) &&
+        edge.decision_pointer ===
+          failedPrewriterDecision(identity, attempt, journal, {
+            previousTicket: prior,
+            previousClaim: retired[0],
+            ticket,
+            claim: claims[0]!,
+          }) &&
+        same(edge.retired_claim_ids, [retired[0].claim_id]) &&
+        Date.parse(retired[0].lease_expires_at) <= Date.parse(edge.created_at),
+      'missing matching expired owner recovery',
+    );
+  } else requireRecovery(ticket.ticket_id === originalId, 'not the original admission ticket');
+
   requireRecovery(
     !ledger.claims.some(
       (item) =>
@@ -91,24 +155,25 @@ export function validateFailedPrewriterRecoveryBasis(input: {
   requireRecovery(
     journal.workspace_id === work.workspace_id &&
       journal.work_id === identity.work_id &&
-      journal.attempt === original.attempt &&
+      journal.attempt === attempt &&
       journal.run_id === work.execution.run_id &&
-      journal.run_id === original.successor_journal.run_id &&
-      work.execution.run_id === original.successor_work.execution.run_id &&
-      journal.step_id === original.successor_journal.step_id &&
-      same(journal.source_scope, original.request.currentSourceScope) &&
-      same(journal.completed, original.prior_journal.completed) &&
+      journal.step_id !== null &&
+      journal.source_scope?.digest === work.binding.work_source_revision &&
+      journal.completed.length > 0 &&
+      journal.completed.every((wave) => wave.items.every((item) => item.observation?.status === 'reported_complete')) &&
       journal.corrective_execution == null &&
       journal.research_wave_exposure === undefined &&
       journal.items.length > 0 &&
-      journal.items.length === original.successor_journal.items.length,
+      new Set(journal.items.map((item) => item.issue_id)).size === journal.items.length,
     'same-attempt readonly frontier or completed prefix differs',
   );
 
-  for (const [index, item] of journal.items.entries()) {
+  for (const item of journal.items) {
     const observation = item.observation && parseSessionBridgeObservation(item.observation);
     requireRecovery(
-      same(item.request, original.successor_journal.items[index]!.request) &&
+      item.request.run_id === journal.run_id &&
+        item.request.scope_digest === work.binding.work_source_revision &&
+        item.request.config_digest === work.binding.config_digest &&
         item.request.stage_id === 'review_source_prewrite' &&
         item.issue_id !== null &&
         item.host_reservation === undefined &&

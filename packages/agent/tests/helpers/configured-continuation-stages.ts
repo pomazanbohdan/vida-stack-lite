@@ -1,6 +1,6 @@
 import { expect, mock } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
+import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { HostStateStore } from '../../src/host-state.ts';
 import { parseSessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.ts';
 import { MastraSessionLedger } from '../../src/orchestration/persistent-session-handoff.ts';
@@ -8,21 +8,17 @@ import { sessionBridgeRunId } from '../../src/orchestration/mastra-session-bridg
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import {
   bindFrontierContractReferences,
-  failedFrontierJournalFixture,
   seedFrontierHostFixture,
-  mutableCoordinationLedger,
   withConfiguredFrontierHostFixture,
   withFrontierJournalFixture,
 } from './configured-frontier-host-fixture.ts';
-import { continuationReceiptPayload, runtimeCodeFixtureRequest } from './continuation-fixture.ts';
-import { expectHistorySnapshotAfterOwner } from './ledger-cache-observer.ts';
+import { runtimeCodeFixtureRequest } from './continuation-fixture.ts';
 import {
   corruptDeliveredContinuationDigest,
   corruptDeliveredContinuationDigestWithExpected,
 } from './host-state-sql-readers.ts';
 import {
   firstOf,
-  invokeUnknownFunction,
   presentSnapshot,
   readFixtureHostRows,
   readPresentSnapshot,
@@ -63,10 +59,10 @@ export function prepareLookupPrefix(stage: ConfiguredStage) {
 
   const beforeView = requiredValue(
     f.store.readConfiguredFrontierRecoveryView(f.identity, 1),
-    'configured original recovery view',
+    'configured continuation view',
   );
 
-  expect(beforeView).toEqual({ original: input.receipt, recovery: null });
+  expect(beforeView).toEqual({ original: input.receipt });
   expect(Object.isFrozen(beforeView)).toBe(true);
   expect(f.store.readConfiguredFrontierRecoveryView(f.identity, 1)).toEqual(beforeView);
   expect(readFixtureHostRows(f.db)).toEqual(beforeViewRows);
@@ -715,228 +711,4 @@ export function runPeerSerialization(
       primaryFailure,
     );
   }
-}
-
-export function prepareOwnerRecoveryPrefix(stage: ConfiguredStage) {
-  const { f, setup, workspaceId } = stage;
-  const { input } = setup;
-
-  seedFrontierHostFixture(f, input);
-
-  const ledger = mutableCoordinationLedger(input.receipt.successor_ledger),
-    originalJournal = input.receipt.successor_journal;
-
-  const expired = new Date(Date.now() - 1000).toISOString();
-
-  const activeTicket = requiredValue(
-      ledger.tickets.find((item) => item.status === 'active'),
-      'active ticket',
-    ),
-    activeClaim = requiredValue(
-      ledger.claims.find((item) => item.status === 'active'),
-      'active claim',
-    );
-
-  activeTicket.expires_at = expired;
-  activeClaim.lease_expires_at = expired;
-  const journal = failedFrontierJournalFixture(originalJournal);
-  f.db
-    .query("UPDATE agent_host_state SET payload=?,digest=? WHERE workspace_id=? AND kind='ledger'")
-    .run(canonicalJson(ledger), canonicalJsonDigest(ledger), workspaceId);
-  f.db
-    .query(
-      'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
-    )
-    .run(canonicalJson(journal), canonicalJsonDigest(journal), workspaceId, f.identity.work_id);
-
-  const before = presentSnapshot(f.store.readHostStateSnapshot(f.identity)),
-    beforeJournal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'pre-recovery journal');
-
-  requiredValue(before.work, 'pre-recovery work');
-  requiredValue(before.work.lease, 'pre-recovery lease');
-  requiredValue(before.workVersion, 'pre-recovery work version');
-  requiredValue(before.ledgerVersion, 'pre-recovery ledger version');
-
-  const receiptBytes = continuationReceiptPayload(f.db, workspaceId, 'original continuation receipt');
-
-  const request = {
-    identity: f.identity,
-    attempt: 1,
-    nativeSessionHandle: input.receipt.request.nativeSessionHandle,
-    expectedWork: requiredValue(before.workVersion, 'pre-recovery work version'),
-    expectedLedger: requiredValue(before.ledgerVersion, 'pre-recovery ledger version'),
-    expectedJournal: beforeJournal.version,
-    expectedMaintenanceGeneration: before.maintenanceGeneration,
-    verifyCurrent: () => {},
-  } satisfies Parameters<typeof f.store.recoverFailedPrewriterOwner>[0];
-
-  const versionKeys: readonly ('expectedWork' | 'expectedLedger' | 'expectedJournal')[] = [
-    'expectedWork',
-    'expectedLedger',
-    'expectedJournal',
-  ];
-
-  const beforeRows = readFixtureHostRows(f.db);
-
-  return {
-    ...stage,
-    activeClaim,
-    activeTicket,
-    before,
-    beforeJournal,
-    beforeRows,
-    journal,
-    ledger,
-    originalJournal,
-    receiptBytes,
-    request,
-    versionKeys,
-  };
-}
-
-type OwnerRecoveryPrefix = ReturnType<typeof prepareOwnerRecoveryPrefix>;
-
-export function runOwnerRecoveryDenials(stage: OwnerRecoveryPrefix) {
-  const { before, beforeRows, f, request, versionKeys } = stage;
-
-  for (const key of versionKeys) {
-    expect(() =>
-      f.store.recoverFailedPrewriterOwner({
-        ...request,
-        [key]: { ...request[key], revision: request[key].revision + 1 },
-      }),
-    ).toThrow(
-      key === 'expectedJournal' ? 'failed prewriter recovery Journal CAS changed' : 'state compare-and-swap conflict',
-    );
-    expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
-    expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
-  }
-
-  expect(() =>
-    f.store.recoverFailedPrewriterOwner({
-      ...request,
-      verifyCurrent: () => {
-        throw Error('fixture current proof changed');
-      },
-    }),
-  ).toThrow('fixture current proof changed');
-
-  const invalidVerifiers: readonly { verifyCurrent: unknown; message: string }[] = [
-    { verifyCurrent: () => Promise.resolve(), message: 'must finish synchronously' },
-    { verifyCurrent: async () => {}, message: 'failed prewriter owner recovery requires a valid nonnested request' },
-  ];
-
-  for (const invalid of invalidVerifiers) {
-    expect(() => {
-      invokeUnknownFunction(f.store.recoverFailedPrewriterOwner.bind(f.store), undefined, [
-        { ...request, verifyCurrent: invalid.verifyCurrent },
-      ]);
-    }).toThrow(invalid.message);
-    expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
-  }
-
-  expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
-  expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
-}
-
-export function runOwnerRecoveryTrigger(stage: OwnerRecoveryPrefix) {
-  const { before, beforeRows, f, request } = stage;
-
-  f.db.exec(
-    "CREATE TRIGGER reject_failed_owner_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT,'controlled failed owner Journal write'); END",
-  );
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
-    expect(() => f.store.recoverFailedPrewriterOwner(request)).toThrow('controlled failed owner Journal write');
-    expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
-    expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
-  } catch (error) {
-    primaryFailure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          f.db.exec('DROP TRIGGER reject_failed_owner_journal');
-        },
-      ],
-      primaryFailure,
-    );
-  }
-}
-
-export function runOwnerRecoveryArc(stage: OwnerRecoveryPrefix) {
-  const { activeClaim, activeTicket, before, beforeJournal, f, journal, ledger, receiptBytes, request, workspaceId } =
-    stage;
-
-  const recovery = f.store.recoverFailedPrewriterOwner(request);
-  const result = presentSnapshot(recovery);
-  expect(recovery.journalVersion).toEqual({
-    revision: beforeJournal.version.revision + 1,
-    digest: beforeJournal.version.digest,
-  });
-  expect(result.workVersion).toEqual({
-    revision: before.workVersion.revision + 1,
-    digest: canonicalJsonDigest(result.work),
-  });
-  expect(result.ledgerVersion).toEqual({
-    revision: before.ledgerVersion.revision + 1,
-    digest: canonicalJsonDigest(result.ledger),
-  });
-  expect(result.maintenanceGeneration).toBe(before.maintenanceGeneration);
-  requiredValue(result.work, 'recovered owner work');
-  requiredValue(result.ledger, 'recovered owner ledger');
-  requiredValue(result.work.lease, 'recovered owner lease');
-  const recoveredOwnerWork = requiredValue(result.work, 'recovered owner work');
-  requiredValue(recoveredOwnerWork.lease, 'recovered owner lease');
-  const recoveredOwnerLease = requiredValue(recoveredOwnerWork.lease, 'recovered owner lease');
-  expect(recoveredOwnerWork.binding).toEqual(requiredValue(before.work, 'before owner work').binding);
-  expect(recoveredOwnerWork.execution).toEqual(requiredValue(before.work, 'before owner work').execution);
-  expect(recoveredOwnerLease.ticket_id).not.toBe(requiredValue(before.work, 'before owner work').lease?.ticket_id);
-
-  const ticket = requiredValue(
-    result.ledger.tickets.find((item) => item.ticket_id === recoveredOwnerLease.ticket_id),
-    'recovered owner ticket',
-  );
-
-  const originalActiveTicket = requiredValue(
-    ledger.tickets.find((item) => item.status === 'active'),
-    'original active ticket',
-  );
-
-  expect(ticket.exclusive_resources).toEqual(originalActiveTicket.exclusive_resources);
-  expect(ticket.active_resources).toEqual(originalActiveTicket.active_resources);
-  expect(ticket.blocked_resources).toEqual([]);
-
-  const recoveredClaim = requiredValue(
-    result.ledger.claims.find((claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active'),
-    'recovered owner claim',
-  );
-
-  expect(recoveredClaim.resources).toEqual(activeClaim.resources);
-  expect(ticket.claim_ids).toEqual([recoveredClaim.claim_id]);
-  expect(recoveredClaim.lease_expires_at).toBe(requiredValue(ticket.expires_at, 'recovered ticket expiry'));
-  expect(result.ledger.tickets.find((value) => value.ticket_id === activeTicket.ticket_id)?.status).toBe('read_only');
-  expect(result.ledger.claims.find((value) => value.claim_id === activeClaim.claim_id)?.status).toBe('recovered');
-  expect(Date.parse(requiredValue(ticket.expires_at, 'recovered ticket expiry'))).toBeGreaterThan(Date.now());
-  expect(requiredValue(f.store.readWorkSessionJournal(f.identity), 'recovered journal').state).toEqual(journal);
-  expect(continuationReceiptPayload(f.db, workspaceId, 'original continuation receipt')).toBe(receiptBytes);
-  expect(
-    requiredValue(f.store.readDeliveredWorkContinuation(f.identity, 1), 'delivered continuation').item_statuses,
-  ).toEqual(['reported', 'reported']);
-  expectHistorySnapshotAfterOwner(f.store, result.work);
-
-  const current = f.store.readHostStateSnapshot(f.identity),
-    currentJournal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'current journal');
-
-  expect(() =>
-    f.store.recoverFailedPrewriterOwner({
-      ...request,
-      expectedWork: requiredValue(current.workVersion, 'current work version'),
-      expectedLedger: requiredValue(current.ledgerVersion, 'current ledger version'),
-      expectedJournal: currentJournal.version,
-    }),
-  ).toThrow('exact expired full-resource ticket and claim differ');
-  expect(f.store.readHostStateSnapshot(f.identity)).toEqual(current);
 }

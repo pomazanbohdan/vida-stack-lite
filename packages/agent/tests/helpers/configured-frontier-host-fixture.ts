@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -761,34 +761,4 @@ function bindFrontierContractArtifacts(root: string, input: { receipt: Configure
   writeFileSync(path.join(root, contracts.scope.path), scopeBytes, { flag: 'wx' });
   writeFileSync(path.join(root, contracts.acceptance.path), acceptanceBytes, { flag: 'wx' });
   bindFrontierContractReferences(input);
-}
-
-export function failedFrontierJournalFixture(
-  journal: MastraSessionLedgerState,
-  summary = 'Fixture known packet gap',
-  agentId = 'fixture:readonly',
-  toolCallRef = 'fixture:result',
-): MastraSessionLedgerState {
-  return {
-    ...journal,
-    items: journal.items.map((item) => {
-      const issue_id = randomUUID();
-
-      return {
-        ...item,
-        issue_id,
-        observation: {
-          schema: 'VidaSessionObservation/v1',
-          action_id: item.request.action_id,
-          issue_id,
-          agent_id: agentId,
-          tool_call_ref: toolCallRef,
-          status: 'reported_failed',
-          summary,
-          output_digest: canonicalJsonDigest(summary),
-          evidence_refs: ['fixture:gap'],
-        },
-      };
-    }),
-  };
 }
