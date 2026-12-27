@@ -293,32 +293,7 @@ export function resolveProjectPathMembership(
   const target = normalizeRepositoryPath(repositoryPath);
   const hasProductPaths = candidates.some((candidate) => candidate.product_paths.length > 0);
 
-  if (hasProductPaths) {
-    const matches = candidates.filter((candidate) => {
-      const paths = [candidate.project_root, ...candidate.product_paths];
-
-      return paths.some((value) => repositoryPathMatches(target, value, platform));
-    });
-
-    if (matches.length === 0)
-      return Object.freeze({ project_ids: Object.freeze([]), project_root: null, specificity: -1 });
-
-    const specificity = Math.max(
-      ...matches.flatMap((candidate) =>
-        [candidate.project_root, ...candidate.product_paths].flatMap((value) =>
-          repositoryPathMatches(target, value, platform) ? [value === '.' ? 0 : value.split('/').length] : [],
-        ),
-      ),
-    );
-
-    const roots = new Set(matches.map((candidate) => candidate.project_root));
-
-    return Object.freeze({
-      project_ids: Object.freeze(matches.map((candidate) => candidate.project_id).sort()),
-      project_root: roots.size === 1 ? matches[0]!.project_root : null,
-      specificity,
-    });
-  }
+  if (hasProductPaths) return productMembership(candidates, fold(target), platform);
 
   const matches = candidates.filter(
     (candidate) =>
@@ -339,14 +314,43 @@ export function resolveProjectPathMembership(
   });
 }
 
-function repositoryPathMatches(target: string, configured: string, platform: 'win32' | 'posix'): boolean {
-  const fold = (value: string): string => (platform === 'win32' ? value.toLowerCase() : value);
-  const normalized = normalizeProjectRoot(configured, 'product path');
+function productMembership(
+  projects: readonly Required<Pick<ProjectPathResolutionEntry, 'project_id' | 'project_root' | 'product_paths'>>[],
+  target: string,
+  platform: 'win32' | 'posix',
+): ProjectPathMembership {
+  const ids = new Set<string>();
+  const roots = new Set<string>();
+  let specificity = -1;
 
-  if (normalized === '.' || normalized === '') return true;
+  projects.forEach((project) => {
+    for (const value of [project.project_root, ...project.product_paths]) {
+      const depth = value === '.' ? 0 : value.split('/').length;
 
-  if (!/[?*]/.test(normalized))
-    return fold(target) === fold(normalized) || fold(target).startsWith(fold(normalized) + '/');
+      if (!repositoryPathMatches(target, value, platform)) continue;
+      ids.add(project.project_id);
+      roots.add(project.project_root);
+      specificity = Math.max(specificity, depth);
+    }
+  });
+
+  return Object.freeze({
+    project_ids: Object.freeze([...ids].sort()),
+    project_root: roots.size === 1 ? roots.values().next().value! : null,
+    specificity,
+  });
+}
+
+function repositoryPathMatches(target: string, selector: string, platform: 'win32' | 'posix'): boolean {
+  if (selector === '.') return true;
+
+  if (/[?*]/.test(selector)) return productGlob(selector).test(target);
+  const literal = platform === 'win32' ? selector.toLowerCase() : selector;
+
+  return target === literal || target.startsWith(literal + '/');
+}
+
+function productGlob(normalized: string): RegExp {
   let expression = '^';
 
   for (let index = 0; index < normalized.length; index++) {
@@ -366,7 +370,7 @@ function repositoryPathMatches(target: string, configured: string, platform: 'wi
     else expression += character.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
   }
 
-  return new RegExp(expression + '$').test(fold(target));
+  return new RegExp(expression + '$');
 }
 
 /** A path is eligible for this selected project when it belongs to its deepest root or is repository-shared. */

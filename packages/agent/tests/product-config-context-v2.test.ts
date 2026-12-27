@@ -82,4 +82,18 @@ describe('product context path membership', () => {
     ] as const)
       expect(resolveProjectPathMembership(selectors, repositoryPath).project_ids).toEqual(ids);
   });
+
+  it('counts each matching product once and keeps its most specific selector', () => {
+    const selectors = [
+      { project_id: 'z', project_root: 'pkg', product_paths: ['pkg/**', 'pkg/lib/[a]+?.ts'] },
+      { project_id: 'a', project_root: 'pkg', product_paths: ['pkg/lib'] },
+    ];
+
+    expect(resolveProjectPathMembership(selectors, 'pkg/lib/[a]+1.ts')).toEqual({
+      project_ids: ['a', 'z'],
+      project_root: 'pkg',
+      specificity: 3,
+    });
+    expect(resolveProjectPathMembership(selectors, 'pkg/lib/[a]+12.ts').specificity).toBe(2);
+  });
 });
