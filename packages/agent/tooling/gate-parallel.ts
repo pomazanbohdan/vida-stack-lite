@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { interferenceCanaryPair, isolationPlan, phaseTestFiles, prepareGateInputs } from './gate-isolation.js';
+import { observeJUnitCases } from './mutation-evidence.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '..', '..');
@@ -124,18 +125,34 @@ export function parallelPlan(files: readonly string[], plan: ShardPlan): readonl
 
 export type CaseOutcome = { id: string; executed: boolean };
 
-function junitCases(xml: string): readonly CaseOutcome[] {
+export function gateReportCases(unit: Pick<GateUnit, 'files' | 'ordered'>, xml: string): readonly CaseOutcome[] {
+  const expected = unit.files.map((file) => {
+    const absolute = path.resolve(packageRoot, file);
+
+    if (unit.ordered) return absolute.replaceAll('\\', '/');
+
+    return file.startsWith('../../') ? path.relative(repositoryRoot, absolute).replaceAll('\\', '/') : file;
+  });
+
+  const owners = new Set<string>();
   const cases: CaseOutcome[] = [];
 
-  for (const match of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/gu)) {
-    const attributes = match[1] ?? '';
-    const read = (name: string): string => new RegExp(`\\s${name}="([^"]*)"`, 'u').exec(attributes)?.[1] ?? '';
+  const totals = observeJUnitCases(
+    xml,
+    expected,
+    (entry, classname, line) => {
+      owners.add(entry.test_file.replace(/^\.\//u, ''));
+      cases.push({ id: JSON.stringify([classname, entry.name, line]), executed: entry.outcome !== 'skipped' });
+    },
+    true,
+  );
 
-    cases.push({
-      id: `${read('classname')} › ${read('name')} @${read('line')}`,
-      executed: !(match[3] ?? '').includes('<skipped'),
-    });
-  }
+  if (totals.failures || totals.errors) throw new Error('JUnit reported failed or errored cases');
+
+  for (const file of expected) if (!owners.has(file)) throw new Error('No test cases registered for ' + file);
+
+  if (unit.ordered && [...owners].some((file, index) => file !== expected[index]))
+    throw new Error('JUnit reported the canary pair in the wrong order');
 
   return cases;
 }
@@ -309,15 +326,17 @@ async function main(): Promise<void> {
       if (code !== 0) {
         failures.push(`${label} (exit ${code})`);
         console.error(readFileSync(`${report}.log`, 'utf8'));
+        continue;
       }
 
-      if (!unit.pattern) continue;
+      try {
+        const cases = gateReportCases(unit, await Bun.file(report).text());
+        const [file] = unit.files;
 
-      const [file] = unit.files;
-      const xml = Bun.file(report);
-      const cases = (await xml.exists()) ? junitCases(await xml.text()) : [];
-
-      if (file) shardReports.set(file, [...(shardReports.get(file) ?? []), cases]);
+        if (unit.pattern && file) shardReports.set(file, [...(shardReports.get(file) ?? []), cases]);
+      } catch (error) {
+        failures.push(label + ': ' + String(error));
+      }
     }
   };
 

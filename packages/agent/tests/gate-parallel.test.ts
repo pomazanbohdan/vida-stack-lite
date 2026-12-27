@@ -6,6 +6,7 @@ import { selectedTestsRequireSdkArtifacts } from '../tooling/bun-coverage-eviden
 import {
   discoverTestFiles,
   gateFiles,
+  gateReportCases,
   parallelPlan,
   readShardPlan,
   shardCoverageFailures,
@@ -100,6 +101,48 @@ test('the full run schedules every listed gate file once and keeps the canary pa
   expect([...scheduled].sort()).toEqual([...files].sort());
   expect(units.filter((unit) => unit.ordered).map((unit) => unit.files)).toEqual([interferenceCanaryPair]);
   expect(units.filter((unit) => unit.exclusive).map((unit) => unit.shard)).toEqual(['1/2', '2/2']);
+});
+
+test('each scheduled file needs JUnit registrations even when Bun exits successfully', () => {
+  const file = 'tests/fixture.test.ts';
+  const unit = { files: [file], ordered: false };
+  const empty = '<testsuite file="tests/fixture.test.ts" tests="0" assertions="0" failures="0" skipped="0"/>';
+
+  expect(() => gateReportCases(unit, empty)).toThrow(/No test cases registered/);
+
+  const skipped = [
+    '<testsuite file="tests/fixture.test.ts" tests="1" assertions="0" failures="0" skipped="1">',
+    '<testcase name="platform" file="tests/fixture.test.ts" assertions="0"><skipped/></testcase>',
+    '</testsuite>',
+  ].join('');
+
+  expect(gateReportCases(unit, skipped)).toMatchObject([{ executed: false }]);
+  expect(gateReportCases(unit, skipped.replaceAll(file, './' + file))).toEqual(gateReportCases(unit, skipped));
+
+  const pair = { ordered: true, files: interferenceCanaryPair };
+
+  const suites = pair.files.map((name) => {
+    const absolute = path.resolve(import.meta.dirname, '..', name);
+
+    return [
+      '<testsuite file="' + absolute + '" tests="1" assertions="1" failures="0" skipped="0">',
+      '<testcase name="check" file="' + absolute + '" assertions="1"/>',
+      '</testsuite>',
+    ].join('');
+  });
+
+  const report = (rows: string[]) =>
+    '<testsuites tests="' +
+    rows.length +
+    '" assertions="' +
+    rows.length +
+    '" failures="0" skipped="0">' +
+    rows.join('') +
+    '</testsuites>';
+
+  expect(gateReportCases(pair, report(suites))).toHaveLength(2);
+  expect(() => gateReportCases(pair, report(suites.slice(1)))).toThrow();
+  expect(() => gateReportCases(pair, report(suites.toReversed()))).toThrow(/wrong order/);
 });
 
 test('name shards select each case exactly once, including a case nobody listed', () => {

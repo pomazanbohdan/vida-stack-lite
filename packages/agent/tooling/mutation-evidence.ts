@@ -38,7 +38,7 @@ export type MutationPerTestCaptureReceipt = {
   sha256: string;
 };
 
-type CaseObserver = (testcase: MutationJUnitCase) => void;
+type CaseObserver = (testcase: MutationJUnitCase, classname: string, line: string) => void;
 
 export type MutationEvidenceReceipt = Record<string, CanonicalJsonValue> & {
   junit_file: string;
@@ -203,11 +203,15 @@ function countTestcase(
     ((failures.length > 0 && mutation.hookFiles.has(suiteFile)) ||
       mutation.bodyEvents.some((event) => event.kind === 'hook' && event.test_file === suiteFile));
 
-  observe?.({
-    test_file: suiteFile,
-    name: testcaseName,
-    outcome: skipped.length ? 'skipped' : errors.length ? 'error' : failures.length ? 'failed' : 'passed',
-  });
+  observe?.(
+    {
+      test_file: suiteFile,
+      name: testcaseName,
+      outcome: skipped.length ? 'skipped' : errors.length ? 'error' : failures.length ? 'failed' : 'passed',
+    },
+    isStringValue(testcase['@_classname']) ? testcase['@_classname'] : '',
+    isStringValue(testcase['@_line']) ? testcase['@_line'] : '',
+  );
 
   return {
     tests: 1,

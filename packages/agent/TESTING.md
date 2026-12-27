@@ -105,7 +105,10 @@ scheduling data keeps a file out. The four gate scripts (`test:pinned`,
 `test:repair:pinned`, `test:host-state:pinned`, `test:run-entrypoint:pinned`)
 remain named subsets that run alone. Each unsharded file gets its own `bun test`
 process except for the ordered interference canary pair, which shares one.
-Each name shard runs in a separate process.
+Each name shard runs in a separate process. A successful worker must report
+JUnit counters and at least one registered case for every scheduled file.
+Platform skips count as registrations only. The ordered pair must report both
+files in execution order.
 
 [Scheduling data](tooling/gate-shards.json) holds duration estimates, name shards
 of the longest files and the exclusive list. Exclusive files run alone first
