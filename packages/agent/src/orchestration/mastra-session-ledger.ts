@@ -2319,9 +2319,14 @@ export class MastraSessionLedger {
     observation: SessionBridgeObservation,
     searchHistory: boolean,
   ): MastraLedgerItem | null {
-    const recorded = [...current.state.items, ...current.state.completed.flatMap((wave) => wave.items)].find(
+    const matches = [...current.state.items, ...current.state.completed.flatMap((wave) => wave.items)].filter(
       (item) => item.request.action_id === observation.action_id,
     );
+
+    const recorded =
+      matches.find((item) => item.issue_id === observation.issue_id && item.observation !== null) ??
+      matches.find((item) => item.observation !== null) ??
+      matches[0];
 
     if (recorded?.request.stage_id === 'review_source_prewrite') {
       if (recorded.issue_id !== observation.issue_id) {

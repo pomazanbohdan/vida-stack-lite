@@ -149,7 +149,8 @@ test('exact reported observation retry survives lost ACK and wave advancement, w
 
   const recorded = f.ledger.report('test', 1, oldVersion, report);
   expect(f.ledger.report('test', 1, oldVersion, report)).toEqual(recorded);
-  const advanced = f.ledger.sync('test', 1, 'run-test', 'wave1', [f.request('2', 1)]);
+  const advanced = f.ledger.sync('test', 1, 'run-test', 'wave1', [f.request('1', 1)]);
+  expect(f.ledger.retrieveReportedObservation('test', 1, report)?.snapshot).toEqual(advanced);
   expect(f.ledger.report('test', 1, oldVersion, report)).toEqual(advanced);
   expect(advanced.state.completed[0]?.items[0]?.observation).toEqual(report);
   const changed = { ...report, summary: 'Conflicting retry' };
