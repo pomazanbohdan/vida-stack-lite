@@ -110,29 +110,52 @@ function commitAndCheckHistory(writer: CompletedWriter) {
     'recovered Journal payload',
   ).payload;
 
+  const validPayload = completedSourceReportRecoveryReceiptJson(receipt);
+  const validDigest = sha256Hex(validPayload);
   const parses = spyOn(JSON, 'parse');
 
   try {
     expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toEqual(receipt);
     expect(parses.mock.calls.filter(([payload]) => payload === journalPayload)).toHaveLength(1);
+    host.readHostStateSnapshot(f.identity);
+    parses.mockClear();
+    host.readHostStateSnapshot(f.identity);
+    expect(parses.mock.calls.filter(([payload]) => payload === validPayload)).toHaveLength(0);
   } finally {
     parses.mockRestore();
   }
 
   expect(host.readCompletedSourceReportRecoveryReceipt(f.identity, 2)).toBeNull();
 
-  const updateReceipt = db.query(
-    'UPDATE agent_host_completed_source_report_recovery SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
+  const { rowid } = requiredValue(
+    db
+      .query<{ rowid: number }, [string, string]>(
+        'SELECT rowid FROM agent_host_completed_source_report_recovery WHERE workspace_id=? AND work_id=? AND attempt=1',
+      )
+      .get(host.workspaceId, f.identity.work_id),
+    'Completed report receipt row',
   );
 
-  const substitute = (payload: string) =>
-    updateReceipt.run(payload, sha256Hex(payload), host.workspaceId, f.identity.work_id).changes;
+  const updateReceipt = db.query(
+    'UPDATE agent_host_completed_source_report_recovery SET payload=?,digest=?,attempt=? WHERE rowid=?',
+  );
+
+  const substitute = (payload: string, digest: string, attempt = 1) =>
+    updateReceipt.run(payload, digest, attempt, rowid).changes;
+
+  const altered = completedSourceReportRecoveryReceiptJson({ ...receipt, runtime_acceptance: true });
 
   try {
-    expect(substitute(completedSourceReportRecoveryReceiptJson({ ...receipt, runtime_acceptance: true }))).toBe(1);
+    expect(substitute(altered, validDigest)).toBe(1);
+    expect(() => host.readHostStateSnapshot(f.identity)).toThrow('stored recovery receipt integrity differs');
+    expect(substitute(validPayload, sha256Hex(altered))).toBe(1);
+    expect(() => host.readHostStateSnapshot(f.identity)).toThrow('stored recovery receipt integrity differs');
+    expect(substitute(validPayload, validDigest, 2)).toBe(1);
+    expect(() => host.readHostStateSnapshot(f.identity)).toThrow('recovery history row identity differs');
+    expect(substitute(altered, sha256Hex(altered))).toBe(1);
     expect(() => host.readHostStateSnapshot(f.identity)).toThrow('outer receipt differs from its immutable record');
   } finally {
-    expect(substitute(completedSourceReportRecoveryReceiptJson(receipt))).toBe(1);
+    expect(substitute(validPayload, validDigest)).toBe(1);
   }
 
   expect(persistedRows()).toEqual(retainedRows);

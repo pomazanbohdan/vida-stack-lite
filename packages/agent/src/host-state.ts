@@ -3802,6 +3802,33 @@ function initialFrontierCodeHistoryRecords(
   return records;
 }
 
+// Only the immutable JSON decode is reusable. Every read still checks the live row and Work lineage.
+const lastRecoveryDecode = new WeakMap<
+  Database,
+  {
+    readonly payload: string;
+    readonly digest: string;
+    readonly receipt: CompletedSourceReportRecoveryReceipt;
+  }
+>();
+
+function decodeRecoveryHistory(
+  database: Database,
+  payload: string,
+  digest: string,
+): CompletedSourceReportRecoveryReceipt {
+  const last = lastRecoveryDecode.get(database);
+
+  if (last && last.digest === digest && last.payload === payload) return last.receipt;
+
+  const receipt = readCompletedSourceReportRecoveryReceiptRecord(payload, digest);
+
+  if (Buffer.byteLength(payload, 'utf8') <= 512 * 1024)
+    lastRecoveryDecode.set(database, { payload, digest, receipt: freezeJsonValue(receipt) });
+
+  return receipt;
+}
+
 function completedReportRecoveryHistoryRecords(
   database: Database,
   workspaceId: string,
@@ -3818,7 +3845,7 @@ function completedReportRecoveryHistoryRecords(
       .all(workspaceId, workId);
 
     for (const row of rows) {
-      const receipt = readCompletedSourceReportRecoveryReceiptRecord(row.payload, row.digest);
+      const receipt = decodeRecoveryHistory(database, row.payload, row.digest);
       requireState(
         receipt.attempt === row.attempt &&
           receipt.record.attempt === row.attempt &&
