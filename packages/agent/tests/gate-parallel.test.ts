@@ -243,12 +243,17 @@ test('staged capture counts each passed case once and requires the reused case a
   const suite = 'packages/agent/' + file;
   expect(taskShardJobs(suite, '1')).toBe(1);
   expect(taskShardJobs(suite, '2')).toBe(2);
+  const retarget = 'packages/agent/tests/release-retarget-state.test.ts';
+  expect(taskShardJobs(retarget, '2')).toBe(2);
+  expect(taskShardJobs(retarget, '2', 'terminal-proof')).toBe(1);
+  expect(taskShardJobs(suite, '2', 'terminal-proof')).toBe(2);
   expect(taskShardJobs('packages/agent/tests/task-complexity.test.ts', '3')).toBe(1);
   expect(() => isolatedTaskSuite(undefined)).toThrow('isolated staged suite');
   expect(() => isolatedTaskSuite(path.resolve('other', file))).toThrow('isolated staged suite');
 
   for (const selected of [
     file,
+    'tests/release-retarget-state.test.ts',
     'tests/automatic-work-correction.test.ts',
     'tests/bun/historical-corrective-rebind.test.ts',
     'tests/bun/persistent-session-handoff.test.ts',

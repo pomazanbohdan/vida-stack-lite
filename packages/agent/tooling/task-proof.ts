@@ -1014,7 +1014,11 @@ export function runTaskProof(
     const filter = cases ? ['-t', '^(' + cases.join('|') + ')'] : [];
     const start = performance.now();
 
-    const capacity = cases || generated || mutationRequested ? 1 : taskShardJobs(file, env.VIDA_TEST_JOBS);
+    const capacity =
+      cases || generated || mutationRequested
+        ? 1
+        : taskShardJobs(file, env.VIDA_TEST_JOBS, env.VIDA_RETAINED_PAIR_FIXTURE);
+
     const inspect = () => inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'));
     const inventory = capacity > 1 ? inspect() : undefined;
     const jobs = inventory?.registrations.some((entry) => entry.conditional || entry.matrix) ? 1 : capacity;

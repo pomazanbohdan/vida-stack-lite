@@ -172,9 +172,12 @@ Host зафіксував збій та звільнив оренду без н�
 інспекції Host не вимагав recovery. Для переходу `PLAN → EXECUTE → VERIFY`
 потрібна [підготовка фінальної перевірки](../src/orchestration/final-assurance.ts#L1731).
 За чинної оренди [run --prepare-assurance](../bin/run.ts#L7546) звіряє версію
-Journal. Після спливу оренди діє [окрема процедура](system-specification.md#final-assurance-preparation-for-an-expired-terminal-attempt).
-На актуальній поставці перевірити підготовку, незалежні звіти й перехід
-до `DELIVERY`. Закриття Host і приймання користувачем не підтверджені.
+Journal. [Процедура для простроченої оренди](system-specification.md#final-assurance-preparation-for-an-expired-terminal-attempt)
+[виключає корекційне виконання](../src/orchestration/terminal-assurance-evidence.ts#L144).
+Для A2b.2 на актуальній поставці провести нову ізольовану спробу.
+До спливу оренди перевірити підготовку, три незалежні пари review/reverse,
+CLEAR, маніфест і перехід до `DELIVERY` без `delivery_gap`.
+Закриття Host і приймання користувачем не підтверджені.
 Докази збережено в `.agent/work/vida-a2b2-r43/WORK.md`.
 
 **A2b.1 · повний прогін `7afc20c20`.** На Windows 414 файлів пройшли за

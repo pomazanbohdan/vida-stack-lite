@@ -11,7 +11,10 @@ import {
 } from './gate-parallel.js';
 import { validateReleaseSourceJUnit } from './windows-push-profile.js';
 
+const retargetSuite = 'tests/release-retarget-state.test.ts';
+
 const stagedSuites = [
+  retargetSuite,
   'tests/stopped-source-capture.test.ts',
   'tests/automatic-work-correction.test.ts',
   'tests/bun/historical-corrective-rebind.test.ts',
@@ -26,7 +29,9 @@ export function isolatedTaskSuite(absolute: string | undefined): string {
   return suite;
 }
 
-export function taskShardJobs(file: string, requested?: string): number {
+export function taskShardJobs(file: string, requested?: string, retainedPair?: string): number {
+  if (retainedPair && file === 'packages/agent/' + retargetSuite) return 1;
+
   if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
 
   return Math.min(3, jobCount(freemem(), availableParallelism(), requested));
@@ -86,7 +91,11 @@ if (import.meta.main) {
 
   const file = isolatedTaskSuite(process.env.VIDA_ISOLATED_TEST_FILE);
   const units = taskUnits(process.cwd(), file);
-  const jobs = Math.min(units.length, taskShardJobs('packages/agent/' + file, requested));
+
+  const jobs = Math.min(
+    units.length,
+    taskShardJobs('packages/agent/' + file, requested, process.env.VIDA_RETAINED_PAIR_FIXTURE),
+  );
 
   await runTaskQueue(units, jobs, async (unit, index) => {
     const report = path.join(directory, index + '.xml');
