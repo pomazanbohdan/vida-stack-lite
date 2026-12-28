@@ -123,19 +123,47 @@ test('admitted session intake preserves and validates its optional Source author
       sourceAuthorizationPath,
     );
 
-    for (const invalid of ['', 42] as const) {
-      const bytes = Buffer.from(JSON.stringify({ ...rawIntake, source_authorization_path: invalid }));
+    function readWith(
+      fields: { source_authorization_path: string | number } | { runtime_code_paths: (string | number)[] | null },
+    ) {
+      const bytes = Buffer.from(JSON.stringify({ ...rawIntake, ...fields }));
       writeFileSync(canonicalPath, bytes);
 
-      const invalidWork = {
+      const updatedWork = {
         ...work,
         artifacts: work.artifacts.map((artifact) =>
           artifact === reference ? { ...artifact, sha256: createHash('sha256').update(bytes).digest('hex') } : artifact,
         ),
       };
 
-      expect(() => readAdmittedSessionIntakeForWork(f.root, invalidWork)).toThrow(
+      return readAdmittedSessionIntakeForWork(f.root, updatedWork);
+    }
+
+    for (const invalid of ['', 42] as const) {
+      expect(() => readWith({ source_authorization_path: invalid })).toThrow(
         'admitted local session intake Source authorization path is invalid',
+      );
+    }
+
+    for (const paths of [[], ['Z', 'a', '𐀀', '\uE000']]) {
+      expect(readWith({ runtime_code_paths: paths }).runtime_code_paths).toEqual(paths);
+    }
+
+    for (const paths of [
+      null,
+      [42],
+      [''],
+      ['a', 'a'],
+      ['a', 'Z'],
+      ['a//b'],
+      ['a/'],
+      ['/a'],
+      ['a\\b'],
+      ['./a'],
+      ['a/../b'],
+    ]) {
+      expect(() => readWith({ runtime_code_paths: paths })).toThrow(
+        'admitted local session intake identity or protected runtime path inventory differs',
       );
     }
   } finally {

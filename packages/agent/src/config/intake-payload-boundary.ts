@@ -551,43 +551,32 @@ export function deriveHistoricalCorrectiveTransitionIntakePaths(bytes: Buffer): 
   return intakePaths;
 }
 
-/**
- * Plain-Error assert sibling of requireIntakeBoundaryState for the B-E18al
- * admitted session intake reader: the legacy site threw plain Errors via its
- * requireExecution helper (not HostStateErrors), so the migrated gate calls
- * keep that plain-Error semantics byte-exact, following the B-E18ak
- * plain-Error precedent and deliberately not routed through
- * requireIntakeBoundaryState.
- */
+const admittedIdentityError = 'admitted local session intake identity or protected runtime path inventory differs';
+
 function requireIntakeBoundaryExecution(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
-/**
- * B-E18al verbatim migration of the admitted local session intake reader of
- * orchestration/admitted-session-execution #readAdmittedSessionIntakeForWork
- * (B-E18ai rank 2): the whole reader moved as one cohesive unit, in legacy
- * order - the artifact reference find with the artifact_id + schema
- * conjunction, the missing-reference throw ('admitted local session intake
- * reference is missing'), the readBytes call with the 'local session intake'
- * label, the size/sha256 conjunction ('admitted local session intake
- * changed'), the raw JSON.parse decode, the isPlainRecord gate, the
- * three-field extraction, the five-conjunction identity gate
- * (digest/handle/path-segment), the build loop with its per-entry throw and
- * the dedup/sort digest gate (the last three all under 'admitted local
- * session intake identity or protected runtime path inventory differs') and
- * the return assembly. The legacy site threw plain Errors via its
- * requireExecution helper; the migrated units keep that plain-Error semantics
- * byte-exact through requireIntakeBoundaryExecution above. The WorkState
- * parameter is a minimal structural projection of the consumed fields (the
- * artifact reference identity and the binding work_item_digest), so this
- * boundary imports no host-state types and no mastra-session-ledger edge;
- * the repository access is the safe-repository-access leaf, matching the
- * legacy site's own access edge. Consumer count: two direct call sites in
- * admitted-session-execution (readAdmittedSessionIntake and
- * assertAdmittedRuntimeCodeCurrent) plus the terminal-assurance-evidence
- * consumer served through the admitted-session-execution re-export.
- */
+function isAdmittedRuntimeInventory(paths: unknown[]): paths is string[] {
+  let previous = '';
+  let ordered = true;
+
+  for (const entry of paths) {
+    if (!isStringValue(entry) || entry.includes('\\') || entry.startsWith('/')) return false;
+
+    if (entry.split('/').some((part) => part.length === 0 || part === '.' || part === '..')) return false;
+
+    // Strict UTF-16 order also excludes duplicates.
+    if (entry <= previous) ordered = false;
+    previous = entry;
+  }
+
+  // Keep descriptor and prototype validation even when the order differs.
+  canonicalJson(paths);
+
+  return ordered;
+}
+
 export function readAdmittedSessionIntakeForWork(
   repositoryRoot: string,
   work: {
@@ -615,42 +604,18 @@ export function readAdmittedSessionIntakeForWork(
 
   const parsedIntake: unknown = JSON.parse(intakeBytes.toString('utf8'));
 
-  requireIntakeBoundaryExecution(
-    isPlainRecord(parsedIntake),
-    'admitted local session intake identity or protected runtime path inventory differs',
-  );
+  requireIntakeBoundaryExecution(isPlainRecord(parsedIntake), admittedIdentityError);
   const workItem: unknown = parsedIntake.work_item;
   const nativeSessionHandle: unknown = parsedIntake.native_session_handle;
-  const runtimeCodePathsValue: unknown = parsedIntake.runtime_code_paths;
+  const runtimeCodePaths: unknown = parsedIntake.runtime_code_paths;
 
-  // oxlint-disable anti-slop/no-unknown-parameters -- verbatim legacy dictionary contract: the legacy identity gate's entry callback parameter is the unknown-typed entry the verbatim per-entry path-segment conjunction reads (B-E18al byte-exact scope).
   requireIntakeBoundaryExecution(
     canonicalJsonDigest(workItem) === work.binding.work_item_digest &&
       isStringValue(nativeSessionHandle) &&
       nativeSessionHandle.length > 0 &&
-      Array.isArray(runtimeCodePathsValue) &&
-      runtimeCodePathsValue.every(
-        (entry: unknown) =>
-          isStringValue(entry) &&
-          entry.length > 0 &&
-          !entry.includes('\\') &&
-          !entry.startsWith('/') &&
-          entry.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
-      ),
-    'admitted local session intake identity or protected runtime path inventory differs',
-  );
-  // oxlint-enable anti-slop/no-unknown-parameters
-  const runtimeCodePaths: string[] = [];
-
-  for (const entry of runtimeCodePathsValue) {
-    if (!isStringValue(entry))
-      throw new Error('admitted local session intake identity or protected runtime path inventory differs');
-    runtimeCodePaths.push(entry);
-  }
-
-  requireIntakeBoundaryExecution(
-    canonicalJsonDigest(runtimeCodePaths) === canonicalJsonDigest([...new Set(runtimeCodePaths)].sort()),
-    'admitted local session intake identity or protected runtime path inventory differs',
+      unknownArray(runtimeCodePaths) &&
+      isAdmittedRuntimeInventory(runtimeCodePaths),
+    admittedIdentityError,
   );
 
   const sourceAuthorizationPath: unknown = parsedIntake.source_authorization_path;
