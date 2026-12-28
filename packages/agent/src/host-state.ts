@@ -14330,6 +14330,141 @@ export class HostStateStore {
     return committed.status === 'queued' ? result('queued', null) : result('issued', committed, commandArgv);
   }
 
+  #taskSourceReportPair(request: TaskSourceBindingRequest, report: TaskSourceBindingReport) {
+    const actionInput = queryWorkspaceRowUnknown(
+      this.#database,
+      'SELECT operation_id,request_id,revision,digest,' +
+        boundedWorkspacePayloadProjection +
+        ' FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?',
+      [this.#workspaceId, request.operation_id],
+    );
+
+    const actionRowValue = decodeHostOwnedSqlPayloadRowOrNull(
+      this.#database,
+      actionInput,
+      ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
+      'agent_host_task_source_binding_action',
+    );
+
+    if (!actionRowValue) throw new HostStateError('task source report has no issued Host action');
+    assertTaskSourceActionRow(actionRowValue);
+    const actionRow = actionRowValue;
+
+    const operationInput = queryWorkspaceRowUnknown(
+      this.#database,
+      'SELECT operation_id,revision,digest,request_id,request_digest,' +
+        boundedWorkspacePayloadProjection +
+        ' FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
+      [this.#workspaceId, request.operation_id],
+    );
+
+    const operationRowValue = decodeHostOwnedSqlPayloadRowOrNull(
+      this.#database,
+      operationInput,
+      ['operation_id', 'revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
+      'agent_host_task_source_binding_operation',
+    );
+
+    if (!operationRowValue) throw new HostStateError('task source report has no prepared operation');
+    assertTaskSourceOperationPayloadForPair(operationRowValue, taskSourceActionPairDiagnostics.preparation);
+
+    const { action } = validateTaskSourceActionPair(
+      operationRowValue,
+      actionRow,
+      taskSourceActionPairDiagnostics,
+      request,
+    );
+
+    const reportDigest = canonicalJsonDigest(report);
+
+    const replay =
+      action.status === 'reported' &&
+      (action.report_digest === reportDigest || action.recovery_report_digest === reportDigest);
+
+    return { actionRow, action, reportDigest, replay };
+  }
+
+  #observedTaskSourceOwner(identity: WorkIdentity, request: TaskSourceBindingRequest) {
+    const current = this.#read(identity);
+
+    if (
+      !(
+        current.work &&
+        current.workVersion &&
+        current.ledgerVersion &&
+        current.work.execution.status === 'active' &&
+        current.work.lease?.thread_id === request.thread_id
+      )
+    )
+      throw new HostStateError('observed task source report has no current Host owner');
+
+    if (request.operation === 'inspect') {
+      matchesExpected(current.workVersion, request.expected_host.work);
+      matchesExpected(current.ledgerVersion, request.expected_host.ledger);
+    } else {
+      const reservation = taskSourceReservationForRequest(this.#repositoryRoot!, current, request);
+      requireState(
+        reservation?.ticket.status === 'active',
+        'observed TaskSource report has no exact active canonical reservation',
+      );
+    }
+
+    requireState(
+      current.maintenanceGeneration === request.expected_host.maintenance_generation,
+      'observed task source report maintenance CAS changed',
+    );
+
+    return { current, work: current.work };
+  }
+
+  #observedTaskSourceJournal(identity: WorkIdentity, request: TaskSourceBindingRequest) {
+    const { current, work } = this.#observedTaskSourceOwner(identity, request);
+    const journalRow = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, request.work_id);
+
+    if (
+      !(
+        journalRow &&
+        journalRow.attempt === request.expected_host.journal.attempt &&
+        journalRow.revision === request.expected_host.journal.version.revision &&
+        journalRow.digest === request.expected_host.journal.version.digest
+      )
+    )
+      throw new HostStateError('observed task source report journal CAS changed');
+    const currentJournal = parseMastraSessionLedgerState(journalRow.value);
+    const currentJournalScope = validateTaskSourceJournalScope(currentJournal.source_scope);
+    assertTaskSourceJournalScopeWithinWork(currentJournalScope, work);
+
+    if (request.operation !== 'inspect')
+      this.#assertLiveTaskSourceOwner(current, request, identity, {
+        attempt: journalRow.attempt,
+        state: currentJournal,
+      });
+
+    return { work, currentJournalScope };
+  }
+
+  #assertObservedTaskSourceBinding(
+    identity: WorkIdentity,
+    request: TaskSourceBindingRequest,
+    report: TaskSourceBindingReport,
+  ) {
+    const { work, currentJournalScope } = this.#observedTaskSourceJournal(identity, request);
+    const binding = report.binding;
+
+    if (
+      !(
+        binding &&
+        binding.source_scope.digest === work.binding.work_source_revision &&
+        binding.source_scope.digest !== undefined &&
+        currentJournalScope.digest.length === 64 &&
+        binding.cwd === binding.source_root
+      )
+    )
+      throw new HostStateError(
+        'observed task source binding differs from its original Work authorization or working root',
+      );
+  }
+
   /** Persist one exact cooperative report; uncertain outcomes remain inspect-only and keep their claims. */
   reportTaskSourceBindingOperation(input: {
     readonly request: TaskSourceBindingRequest;
@@ -14358,59 +14493,9 @@ export class HostStateStore {
     const stored = this.#transactionWithProducerFence(() => {
       this.#assertMaintenanceAvailable();
 
-      const actionInput = queryWorkspaceRowUnknown(
-        this.#database,
-        'SELECT operation_id,request_id,revision,digest,' +
-          boundedWorkspacePayloadProjection +
-          ' FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?',
-        [this.#workspaceId, request.operation_id],
-      );
+      const { actionRow, action, reportDigest, replay } = this.#taskSourceReportPair(request, report);
 
-      const actionRowValue = decodeHostOwnedSqlPayloadRowOrNull(
-        this.#database,
-        actionInput,
-        ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
-        'agent_host_task_source_binding_action',
-      );
-
-      if (actionRowValue) assertTaskSourceActionRow(actionRowValue);
-      const actionRow = actionRowValue;
-
-      if (!actionRow) throw new HostStateError('task source report has no issued Host action');
-
-      const operationInput = queryWorkspaceRowUnknown(
-        this.#database,
-        'SELECT operation_id,revision,digest,request_id,request_digest,' +
-          boundedWorkspacePayloadProjection +
-          ' FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
-        [this.#workspaceId, request.operation_id],
-      );
-
-      const operationRowValue = decodeHostOwnedSqlPayloadRowOrNull(
-        this.#database,
-        operationInput,
-        ['operation_id', 'revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
-        'agent_host_task_source_binding_operation',
-      );
-
-      if (operationRowValue)
-        assertTaskSourceOperationPayloadForPair(operationRowValue, taskSourceActionPairDiagnostics.preparation);
-      const operationRow = operationRowValue;
-
-      if (!operationRow) throw new HostStateError('task source report has no prepared operation');
-
-      const action = validateTaskSourceActionPair(
-          operationRow,
-          actionRow,
-          taskSourceActionPairDiagnostics,
-          request,
-        ).action,
-        reportDigest = canonicalJsonDigest(report);
-
-      if (
-        (action.status === 'reported' && action.report_digest === reportDigest) ||
-        (action.status === 'reported' && action.recovery_report_digest === reportDigest)
-      ) {
+      if (replay) {
         return { action, state_version: { revision: actionRow.revision, digest: actionRow.digest } };
       }
 
@@ -14428,70 +14513,7 @@ export class HostStateStore {
         'task source report action CAS is stale or already settled',
       );
 
-      if (report.status === 'observed') {
-        const current = this.#read(identity);
-
-        if (
-          !(
-            current.work &&
-            current.workVersion &&
-            current.ledgerVersion &&
-            current.work.execution.status === 'active' &&
-            current.work.lease?.thread_id === request.thread_id
-          )
-        )
-          throw new HostStateError('observed task source report has no current Host owner');
-
-        if (request.operation === 'inspect') {
-          matchesExpected(current.workVersion, request.expected_host.work);
-          matchesExpected(current.ledgerVersion, request.expected_host.ledger);
-        } else {
-          const reservation = taskSourceReservationForRequest(this.#repositoryRoot!, current, request);
-          requireState(
-            reservation?.ticket.status === 'active',
-            'observed TaskSource report has no exact active canonical reservation',
-          );
-        }
-
-        requireState(
-          current.maintenanceGeneration === request.expected_host.maintenance_generation,
-          'observed task source report maintenance CAS changed',
-        );
-        const journalRow = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, request.work_id);
-
-        if (
-          !(
-            journalRow &&
-            journalRow.attempt === request.expected_host.journal.attempt &&
-            journalRow.revision === request.expected_host.journal.version.revision &&
-            journalRow.digest === request.expected_host.journal.version.digest
-          )
-        )
-          throw new HostStateError('observed task source report journal CAS changed');
-        const currentJournal = parseMastraSessionLedgerState(journalRow.value);
-        const currentJournalScope = validateTaskSourceJournalScope(currentJournal.source_scope);
-        assertTaskSourceJournalScopeWithinWork(currentJournalScope, current.work);
-
-        if (request.operation !== 'inspect')
-          this.#assertLiveTaskSourceOwner(current, request, identity, {
-            attempt: journalRow.attempt,
-            state: currentJournal,
-          });
-        const binding = report.binding;
-
-        if (
-          !(
-            binding &&
-            binding.source_scope.digest === current.work.binding.work_source_revision &&
-            binding.source_scope.digest !== undefined &&
-            currentJournalScope.digest.length === 64 &&
-            binding.cwd === binding.source_root
-          )
-        )
-          throw new HostStateError(
-            'observed task source binding differs from its original Work authorization or working root',
-          );
-      }
+      if (report.status === 'observed') this.#assertObservedTaskSourceBinding(identity, request, report);
 
       const next = snapshot(
         recoveringUnknown

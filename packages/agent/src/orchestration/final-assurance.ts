@@ -168,21 +168,22 @@ export function configuredReadonlyAssignment(
   const tools = profile && config.agents.tool_policies[profile.tools_policy];
   const egress = profile && config.agents.egress_policies[profile.egress_policy];
 
+  const allowsTestTool = (tool: string) =>
+    ((tool === 'test.read' || tool === 'test.execute') && stage?.kind === 'test' && purpose === 'settled-test') ||
+    (tool === 'test.read' &&
+      stage?.kind === 'validate' &&
+      (purpose === 'settled-validation' ||
+        (purpose === 'completed-readonly' &&
+          stage.id === 'review_source_prewrite' &&
+          request.role === 'security-prewriter')));
+
   return Boolean(
     assignment?.role === request.role &&
     profile?.mutation_scope === 'none' &&
     tools?.source_write === false &&
     Boolean(Array.isArray(tools.allowed_tools)) &&
     tools.allowed_tools.every(
-      (tool) =>
-        ['runtime.read', 'source.read', 'docs.read', 'web.search'].includes(tool) ||
-        ((tool === 'test.read' || tool === 'test.execute') && stage?.kind === 'test' && purpose === 'settled-test') ||
-        (tool === 'test.read' &&
-          stage?.kind === 'validate' &&
-          (purpose === 'settled-validation' ||
-            (purpose === 'completed-readonly' &&
-              stage.id === 'review_source_prewrite' &&
-              request.role === 'security-prewriter'))),
+      (tool) => ['runtime.read', 'source.read', 'docs.read', 'web.search'].includes(tool) || allowsTestTool(tool),
     ) &&
     egress &&
     egress.allowed_hosts.every((host) => /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host)),

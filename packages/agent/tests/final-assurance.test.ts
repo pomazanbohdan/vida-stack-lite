@@ -204,6 +204,38 @@ test('settled validator inspection permits test.read without granting unknown or
   expect(configuredReadonlyAssignment(config, { ...request, assignment_index: -1 }, 'settled-validation')).toBe(false);
 });
 
+test('test execution is readonly only for settled inspection of a test stage', () => {
+  const config = inspectionConfig();
+  const stage = config.workflows.task_execution!.stages.find((entry) => entry.kind === 'test')!;
+  const assignment = stage.assignments[0]!;
+
+  const request = {
+    ...settledRequest('a'.repeat(64)),
+    workflow_id: 'task_execution',
+    stage_id: stage.id,
+    role: assignment.role,
+    assignment_index: 0,
+  };
+
+  const profile = config.agents.profiles[assignment.profile]!;
+  configure(profile, { mutation_scope: 'none' });
+  configure(config.agents.egress_policies[profile.egress_policy]!, { allowed_hosts: [] });
+  const policy = config.agents.tool_policies[profile.tools_policy]!;
+  configure(policy, { source_write: false, allowed_tools: ['test.read', 'test.execute'] });
+  expect(configuredReadonlyAssignment(config, request, 'settled-test')).toBe(true);
+
+  for (const tool of ['test.read', 'test.execute'] as const) {
+    configure(policy, { allowed_tools: [tool] });
+
+    for (const purpose of ['readonly', 'completed-readonly', 'settled-validation'] as const)
+      expect(configuredReadonlyAssignment(config, request, purpose)).toBe(false);
+  }
+
+  configure(policy, { allowed_tools: ['test.execute'] });
+  configure(stage, { kind: 'validate' });
+  expect(configuredReadonlyAssignment(config, request, 'settled-test')).toBe(false);
+});
+
 test('completed readonly inspection admits only the exact security prewriter', () => {
   const config = inspectionConfig();
   const workflow = config.workflows.task_execution!;

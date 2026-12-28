@@ -750,6 +750,62 @@ function nativeCandidate(candidateValue: JsonValue, operation: string): NativeCa
   return candidate;
 }
 
+function candidateArchiveLayout(files: readonly PackFile[]) {
+  require(files.length <= 16384 &&
+    new Set(files.map((file) => file.path.toLowerCase())).size ===
+      files.length, 'candidate inventory ambiguous or oversized');
+  const fileSizes = new Map(files.map(({ path: name, size }) => ['package/' + name, size]));
+  const directories = new Set(['package']);
+
+  for (const file of fileSizes.keys()) {
+    let parent = path.posix.dirname(file);
+
+    while (!directories.has(parent)) {
+      directories.add(parent);
+      parent = path.posix.dirname(parent);
+    }
+  }
+
+  return { fileSizes, directories };
+}
+
+function checkedCandidatePayload(
+  root: string,
+  folder: string,
+  sourceTree: string,
+  sourceEntries: Readonly<ReturnType<typeof releaseSourceBinding>['entries']>,
+  fileSizes: ReadonlyMap<string, number>,
+) {
+  const metadata = captureNativeMetadata(folder);
+  const payload = inventory(root, folder + '/payload', { capture: metadata.files });
+  require(payload.length === fileSizes.size, 'candidate payload inventory differs');
+  const sourceDigests = new Map(sourceEntries.map(({ path: file, sha256 }) => [file, sha256]));
+
+  for (const entry of payload) {
+    const relative = entry.path.slice((folder + '/payload/').length);
+    require(entry.identity && fileSizes.get('package/' + relative) === entry.identity[2], 'candidate payload differs');
+
+    if (!relative.startsWith('dist/')) {
+      const sourceFile = 'packages/agent/' + relative;
+      const expected = sourceDigests.get(sourceFile) ?? sha(read(sourceTree, sourceFile, binaryLimit));
+      require(expected === entry.sha256, 'candidate packaged Source differs');
+    }
+  }
+
+  return { metadata, payload, sourceDigests };
+}
+
+function assertCandidateAsset(folder: string, payload: readonly ReadObservation[], native: StandaloneManifest) {
+  const asset = payload.find(
+    (entry) => entry.path === folder + '/payload/dist/standalone/' + releaseRelative(native.asset?.file),
+  );
+
+  require(asset &&
+    asset.identity &&
+    asset.sha256 === native.asset.sha256 &&
+    asset.identity[2] === native.asset.bytes, 'native asset differs');
+}
+
 /** Consume an already formed archive. This does not build, execute, install or qualify it. */
 
 export async function stageNativeRetargetCandidate({
@@ -806,20 +862,7 @@ export async function stageNativeRetargetCandidate({
   );
 
   const files = candidate.pack_metadata[0].files;
-  require(files.length <= 16384 &&
-    new Set(files.map((file) => file.path.toLowerCase())).size ===
-      files.length, 'candidate inventory ambiguous or oversized');
-  const fileSizes = new Map(files.map(({ path: name, size }) => ['package/' + name, size]));
-  const directories = new Set(['package']);
-
-  for (const file of fileSizes.keys()) {
-    let parent = path.posix.dirname(file);
-
-    while (!directories.has(parent)) {
-      directories.add(parent);
-      parent = path.posix.dirname(parent);
-    }
-  }
+  const { fileSizes, directories } = candidateArchiveLayout(files);
 
   const folder = candidateFolder(operation, candidate.target),
     api = await access(root);
@@ -871,21 +914,14 @@ export async function stageNativeRetargetCandidate({
     },
   });
   sameObservations(root, [input, archive]);
-  const metadata = captureNativeMetadata(folder);
-  const payload = inventory(root, folder + '/payload', { capture: metadata.files });
-  require(payload.length === files.length, 'candidate payload inventory differs');
-  const sourceDigests = new Map(sourceEntries.map(({ path: file, sha256 }) => [file, sha256]));
 
-  for (const entry of payload) {
-    const relative = entry.path.slice((folder + '/payload/').length);
-    require(entry.identity && fileSizes.get('package/' + relative) === entry.identity[2], 'candidate payload differs');
-
-    if (!relative.startsWith('dist/')) {
-      const sourceFile = 'packages/agent/' + relative;
-      const expected = sourceDigests.get(sourceFile) ?? sha(read(sourceTree, sourceFile, binaryLimit));
-      require(expected === entry.sha256, 'candidate packaged Source differs');
-    }
-  }
+  const { metadata, payload, sourceDigests } = checkedCandidatePayload(
+    root,
+    folder,
+    sourceTree,
+    sourceEntries,
+    fileSizes,
+  );
 
   const { manifest: observedManifest, pin } = metadata.read();
   require(parseReleaseVersion(pin) !== null, 'candidate source Bun pin differs');
@@ -904,14 +940,7 @@ export async function stageNativeRetargetCandidate({
     sourceDigests,
   );
 
-  const asset = payload.find(
-    (entry) => entry.path === folder + '/payload/dist/standalone/' + releaseRelative(native.asset?.file),
-  );
-
-  require(asset &&
-    asset.identity &&
-    asset.sha256 === native.asset.sha256 &&
-    asset.identity[2] === native.asset.bytes, 'native asset differs');
+  assertCandidateAsset(folder, payload, native);
   sameObservations(root, [input]);
 
   if (!boundSource)

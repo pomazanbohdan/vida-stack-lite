@@ -858,28 +858,55 @@ recoveryCases.push([
   },
 ]);
 
+async function expectUnchangedRepair(value: RetargetFixture, reason: RegExp) {
+  const files = [
+    archive,
+    folder + '/release.json',
+    folder + '/retarget/state.json',
+    folder + '/retarget/plan.json',
+    folder + '/retarget/custody/publication.tgz',
+  ];
+
+  const snapshot = () => files.map((file) => (existsSync(path.join(value.root, file)) ? read(value.root, file) : null));
+  const before = snapshot();
+  await assert.rejects(applyReleaseRetarget(value.input), reason);
+  assert.deepEqual(snapshot(), before);
+}
+
 recoveryCases.push([
   'mixed release effect before archive ACK and self-consistent forged field changes deny',
   async () => {
-    for (const type of ['mixed', 'field']) {
-      const value = await plannedRecoveryFixture();
-      const frozen = retargetPlan(value.root);
+    const copied = await plannedRecoveryFixture();
+    write(copied.root, archive, copied.bytes);
+    write(copied.root, folder + '/release.json', retargetPlan(copied.root).release_after);
+    await expectUnchangedRepair(copied, /publication stage missing or changed/);
 
-      if (type === 'mixed') {
-        write(value.root, archive, value.bytes);
-        write(value.root, folder + '/release.json', frozen.release_after);
-      } else {
-        frozen.release_after.elapsed_ms = 99;
-        const { digest: _digest, ...body } = frozen;
-        write(value.root, folder + '/retarget/plan.json', { ...body, digest: sha(json(body)) });
-      }
+    const moved = await plannedRecoveryFixture();
+    await assert.rejects(
+      applyReleaseRetarget(moved.input, {
+        onPhase: (phase) => {
+          if (phase === 'archive_effect') throw Error('interrupt before ACK');
+        },
+      }),
+      /interrupt before ACK/,
+    );
+    assert.equal(existsSync(path.join(moved.root, folder + '/retarget/custody/publication.tgz')), false);
+    write(moved.root, folder + '/release.json', retargetPlan(moved.root).release_after);
+    await expectUnchangedRepair(moved, /mixed repair phase UNKNOWN/);
 
-      const files = [archive, folder + '/release.json', folder + '/retarget/state.json'];
-      const before = files.map((file) => read(value.root, file));
-      await Promise.resolve(assert.rejects(applyReleaseRetarget(value.input), /UNKNOWN|continuity|differs/));
+    const forged = await plannedRecoveryFixture();
+    const { digest: _digest, ...body } = retargetPlan(forged.root);
+    body.release_after.elapsed_ms = 99;
+    const digest = sha(json(body));
+    write(forged.root, folder + '/retarget/plan.json', { ...body, digest });
+    await expectUnchangedRepair(forged, /planning reservation differs/);
 
-      for (const [index, file] of files.entries()) assert.deepEqual(read(value.root, file), before[index]);
-    }
+    const statePath = folder + '/retarget/state.json';
+    const { digest: _stateDigest, ...state } = obj(forged.root, statePath);
+    state.plan_digest = digest;
+    state.release_after_sha256 = sha(json(body.release_after));
+    write(forged.root, statePath, { ...state, digest: sha(json(state)) });
+    await expectUnchangedRepair(forged, /frozen three-field continuity differs/);
   },
 ]);
 
