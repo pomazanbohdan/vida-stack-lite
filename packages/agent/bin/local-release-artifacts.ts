@@ -204,6 +204,13 @@ export function parseReleaseState(value: unknown): ReleaseState {
   return value;
 }
 
+function hasValidLaunchSourceStatus(value: { status?: unknown; launch_source_status?: unknown }): boolean {
+  return (
+    !Object.hasOwn(value, 'launch_source_status') ||
+    (value.status === 'running' && isPreparedReleaseSourceStatus(value.launch_source_status))
+  );
+}
+
 function isReleaseState(value: unknown): value is ReleaseState {
   const allowed = new Set([
     'schema',
@@ -232,8 +239,7 @@ function isReleaseState(value: unknown): value is ReleaseState {
     releaseIdPattern.test(value.operation_id) &&
     parseReleaseVersion(value.version) !== null &&
     isReleaseStatus(value.status) &&
-    (!Object.hasOwn(value, 'launch_source_status') ||
-      (value.status === 'running' && isPreparedReleaseSourceStatus(value.launch_source_status))) &&
+    hasValidLaunchSourceStatus(value) &&
     (!Object.hasOwn(value, 'install_basis') || isInstallBasis(value.install_basis, value.operation_id)) &&
     Object.keys(value).every((key) => allowed.has(key))
   );
@@ -928,6 +934,25 @@ export function assertCommittedReleaseAncestry(root: string, predecessor: string
   }
 }
 
+function parseCommittedEntry(record: string): CommittedSourceEntry {
+  const tab = record.indexOf('\t');
+  requireRelease(tab > 0, 'committed Source tree record invalid');
+  const metadata = record.slice(0, tab).split(' ');
+  const file = record.slice(tab + 1);
+  const modeValue: unknown = metadata[0];
+  requireRelease(
+    metadata.length === 3 &&
+      metadata[1] === 'blob' &&
+      (modeValue === '100644' || modeValue === '100755') &&
+      isStringValue(metadata[2]) &&
+      /^[0-9a-f]{40}$/.test(metadata[2]),
+    'committed Source entry is not a regular blob',
+  );
+  const mode: '100644' | '100755' = modeValue === '100755' ? '100755' : '100644';
+
+  return { path: file, mode, oid: metadata[2] };
+}
+
 function committedSourceEntries(root: string, commit: string, linuxInstaller: boolean): CommittedSourceEntry[] {
   const paths: string[] = releaseSourceRoots.map((source) => source.path);
 
@@ -942,21 +967,8 @@ function committedSourceEntries(root: string, commit: string, linuxInstaller: bo
 
   for (const record of listing.split('\0')) {
     if (!record) continue;
-    const tab = record.indexOf('\t');
-    requireRelease(tab > 0, 'committed Source tree record invalid');
-    const metadata = record.slice(0, tab).split(' ');
-    const file = record.slice(tab + 1);
-    const modeValue: unknown = metadata[0];
-    requireRelease(
-      metadata.length === 3 &&
-        metadata[1] === 'blob' &&
-        (modeValue === '100644' || modeValue === '100755') &&
-        isStringValue(metadata[2]) &&
-        /^[0-9a-f]{40}$/.test(metadata[2]),
-      'committed Source entry is not a regular blob',
-    );
-    const mode: '100644' | '100755' = modeValue === '100755' ? '100755' : '100644';
-    const parts = releaseRelative(file).split('/');
+    const entry = parseCommittedEntry(record);
+    const parts = releaseRelative(entry.path).split('/');
     let prefix = '';
 
     for (const part of parts) {
@@ -967,7 +979,7 @@ function committedSourceEntries(root: string, commit: string, linuxInstaller: bo
       spellings.set(key, prefix);
     }
 
-    entries.push({ path: file, mode, oid: metadata[2] });
+    entries.push(entry);
   }
 
   requireRelease(entries.length <= committedSourceEntryLimit, 'committed Source inventory exceeds its bound');
@@ -1163,6 +1175,27 @@ function committedInventoryBinding(
   return { source_binding: releaseDigest(JSON.stringify(entries)), entries };
 }
 
+function committedFileHashes(
+  entries: readonly CommittedSourceEntry[],
+  blobs: ReadonlyMap<string, Buffer>,
+  sizes?: Map<string, bigint>,
+) {
+  const files = new Map<string, string>();
+  const shared = blobs.size < entries.length ? new Map<string, string>() : undefined;
+
+  for (const entry of entries) {
+    const bytes = blobs.get(entry.oid);
+
+    if (!bytes) return null;
+    const digest = shared?.get(entry.oid) ?? releaseDigest(bytes);
+    shared?.set(entry.oid, digest);
+    files.set(entry.path, digest);
+    sizes?.set(entry.path, BigInt(bytes.length));
+  }
+
+  return files;
+}
+
 function bindMaterializedSource(
   workspace: OwnedTempWorkspace,
   expected: string,
@@ -1175,17 +1208,10 @@ function bindMaterializedSource(
 
   if (!root?.isDirectory() || !owner || root.dev !== owner.dev || root.ino !== owner.ino) return null;
 
-  const files = new Map<string, string>();
   const sizes = new Map<string, bigint>();
+  const files = committedFileHashes(entries, blobs, sizes);
 
-  for (const entry of entries) {
-    const bytes = blobs.get(entry.oid);
-
-    if (!bytes) return null;
-    files.set(entry.path, releaseDigest(bytes));
-    sizes.set(entry.path, BigInt(bytes.length));
-  }
-
+  if (!files) return null;
   const directories = committedSourceDirectories(files);
 
   if (
@@ -1268,14 +1294,8 @@ export function readCommittedReleaseEvidence(
 ): CommittedReleaseEvidence {
   const { repositoryRoot, entries, blobs } = readCommittedReleaseTree(root, commit, linuxInstaller);
 
-  const hashes = new Map(
-    entries.map((entry) => {
-      const bytes = blobs.get(entry.oid);
-      requireRelease(bytes, 'committed Source blob is missing');
-
-      return [entry.path, releaseDigest(bytes)];
-    }),
-  );
+  const hashes = committedFileHashes(entries, blobs);
+  requireRelease(hashes, 'committed Source blob is missing');
 
   const { source_binding } = committedInventoryBinding(committedSourceDirectories(hashes), hashes);
   requireRelease(

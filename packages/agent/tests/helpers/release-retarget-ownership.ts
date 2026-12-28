@@ -165,9 +165,10 @@ const ownershipCases: RetargetCase[] = [
     async () => {
       const value = await nativePairFixture();
       write(value.root, 'packages/agent/shape/item.txt', 'directory before its same-prefix sibling');
-      write(value.root, 'packages/agent/shape.txt', 'same-prefix sibling');
+      const sharedBlob = 'same Git blob';
+      write(value.root, 'packages/agent/shape.txt', sharedBlob);
       write(value.root, 'packages/agent/coverage', 'a regular file with an excluded directory name');
-      write(value.root, 'packages/agent/shape/dist/generated.txt', 'retained but excluded from the Source binding');
+      write(value.root, 'packages/agent/shape/dist/generated.txt', sharedBlob);
       write(value.root, 'install/install.sh', '#!/bin/sh\n');
       const commit = commitFixture(value.root);
       const binding = committedFixtureBinding(value.root, commit);
@@ -212,7 +213,7 @@ const ownershipCases: RetargetCase[] = [
         });
         assert.deepEqual(directReads, []);
         assert.equal(owned.matchesSource?.(), true);
-        writeFileSync(path.join(owned.sourceRoot, 'packages/agent/shape/dist/generated.txt'), 'drift');
+        writeFileSync(path.join(owned.sourceRoot, 'packages/agent/shape/dist/generated.txt'), sharedBlob.toUpperCase());
         assert.equal(owned.matchesSource?.(), false);
       } finally {
         reader.mockRestore();
