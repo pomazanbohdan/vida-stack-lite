@@ -2255,6 +2255,30 @@ function historicalContinuationCompleted(
   ];
 }
 
+function matchesRepairJournal(row: { payload: string; digest: string }, journal: MastraSessionLedgerState): boolean {
+  const payload = canonicalJson(journal);
+
+  return row.payload === payload && row.digest === sha256Hex(payload);
+}
+
+function matchesUnissuedRepairAction(
+  journal: MastraSessionLedgerState,
+  receipt: DeliveredWorkContinuationReceipt,
+): boolean {
+  return (
+    journal.corrective_execution == null &&
+    journal.research_wave_exposure === receipt.prior_journal.research_wave_exposure &&
+    journal.items.length === 1 &&
+    journal.items[0]?.request.action_id === receipt.request.action.request.action_id &&
+    journal.items[0]?.issue_id === null &&
+    journal.items[0]?.observation === null &&
+    journal.items[0]?.host_reservation === undefined &&
+    journal.items[0]?.research_activation === undefined &&
+    journal.items[0]?.research_normalization === undefined &&
+    receipt.request.action.request.corrective_execution === undefined
+  );
+}
+
 function assertHistoricalContinuationJournal(
   receipt: DeliveredWorkContinuationReceipt,
   capture: HistoricalTerminalSynthesisCaptureReceipt,
@@ -17859,8 +17883,7 @@ export class HostStateStore {
           current.ledger &&
           current.workVersion &&
           current.ledgerVersion &&
-          journalRow.payload === canonicalJson(journal) &&
-          journalRow.digest === canonicalJsonDigest(journal)
+          matchesRepairJournal(journalRow, journal)
         )
       )
         throw new HostStateError('configured-frontier repair dependency or action identity differs');
@@ -17880,8 +17903,7 @@ export class HostStateStore {
     } else {
       if (
         !(
-          journalRow.payload === canonicalJson(journal) &&
-          journalRow.digest === canonicalJsonDigest(journal) &&
+          matchesRepairJournal(journalRow, journal) &&
           receipt.request.action.kind === 'historical_terminal_review' &&
           receipt.request.action.capture.action_id === actionId &&
           receipt.attempt === attempt &&
@@ -17896,16 +17918,7 @@ export class HostStateStore {
           journalRow.revision === receipt.journal_version.revision &&
           journalRow.digest === receipt.journal_version.digest &&
           sameJson(journal, receipt.successor_journal) &&
-          journal.corrective_execution == null &&
-          journal.research_wave_exposure === receipt.prior_journal.research_wave_exposure &&
-          journal.items.length === 1 &&
-          journal.items[0]?.request.action_id === receipt.request.action.request.action_id &&
-          journal.items[0]?.issue_id === null &&
-          journal.items[0]?.observation === null &&
-          journal.items[0]?.host_reservation === undefined &&
-          journal.items[0]?.research_activation === undefined &&
-          journal.items[0]?.research_normalization === undefined &&
-          receipt.request.action.request.corrective_execution === undefined &&
+          matchesUnissuedRepairAction(journal, receipt) &&
           current.work.execution.assignment_attempts.every(
             (attempt) => !['started', 'uncertain'].includes(attempt.status),
           ) &&
@@ -17983,6 +17996,17 @@ export class HostStateStore {
 
     requireState(isStringValue(rowPayload), 'delivered-work continuation repair plan is malformed or changed');
 
+    const validRepairAttribution = () =>
+      isStringValue(plan.repair_id) &&
+      /^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.repair_id) &&
+      isStringValue(plan.actor) &&
+      plan.actor.trim().length > 0 &&
+      plan.actor === plan.actor.trim() &&
+      plan.actor.length <= 256 &&
+      !/\p{Cc}/u.test(plan.actor) &&
+      isStringValue(plan.timestamp) &&
+      rfc3339TimestampMilliseconds(plan.timestamp) !== null;
+
     const matchesRetainedBranch = (): boolean =>
       deliveredWorkRepairRetainedReceiptMatchesBranch(rowPayload, plan.branch);
 
@@ -18011,15 +18035,7 @@ export class HostStateStore {
         plan.schema === 'DeliveredWorkContinuationIntegrityRepairPlan/v1' &&
         (plan.branch === 'historical_terminal_review' || plan.branch === 'configured_frontier') &&
         matchesRetainedBranch() &&
-        isStringValue(plan.repair_id) &&
-        /^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.repair_id) &&
-        isStringValue(plan.actor) &&
-        plan.actor.trim().length > 0 &&
-        plan.actor === plan.actor.trim() &&
-        plan.actor.length <= 256 &&
-        !/\p{Cc}/u.test(plan.actor) &&
-        isStringValue(plan.timestamp) &&
-        rfc3339TimestampMilliseconds(plan.timestamp) !== null &&
+        validRepairAttribution() &&
         inspection.schema === 'DeliveredWorkContinuationRepairInspection/v1' &&
         inspection.workspace_id === this.#workspaceId &&
         isStringValue(digest) &&

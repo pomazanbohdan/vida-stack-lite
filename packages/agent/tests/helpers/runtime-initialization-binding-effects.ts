@@ -146,7 +146,10 @@ export async function undefinedFailure(f: Binding) {
   expect(readFileSync(receiptPath)).toEqual(boundBytes);
 }
 
-export async function preEntry({ root, store, database, receiptPath }: Binding, code: 'EEXIST' | 'file_lock_timeout') {
+export async function preEntry(
+  { root, store, database, receiptPath }: Binding,
+  collisions: readonly { code: 'EEXIST' | 'file_lock_timeout' }[],
+) {
   const originalSafeExports = await originals();
   const receiptRelative = path.relative(root, receiptPath).replaceAll('\\', '/');
   const receiptBytes = readFileSync(receiptPath);
@@ -181,7 +184,7 @@ export async function preEntry({ root, store, database, receiptPath }: Binding, 
           receiptLockCalls.push({ target, label });
           lockAttempts++;
 
-          if (lockAttempts === 1) throw Object.assign(new Error('pre-entry lock collision'), { code });
+          if (lockAttempts <= collisions.length) throw collisions[lockAttempts - 1];
 
           return access.withExclusiveLockAsync(target, label, async () => {
             callbackEntries++;
@@ -247,7 +250,7 @@ export async function preEntry({ root, store, database, receiptPath }: Binding, 
     const bound = await expectAsyncReturned(() => isolated.bindRuntimeInitialization(root, store));
     expect(readFileSync(receiptPath, 'utf8')).toBe(JSON.stringify(bound, null, 2) + '\n');
 
-    expectCalls(2, 1, 1);
+    expectCalls(collisions.length + 1, 1, 1);
     expect(replacementCalls).toEqual([
       [
         receiptRelative,
@@ -260,7 +263,7 @@ export async function preEntry({ root, store, database, receiptPath }: Binding, 
     expect(await expectAsyncReturned(() => isolated.bindRuntimeInitialization(root, store))).toEqual(bound);
     expect(readFileSync(receiptPath)).toEqual(boundBytes);
 
-    expectCalls(3, 2, 1);
+    expectCalls(collisions.length + 2, 2, 1);
     expect(replacementCalls).toHaveLength(1);
     expect(database.query('SELECT * FROM agent_host_state').all()).toEqual(hostBefore);
 

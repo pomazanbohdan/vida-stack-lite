@@ -27,7 +27,7 @@ import {
   type ProjectInitializationReceipt,
 } from './config/project-initialization-record.js';
 import type { AgentRuntimeConfig } from './config/runtime-config.js';
-import { isObjectValue } from './contracts/predicate-primitives.js';
+import { isFunctionValue, isObjectValue } from './contracts/predicate-primitives.js';
 
 export type RuntimeInitializationAuthority =
   | {
@@ -132,41 +132,43 @@ async function withBindingLock<T>(
   operation: () => Promise<T>,
   deadline: number,
 ): Promise<T> {
-  let entered = false;
+  for (;;) {
+    let entered = false;
 
-  try {
-    return await access.withExclusiveLockAsync(receiptPath, 'bind runtime initialization', async () => {
-      entered = true;
+    try {
+      return await access.withExclusiveLockAsync(receiptPath, 'bind runtime initialization', async () => {
+        entered = true;
 
-      return await operation();
-    });
-  } catch (error) {
-    const code: unknown =
-      ((isObjectValue(error) && error !== null) || typeof error === 'function') && 'code' in error
-        ? error.code
-        : undefined;
+        return await operation();
+      });
+    } catch (error) {
+      const canRetry = () => {
+        const code: unknown =
+          ((isObjectValue(error) && error !== null) || isFunctionValue(error)) && 'code' in error
+            ? error.code
+            : undefined;
 
-    if (
-      entered ||
-      (!(error instanceof SafeRepositoryLockContentionError) && code !== 'file_lock_timeout' && code !== 'EEXIST') ||
-      Date.now() >= deadline
-    )
-      throw error;
-    await Bun.sleep(25);
+        return (
+          !entered &&
+          (error instanceof SafeRepositoryLockContentionError || code === 'file_lock_timeout' || code === 'EEXIST')
+        );
+      };
 
-    return withBindingLock(access, receiptPath, operation, deadline);
+      if (!canRetry() || Date.now() >= deadline) throw error;
+      await Bun.sleep(25);
+    }
   }
 }
 
 /** Retry only synchronous read admission; binding effects never enter this retry. */
 async function readInitializationWithAdmission<T>(reader: () => T, deadline: number): Promise<T> {
-  try {
-    return reader();
-  } catch (error) {
-    if (!(error instanceof SafeRepositoryLockContentionError) || Date.now() >= deadline) throw error;
-    await Bun.sleep(25);
-
-    return readInitializationWithAdmission(reader, deadline);
+  for (;;) {
+    try {
+      return reader();
+    } catch (error) {
+      if (!(error instanceof SafeRepositoryLockContentionError) || Date.now() >= deadline) throw error;
+      await Bun.sleep(25);
+    }
   }
 }
 

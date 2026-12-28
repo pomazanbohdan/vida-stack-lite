@@ -339,9 +339,14 @@ test('binding preserves a non-Error replacement failure and retries only after r
 });
 
 test.each(['EEXIST', 'file_lock_timeout'] as const)(
-  'binding retries one pre-entry %s collision and performs exactly one real receipt replacement',
+  'binding retries repeated pre-entry %s collisions and performs exactly one real receipt replacement',
   async (code) => {
-    expect(await expectAsyncReturned(() => effects.preEntry(fixture, code))).toEqual({
+    const collisions = [
+      Object.assign(new Error('pre-entry lock collision'), { code }),
+      Object.assign(() => undefined, { code }),
+    ];
+
+    expect(await expectAsyncReturned(() => effects.preEntry(fixture, collisions))).toEqual({
       ...fixture.receipt,
       workspace_binding_status: 'bound',
     });

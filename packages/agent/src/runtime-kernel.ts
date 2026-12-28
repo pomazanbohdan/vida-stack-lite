@@ -1472,6 +1472,25 @@ function requireWorkflowAssignmentRequest(request: WorkflowAssignmentRequest): v
 
 const localCorrectiveWorkContexts = new WeakMap<object, HostStateSnapshot>();
 
+function matchesCorrectiveLease(host: HostStateSnapshot, permit: WorkExecutionContext['permit']): boolean {
+  const lease = permit.lease;
+
+  return (
+    host.workVersion?.revision === permit.checkpoint_revision &&
+    host.workVersion.digest === permit.checkpoint_digest &&
+    host.ledgerVersion?.revision === lease.ledger_revision &&
+    host.work?.lease?.ticket_id === lease.ticket_id &&
+    host.work.lease.thread_id === lease.thread_id &&
+    host.work.lease.generation === lease.generation &&
+    lease.active_resources.some((resource) => resource.startsWith('file:')) &&
+    host.ledger?.tickets.some(
+      (ticket) =>
+        ticket.ticket_id === lease.ticket_id &&
+        canonicalJsonDigest(ticket.active_resources) === canonicalJsonDigest(lease.active_resources),
+    ) === true
+  );
+}
+
 function validateWorkExecutionContext(
   context: WorkExecutionContext,
   authentication: TrustedHostAuthentication,
@@ -1511,10 +1530,11 @@ function validateWorkExecutionContext(
   );
   requireCondition(
     new Set(binding.ac_ids).size === binding.ac_ids.length &&
-      new Set(binding.implementation_paths).size === binding.implementation_paths.length &&
-      new Set(binding.allowed_resources).size === binding.allowed_resources.length,
+      new Set(binding.implementation_paths).size === binding.implementation_paths.length,
     'workflow work scope contains duplicates',
   );
+  const allowed = new Set(binding.allowed_resources);
+  requireCondition(allowed.size === binding.allowed_resources.length, 'workflow work scope contains duplicates');
   requireCondition(
     binding.implementation_paths.every(safeWorkflowOwnedPath) &&
       binding.allowed_resources.every((resource) =>
@@ -1523,31 +1543,20 @@ function validateWorkExecutionContext(
     'workflow implementation path is unsafe',
   );
   const lease = permit.lease;
+  const invalidLease = 'workflow live ownership lease is blocked, expired or incomplete';
+  requireCondition(lease.blocked_resources.length === 0 && Date.parse(lease.expires_at) > Date.now(), invalidLease);
+  const active = new Set(lease.active_resources);
   requireCondition(
-    lease.blocked_resources.length === 0 &&
-      Date.parse(lease.expires_at) > Date.now() &&
-      new Set(lease.active_resources).size === lease.active_resources.length &&
-      lease.active_resources.every((resource) => binding.allowed_resources.includes(resource)),
-    'workflow live ownership lease is blocked, expired or incomplete',
+    active.size === lease.active_resources.length && lease.active_resources.every((resource) => allowed.has(resource)),
+    invalidLease,
   );
 
   if (sourceWriter)
     requireCondition(
       localCorrectiveHost
-        ? localCorrectiveHost.workVersion?.revision === permit.checkpoint_revision &&
-            localCorrectiveHost.workVersion.digest === permit.checkpoint_digest &&
-            localCorrectiveHost.ledgerVersion?.revision === lease.ledger_revision &&
-            localCorrectiveHost.work?.lease?.ticket_id === lease.ticket_id &&
-            localCorrectiveHost.work.lease.thread_id === lease.thread_id &&
-            localCorrectiveHost.work.lease.generation === lease.generation &&
-            lease.active_resources.some((resource) => resource.startsWith('file:')) &&
-            localCorrectiveHost.ledger?.tickets.some(
-              (ticket) =>
-                ticket.ticket_id === lease.ticket_id &&
-                canonicalJsonDigest(ticket.active_resources) === canonicalJsonDigest(lease.active_resources),
-            ) === true
-        : binding.implementation_paths.every((value) => lease.active_resources.includes('file:' + value)),
-      'workflow live ownership lease is blocked, expired or incomplete',
+        ? matchesCorrectiveLease(localCorrectiveHost, permit)
+        : binding.implementation_paths.every((value) => active.has('file:' + value)),
+      invalidLease,
     );
 }
 
