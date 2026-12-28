@@ -60,6 +60,7 @@ type HistoricalResearchFixtureFoundation = {
 
 type HistoricalResearchReportFixture = HistoricalResearchFixtureFoundation & {
   readonly observation: SessionBridgeObservation;
+  readonly withRationale: (rationale: string) => { result: ResearchResult; observation: SessionBridgeObservation };
   readonly result: ResearchResult;
   readonly plan: ObservedResearchRecordPlan;
   readonly recordPath: string;
@@ -420,11 +421,10 @@ function createHistoricalResearchFixtureInternal(
       evidence_refs: sourceRefs.map((entry) => entry.source_id),
     };
 
-  const result =
-    overrides.result ??
+  const buildResult = (current: SessionBridgeObservation) =>
     buildObservedResearchResult({
       config,
-      observation,
+      observation: current,
       request,
       issueId,
       activationUse,
@@ -433,6 +433,15 @@ function createHistoricalResearchFixtureInternal(
       acceptanceBytes,
       workItem,
     });
+
+  const result = overrides.result ?? buildResult(observation);
+
+  function withRationale(rationale: string) {
+    const summary = JSON.stringify({ ...output, recommendation: { ...output.recommendation, rationale } });
+    const updated = { ...observation, summary, output_digest: canonicalJsonDigest(summary) };
+
+    return { result: buildResult(updated), observation: updated };
+  }
 
   const topicSlug = String(result.topic)
       .normalize('NFKD')
@@ -508,6 +517,7 @@ function createHistoricalResearchFixtureInternal(
     workItem,
     request,
     observation,
+    withRationale,
     activationUse,
     result,
     plan,

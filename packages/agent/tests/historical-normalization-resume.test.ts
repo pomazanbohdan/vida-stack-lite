@@ -20,12 +20,9 @@ import {
   readObservedResearchResult,
   resumeHistoricalObservedResearchResult,
 } from '../src/research-decision.ts';
-import { buildObservedResearchResult } from '../src/orchestration/observed-research-result.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
 import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
-import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type HistoricalFixture = ReturnType<typeof createHistoricalResearchFixture>;
 
@@ -377,35 +374,45 @@ test('historical normalization restores both existing beforeimages after an obse
 
   const recordBefore = readFileSync(record);
   const changelogBefore = readFileSync(changelog);
-  const summaryValue: unknown = JSON.parse(f.observation.summary);
 
-  if (
-    !isRecord(summaryValue) ||
-    !isRecord(summaryValue.recommendation) ||
-    !isStringValue(summaryValue.recommendation.rationale)
-  )
-    throw new Error('historical observation fixture recommendation is malformed');
-  summaryValue.recommendation.rationale = 'The second independently verified observation changes this rationale.';
-  const summary = JSON.stringify(summaryValue);
-  const observation = { ...f.observation, summary, output_digest: canonicalJsonDigest(summary) };
-
-  const result = buildObservedResearchResult({
-    config: f.config,
-    observation,
-    request: f.request,
-    issueId: observation.issue_id,
-    activationUse: f.activationUse,
-    work: f.work,
-    scopeBytes: f.scopeBytes,
-    acceptanceBytes: f.acceptanceBytes,
-    workItem: f.workItem,
-  });
+  const { result, observation } = f.withRationale(
+    'The second independently verified observation changes this rationale.',
+  );
 
   const candidate = { ...input(f, host, { result, observation }), readCurrent: () => f.binding };
   const plan = await prepareObservedResearchRecord(candidate);
   assert.equal(plan.record_pre_sha256, createHash('sha256').update(recordBefore).digest('hex'));
   assert.equal(plan.before_digest, f.result.digest);
   assert.equal(plan.changelog_pre_sha256, createHash('sha256').update(changelogBefore).digest('hex'));
+  const original = changelogBefore.toString('utf8');
+  const atLimit = original.replace(/\n$/, '\r\n') + '\n'.repeat(4094);
+  writeFileSync(changelog, atLimit);
+  const lastSlot = await prepareObservedResearchRecord(candidate);
+  assert.equal(lastSlot.changelog_pre_sha256, createHash('sha256').update(atLimit).digest('hex'));
+
+  const pendingId = canonicalJsonDigest({
+    work_item_id: result.work_item_id,
+    logical_edit_id: 'ResearchResult/v1:' + plan.record_path,
+    operation: 'finalize',
+    before: plan.record_pre_sha256,
+    after: plan.record_sha256,
+  });
+
+  const collision = original.replace(/documentation-event-[a-f0-9]{64}/, 'documentation-event-' + pendingId);
+  assert.notEqual(collision, original);
+
+  for (const [invalid, reason] of [
+    [original.slice(0, -1), /changelog framing/],
+    [original + '{}\n', /changelog event is invalid/],
+    ['\n'.repeat(4096), /changelog exceeds bound/],
+    [collision, /reserved event/],
+  ] as const) {
+    writeFileSync(changelog, invalid);
+    await assert.rejects(() => prepareObservedResearchRecord(candidate), reason);
+    assert.equal(readFileSync(changelog, 'utf8'), invalid);
+    assert.deepEqual(readFileSync(record), recordBefore);
+  }
+
   writeFileSync(changelog, Buffer.concat([changelogBefore, Buffer.from([0xff])]));
   await assert.rejects(() => prepareObservedResearchRecord(candidate), /exact UTF-8/);
   writeFileSync(changelog, changelogBefore);

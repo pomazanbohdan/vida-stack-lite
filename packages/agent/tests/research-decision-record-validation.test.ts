@@ -1,7 +1,9 @@
+import path from 'node:path';
+import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
 import { describe, expect, test } from 'bun:test';
-import { canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
+import { canonicalJson, canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
 import type { CanonicalJsonValue, CanonicalJsonObject } from '../src/contracts/canonical-json-core.ts';
-import { validateDecisionRecord } from '../src/research-decision.ts';
+import { resolveInstructionActivation, validateDecisionRecord } from '../src/research-decision.ts';
 
 const evidence = { kind: 'Decision', id: 'evidence-1', digest: 'a'.repeat(64), pointer: 'docs/evidence.md' };
 const authority = { kind: 'agent', actor: 'agent:planner', pointer: 'docs/authority.md', proof: 'recorded' };
@@ -64,6 +66,34 @@ function refusal(overrides: CanonicalJsonObject): () => void {
 }
 
 describe('DecisionRecord input boundary', () => {
+  test.each([
+    ['business', 'user', 'user:'],
+    ['business', 'owner', 'owner:'],
+    ['technical', 'architect', 'architect:'],
+    ['technical', 'runtime_architect', 'runtime:'],
+  ] as const)('accepted %s decisions require an identity after the %s prefix', (decisionType, kind, prefix) => {
+    const business = decisionType === 'business';
+    const pointer = business ? 'QuestionCandidate/v1#question-1' : 'ArchitectDecision/v1#decision-1';
+
+    const accepted = (actor: string) =>
+      decisionRecord({
+        status: 'accepted',
+        decision_type: decisionType,
+        actor: 'owner:recorder',
+        authority: { kind, actor, pointer, proof: business ? 'HumanAnswer/v1#answer-1' : pointer },
+        options: [{ ...option, status: 'selected' }],
+        selected_option_id: option.option_id,
+        br_ids: ['BR-1'],
+        sr_ids: ['SR-1'],
+        ac_ids: ['AC-1'],
+      });
+
+    const valid = accepted(prefix + 'alice');
+    expect<object>(validateDecisionRecord(valid)).toBe(valid);
+    expect(() => validateDecisionRecord(accepted(prefix))).toThrow('not attributable');
+    expect(() => validateDecisionRecord(accepted(prefix + '   '))).toThrow('not attributable');
+  });
+
   test('a well-formed record is returned unchanged', () => {
     const record = decisionRecord({ revisit: { trigger: 'change', condition: 'the path changes' } });
 
@@ -118,4 +148,120 @@ describe('DecisionRecord input boundary', () => {
   ])('refuses invalid revisit %p', (revisit, message) => {
     expect(refusal({ revisit })).toThrow(message);
   });
+});
+
+function recordDecisionActivation(f: ReturnType<typeof createHistoricalResearchFixture>) {
+  const { work_item_id, source_revision, scope_id } = f.result;
+  const scope = { work_item_id, source_revision, scope_id };
+  const use = { risk: 'medium', phase: 'plan', lane: 'synthesizer', trigger: 'option_selection' } as const;
+
+  const resolved = resolveInstructionActivation(
+    {
+      ...scope,
+      intent: use.trigger,
+      phase: use.phase,
+      lifecycle_phase: use.phase,
+      risk: use.risk,
+      lane: use.lane,
+      contour: scope_id,
+      artifact_kind: 'decision',
+      triggers: [use.trigger],
+      required_instruction_ids: [],
+    },
+    { root: f.root, write_cache: false },
+  );
+
+  const activation = {
+    ...use,
+    use_id: 'use-' + 'd'.repeat(40),
+    required_instruction_ids: [],
+    instruction_ids: [...resolved.deterministic_order],
+    registry_digest: resolved.registry_digest,
+    source_digests: resolved.bindings.map(({ instruction_id, source_sha256 }) => ({ instruction_id, source_sha256 })),
+  };
+
+  const { digest: _digest, ...original } = f.activationUse;
+  const body = { ...original, ...activation, cache_status: resolved.cache_status };
+  f.write(f.historyPath, f.historyBytes + canonicalJson({ ...body, digest: canonicalJsonDigest(body) }) + '\n');
+
+  return activation;
+}
+
+test('business authority binds the selected question and denies duplicate checkpoint IDs', () => {
+  const f = createHistoricalResearchFixture();
+
+  try {
+    const { work_item_id, source_revision, scope_id } = f.result;
+    const scope = { work_item_id, source_revision, scope_id };
+    const activation = recordDecisionActivation(f);
+
+    const question = {
+      schema: 'QuestionCandidate/v1',
+      question_id: 'q2',
+      work_id: work_item_id,
+      source_revision,
+      targets: ['BR-1'],
+      status: 'answered',
+      decision_owner: 'user',
+      answer: {
+        outcome: 'decision',
+        selected: [option.option_id],
+        quote: 'Keep the current path',
+        actor: 'user:alice',
+        pointer: 'answers/answer-2',
+        answered_at: '2026-01-01T00:00:00Z',
+      },
+    };
+
+    const validate = (firstId: string) => {
+      const checkpoint = {
+        schema: 'WorkCheckpoint/v2',
+        protocol_version: 'agent-development-runtime/v4',
+        work_id: work_item_id,
+        source_revision,
+        scope_id,
+        revision: 2,
+        lifecycle_state: 'PLAN',
+        question_candidates: [{ ...question, question_id: firstId, status: 'open', answer: null }, question],
+      };
+
+      f.write(path.posix.join(path.posix.dirname(f.historyPath), 'resume.json'), canonicalJson(checkpoint));
+
+      const record = decisionRecord({
+        ...scope,
+        status: 'accepted',
+        decision_type: 'business',
+        actor: 'owner:recorder',
+        instruction_activation: activation,
+        authority: {
+          kind: 'user',
+          actor: question.answer.actor,
+          pointer: 'QuestionCandidate/v1#q2',
+          proof: 'HumanAnswer/v1#answer-2',
+          checkpoint_revision: 2,
+          checkpoint_digest: canonicalJsonDigest(checkpoint),
+          evidence_digest: canonicalJsonDigest(question),
+        },
+        options: [{ ...option, status: 'selected' }],
+        selected_option_id: option.option_id,
+        br_ids: ['BR-1'],
+        sr_ids: ['SR-1'],
+        ac_ids: ['AC-1'],
+        evidence_refs: [{ kind: 'Static', id: f.result.result_id, digest: f.result.digest, pointer: f.recordPath }],
+      });
+
+      return validateDecisionRecord(record, { root: f.root });
+    };
+
+    if (process.platform === 'win32') {
+      expect(() => validate('q1')).toThrow('record lock synchronous lock unavailable on Windows');
+
+      return;
+    }
+
+    expect(validate('q1').status).toBe('accepted');
+    expect(() => validate('q2')).toThrow('duplicate questions');
+  } finally {
+    f.dispose();
+  }
 });

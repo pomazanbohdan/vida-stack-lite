@@ -114,7 +114,7 @@ import {
   rfc3339TimestampMilliseconds,
 } from './contracts/public-ingress.js';
 import { isStringValue } from './contracts/predicate-primitives.js';
-import { structuredJsonValue, type CanonicalJsonValue } from './contracts/canonical-json-core.js';
+import type { CanonicalJsonValue } from './contracts/canonical-json-core.js';
 
 export {
   COMPLETENESS_STATUSES,
@@ -319,6 +319,26 @@ function validateDecisionEvidence(input: CanonicalJsonValue | undefined): Decisi
   return evidenceRefs;
 }
 
+function validateAcceptedActor(
+  decisionType: DecisionRecord['decision_type'],
+  decisionActor: string,
+  authority: DecisionAuthority,
+) {
+  const agentActor = /^(?:agent|researcher|synthesizer|web-researcher|codebase-mapper)(?:[:.-]|$)/i;
+
+  if (authority.kind === 'agent' || agentActor.test(decisionActor) || agentActor.test(authority.actor))
+    fail('agent recommendation cannot become accepted', 'GAP-DECISION-AGENT-ACCEPT-001');
+  const allowed = decisionType === 'business' ? ['user', 'owner'] : ['runtime_architect', 'architect'];
+
+  if (!allowed.includes(authority.kind))
+    fail('decision authority is not allowed for accepted decision', 'GAP-DECISION-AUTHORITY-001');
+
+  const prefix = authority.kind === 'runtime_architect' ? 'runtime:' : authority.kind + ':';
+
+  if (!authority.actor.toLowerCase().startsWith(prefix) || !authority.actor.slice(prefix.length).trim())
+    fail('decision authority actor is not attributable to its authority kind', 'GAP-DECISION-AUTHORITY-001');
+}
+
 function validateDecision(
   value: JsonRecord,
   context?: DecisionValidationContext,
@@ -399,28 +419,7 @@ function validateDecision(
     if (brIds.length === 0 || srIds.length === 0 || acIds.length === 0)
       fail('accepted decision requires BR/SR/AC bindings', 'GAP-DECISION-TRACE-001');
 
-    if (
-      authority.kind === 'agent' ||
-      /^(?:agent|researcher|synthesizer|web-researcher|codebase-mapper)(?:[:.-]|$)/i.test(decisionActor) ||
-      /^(?:agent|researcher|synthesizer|web-researcher|codebase-mapper)(?:[:.-]|$)/i.test(authority.actor)
-    )
-      fail('agent recommendation cannot become accepted', 'GAP-DECISION-AGENT-ACCEPT-001');
-    const allowed = value.decision_type === 'business' ? ['user', 'owner'] : ['runtime_architect', 'architect'];
-
-    if (!allowed.includes(authority.kind))
-      fail('decision authority is not allowed for accepted decision', 'GAP-DECISION-AUTHORITY-001');
-
-    const authorityPrefix =
-      value.decision_type === 'business'
-        ? authority.kind === 'user'
-          ? 'user:'
-          : 'owner:'
-        : authority.kind === 'runtime_architect'
-          ? 'runtime:'
-          : 'architect:';
-
-    if (!authority.actor.toLowerCase().startsWith(authorityPrefix))
-      fail('decision authority actor is not attributable to its authority kind', 'GAP-DECISION-AUTHORITY-001');
+    validateAcceptedActor(decisionType, decisionActor, authority);
     const authorityEvidence = authority.pointer + ' ' + authority.proof;
     const required = value.decision_type === 'business' ? /QuestionCandidate|HumanAnswer/i : /ArchitectDecision/i;
 
@@ -481,7 +480,7 @@ function validateAuthority(value: CanonicalJsonValue | undefined): DecisionAutho
 
   if (
     authority.checkpoint_revision !== undefined &&
-    (!Number.isInteger(authority.checkpoint_revision) || Number(authority.checkpoint_revision) < 1)
+    (!Number.isSafeInteger(authority.checkpoint_revision) || Number(authority.checkpoint_revision) < 1)
   )
     fail('authority checkpoint_revision invalid', 'GAP-DECISION-AUTHORITY-001');
 
@@ -568,16 +567,39 @@ function checkpointScopeId(checkpoint: JsonRecord): string | null {
   return isStringValue(candidate) ? candidate : null;
 }
 
+function validateAuthorityAnswer(question: JsonRecord) {
+  const status = enumValue(question.status, ['open', 'answered'], 'authority question status');
+  const answerValue = question.answer;
+
+  if (answerValue === null || answerValue === undefined) {
+    if (status === 'answered') fail('answered authority question has no answer', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
+
+    return;
+  }
+
+  const answer = asRecord(answerValue, 'authority human answer');
+  const outcome = enumValue(answer.outcome, ['decision', 'cannot_answer', 'defer'], 'authority answer outcome');
+  strings(answer.selected ?? [], 'authority answer selected', 64, 0, 256);
+  text(answer.quote, 'authority answer quote', 4096);
+  safePointer(answer.pointer, 'authority answer pointer');
+  date(answer.answered_at, 'authority answer timestamp');
+
+  if (answer.actor !== undefined) safeActor(answer.actor, 'authority answer actor');
+
+  if ((status === 'answered' && outcome !== 'decision') || (status === 'open' && outcome === 'decision'))
+    fail('authority question answer status is inconsistent', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
+}
+
 function validateAuthorityQuestionCandidates(
   checkpoint: JsonRecord,
   record: Pick<DecisionRecord, 'work_item_id' | 'source_revision'>,
-): void {
+): ReadonlyMap<string, JsonRecord> {
   const candidates = checkpoint.question_candidates;
 
   if (!Array.isArray(candidates) || candidates.length > 256)
     fail('authority checkpoint questions are missing', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
   denseArray(candidates, 'authority checkpoint questions');
-  const ids = new Set<string>();
+  const questions = new Map<string, JsonRecord>();
   candidates.forEach((item) => {
     const question = asRecord(item, 'authority question candidate');
 
@@ -585,47 +607,29 @@ function validateAuthorityQuestionCandidates(
       fail('authority question candidate schema is invalid', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
     const questionId = text(question.question_id, 'authority question_id', 256);
 
-    if (ids.has(questionId))
+    if (questions.has(questionId))
       fail('authority checkpoint contains duplicate questions', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
-    ids.add(questionId);
+    questions.set(questionId, question);
 
     if (question.work_id !== record.work_item_id || question.source_revision !== record.source_revision)
       fail('authority question candidate binding is stale or foreign', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
     strings(question.targets, 'authority question targets', 64, 1, 512);
-    const status = enumValue(question.status, ['open', 'answered'], 'authority question status');
-    const answerValue = question.answer;
-
-    if (answerValue === null || answerValue === undefined) {
-      if (status === 'answered')
-        fail('answered authority question has no answer', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
-
-      return;
-    }
-
-    const answer = asRecord(answerValue, 'authority human answer');
-    const outcome = enumValue(answer.outcome, ['decision', 'cannot_answer', 'defer'], 'authority answer outcome');
-    strings(answer.selected ?? [], 'authority answer selected', 64, 0, 256);
-    text(answer.quote, 'authority answer quote', 4096);
-    safePointer(answer.pointer, 'authority answer pointer');
-    date(answer.answered_at, 'authority answer timestamp');
-
-    if (answer.actor !== undefined) safeActor(answer.actor, 'authority answer actor');
-
-    if ((status === 'answered' && outcome !== 'decision') || (status === 'open' && outcome === 'decision'))
-      fail('authority question answer status is inconsistent', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
+    validateAuthorityAnswer(question);
   });
+
+  return questions;
 }
 
 function validateAuthorityCheckpointIdentity(
   checkpoint: JsonRecord,
   record: Pick<DecisionRecord, 'work_item_id' | 'source_revision' | 'scope_id'>,
   authority: DecisionAuthority,
-): void {
+): ReadonlyMap<string, JsonRecord> {
   if (
     checkpoint.schema !== 'WorkCheckpoint/v2' ||
     checkpoint.work_id !== record.work_item_id ||
     checkpoint.source_revision !== record.source_revision ||
-    !Number.isInteger(checkpoint.revision) ||
+    !Number.isSafeInteger(checkpoint.revision) ||
     Number(checkpoint.revision) < 1 ||
     checkpoint.protocol_version !== 'agent-development-runtime/v4' ||
     !isStringValue(checkpoint.lifecycle_state) ||
@@ -639,12 +643,13 @@ function validateAuthorityCheckpointIdentity(
   if (checkpointScopeId(checkpoint) !== record.scope_id)
     fail('authority checkpoint scope is stale or foreign', 'GAP-DECISION-AUTHORITY-001');
 
-  if (!Number.isInteger(authority.checkpoint_revision) || authority.checkpoint_revision !== Number(checkpoint.revision))
+  if (authority.checkpoint_revision !== checkpoint.revision)
     fail('authority checkpoint revision is missing or stale', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
 
   if (authority.checkpoint_digest !== digest(checkpoint))
     fail('authority checkpoint digest is missing or stale', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
-  validateAuthorityQuestionCandidates(checkpoint, record);
+
+  return validateAuthorityQuestionCandidates(checkpoint, record);
 }
 
 function validateAcceptedAuthorityEvidence(
@@ -666,27 +671,13 @@ function validateAcceptedAuthorityEvidence(
   configuredPath?: string,
 ): void {
   const checkpoint = authorityCheckpoint(root, feature, record, configuredPath);
-  validateAuthorityCheckpointIdentity(checkpoint, record, authority);
+  const questions = validateAuthorityCheckpointIdentity(checkpoint, record, authority);
 
   if (record.decision_type === 'business') {
-    if (
-      !['user', 'owner'].includes(authority.kind) ||
-      !new RegExp('^' + authority.kind + ':', 'i').test(authority.actor)
-    )
-      fail('business authority actor is not attributable', 'GAP-DECISION-AUTHORITY-001');
     const questionId = authorityFragment(authority.pointer, 'QuestionCandidate/v1', 'authority pointer');
     const answerId = authorityFragment(authority.proof, 'HumanAnswer/v1', 'authority proof');
 
-    const questionCandidates: readonly unknown[] = Array.isArray(checkpoint.question_candidates)
-      ? checkpoint.question_candidates
-      : [];
-
-    const question =
-      questionCandidates.find(
-        (item): item is JsonRecord =>
-          isPlainRecord(item) && item.schema === 'QuestionCandidate/v1' && item.question_id === questionId,
-      ) ?? null;
-
+    const question = questions.get(questionId);
     const answerValue = question?.answer;
     const answer = isPlainRecord(answerValue) ? answerValue : null;
     const targetsValue = question?.targets;
@@ -695,8 +686,6 @@ function validateAcceptedAuthorityEvidence(
 
     if (
       !question ||
-      question.work_id !== record.work_item_id ||
-      question.source_revision !== record.source_revision ||
       question.status !== 'answered' ||
       question.decision_owner !== 'user' ||
       !targets.some((target) => isStringValue(target) && trace.includes(target)) ||
@@ -707,11 +696,11 @@ function validateAcceptedAuthorityEvidence(
         'authority QuestionCandidate/HumanAnswer is missing or foreign to the decision trace',
         'GAP-DECISION-AUTHORITY-EVIDENCE-001',
       );
-    const selected = Array.isArray(answer?.selected) ? answer.selected : [];
+    const selected = Array.isArray(answer.selected) ? answer.selected : [];
 
     if (selected.length !== 1 || selected[0] !== record.selected_option_id)
       fail('authority HumanAnswer selection does not match the decision option', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
-    const answerPointer = isStringValue(answer?.pointer) ? answer.pointer : '';
+    const answerPointer = isStringValue(answer.pointer) ? answer.pointer : '';
 
     if (
       !(
@@ -723,7 +712,7 @@ function validateAcceptedAuthorityEvidence(
     )
       fail('authority HumanAnswer pointer does not match checkpoint answer', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
 
-    if (!answer || answer.actor !== authority.actor)
+    if (answer.actor !== authority.actor)
       fail('authority HumanAnswer actor does not match the approving actor', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
 
     if (authority.evidence_digest !== digest(question))
@@ -754,9 +743,6 @@ function validateAcceptedAuthorityEvidence(
       'authority ArchitectDecision statement does not match the decision record',
       'GAP-DECISION-AUTHORITY-EVIDENCE-001',
     );
-
-  if (!/^(?:architect|runtime):/i.test(authority.actor))
-    fail('technical authority actor is not attributable', 'GAP-DECISION-AUTHORITY-001');
 
   if (authority.evidence_digest !== digest(architect))
     fail('authority ArchitectDecision digest is missing or stale', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
@@ -1625,6 +1611,55 @@ function researchRecordText(value: JsonRecord | ResearchResult): string {
   return JSON.stringify(JSON.parse(canonicalJson(value)), null, 2) + '\n';
 }
 
+function observedChangeLines(current: string) {
+  if (Buffer.byteLength(current, 'utf8') > MAX_JSON_BYTES || (current !== '' && !current.endsWith('\n')))
+    fail('research changelog framing or bound changed', 'GAP-RESEARCH-DECISION-CAS-001');
+
+  const lines = current.split('\n');
+  lines.pop();
+
+  if (lines.length > MAX_CHANGELOG_EVENTS)
+    fail('research changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
+
+  return lines;
+}
+
+function parseObservedChangeEvent(line: string): JsonRecord {
+  let entry: unknown;
+
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    fail('research changelog event is invalid', 'GAP-RESEARCH-DECISION-CAS-001');
+  }
+
+  if (!validObservedResearchChangeEvent(entry) || !isPlainRecord(entry))
+    fail('research changelog event is invalid', 'GAP-RESEARCH-DECISION-CAS-001');
+
+  return asRecord(entry, 'research changelog event');
+}
+
+function validatePendingChange(
+  changelogBefore: string | null,
+  changelogAfter: string,
+  recordAfter: string,
+  event: DocumentationChangeEvent,
+) {
+  const lines = observedChangeLines(changelogBefore ?? '');
+
+  if (
+    lines.length >= MAX_CHANGELOG_EVENTS ||
+    Buffer.byteLength(recordAfter, 'utf8') > MAX_JSON_BYTES ||
+    Buffer.byteLength(changelogAfter, 'utf8') > MAX_JSON_BYTES
+  )
+    fail('research record or changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
+
+  for (const line of lines) {
+    if (line && parseObservedChangeEvent(line).event_id === event.event_id)
+      fail('research changelog reserved event differs or is duplicated', 'GAP-RESEARCH-DECISION-CAS-001');
+  }
+}
+
 function observedResearchBytes(context: ObservedResearchContext) {
   const { root, feature, kind, value, relative, access } = context;
   const recordBefore = readObservedText(access, relative, 'research record');
@@ -1646,14 +1681,7 @@ function observedResearchBytes(context: ObservedResearchContext) {
   const recordAfter = researchRecordText(value);
   const event = researchChangeEventFromBytes(value, prior ? 'finalize' : 'init', recordBefore, recordAfter, relative);
   const changelogAfter = (changelogBefore ?? '') + canonicalJson(event) + '\n';
-  const eventCount = changelogBefore ? changelogBefore.split(/\r?\n/).filter(Boolean).length : 0;
-
-  if (
-    eventCount >= MAX_CHANGELOG_EVENTS ||
-    Buffer.byteLength(recordAfter, 'utf8') > MAX_JSON_BYTES ||
-    Buffer.byteLength(changelogAfter, 'utf8') > MAX_JSON_BYTES
-  )
-    fail('research record or changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
+  validatePendingChange(changelogBefore, changelogAfter, recordAfter, event);
 
   return { recordBefore, changelogBefore, recordAfter, changelogAfter, priorDigest };
 }
@@ -1688,8 +1716,7 @@ export async function prepareObservedResearchRecord(
 function observedResearchChangelogExtension(bytes: string | null, plan: ObservedResearchRecordPlan, value: JsonRecord) {
   const current = bytes ?? '';
 
-  if (Buffer.byteLength(current, 'utf8') > MAX_JSON_BYTES || (current !== '' && !current.endsWith('\n')))
-    fail('research changelog framing or bound changed', 'GAP-RESEARCH-DECISION-CAS-001');
+  const lines = observedChangeLines(current);
 
   const event = researchChangeEvent(
     value,
@@ -1699,11 +1726,8 @@ function observedResearchChangelogExtension(bytes: string | null, plan: Observed
     plan.record_path,
   );
 
-  const eventLine = canonicalJson(event) + '\n';
-  const lines = current.split('\n');
-
-  if (lines.length - 1 > MAX_CHANGELOG_EVENTS)
-    fail('research changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
+  const eventJson = canonicalJson(event);
+  const eventLine = eventJson + '\n';
   let offset = 0;
   let present = false;
   let eventOffset = -1;
@@ -1719,26 +1743,12 @@ function observedResearchChangelogExtension(bytes: string | null, plan: Observed
 
   matchPrefix();
 
-  for (const line of lines.slice(0, -1)) {
+  for (const line of lines) {
     if (line !== '') {
-      let entry: unknown;
-
-      try {
-        entry = JSON.parse(line);
-      } catch {
-        fail('research changelog event is invalid', 'GAP-RESEARCH-DECISION-CAS-001');
-      }
-
-      if (!validObservedResearchChangeEvent(entry))
-        fail('research changelog event is invalid', 'GAP-RESEARCH-DECISION-CAS-001');
-
-      if (!isPlainRecord(entry)) fail('research changelog event is invalid', 'GAP-RESEARCH-DECISION-CAS-001');
-      structuredJsonValue(entry);
-      // SAFETY: structuredJsonValue proved the changelog entry canonical-JSON; claimed JsonRecord below.
-      const item = entry as JsonRecord;
+      const item = parseObservedChangeEvent(line);
 
       if (item.event_id === event.event_id) {
-        if (present || canonicalJson(item) !== canonicalJson(event))
+        if (present || canonicalJson(item) !== eventJson)
           fail('research changelog reserved event differs or is duplicated', 'GAP-RESEARCH-DECISION-CAS-001');
         present = true;
         eventOffset = offset;
