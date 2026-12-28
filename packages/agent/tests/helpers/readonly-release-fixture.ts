@@ -3,7 +3,10 @@ import path from 'node:path';
 import type { loadRuntimeConfig } from '../../src/config/runtime-config.ts';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
-import { executeDocumentationClearOperation } from '../../src/documentation/clear.ts';
+import {
+  executeDocumentationClearOperation,
+  produceDocumentationClearCheckpoint,
+} from '../../src/documentation/clear.ts';
 import type { HostStateStore, WorkIdentity, WorkState } from '../../src/host-state.ts';
 import { acquireLocalSourceWriterLease } from '../../src/orchestration/local-work-admission.ts';
 import type { suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
@@ -155,7 +158,43 @@ export function markFixtureDelivered(
   return input;
 }
 
-export async function clearContextFor(workId: string, ctx: Pick<ReadonlyReleaseContext, 'root'>) {
+async function prepareFollowUpClear(input: Parameters<typeof executeDocumentationClearOperation>[0]) {
+  const persist = async (checkpoint: ReturnType<typeof produceDocumentationClearCheckpoint>) => {
+    if (checkpoint.status !== 'pass') throw new Error('CLEAR fixture blocked: ' + checkpoint.gaps.join(', '));
+    const file = `.agent/work/${input.work_id}/documentation-${checkpoint.phase}-0001.v1.json`;
+    await writeFile(path.join(input.repository_root, file), JSON.stringify(checkpoint, null, 2) + '\n', {
+      flag: 'wx',
+      mode: 0o600,
+    });
+
+    return file;
+  };
+
+  const baseline = produceDocumentationClearCheckpoint({ ...input, cycle: 1, phase: 'baseline' });
+  const baselinePath = await persist(baseline);
+
+  const closeout = produceDocumentationClearCheckpoint({
+    ...input,
+    cycle: 1,
+    phase: 'closeout',
+    baseline,
+    baseline_path: baselinePath,
+  });
+
+  const file = await persist(closeout);
+  const verified = await executeDocumentationClearOperation(input, 'verify');
+
+  if (verified.status !== 'verified' || verified.path !== file || verified.checkpoint_digest !== closeout.digest)
+    throw new Error('CLEAR fixture differs from the verified closeout');
+
+  return { ...verified, status: closeout.status, clear_id: closeout.clear_id };
+}
+
+export async function clearContextFor(
+  workId: string,
+  ctx: Pick<ReadonlyReleaseContext, 'root'>,
+  mode: 'publish' | 'follow-up',
+) {
   const { root } = ctx;
 
   const write = async (relative: string, content: string | Uint8Array) => {
@@ -222,6 +261,10 @@ export async function clearContextFor(workId: string, ctx: Pick<ReadonlyReleaseC
     }) + '\n',
   );
   const input = { ...context, source_revision: 'source', scope_paths: ['src/task.ts'] };
+
+  // Exercise native publication once. Each subsequent Work starts its own verified cycle.
+  if (mode === 'follow-up') return { context, closeout: await prepareFollowUpClear(input) };
+
   await executeDocumentationClearOperation(input, 'baseline');
   const closeout = await executeDocumentationClearOperation(input, 'closeout');
   const record = parseJsonRecord(await readFile(path.join(root, closeout.path), 'utf8'));

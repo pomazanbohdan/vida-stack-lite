@@ -127,7 +127,7 @@ describe('host SQLite governance persistence', () => {
 });
 
 test('ten quiescent same-thread follow-ups release only their prior exact claim without Runtime acceptance', async () => {
-  let clear = await clearContextFor('work', { root });
+  let clear = await clearContextFor('work', { root }, 'publish');
   commitHostState(markFixtureDelivered(fixture(), clear.closeout));
   let currentId = 'work';
 
@@ -160,7 +160,7 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
     ).toBe('released');
     expect(suspendLocalWork(request).workVersion).toEqual(suspended.workVersion);
     const nextId = `work-${index}`;
-    clear = await clearContextFor(nextId, { root });
+    clear = await clearContextFor(nextId, { root }, 'follow-up');
     const admission = includeExistingLedger(markFixtureDelivered(fixture(nextId), clear.closeout), suspended.ledger);
     admission.expectedLedger = suspended.ledgerVersion;
     commitHostState(admission);
@@ -171,7 +171,7 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
   expect(latest.ledger.operations.filter((entry) => entry.kind === 'release')).toHaveLength(10);
   expect(latest.ledger.claims.filter((entry) => entry.status === 'active')).toHaveLength(1);
   expect(latest.ledger.tickets.filter((entry) => entry.status === 'active')).toHaveLength(1);
-  // Ten real CLEAR baseline/closeout cycles share a finite integration budget under the full suite.
+  // Native publication and ten verified follow-ups share the integration timeout.
 }, 120_000);
 
 test('completed readonly owner release closes an expired exact lease without phase or rights change', async () => {
