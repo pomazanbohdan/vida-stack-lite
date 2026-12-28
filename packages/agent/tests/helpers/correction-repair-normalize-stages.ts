@@ -165,6 +165,12 @@ function normalizeCorrectionStage(f: PreparedCorrectionFixture, deadline: number
     result: null,
     result_digest: null,
   });
+  const authorizationReceipt = recordAt(recordAt(terminalReservation, 'authorization'), 'receipt');
+  const originalGeneration = requiredValue(authorizationReceipt.maintenanceGeneration, 'Authorization generation');
+  authorizationReceipt.maintenanceGeneration = originalGeneration === 1 ? 2 : 1;
+  const mismatchedGenerationJournal = structuredClone(terminalAuthorizationJournal);
+  authorizationReceipt.maintenanceGeneration = originalGeneration;
+
   const legacyCompletedAttempt = parseJsonRecord(canonicalJson(completedAttempt));
   stripFixtureAssignmentAuthority(legacyCompletedAttempt);
   recordAt(terminalReservation, 'receipt').attempt = legacyCompletedAttempt;
@@ -187,6 +193,7 @@ function normalizeCorrectionStage(f: PreparedCorrectionFixture, deadline: number
     retainedRows,
     rows,
     schema,
+    mismatchedGenerationJournal,
     terminalAuthorizationJournal,
     unboundJournal,
   };

@@ -15347,7 +15347,195 @@ export class HostStateStore {
         }
       >();
 
-      if (kind === 'correction-generation') {
+      const readInterruptedJournal = (work: WorkState, journalRow: JournalRow) => {
+        requireState(
+          canonicalJsonDigest(JSON.parse(journalRow.payload)) === journalRow.digest,
+          'repair journal preimage integrity differs',
+        );
+        const journal = parseCorrectionRepairJournal(JSON.parse(journalRow.payload));
+        requireState(
+          journal.schema === 'MastraSessionLedger/v1' &&
+            journal.workspace_id === this.#workspaceId &&
+            journal.work_id === work.binding.lifecycle_work_id &&
+            journal.attempt === journalRow.attempt &&
+            journal.run_id === work.execution.run_id &&
+            journal.source_scope?.schema === 'ScopedSourceSnapshot/v1' &&
+            journal.source_scope.digest === work.binding.work_source_revision &&
+            journal.source_scope.digest ===
+              canonicalJsonDigest({
+                schema: journal.source_scope.schema,
+                entries: journal.source_scope.entries,
+              }),
+          'repair journal identity differs',
+        );
+
+        return journal;
+      };
+
+      const findInterruptedReservation = (work: WorkState, attempt: AssignmentAttempt) => {
+        const matches: {
+          journal: MastraSessionLedgerState;
+          item: JournalRepairPreimage['items'][number];
+        }[] = [];
+
+        for (const journalRow of journals) {
+          if (journalRow.work_id !== work.binding.lifecycle_work_id) continue;
+          const journal = readInterruptedJournal(work, journalRow);
+
+          for (const item of journalItems(journal)) {
+            const reservation = item.host_reservation;
+
+            if (reservation?.receipt.attempt.attempt_id === attempt.attempt_id) {
+              matches.push({ journal, item });
+            }
+          }
+        }
+
+        requireState(matches.length === 1, 'interrupted repair requires one exact issued reservation');
+
+        return matches[0]!;
+      };
+
+      const captureInterruptedReservation = (row: Row, work: WorkState, attempt: AssignmentAttempt) => {
+        const { item, journal } = findInterruptedReservation(work, attempt),
+          reservation = item.host_reservation!,
+          authorization = reservation.authorization;
+
+        const matchesIssuedAction = () =>
+          isStringValue(item.issue_id) &&
+          item.issue_id.length > 0 &&
+          item.observation === null &&
+          reservation.schema === 'WorkflowSessionReservation/v1' &&
+          item.request.schema === 'VidaSessionRequest/v1' &&
+          item.request.action_id ===
+            canonicalJsonDigest({
+              context: {
+                work_id: work.binding.lifecycle_work_id,
+                attempt: journal.attempt,
+                scope_digest: work.binding.work_source_revision,
+              },
+              workflow_id: work.binding.workflow_id,
+              wave_index: item.request.wave_index,
+              stage_id: attempt.stage_id,
+              assignment_index: attempt.assignment_index,
+            });
+
+        const matchesReservation = () =>
+          canonicalJson(normalizeAttempt(reservation.receipt.attempt)) === canonicalJson(attempt) &&
+          identityKey(reservation.receipt.identity) === row.id &&
+          reservation.receipt.maintenanceGeneration === maintenanceGeneration &&
+          reservation.requestDigest === attempt.request_digest;
+
+        const matchesOriginalRequest = () =>
+          item.request.run_id === work.execution.run_id &&
+          item.request.workflow_id === work.binding.workflow_id &&
+          item.request.config_digest === work.binding.config_digest &&
+          item.request.scope_digest === work.binding.work_source_revision &&
+          item.request.stage_id === attempt.stage_id &&
+          item.request.assignment_index === attempt.assignment_index &&
+          !item.request.corrective_execution &&
+          !journal.corrective_execution;
+
+        const matchesRetainedApproval = () =>
+          authorization?.approval?.status === 'commit_unknown' &&
+          authorization.approval.attempt_id === attempt.attempt_id &&
+          authorization.receipt.identity &&
+          identityKey(authorization.receipt.identity) === row.id &&
+          authorization.receipt.maintenanceGeneration === maintenanceGeneration &&
+          canonicalJson(normalizeAttempt(authorization.receipt.attempt)) === canonicalJson(attempt) &&
+          sameJson(authorization.receipt.workVersion, reservation.receipt.workVersion);
+
+        requireState(
+          matchesIssuedAction() &&
+            matchesReservation() &&
+            matchesOriginalRequest() &&
+            matchesRetainedApproval() &&
+            canonicalJson(attempt.lease) === canonicalJson(work.lease) &&
+            reservation.approvalAction === 'source.write' &&
+            reservation.request.workItemId === work.binding.lifecycle_work_id &&
+            reservation.request.stageId === item.request.stage_id &&
+            reservation.request.assignmentIndex === item.request.assignment_index,
+          'interrupted repair issue, authorization, or owner binding differs',
+        );
+
+        const assertInvocation = () => {
+          const invocation = reservation.invocation;
+
+          const matchesInvocationContext = () =>
+            invocation &&
+            invocation.configDigest === work.binding.config_digest &&
+            invocation.workflowId === work.binding.workflow_id &&
+            invocation.teamId === work.binding.team_id &&
+            invocation.profile.mutation_scope === 'repository_source' &&
+            invocation.profile.egress_policy === 'none' &&
+            sameJson(invocation.workContext.binding, work.binding);
+
+          requireState(
+            matchesInvocationContext() &&
+              reservation.request.configDigest === work.binding.config_digest &&
+              reservation.request.workflowId === work.binding.workflow_id &&
+              reservation.request.teamId === work.binding.team_id &&
+              invocation.stage.id === attempt.stage_id &&
+              invocation.assignmentIndex === attempt.assignment_index &&
+              sameJson(reservation.request.input, invocation.input) &&
+              recordField(invocation.input, 'bindings_manifest_ref') === item.request.bindings_manifest_ref &&
+              attempt.request_digest ===
+                canonicalJsonDigest({
+                  binding: invocation.workContext.binding,
+                  operation_digest: canonicalJsonDigest(invocation.operation),
+                  stage_id: invocation.stage.id,
+                  assignment_index: invocation.assignmentIndex,
+                  role_instruction_digest: invocation.roleInstructionDigest,
+                  input: invocation.input,
+                }),
+            'interrupted repair original invocation binding differs',
+          );
+        };
+
+        const assertApproval = () => {
+          const approval = authorization!.approval!;
+
+          const originalApprovalFields = {
+            store_id: approval.store_id,
+            action: 'source.write',
+            identity: reservation.receipt.identity,
+            config_digest: work.binding.config_digest,
+            workflow_id: work.binding.workflow_id,
+            stage_id: attempt.stage_id,
+            assignment_id: attempt.assignment_id,
+            assignment_index: attempt.assignment_index,
+            request_digest: attempt.request_digest,
+            attempt_id: attempt.attempt_id,
+            lease: attempt.lease,
+          };
+
+          requireState(
+            approval.binding.operation_hash === canonicalJsonDigest(originalApprovalFields) &&
+              approval.binding.stage_id === attempt.stage_id &&
+              approval.binding.tenant === work.binding.repository_id &&
+              work.binding.project_ids.includes(approval.binding.project),
+            'interrupted repair original approval binding differs',
+          );
+        };
+
+        assertInvocation();
+        assertApproval();
+
+        const unknownIssuedItems = journals
+          .filter((entry) => entry.work_id === work.binding.lifecycle_work_id)
+          .flatMap((entry) => journalItems(parseCorrectionRepairJournal(JSON.parse(entry.payload))))
+          .filter((entry) => entry.issue_id !== null && entry.observation === null);
+
+        requireState(
+          unknownIssuedItems.length === 1 && canonicalJson(unknownIssuedItems[0]) === canonicalJson(item),
+          'interrupted repair has another issued unknown journal item',
+        );
+        unknownRepair.set(attempt.attempt_id, { work, authorization: authorization! });
+      };
+
+      const collectInterruptedRepairs = () => {
+        if (kind !== 'correction-generation') return;
+
         for (const row of works) {
           const workValue: unknown = JSON.parse(row.payload);
 
@@ -15373,158 +15561,11 @@ export class HostStateStore {
               attempt.reconciliation === null,
             'only an original started unknown assignment can use the interrupted repair exception',
           );
-
-          const matches: {
-            journal: MastraSessionLedgerState;
-            item: JournalRepairPreimage['items'][number];
-          }[] = [];
-
-          for (const journalRow of journals) {
-            if (journalRow.work_id !== work.binding.lifecycle_work_id) continue;
-            requireState(
-              canonicalJsonDigest(JSON.parse(journalRow.payload)) === journalRow.digest,
-              'repair journal preimage integrity differs',
-            );
-            const journal = parseCorrectionRepairJournal(JSON.parse(journalRow.payload));
-            requireState(
-              journal.schema === 'MastraSessionLedger/v1' &&
-                journal.workspace_id === this.#workspaceId &&
-                journal.work_id === work.binding.lifecycle_work_id &&
-                journal.attempt === journalRow.attempt &&
-                journal.run_id === work.execution.run_id &&
-                journal.source_scope?.schema === 'ScopedSourceSnapshot/v1' &&
-                journal.source_scope.digest === work.binding.work_source_revision &&
-                journal.source_scope.digest ===
-                  canonicalJsonDigest({
-                    schema: journal.source_scope.schema,
-                    entries: journal.source_scope.entries,
-                  }),
-              'repair journal identity differs',
-            );
-
-            for (const item of journalItems(journal)) {
-              const reservation = item.host_reservation;
-
-              if (reservation?.receipt.attempt.attempt_id === attempt.attempt_id) {
-                matches.push({ journal, item });
-              }
-            }
-          }
-
-          requireState(matches.length === 1, 'interrupted repair requires one exact issued reservation');
-
-          const match = matches[0]!,
-            { item, journal } = match,
-            reservation = item.host_reservation!,
-            authorization = reservation.authorization;
-
-          requireState(
-            isStringValue(item.issue_id) &&
-              item.issue_id.length > 0 &&
-              item.observation === null &&
-              reservation.schema === 'WorkflowSessionReservation/v1' &&
-              item.request.schema === 'VidaSessionRequest/v1' &&
-              item.request.action_id ===
-                canonicalJsonDigest({
-                  context: {
-                    work_id: work.binding.lifecycle_work_id,
-                    attempt: journal.attempt,
-                    scope_digest: work.binding.work_source_revision,
-                  },
-                  workflow_id: work.binding.workflow_id,
-                  wave_index: item.request.wave_index,
-                  stage_id: attempt.stage_id,
-                  assignment_index: attempt.assignment_index,
-                }) &&
-              canonicalJson(normalizeAttempt(reservation.receipt.attempt)) === canonicalJson(attempt) &&
-              identityKey(reservation.receipt.identity) === row.id &&
-              reservation.receipt.maintenanceGeneration === maintenanceGeneration &&
-              reservation.requestDigest === attempt.request_digest &&
-              item.request.run_id === work.execution.run_id &&
-              item.request.workflow_id === work.binding.workflow_id &&
-              item.request.config_digest === work.binding.config_digest &&
-              item.request.scope_digest === work.binding.work_source_revision &&
-              item.request.stage_id === attempt.stage_id &&
-              item.request.assignment_index === attempt.assignment_index &&
-              !item.request.corrective_execution &&
-              !journal.corrective_execution &&
-              authorization?.approval?.status === 'commit_unknown' &&
-              authorization.approval.attempt_id === attempt.attempt_id &&
-              authorization.receipt.identity &&
-              identityKey(authorization.receipt.identity) === row.id &&
-              authorization.receipt.maintenanceGeneration === maintenanceGeneration &&
-              canonicalJson(normalizeAttempt(authorization.receipt.attempt)) === canonicalJson(attempt) &&
-              sameJson(authorization.receipt.workVersion, reservation.receipt.workVersion) &&
-              canonicalJson(attempt.lease) === canonicalJson(work.lease) &&
-              reservation.approvalAction === 'source.write' &&
-              reservation.request.workItemId === work.binding.lifecycle_work_id &&
-              reservation.request.stageId === item.request.stage_id &&
-              reservation.request.assignmentIndex === item.request.assignment_index,
-            'interrupted repair issue, authorization, or owner binding differs',
-          );
-          const invocation = reservation.invocation;
-          requireState(
-            invocation &&
-              invocation.configDigest === work.binding.config_digest &&
-              invocation.workflowId === work.binding.workflow_id &&
-              invocation.teamId === work.binding.team_id &&
-              invocation.profile.mutation_scope === 'repository_source' &&
-              invocation.profile.egress_policy === 'none' &&
-              sameJson(invocation.workContext.binding, work.binding) &&
-              reservation.request.configDigest === work.binding.config_digest &&
-              reservation.request.workflowId === work.binding.workflow_id &&
-              reservation.request.teamId === work.binding.team_id &&
-              invocation.stage.id === attempt.stage_id &&
-              invocation.assignmentIndex === attempt.assignment_index &&
-              sameJson(reservation.request.input, invocation.input) &&
-              recordField(invocation.input, 'bindings_manifest_ref') === item.request.bindings_manifest_ref &&
-              attempt.request_digest ===
-                canonicalJsonDigest({
-                  binding: invocation.workContext.binding,
-                  operation_digest: canonicalJsonDigest(invocation.operation),
-                  stage_id: invocation.stage.id,
-                  assignment_index: invocation.assignmentIndex,
-                  role_instruction_digest: invocation.roleInstructionDigest,
-                  input: invocation.input,
-                }),
-            'interrupted repair original invocation binding differs',
-          );
-          const approval = authorization!.approval!;
-
-          const originalApprovalFields = {
-            store_id: approval.store_id,
-            action: 'source.write',
-            identity: reservation.receipt.identity,
-            config_digest: work.binding.config_digest,
-            workflow_id: work.binding.workflow_id,
-            stage_id: attempt.stage_id,
-            assignment_id: attempt.assignment_id,
-            assignment_index: attempt.assignment_index,
-            request_digest: attempt.request_digest,
-            attempt_id: attempt.attempt_id,
-            lease: attempt.lease,
-          };
-
-          requireState(
-            approval.binding.operation_hash === canonicalJsonDigest(originalApprovalFields) &&
-              approval.binding.stage_id === attempt.stage_id &&
-              approval.binding.tenant === work.binding.repository_id &&
-              work.binding.project_ids.includes(approval.binding.project),
-            'interrupted repair original approval binding differs',
-          );
-
-          const unknownIssuedItems = journals
-            .filter((entry) => entry.work_id === work.binding.lifecycle_work_id)
-            .flatMap((entry) => journalItems(parseCorrectionRepairJournal(JSON.parse(entry.payload))))
-            .filter((entry) => entry.issue_id !== null && entry.observation === null);
-
-          requireState(
-            unknownIssuedItems.length === 1 && canonicalJson(unknownIssuedItems[0]) === canonicalJson(item),
-            'interrupted repair has another issued unknown journal item',
-          );
-          unknownRepair.set(attempt.attempt_id, { work, authorization: authorization! });
+          captureInterruptedReservation(row, work, attempt);
         }
-      }
+      };
+
+      collectInterruptedRepairs();
 
       const states = works.map((row) => {
         const before = decodeWorkPreimage(JSON.parse(row.payload));
@@ -15570,17 +15611,18 @@ export class HostStateStore {
         return { row, before, current };
       });
 
-      const loadedLedger = this.#load('ledger', 'shared');
-      const ledger: CoordinationLedger | null = loadedLedger?.schema === 'CoordinationLedger/v1' ? loadedLedger : null;
+      const matchesInterruptedClaim = (ticket: CoordinationTicket, activeClaims: CoordinationLedger['claims']) =>
+        activeClaims.length === 1 &&
+        activeClaims[0]!.ticket_id === ticket.ticket_id &&
+        ticket.claim_ids.includes(activeClaims[0]!.claim_id) &&
+        activeClaims[0]!.work_id === ticket.work_id &&
+        activeClaims[0]!.thread_id === ticket.thread_id &&
+        activeClaims[0]!.generation === ticket.generation &&
+        sameCoordinationStrings(activeClaims[0]!.resources, ticket.active_resources) &&
+        ticket.active_resources.some((resource) => resource.startsWith('file:')) &&
+        ticket.exclusive_resources.some((resource) => resource.startsWith('file:'));
 
-      if (kind === 'request-transition' || unknownRepair.size === 0) {
-        requireState(
-          kind === 'request-transition' || !ledger?.claims.some((claim) => claim.status === 'active'),
-          'repair requires released ownership claims',
-        );
-      } else {
-        if (!(unknownRepair.size === 1 && ledger)) throw new HostStateError('interrupted repair owner is ambiguous');
-
+      const assertInterruptedOwner = (ledger: CoordinationLedger) => {
         const [entry] = [...unknownRepair.values()],
           work = entry!.work,
           lease = work.lease,
@@ -15598,15 +15640,7 @@ export class HostStateStore {
             sameCoordinationStrings(ticket.project_ids, work.binding.project_ids) &&
             ticket.thread_id === lease.thread_id &&
             ticket.generation === lease.generation &&
-            activeClaims.length === 1 &&
-            activeClaims[0]!.ticket_id === ticket.ticket_id &&
-            ticket.claim_ids.includes(activeClaims[0]!.claim_id) &&
-            activeClaims[0]!.work_id === ticket.work_id &&
-            activeClaims[0]!.thread_id === ticket.thread_id &&
-            activeClaims[0]!.generation === ticket.generation &&
-            sameCoordinationStrings(activeClaims[0]!.resources, ticket.active_resources) &&
-            ticket.active_resources.some((resource) => resource.startsWith('file:')) &&
-            ticket.exclusive_resources.some((resource) => resource.startsWith('file:'))
+            matchesInterruptedClaim(ticket, activeClaims)
           )
         )
           throw new HostStateError('interrupted repair source owner claim differs');
@@ -15620,59 +15654,153 @@ export class HostStateStore {
           ),
           'earlier FIFO Source owner is waiting for the resource',
         );
-      }
+      };
 
-      const governance = this.#database
-        .query<{ store_id: string; kind: string; record_key: string }, [string]>(
-          'SELECT store_id,kind,record_key FROM agent_host_governance WHERE workspace_id=?',
-        )
-        .all(this.#workspaceId);
+      const readRepairLedger = () => {
+        const loadedLedger = this.#load('ledger', 'shared');
 
-      let matchedUnknownGovernance = 0;
+        const ledger: CoordinationLedger | null =
+          loadedLedger?.schema === 'CoordinationLedger/v1' ? loadedLedger : null;
 
-      for (const record of governance) {
-        requireState(record.kind === 'operation' || record.kind === 'approval', 'repair governance kind invalid');
+        if (kind === 'request-transition' || unknownRepair.size === 0) {
+          requireState(
+            kind === 'request-transition' || !ledger?.claims.some((claim) => claim.status === 'active'),
+            'repair requires released ownership claims',
+          );
+        } else {
+          if (!(unknownRepair.size === 1 && ledger)) throw new HostStateError('interrupted repair owner is ambiguous');
+          assertInterruptedOwner(ledger);
+        }
 
-        const current = this.#governanceRead(record.store_id, record.kind, record.record_key),
-          matchingUnknown = [...unknownRepair.values()].some(({ authorization }) => {
-            const approval = authorization?.approval;
+        return ledger;
+      };
 
-            return (
-              record.kind === 'approval' &&
-              approval?.status === 'commit_unknown' &&
-              record.store_id === approval.store_id &&
-              record.record_key === canonicalJsonDigest(approval.binding) &&
-              current?.record &&
-              canonicalJson(current.record) === canonicalJson(approval)
-            );
-          });
+      const readRepairGovernance = () => {
+        const governance = this.#database
+          .query<{ store_id: string; kind: string; record_key: string }, [string]>(
+            'SELECT store_id,kind,record_key FROM agent_host_governance WHERE workspace_id=?',
+          )
+          .all(this.#workspaceId);
 
-        if (matchingUnknown) matchedUnknownGovernance++;
+        let matchedUnknownGovernance = 0;
+
+        for (const record of governance) {
+          requireState(record.kind === 'operation' || record.kind === 'approval', 'repair governance kind invalid');
+
+          const current = this.#governanceRead(record.store_id, record.kind, record.record_key),
+            matchingUnknown = [...unknownRepair.values()].some(({ authorization }) => {
+              const approval = authorization?.approval;
+
+              return (
+                record.kind === 'approval' &&
+                approval?.status === 'commit_unknown' &&
+                record.store_id === approval.store_id &&
+                record.record_key === canonicalJsonDigest(approval.binding) &&
+                current?.record &&
+                canonicalJson(current.record) === canonicalJson(approval)
+              );
+            });
+
+          if (matchingUnknown) matchedUnknownGovernance++;
+          requireState(
+            current?.record.status !== 'reserved' && (current?.record.status !== 'commit_unknown' || matchingUnknown),
+            'repair requires settled or exact retained unknown governance',
+          );
+        }
+
         requireState(
-          current?.record.status !== 'reserved' && (current?.record.status !== 'commit_unknown' || matchingUnknown),
-          'repair requires settled or exact retained unknown governance',
+          matchedUnknownGovernance === unknownRepair.size,
+          'interrupted repair retained approval governance is missing or duplicated',
         );
+
+        return governance;
+      };
+
+      const ledger = readRepairLedger();
+      const governance = readRepairGovernance();
+
+      const journalHosts = new Map<string, WorkState>();
+
+      for (const { current } of states) {
+        const id = current.binding.lifecycle_work_id;
+
+        if (!journalHosts.has(id)) journalHosts.set(id, current);
       }
 
-      requireState(
-        matchedUnknownGovernance === unknownRepair.size,
-        'interrupted repair retained approval governance is missing or duplicated',
-      );
+      const journalHost = (workId: string, runId: string) => {
+        const host = journalHosts.get(workId);
+
+        if (!(host && host.execution.run_id === runId))
+          throw new HostStateError('repair journal/Host identity differs');
+
+        return host;
+      };
+
+      const startedAttempt = (attempt: AssignmentAttempt) => ({
+        ...attempt,
+        status: 'started',
+        result: null,
+        result_digest: null,
+      });
+
+      const verifyReservationAuthority = (
+        authorization: WorkflowAttemptApprovalAuthorization | undefined,
+        reservation: ReservationRepairPreimage,
+        attempt: AssignmentAttempt,
+      ) => {
+        requireState(
+          !authorization ||
+            (sameJson(authorization.receipt.identity, reservation.receipt.identity) &&
+              authorization.receipt.maintenanceGeneration === reservation.receipt.maintenanceGeneration &&
+              (sameJson(authorization.receipt.attempt, attempt) ||
+                sameJson(authorization.receipt.attempt, startedAttempt(attempt)))),
+          'repair authorization receipt differs from its reservation',
+        );
+      };
+
+      const retainedUnknown = (
+        item: JournalItemRepairPreimage,
+        actual: AssignmentAttempt,
+        authorization: WorkflowAttemptApprovalAuthorization | undefined,
+      ) =>
+        actual.status === 'started' &&
+        item.issue_id !== null &&
+        item.observation === null &&
+        authorization !== undefined &&
+        canonicalJson(authorization.receipt.attempt) === canonicalJson(actual) &&
+        authorization.approval?.status === 'commit_unknown' &&
+        authorization.approval.attempt_id === actual.attempt_id;
+
+      const matchesHostAttempt = (
+        actual: AssignmentAttempt | undefined,
+        attempt: AssignmentAttempt,
+        item: JournalItemRepairPreimage,
+        interrupted: boolean,
+        authorization: WorkflowAttemptApprovalAuthorization | undefined,
+      ) =>
+        Boolean(
+          actual &&
+          (sameJson(actual, attempt) || (actual.status === 'completed' && sameJson(attempt, startedAttempt(actual)))) &&
+          ((actual.status === 'completed' &&
+            item.observation?.host_attempt_id === attempt.attempt_id &&
+            actual.result_digest === canonicalJsonDigest(item.observation)) ||
+            (interrupted && retainedUnknown(item, actual, authorization))),
+        );
 
       const normalizeJournal = (before: JournalRepairPreimage): MastraSessionLedgerState => {
-        const host = states.find((state) => state.current.binding.lifecycle_work_id === before.work_id)?.current;
+        const host = journalHost(before.work_id, before.run_id);
+        const attempts = new Map<string, AssignmentAttempt>();
 
-        if (!(host && host.execution.run_id === before.run_id))
-          throw new HostStateError('repair journal/Host identity differs');
+        for (const attempt of host.execution.assignment_attempts) {
+          if (!attempts.has(attempt.attempt_id)) attempts.set(attempt.attempt_id, attempt);
+        }
 
         const normalizeItem = (item: JournalItemRepairPreimage): MastraLedgerItem => {
           const rawAttempt = item.host_reservation?.receipt.attempt,
             interrupted = rawAttempt ? unknownRepair.get(rawAttempt.attempt_id) : undefined;
 
           requireState(
-            item.issue_id === null ||
-              item.observation !== null ||
-              (interrupted !== undefined && item.issue_id !== null && item.observation === null),
+            item.issue_id === null || item.observation !== null || interrupted !== undefined,
             'repair requires terminal issued observations',
           );
 
@@ -15695,43 +15823,10 @@ export class HostStateStore {
               }
             : undefined;
 
-          const actual = host.execution.assignment_attempts.find(
-            (candidate) => candidate.attempt_id === attempt.attempt_id,
-          );
+          const actual = attempts.get(attempt.attempt_id);
+          verifyReservationAuthority(authorization, reservation, attempt);
 
-          requireState(
-            !authorization ||
-              (sameJson(authorization.receipt.identity, reservation.receipt.identity) &&
-                authorization.receipt.maintenanceGeneration === reservation.receipt.maintenanceGeneration &&
-                (sameJson(authorization.receipt.attempt, attempt) ||
-                  sameJson(authorization.receipt.attempt, {
-                    ...attempt,
-                    status: 'started',
-                    result: null,
-                    result_digest: null,
-                  }))),
-            'repair authorization receipt differs from its reservation',
-          );
-
-          if (
-            !(
-              actual &&
-              (sameJson(actual, attempt) ||
-                (actual.status === 'completed' &&
-                  sameJson(attempt, { ...actual, status: 'started', result: null, result_digest: null }))) &&
-              ((actual.status === 'completed' &&
-                item.observation?.host_attempt_id === attempt.attempt_id &&
-                actual.result_digest === canonicalJsonDigest(item.observation)) ||
-                (interrupted !== undefined &&
-                  actual.status === 'started' &&
-                  item.issue_id !== null &&
-                  item.observation === null &&
-                  authorization !== undefined &&
-                  canonicalJson(authorization.receipt.attempt) === canonicalJson(actual) &&
-                  authorization.approval?.status === 'commit_unknown' &&
-                  authorization.approval.attempt_id === actual.attempt_id))
-            )
-          )
+          if (!matchesHostAttempt(actual, attempt, item, interrupted !== undefined, authorization))
             throw new HostStateError('repair reservation is not an exact terminal or retained unknown Host attempt');
 
           return {
@@ -15756,19 +15851,16 @@ export class HostStateStore {
           isPlainRecord(value) &&
             value.schema === 'MastraSessionLedger/v1' &&
             Array.isArray(value.items) &&
-            value.items.every((item: unknown) => isPlainRecord(item)) &&
+            value.items.every(isPlainRecord) &&
             Array.isArray(value.completed) &&
             value.completed.every(
-              (wave: unknown) =>
-                isPlainRecord(wave) &&
-                Array.isArray(wave.items) &&
-                wave.items.every((item: unknown) => isPlainRecord(item)),
+              (wave: unknown) => isPlainRecord(wave) && Array.isArray(wave.items) && wave.items.every(isPlainRecord),
             ),
           'repair journal preimage shape is invalid',
         );
       };
 
-      const decodeJournalPreimage = (candidate: unknown): JournalRepairPreimage => {
+      const readJournalIdentity = (candidate: unknown) => {
         requireState(
           isPlainRecord(candidate) &&
             candidate.schema === 'MastraSessionLedger/v1' &&
@@ -15777,16 +15869,22 @@ export class HostStateStore {
             isStringValue(candidate.run_id) &&
             isNumberValue(candidate.attempt) &&
             Number.isSafeInteger(candidate.attempt) &&
-            candidate.attempt > 0 &&
-            (candidate.step_id === null || isStringValue(candidate.step_id)) &&
+            candidate.attempt > 0,
+          'repair journal preimage shape is invalid',
+        );
+
+        return { candidate, workId: candidate.work_id, runId: candidate.run_id };
+      };
+
+      const decodeJournalPreimage = (value: unknown): JournalRepairPreimage => {
+        const { candidate, workId, runId } = readJournalIdentity(value);
+        requireState(
+          (candidate.step_id === null || isStringValue(candidate.step_id)) &&
             Array.isArray(candidate.items) &&
             Array.isArray(candidate.completed),
           'repair journal preimage shape is invalid',
         );
-        const host = states.find((state) => state.current.binding.lifecycle_work_id === candidate.work_id)?.current;
-
-        if (!(host && host.execution.run_id === candidate.run_id))
-          throw new HostStateError('repair journal/Host identity differs');
+        const host = journalHost(workId, runId);
 
         const checkReceipt = (value: unknown): void => {
           requireState(isPlainRecord(value) && isPlainRecord(value.attempt), 'repair reservation receipt is invalid');
@@ -15978,9 +16076,6 @@ export class HostStateStore {
 
       const payloadDigest = (payload: string): string => sha256Hex(payload);
 
-      if (stored) requireState(payloadDigest(stored.payload) === stored.digest, 'repair operation checksum differs');
-      const rawOperation = stored ? parseStoredRecord(stored.payload, 'stored repair operation') : null;
-
       const restoredWorks = (changes: Operation['work_changes'], applied = true) =>
         changes.map((change) =>
           applied
@@ -15992,6 +16087,15 @@ export class HostStateStore {
             : change.before,
         );
 
+      const transitionBindings = () => ({
+        ledger_version: bindings.ledger,
+        journals: bindings.journals.map((row) => ({
+          work_id: row.work_id,
+          attempt: row.attempt,
+          version: { revision: row.revision, digest: row.digest },
+        })),
+      });
+
       const serialize = (value: Operation) => {
         if (kind === 'correction-generation') return value;
 
@@ -16001,14 +16105,7 @@ export class HostStateStore {
           workspace_id: value.workspace_id,
           actor: value.actor,
           status: value.status,
-          bindings: {
-            ledger_version: bindings.ledger,
-            journals: bindings.journals.map((row) => ({
-              work_id: row.work_id,
-              attempt: row.attempt,
-              version: { revision: row.revision, digest: row.digest },
-            })),
-          },
+          bindings: transitionBindings(),
           changes: value.work_changes.map((change) => ({
             identity: workIdentity(change.before),
             before: change.before,
@@ -16031,88 +16128,54 @@ export class HostStateStore {
         return candidate;
       };
 
-      let operation: Operation | null = null;
+      const readFrozenOperation = () => {
+        if (stored) requireState(payloadDigest(stored.payload) === stored.digest, 'repair operation checksum differs');
+        const rawOperation = stored ? parseStoredRecord(stored.payload, 'stored repair operation') : null;
+        let operation: Operation | null = null;
 
-      if (rawOperation) {
-        const status = rawOperation.status;
-        assertRepairStoredOperation(rawOperation, kind, input.operationId, this.#workspaceId);
-        requireState(status === 'planned' || status === 'applied' || status === 'restored', 'repair status is invalid');
-        requireState(
-          kind === 'correction-generation'
-            ? Object.hasOwn(rawOperation, 'post_bindings') === (status !== 'planned')
-            : Object.hasOwn(rawOperation, 'restored') === (status === 'restored'),
-          'repair status fields differ',
-        );
+        if (rawOperation) {
+          const decodeStoredWorkChanges = () =>
+            storedArray(
+              kind === 'correction-generation' ? rawOperation.work_changes : rawOperation.changes,
+              'repair Work changes',
+            ).map((candidate) => {
+              requireState(
+                exactJsonKeys(
+                  candidate,
+                  kind === 'correction-generation' ? ['row', 'before', 'after'] : ['identity', 'before', 'after'],
+                ) && isPlainRecord(candidate),
+                'repair Work change is invalid',
+              );
+              const before = decodeWorkPreimage(candidate.before);
+              const after = this.#checkedWork(candidate.after);
+              verifyWorkTransformation(before, after);
 
-        const changedWorks = storedArray(
-          kind === 'correction-generation' ? rawOperation.work_changes : rawOperation.changes,
-          'repair Work changes',
-        ).map((candidate) => {
-          requireState(
-            exactJsonKeys(
-              candidate,
-              kind === 'correction-generation' ? ['row', 'before', 'after'] : ['identity', 'before', 'after'],
-            ) && isPlainRecord(candidate),
-            'repair Work change is invalid',
-          );
-          const before = decodeWorkPreimage(candidate.before);
-          const after = this.#checkedWork(candidate.after);
-          verifyWorkTransformation(before, after);
+              if (kind === 'request-transition')
+                requireState(sameJson(candidate.identity, workIdentity(before)), 'repair frozen Work identity differs');
 
-          if (kind === 'request-transition')
-            requireState(sameJson(candidate.identity, workIdentity(before)), 'repair frozen Work identity differs');
+              const row =
+                kind === 'correction-generation'
+                  ? decodeRepairWorkRow(candidate.row)
+                  : {
+                      id: identityKey(workIdentity(before)),
+                      revision: before.revision,
+                      payload: canonicalJson(before),
+                      digest: canonicalJsonDigest(before),
+                    };
 
-          const row =
-            kind === 'correction-generation'
-              ? decodeRepairWorkRow(candidate.row)
-              : {
-                  id: identityKey(workIdentity(before)),
-                  revision: before.revision,
-                  payload: canonicalJson(before),
-                  digest: canonicalJsonDigest(before),
-                };
+              requireState(
+                row.id === identityKey(workIdentity(before)) &&
+                  row.revision === before.revision &&
+                  row.payload === canonicalJson(before) &&
+                  row.digest === canonicalJsonDigest(before),
+                'repair frozen Work row differs from its beforeimage',
+              );
 
-          requireState(
-            row.id === identityKey(workIdentity(before)) &&
-              row.revision === before.revision &&
-              row.payload === canonicalJson(before) &&
-              row.digest === canonicalJsonDigest(before),
-            'repair frozen Work row differs from its beforeimage',
-          );
+              return { row, before, after };
+            });
 
-          return { row, before, after };
-        });
-
-        operation = {
-          schema:
-            kind === 'correction-generation' ? 'CorrectionGenerationRepairOperation/v1' : 'WorkStateRepairOperation/v1',
-          operation_id: input.operationId,
-          workspace_id: this.#workspaceId,
-          actor: rawOperation.actor,
-          status,
-          bindings: kind === 'correction-generation' ? rawOperation.bindings : bindings,
-          work_changes: changedWorks,
-          journal_changes: [],
-        };
-
-        if (Object.hasOwn(rawOperation, 'post_bindings'))
-          Object.assign(operation, { post_bindings: rawOperation.post_bindings });
-
-        if (kind === 'request-transition' && status === 'restored') {
-          const plannedRestored = restoredWorks(changedWorks, false),
-            appliedRestored = restoredWorks(changedWorks);
-
-          const restoredBeforeApply = sameJson(rawOperation.restored, plannedRestored);
-          requireState(
-            restoredBeforeApply || sameJson(rawOperation.restored, appliedRestored),
-            'repair restored list differs from its frozen changes',
-          );
-          operation.restored = restoredBeforeApply ? plannedRestored : appliedRestored;
-        }
-
-        if (kind === 'correction-generation')
-          operation.journal_changes = storedArray(rawOperation.journal_changes, 'repair journal changes').map(
-            (candidate) => {
+          const decodeStoredJournalChanges = () =>
+            storedArray(rawOperation.journal_changes, 'repair journal changes').map((candidate) => {
               requireState(
                 exactJsonKeys(candidate, ['row', 'before', 'after']) &&
                   isPlainRecord(candidate) &&
@@ -16120,47 +16183,117 @@ export class HostStateStore {
                   isPlainRecord(candidate.row),
                 'repair journal change is invalid',
               );
+
               const row = candidate.row;
-              requireState(
-                isStringValue(row.work_id) &&
-                  isNumberValue(row.attempt) &&
-                  Number.isSafeInteger(row.attempt) &&
-                  row.attempt > 0 &&
-                  isNumberValue(row.revision) &&
-                  Number.isSafeInteger(row.revision) &&
-                  row.revision > 0 &&
-                  isStringValue(row.payload) &&
-                  isStringValue(row.digest) &&
-                  hashPattern.test(row.digest),
-                'repair journal row is invalid',
-              );
-              const before = decodeJournalPreimage(candidate.before);
-              const after = normalizeJournal(before);
-              requireState(
-                row.work_id === before.work_id &&
-                  row.attempt === before.attempt &&
-                  row.payload === canonicalJson(before) &&
-                  row.digest === canonicalJsonDigest(before) &&
-                  sameJson(after, candidate.after),
-                'repair frozen journal row or transformation differs',
-              );
 
-              return {
-                row: {
-                  work_id: row.work_id,
-                  attempt: row.attempt,
-                  revision: row.revision,
-                  payload: row.payload,
-                  digest: row.digest,
-                },
-                before,
-                after,
+              const decodeStoredJournalRow = () => {
+                requireState(
+                  isStringValue(row.work_id) &&
+                    isNumberValue(row.attempt) &&
+                    Number.isSafeInteger(row.attempt) &&
+                    row.attempt > 0 &&
+                    isNumberValue(row.revision) &&
+                    Number.isSafeInteger(row.revision) &&
+                    row.revision > 0 &&
+                    isStringValue(row.payload) &&
+                    isStringValue(row.digest) &&
+                    hashPattern.test(row.digest),
+                  'repair journal row is invalid',
+                );
+                const before = decodeJournalPreimage(candidate.before);
+                const after = normalizeJournal(before);
+
+                const verifyFrozenJournalChange = () => {
+                  requireState(
+                    row.work_id === before.work_id &&
+                      row.attempt === before.attempt &&
+                      row.payload === canonicalJson(before) &&
+                      row.digest === canonicalJsonDigest(before) &&
+                      sameJson(after, candidate.after),
+                    'repair frozen journal row or transformation differs',
+                  );
+                };
+
+                verifyFrozenJournalChange();
+
+                return {
+                  row: {
+                    work_id: row.work_id,
+                    attempt: row.attempt,
+                    revision: row.revision,
+                    payload: row.payload,
+                    digest: row.digest,
+                  },
+                  before,
+                  after,
+                };
               };
-            },
-          );
-      }
 
-      if (operation)
+              return decodeStoredJournalRow();
+            });
+
+          const decodeStoredOperation = (): Operation => {
+            const status = rawOperation.status;
+            assertRepairStoredOperation(rawOperation, kind, input.operationId, this.#workspaceId);
+            requireState(
+              status === 'planned' || status === 'applied' || status === 'restored',
+              'repair status is invalid',
+            );
+            requireState(
+              kind === 'correction-generation'
+                ? Object.hasOwn(rawOperation, 'post_bindings') === (status !== 'planned')
+                : Object.hasOwn(rawOperation, 'restored') === (status === 'restored'),
+              'repair status fields differ',
+            );
+
+            const changedWorks = decodeStoredWorkChanges();
+
+            const decoded: Operation = {
+              schema:
+                kind === 'correction-generation'
+                  ? 'CorrectionGenerationRepairOperation/v1'
+                  : 'WorkStateRepairOperation/v1',
+              operation_id: input.operationId,
+              workspace_id: this.#workspaceId,
+              actor: rawOperation.actor,
+              status,
+              bindings: kind === 'correction-generation' ? rawOperation.bindings : bindings,
+              work_changes: changedWorks,
+              journal_changes: [],
+            };
+
+            if (Object.hasOwn(rawOperation, 'post_bindings'))
+              Object.assign(decoded, { post_bindings: rawOperation.post_bindings });
+
+            const decodeRestoredWorks = () => {
+              const plannedRestored = restoredWorks(changedWorks, false),
+                appliedRestored = restoredWorks(changedWorks);
+
+              const restoredBeforeApply = sameJson(rawOperation.restored, plannedRestored);
+              requireState(
+                restoredBeforeApply || sameJson(rawOperation.restored, appliedRestored),
+                'repair restored list differs from its frozen changes',
+              );
+
+              return restoredBeforeApply ? plannedRestored : appliedRestored;
+            };
+
+            if (kind === 'request-transition' && status === 'restored') decoded.restored = decodeRestoredWorks();
+
+            if (kind === 'correction-generation') decoded.journal_changes = decodeStoredJournalChanges();
+
+            return decoded;
+          };
+
+          operation = decodeStoredOperation();
+        }
+
+        return { operation, rawOperation };
+      };
+
+      const { operation, rawOperation } = readFrozenOperation();
+
+      const checkFrozenPlan = (operation: Operation) => {
         requireState(
           operation.schema ===
             (kind === 'correction-generation'
@@ -16171,37 +16304,31 @@ export class HostStateStore {
           'repair operation integrity differs',
         );
 
-      if (operation?.status === 'planned') {
-        const boundCurrent =
-          kind === 'request-transition'
-            ? sameJson(rawOperation?.bindings, {
-                ledger_version: bindings.ledger,
-                journals: bindings.journals.map((row) => ({
-                  work_id: row.work_id,
-                  attempt: row.attempt,
-                  version: { revision: row.revision, digest: row.digest },
-                })),
-              })
-            : sameJson(operation.bindings, bindings);
+        if (operation?.status === 'planned') {
+          const boundCurrent =
+            kind === 'request-transition'
+              ? sameJson(rawOperation?.bindings, transitionBindings())
+              : sameJson(operation.bindings, bindings);
 
-        if (boundCurrent)
-          requireState(
-            // These decoded, validated rows are owned recovery components, not
-            // one public JSON input with a pooled ingress node budget.
-            isDeepStrictEqual(operation.work_changes, workChanges) &&
-              isDeepStrictEqual(operation.journal_changes, journalChanges),
-            'repair frozen change set is incomplete',
-          );
-      }
+          if (boundCurrent)
+            requireState(
+              // These decoded, validated rows are owned recovery components, not
+              // one public JSON input with a pooled ingress node budget.
+              isDeepStrictEqual(operation.work_changes, workChanges) &&
+                isDeepStrictEqual(operation.journal_changes, journalChanges),
+              'repair frozen change set is incomplete',
+            );
+        }
+      };
 
-      if (input.mode === 'plan') {
+      const reservePlan = () => {
         if (operation) {
           requireState(operation.actor === input.actor, 'repair attribution differs');
 
           return decodeRepairOperationSnapshot(operationPayload(operation));
         }
 
-        operation = {
+        const planned: Operation = {
           schema:
             kind === 'correction-generation' ? 'CorrectionGenerationRepairOperation/v1' : 'WorkStateRepairOperation/v1',
           operation_id: input.operationId,
@@ -16212,35 +16339,176 @@ export class HostStateStore {
           work_changes: workChanges,
           journal_changes: journalChanges,
         };
-        const payload = operationPayload(operation);
+
+        const payload = operationPayload(planned);
         this.#database
           .query('INSERT INTO agent_host_work_state_repair VALUES(?,?,?,?)')
           .run(this.#workspaceId, input.operationId, payload, payloadDigest(payload));
 
         return decodeRepairOperationSnapshot(payload);
-      }
+      };
 
-      if (!(operation && rawOperation)) throw new HostStateError('correction repair frozen plan unavailable');
-      const restoring = input.mode === 'restore';
+      const applyWorkChanges = (operation: Operation, restoring: boolean) => {
+        for (const change of operation.work_changes) {
+          const expected = operation.status === 'applied' ? change.after : change.before,
+            target = restoring
+              ? kind === 'correction-generation'
+                ? this.#checkedWork({
+                    ...change.after,
+                    revision: (operation.status === 'applied' ? change.after.revision : change.before.revision) + 1,
+                    lifecycle: {
+                      ...change.after.lifecycle,
+                      revision:
+                        (operation.status === 'applied'
+                          ? change.after.lifecycle.revision
+                          : change.before.lifecycle.revision) + 1,
+                    },
+                  })
+                : operation.status === 'applied'
+                  ? {
+                      ...change.before,
+                      revision: change.after.revision + 1,
+                      lifecycle: { ...change.before.lifecycle, revision: change.after.lifecycle.revision + 1 },
+                    }
+                  : change.before
+              : change.after;
 
-      if (operation.status === 'restored') {
+          requireState(canonicalJsonDigest(change.before) === change.row.digest, 'repair frozen work preimage differs');
+          verifyWorkTransformation(change.before, change.after);
+
+          casUpdate(
+            this.#database,
+            "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=?",
+            [
+              target.revision,
+              ...payloadAndDigest(target),
+              this.#workspaceId,
+              change.row.id,
+              expected.revision,
+              canonicalJsonDigest(expected),
+            ],
+            'repair work CAS conflict',
+          );
+        }
+      };
+
+      const applyJournalChanges = (operation: Operation, restoring: boolean) => {
+        for (const change of operation.journal_changes) {
+          const expected = operation.status === 'applied' ? change.after : change.before,
+            target = change.after;
+
+          requireState(
+            canonicalJsonDigest(change.before) === change.row.digest,
+            'repair frozen journal preimage differs',
+          );
+          requireState(
+            sameJson(normalizeJournal(change.before), change.after),
+            'repair frozen journal transformation differs',
+          );
+
+          casUpdate(
+            this.#database,
+            mastraSessionLedgerCasSql,
+            [
+              restoring && operation.status === 'applied' ? change.row.revision + 2 : change.row.revision + 1,
+              ...payloadAndDigest(target),
+              this.#workspaceId,
+              change.row.work_id,
+              change.row.attempt,
+              operation.status === 'applied' ? change.row.revision + 1 : change.row.revision,
+              canonicalJsonDigest(expected),
+            ],
+            'repair journal CAS conflict',
+          );
+        }
+      };
+
+      const finishRepair = (operation: Operation, restoring: boolean) => {
+        const post = {
+          ...bindings,
+          works: bindings.works.map((row) => {
+            const change = operation.work_changes.find((change) => change.row.id === row.id);
+
+            const target = change
+              ? restoring
+                ? kind === 'correction-generation'
+                  ? {
+                      ...change.after,
+                      revision: (operation.status === 'applied' ? change.after.revision : change.before.revision) + 1,
+                      lifecycle: {
+                        ...change.after.lifecycle,
+                        revision:
+                          (operation.status === 'applied'
+                            ? change.after.lifecycle.revision
+                            : change.before.lifecycle.revision) + 1,
+                      },
+                    }
+                  : change.before
+                : change.after
+              : null;
+
+            return target ? { id: row.id, revision: target.revision, digest: canonicalJsonDigest(target) } : row;
+          }),
+          journals: bindings.journals.map((row) => {
+            const change = operation.journal_changes.find(
+              (change) => change.row.work_id === row.work_id && change.row.attempt === row.attempt,
+            );
+
+            const target = change ? change.after : null;
+
+            return target
+              ? {
+                  work_id: row.work_id,
+                  attempt: row.attempt,
+                  revision:
+                    restoring && operation.status === 'applied' ? change!.row.revision + 2 : change!.row.revision + 1,
+                  digest: canonicalJsonDigest(target),
+                }
+              : row;
+          }),
+        };
+
+        const next = {
+          ...operation,
+          status: restoring ? ('restored' as const) : ('applied' as const),
+          post_bindings: post,
+        };
+
+        if (restoring && kind === 'request-transition')
+          Object.assign(next, {
+            restored: restoredWorks(operation.work_changes, operation.status === 'applied'),
+          });
+
+        const payload = operationPayload(next);
+
+        casUpdate(
+          this.#database,
+          'UPDATE agent_host_work_state_repair SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND digest=?',
+          [payload, payloadDigest(payload), this.#workspaceId, input.operationId, stored!.digest],
+          'repair operation CAS conflict',
+        );
+
+        return decodeRepairOperationSnapshot(payload);
+      };
+
+      const replayRestored = (operation: Operation, restoring: boolean) => {
         requireState(
           restoring &&
             (kind === 'request-transition'
               ? sameJson(
                   states
-                    .filter((state) => operation!.work_changes.some((change) => change.row.id === state.row.id))
+                    .filter((state) => operation.work_changes.some((change) => change.row.id === state.row.id))
                     .map((state) => state.before),
-                  rawOperation.restored,
+                  rawOperation?.restored,
                 )
               : canonicalJson(bindings) === canonicalJson(operation.post_bindings)),
           'restored repair changed',
         );
 
         return decodeRepairOperationSnapshot(operationPayload(operation));
-      }
+      };
 
-      if (operation.status === 'applied' && !restoring) {
+      const replayApplied = (operation: Operation) => {
         requireState(
           workChanges.length === 0 && journalChanges.length === 0,
           'applied repair leaves unlisted stale authority',
@@ -16255,159 +16523,35 @@ export class HostStateStore {
         );
 
         return decodeRepairOperationSnapshot(operationPayload(operation));
-      }
-
-      requireState(
-        kind === 'request-transition'
-          ? sameJson(rawOperation.bindings, {
-              ledger_version: bindings.ledger,
-              journals: bindings.journals.map((row) => ({
-                work_id: row.work_id,
-                attempt: row.attempt,
-                version: { revision: row.revision, digest: row.digest },
-              })),
-            })
-          : canonicalJson(bindings) ===
-              canonicalJson(operation.status === 'applied' ? operation.post_bindings : operation.bindings),
-        'repair dependency CAS conflict',
-      );
-
-      for (const change of operation.work_changes) {
-        const expected = operation.status === 'applied' ? change.after : change.before,
-          target = restoring
-            ? kind === 'correction-generation'
-              ? this.#checkedWork({
-                  ...change.after,
-                  revision: (operation.status === 'applied' ? change.after.revision : change.before.revision) + 1,
-                  lifecycle: {
-                    ...change.after.lifecycle,
-                    revision:
-                      (operation.status === 'applied'
-                        ? change.after.lifecycle.revision
-                        : change.before.lifecycle.revision) + 1,
-                  },
-                })
-              : operation.status === 'applied'
-                ? {
-                    ...change.before,
-                    revision: change.after.revision + 1,
-                    lifecycle: { ...change.before.lifecycle, revision: change.after.lifecycle.revision + 1 },
-                  }
-                : change.before
-            : change.after;
-
-        requireState(canonicalJsonDigest(change.before) === change.row.digest, 'repair frozen work preimage differs');
-        verifyWorkTransformation(change.before, change.after);
-
-        casUpdate(
-          this.#database,
-          "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=?",
-          [
-            target.revision,
-            ...payloadAndDigest(target),
-            this.#workspaceId,
-            change.row.id,
-            expected.revision,
-            canonicalJsonDigest(expected),
-          ],
-          'repair work CAS conflict',
-        );
-      }
-
-      for (const change of operation.journal_changes) {
-        const expected = operation.status === 'applied' ? change.after : change.before,
-          target = change.after;
-
-        requireState(
-          canonicalJsonDigest(change.before) === change.row.digest,
-          'repair frozen journal preimage differs',
-        );
-        requireState(
-          sameJson(normalizeJournal(change.before), change.after),
-          'repair frozen journal transformation differs',
-        );
-
-        casUpdate(
-          this.#database,
-          mastraSessionLedgerCasSql,
-          [
-            restoring && operation.status === 'applied' ? change.row.revision + 2 : change.row.revision + 1,
-            ...payloadAndDigest(target),
-            this.#workspaceId,
-            change.row.work_id,
-            change.row.attempt,
-            operation.status === 'applied' ? change.row.revision + 1 : change.row.revision,
-            canonicalJsonDigest(expected),
-          ],
-          'repair journal CAS conflict',
-        );
-      }
-
-      const post = {
-        ...bindings,
-        works: bindings.works.map((row) => {
-          const change = operation!.work_changes.find((change) => change.row.id === row.id);
-
-          const target = change
-            ? restoring
-              ? kind === 'correction-generation'
-                ? {
-                    ...change.after,
-                    revision: (operation.status === 'applied' ? change.after.revision : change.before.revision) + 1,
-                    lifecycle: {
-                      ...change.after.lifecycle,
-                      revision:
-                        (operation.status === 'applied'
-                          ? change.after.lifecycle.revision
-                          : change.before.lifecycle.revision) + 1,
-                    },
-                  }
-                : change.before
-              : change.after
-            : null;
-
-          return target ? { id: row.id, revision: target.revision, digest: canonicalJsonDigest(target) } : row;
-        }),
-        journals: bindings.journals.map((row) => {
-          const change = operation!.journal_changes.find(
-            (change) => change.row.work_id === row.work_id && change.row.attempt === row.attempt,
-          );
-
-          const target = change ? change.after : null;
-
-          return target
-            ? {
-                work_id: row.work_id,
-                attempt: row.attempt,
-                revision:
-                  restoring && operation.status === 'applied' ? change!.row.revision + 2 : change!.row.revision + 1,
-                digest: canonicalJsonDigest(target),
-              }
-            : row;
-        }),
       };
 
-      const next = {
-        ...operation,
-        status: restoring ? ('restored' as const) : ('applied' as const),
-        post_bindings: post,
+      const executeRepair = () => {
+        if (operation) checkFrozenPlan(operation);
+
+        if (input.mode === 'plan') return reservePlan();
+
+        if (!(operation && rawOperation)) throw new HostStateError('correction repair frozen plan unavailable');
+        const restoring = input.mode === 'restore';
+
+        if (operation.status === 'restored') return replayRestored(operation, restoring);
+
+        if (operation.status === 'applied' && !restoring) return replayApplied(operation);
+
+        requireState(
+          kind === 'request-transition'
+            ? sameJson(rawOperation.bindings, transitionBindings())
+            : canonicalJson(bindings) ===
+                canonicalJson(operation.status === 'applied' ? operation.post_bindings : operation.bindings),
+          'repair dependency CAS conflict',
+        );
+
+        applyWorkChanges(operation, restoring);
+        applyJournalChanges(operation, restoring);
+
+        return finishRepair(operation, restoring);
       };
 
-      if (restoring && kind === 'request-transition')
-        Object.assign(next, {
-          restored: restoredWorks(operation.work_changes, operation.status === 'applied'),
-        });
-
-      const payload = operationPayload(next);
-
-      casUpdate(
-        this.#database,
-        'UPDATE agent_host_work_state_repair SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND digest=?',
-        [payload, payloadDigest(payload), this.#workspaceId, input.operationId, stored!.digest],
-        'repair operation CAS conflict',
-      );
-
-      return decodeRepairOperationSnapshot(payload);
+      return executeRepair();
     }).immediate();
   }
 

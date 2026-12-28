@@ -79,6 +79,7 @@ function rejectInvalidCandidates(stage: NormalizedCorrectionStage) {
     unboundJournal,
     { ...unboundJournal, corrective_execution: { schema: 'InvalidFixtureExecution/v1' } },
     terminalAuthorizationJournal,
+    stage.mismatchedGenerationJournal,
   ]) {
     const unboundPayload = canonicalJson(candidate),
       unboundDigest = canonicalJsonDigest(candidate);
@@ -106,6 +107,10 @@ function rejectInvalidCandidates(stage: NormalizedCorrectionStage) {
         expect(unboundInspection.status).toBe('repairable_current_v1');
         expect(unboundInspection.changed_work).toEqual(inspection.changed_work);
         expect(unboundInspection.changed_journals).toBe(1);
+      } else if (candidate === stage.mismatchedGenerationJournal) {
+        expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(
+          'repair authorization receipt differs from its reservation',
+        );
       } else if (candidate === terminalAuthorizationJournal) {
         expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(
           'repair reservation is not an exact terminal or retained unknown Host attempt',
