@@ -276,12 +276,7 @@ function publicationFixture(start: 'empty' | 'published' = 'empty') {
   }
 }
 
-async function rejectAfterPublication(
-  host: HostMutationFixture,
-  candidate: HistoricalInput,
-  message: string,
-  expected: RegExp,
-) {
+async function rejectAfterPublication(host: HostMutationFixture, candidate: HistoricalInput, message: string) {
   const original = host.store.withHistoricalNormalizationMutation.bind(host.store);
 
   try {
@@ -293,7 +288,7 @@ async function rejectAfterPublication(
           throw new Error(message);
         },
       });
-    await assert.rejects(() => resumeHistoricalObservedResearchResult(candidate), expected);
+    await assert.rejects(() => resumeHistoricalObservedResearchResult(candidate), { message });
   } finally {
     host.store.withHistoricalNormalizationMutation = original;
   }
@@ -341,12 +336,7 @@ test('historical normalization restores the exact record and changelog pair afte
   using publication = publicationFixture();
   const { f, host, record, changelog, resume } = publication;
 
-  await rejectAfterPublication(
-    host,
-    input(f, host),
-    'injected failure after both files were published',
-    /injected failure after both files were published/,
-  );
+  await rejectAfterPublication(host, input(f, host), 'injected failure after both files were published');
   assert.equal(readFileSync(record, 'utf8'), f.recordBytes);
   assert.equal(readFileSync(changelog, 'utf8'), f.changelogBytes);
 
@@ -367,12 +357,7 @@ test('historical normalization restores an existing changelog beforeimage after 
 
   const plan = { ...unsignedPlan, digest: canonicalJsonDigest(unsignedPlan) };
   const before = host.store.readHostStateSnapshot(host.identity);
-  await rejectAfterPublication(
-    host,
-    input(f, host, { plan }),
-    'injected failure after existing changelog replacement',
-    /injected failure after existing changelog replacement/,
-  );
+  await rejectAfterPublication(host, input(f, host, { plan }), 'injected failure after existing changelog replacement');
   assert.equal(readFileSync(changelog, 'utf8'), '');
   assert.equal(readFileSync(record, 'utf8'), f.recordBytes);
   assertVersionsUnchanged(host, before);
@@ -410,15 +395,14 @@ test('historical normalization restores both existing beforeimages after an obse
 
   const candidate = { ...input(f, host, { result, observation }), readCurrent: () => f.binding };
   const plan = await prepareObservedResearchRecord(candidate);
-  assert.notEqual(plan.record_pre_sha256, null);
-  assert.notEqual(plan.changelog_pre_sha256, null);
+  assert.equal(plan.record_pre_sha256, createHash('sha256').update(recordBefore).digest('hex'));
+  assert.equal(plan.before_digest, f.result.digest);
+  assert.equal(plan.changelog_pre_sha256, createHash('sha256').update(changelogBefore).digest('hex'));
+  writeFileSync(changelog, Buffer.concat([changelogBefore, Buffer.from([0xff])]));
+  await assert.rejects(() => prepareObservedResearchRecord(candidate), /exact UTF-8/);
+  writeFileSync(changelog, changelogBefore);
   const before = host.store.readHostStateSnapshot(host.identity);
-  await rejectAfterPublication(
-    host,
-    { ...candidate, plan },
-    'injected failure after both existing replacements',
-    /injected failure after both existing replacements/,
-  );
+  await rejectAfterPublication(host, { ...candidate, plan }, 'injected failure after both existing replacements');
   assert.deepEqual(readFileSync(record), recordBefore);
   assert.deepEqual(readFileSync(changelog), changelogBefore);
   assertVersionsUnchanged(host, before);

@@ -1272,8 +1272,11 @@ export function readJson(root: string, relative: string): JsonRecord {
   const access = repositoryAccess(root);
 
   if (!access.fileExists(relative, 'record path')) throw missingFile(relative);
-  const content = access.readText(relative, 'record path');
 
+  return parseResearchJson(access.readText(relative, 'record path'), relative);
+}
+
+export function parseResearchJson(content: string, relative: string): JsonRecord {
   if (Buffer.byteLength(content, 'utf8') > MAX_JSON_BYTES)
     fail('invalid JSON source: ' + relative, 'GAP-RESEARCH-DECISION-SOURCE-001');
 

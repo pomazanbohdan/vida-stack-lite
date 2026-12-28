@@ -60,6 +60,7 @@ import {
   mandatoryInstructionIds,
   optionIds,
   optionalText,
+  parseResearchJson,
   rawSha256,
   readActivationHistory,
   readJson,
@@ -1584,12 +1585,26 @@ function observedResearchContext(input: ObservedResearchRecordInput): ObservedRe
   return { root, feature, kind, value, relative, access: repositoryAccess(root) };
 }
 
-function observedResearchBytes(
-  input: ObservedResearchRecordInput,
-  context: ReturnType<typeof observedResearchContext>,
-) {
+function decodeUtf8Exact(bytes: Buffer, label: string): string {
+  const decoded = bytes.toString('utf8');
+
+  if (!Buffer.from(decoded, 'utf8').equals(bytes)) fail(`${label} is not exact UTF-8`, 'GAP-RESEARCH-DECISION-CAS-001');
+
+  return decoded;
+}
+
+function readObservedText(access: SafeRepositoryAccess, file: string, label: string): string | null {
+  return access.fileExists(file, label) ? decodeUtf8Exact(access.readBytes(file, label), label) : null;
+}
+
+function researchRecordText(value: JsonRecord | ResearchResult): string {
+  return JSON.stringify(JSON.parse(canonicalJson(value)), null, 2) + '\n';
+}
+
+function observedResearchBytes(context: ObservedResearchContext) {
   const { root, feature, kind, value, relative, access } = context;
-  const prior = existingRecord(root, relative);
+  const recordBefore = readObservedText(access, relative, 'research record');
+  const prior = recordBefore === null ? null : parseResearchJson(recordBefore, relative);
   ensureScope(prior, value, kind);
 
   if (prior?.digest === value.digest)
@@ -1603,17 +1618,8 @@ function observedResearchBytes(
     activation_history_direct_read: true,
   });
 
-  const recordBefore = access.fileExists(relative, 'research record')
-    ? access.readText(relative, 'research record')
-    : null;
-
-  const changelogPath = feature.paths.changelog;
-
-  const changelogBefore = access.fileExists(changelogPath, 'research changelog')
-    ? access.readText(changelogPath, 'research changelog')
-    : null;
-
-  const recordAfter = JSON.stringify(JSON.parse(canonicalJson(value)), null, 2) + '\n';
+  const changelogBefore = readObservedText(access, feature.paths.changelog, 'research changelog');
+  const recordAfter = researchRecordText(value);
   const event = researchChangeEventFromBytes(value, prior ? 'finalize' : 'init', recordBefore, recordAfter, relative);
   const changelogAfter = (changelogBefore ?? '') + canonicalJson(event) + '\n';
   const eventCount = changelogBefore ? changelogBefore.split(/\r?\n/).filter(Boolean).length : 0;
@@ -1625,7 +1631,7 @@ function observedResearchBytes(
   )
     fail('research record or changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
 
-  return { recordBefore, changelogBefore, recordAfter, changelogAfter, event };
+  return { recordBefore, changelogBefore, recordAfter, changelogAfter, priorDigest };
 }
 
 /** Read-only preparation. The host must CAS-persist the returned full plan before applying it. */
@@ -1633,12 +1639,7 @@ export async function prepareObservedResearchRecord(
   input: ObservedResearchRecordInput,
 ): Promise<ObservedResearchRecordPlan> {
   const context = observedResearchContext(input);
-  const bytes = observedResearchBytes(input, context);
-
-  const priorDigest =
-    bytes.recordBefore === null
-      ? null
-      : hash(existingRecord(context.root, context.relative)?.digest, 'observed before_digest');
+  const bytes = observedResearchBytes(context);
 
   const body = {
     schema:
@@ -1654,7 +1655,7 @@ export async function prepareObservedResearchRecord(
     changelog_path: context.feature.paths.changelog,
     changelog_pre_sha256: bytes.changelogBefore === null ? null : rawSha256(bytes.changelogBefore),
     changelog_sha256: rawSha256(bytes.changelogAfter),
-    before_digest: priorDigest,
+    before_digest: bytes.recordBefore === null ? null : hash(bytes.priorDigest, 'observed before_digest'),
   };
 
   return validateObservedResearchRecordPlan(freezeJsonValue({ ...body, digest: canonicalJsonDigest(body) }));
@@ -1848,6 +1849,41 @@ export function readHistoricalObservedResearchLineage(input: {
   return result;
 }
 
+function pendingResearchUpdate(
+  plan: ObservedResearchRecordPlan,
+  value: JsonRecord,
+  recordHash: string | null,
+  changelogBefore: string | null,
+  extension: ReturnType<typeof observedResearchChangelogExtension>,
+) {
+  if (recordHash !== plan.record_pre_sha256 && recordHash !== plan.record_sha256)
+    fail('research target changed after reservation', 'GAP-RESEARCH-DECISION-CAS-001');
+
+  if (extension.present)
+    fail('research changelog event exists without its reserved target', 'GAP-RESEARCH-DECISION-CAS-001');
+  const recordAfter = researchRecordText(value);
+
+  if (rawSha256(recordAfter) !== plan.record_sha256 || Buffer.byteLength(recordAfter, 'utf8') > MAX_JSON_BYTES)
+    fail('research record plan differs from observed result', 'GAP-RESEARCH-DECISION-CAS-001');
+  const next = (changelogBefore ?? '') + extension.eventLine;
+
+  if (Buffer.byteLength(next, 'utf8') > MAX_JSON_BYTES || next.split('\n').length - 1 > MAX_CHANGELOG_EVENTS)
+    fail('research changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
+
+  return { recordAfter, next };
+}
+
+async function writeObservedText(
+  access: SafeRepositoryAccess,
+  file: string,
+  priorHash: string | null,
+  text: string,
+  label: string,
+): Promise<void> {
+  if (priorHash === null) await access.writeExclusiveAsync(file, text, label);
+  else await access.replaceAtomicAsync(file, priorHash, text, label);
+}
+
 /** Apply a committed plan against its exact target and append-only changelog extension. */
 export async function recordObservedResearchResultAsync(
   input: ObservedResearchRecordInput & {
@@ -1884,13 +1920,8 @@ export async function recordObservedResearchResultAsync(
 
       if (context.relative !== relative) fail('research record path changed', 'GAP-RESEARCH-DECISION-CAS-001');
 
-      const recordBefore = access.fileExists(relative, 'research record')
-        ? access.readText(relative, 'research record')
-        : null;
-
-      const changelogBefore = access.fileExists(feature.paths.changelog, 'research changelog')
-        ? access.readText(feature.paths.changelog, 'research changelog')
-        : null;
+      const recordBefore = readObservedText(access, relative, 'research record');
+      const changelogBefore = readObservedText(access, feature.paths.changelog, 'research changelog');
 
       const recordHash = recordBefore === null ? null : rawSha256(recordBefore);
       const changelogHash = changelogBefore === null ? null : rawSha256(changelogBefore);
@@ -1898,35 +1929,29 @@ export async function recordObservedResearchResultAsync(
       const replay = recordHash === plan.record_sha256 && extension.present;
 
       if (!replay) {
-        if (recordHash !== plan.record_pre_sha256 && recordHash !== plan.record_sha256)
-          fail('research target changed after reservation', 'GAP-RESEARCH-DECISION-CAS-001');
+        const { recordAfter, next } = pendingResearchUpdate(
+          plan,
+          context.value,
+          recordHash,
+          changelogBefore,
+          extension,
+        );
 
-        if (extension.present)
-          fail('research changelog event exists without its reserved target', 'GAP-RESEARCH-DECISION-CAS-001');
-        const recordAfter = JSON.stringify(JSON.parse(canonicalJson(context.value)), null, 2) + '\n';
+        if (recordHash !== plan.record_sha256)
+          await writeObservedText(access, relative, recordHash, recordAfter, 'research record');
 
-        if (rawSha256(recordAfter) !== plan.record_sha256 || Buffer.byteLength(recordAfter, 'utf8') > MAX_JSON_BYTES)
-          fail('research record plan differs from observed result', 'GAP-RESEARCH-DECISION-CAS-001');
-        const next = (changelogBefore ?? '') + extension.eventLine;
-
-        if (Buffer.byteLength(next, 'utf8') > MAX_JSON_BYTES || next.split('\n').length - 1 > MAX_CHANGELOG_EVENTS)
-          fail('research changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
-
-        if (recordHash !== plan.record_sha256) {
-          if (recordBefore === null) await access.writeExclusiveAsync(relative, recordAfter, 'research record');
-          else await access.replaceAtomicAsync(relative, plan.record_pre_sha256!, recordAfter, 'research record');
-        }
-
-        if (changelogBefore === null)
-          await access.writeExclusiveAsync(feature.paths.changelog, next, 'research changelog');
-        else await access.replaceAtomicAsync(feature.paths.changelog, changelogHash!, next, 'research changelog');
+        await writeObservedText(access, feature.paths.changelog, changelogHash, next, 'research changelog');
       }
 
       observedResearchContext(input);
-      const persistedLog = access.readText(feature.paths.changelog, 'research changelog');
+
+      const persistedLog = decodeUtf8Exact(
+        access.readBytes(feature.paths.changelog, 'research changelog'),
+        'research changelog',
+      );
 
       if (
-        rawSha256(access.readText(relative, 'research record')) !== plan.record_sha256 ||
+        rawSha256(access.readBytes(relative, 'research record')) !== plan.record_sha256 ||
         !observedResearchChangelogExtension(persistedLog, plan, context.value).present
       )
         fail('research record pair changed after persistence', 'GAP-RESEARCH-DECISION-CAS-001');
@@ -2048,14 +2073,7 @@ export async function resumeHistoricalObservedResearchResult(input: {
   ensureDirectory(root, path.posix.dirname(relative));
   const history = activationHistoryRelative(feature, binding.work_id);
 
-  const decodeUtf8Exact = (bytes: Buffer, label: string): string => {
-    const decoded = bytes.toString('utf8');
-
-    if (!Buffer.from(decoded, 'utf8').equals(bytes))
-      fail(`historical research ${label} is not exact UTF-8`, 'GAP-RESEARCH-DECISION-CAS-001');
-
-    return decoded;
-  };
+  const decodeHistorical = (bytes: Buffer, label: string) => decodeUtf8Exact(bytes, 'historical research ' + label);
 
   const restoreExact = async (file: string, before: string | null, candidate: string, label: string): Promise<void> => {
     const current = access.fileExists(file, label) ? access.readBytes(file, label) : null;
@@ -2096,10 +2114,10 @@ export async function resumeHistoricalObservedResearchResult(input: {
       ? access.readBytes(feature.paths.changelog, 'research changelog')
       : null;
 
-    const recordBefore = recordBeforeBytes === null ? null : decodeUtf8Exact(recordBeforeBytes, 'research record');
+    const recordBefore = recordBeforeBytes === null ? null : decodeHistorical(recordBeforeBytes, 'research record');
 
     const changelogBefore =
-      changelogBeforeBytes === null ? null : decodeUtf8Exact(changelogBeforeBytes, 'research changelog');
+      changelogBeforeBytes === null ? null : decodeHistorical(changelogBeforeBytes, 'research changelog');
 
     const recordHash = recordBeforeBytes === null ? null : rawSha256(recordBeforeBytes);
     const changelogHash = changelogBeforeBytes === null ? null : rawSha256(changelogBeforeBytes);
@@ -2111,7 +2129,7 @@ export async function resumeHistoricalObservedResearchResult(input: {
     );
 
     const replay = recordHash === plan.record_sha256 && extension.present;
-    const recordAfter = JSON.stringify(JSON.parse(canonicalJson(validated)), null, 2) + '\n';
+    const recordAfter = researchRecordText(validated);
 
     if (
       rawSha256(recordAfter) !== plan.record_sha256 ||
@@ -2153,7 +2171,7 @@ export async function resumeHistoricalObservedResearchResult(input: {
 
     const persistedLogBytes = access.readBytes(feature.paths.changelog, 'research changelog');
     const persistedRecordBytes = access.readBytes(relative, 'research record');
-    const persistedLog = decodeUtf8Exact(persistedLogBytes, 'research changelog');
+    const persistedLog = decodeHistorical(persistedLogBytes, 'research changelog');
 
     if (
       rawSha256(persistedRecordBytes) !== plan.record_sha256 ||

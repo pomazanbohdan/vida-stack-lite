@@ -4,9 +4,20 @@ import {
   contextValue,
   digest,
   hasErrorCode,
+  MAX_JSON_BYTES,
+  parseResearchJson,
   scalarText,
   type ActivationContextInput,
 } from '../src/research-journal-contract.ts';
+
+test('research JSON checks byte size before parsing and preserves record errors', () => {
+  const atLimit = '{"ї":1}' + ' '.repeat(MAX_JSON_BYTES - 8);
+  expect(parseResearchJson(atLimit, 'row')).toEqual({ ї: 1 });
+  expect(() => parseResearchJson(atLimit + ' ', 'row')).toThrow('invalid JSON source: row');
+  expect(() => parseResearchJson('[]'.padEnd(MAX_JSON_BYTES + 1), 'row')).toThrow('invalid JSON source: row');
+  expect(() => parseResearchJson('{', 'row')).toThrow('invalid JSON source: row');
+  expect(() => parseResearchJson('[]', 'row')).toThrow('row must be a plain object');
+});
 
 test('asRecord refuses values that are not plain canonical JSON objects', () => {
   for (const value of [null, undefined, 'text', 7, [1], new Date(0)])
