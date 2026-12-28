@@ -192,6 +192,18 @@ const checkSynthesisRetry = async () => {
         'Corrupted native artifact schema/stage refusal and exact payload restoration',
       );
       expect(rows()).toEqual(preimage);
+      db.exec(
+        'CREATE TEMP TRIGGER skip_correction BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(IGNORE); END',
+      );
+
+      try {
+        expect(() => ledger.correctObservedSynthesis(correction)).toThrow('synthesis correction journal CAS lost');
+        expect(db.inTransaction).toBe(false);
+        expect(rows()).toEqual(preimage);
+      } finally {
+        db.exec('DROP TRIGGER temp.skip_correction');
+      }
+
       const corrected = expectReturned(() => ledger.correctObservedSynthesis(correction));
       expect(corrected.state.items).toEqual([
         { request: prepared.originalItem.request, issue_id: null, observation: null },
