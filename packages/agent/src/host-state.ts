@@ -6027,23 +6027,42 @@ function ticketIdentity(ticket: CoordinationTicket): WorkIdentity {
   };
 }
 
-function validatePair(work: WorkState | null, ledger: CoordinationLedger | null): void {
-  if (!work) return;
+function validateLeaseResources(work: WorkState, ticket: CoordinationTicket): void {
+  requireState(ticket.blocked_resources.length === 0, 'work lease is blocked or incomplete');
+  const files = ticket.exclusive_resources.filter((resource) => resource.startsWith('file:'));
 
-  if (!(ledger && work.workspace_id === ledger.workspace_id))
-    throw new HostStateError('work requires its workspace ledger');
+  if (!files.length) return;
+  const active = new Set(ticket.active_resources);
+  const paths = work.binding.implementation_paths;
 
-  const tickets = ledger.tickets.filter(
-    (ticket) => identityKey(ticketIdentity(ticket)) === identityKey(workIdentity(work)),
-  );
-
-  for (const ticket of tickets)
+  if (work.lifecycle.assurance.correction_count === 0) {
     requireState(
-      [...ticket.active_resources, ...ticket.blocked_resources].every((resource: string): boolean =>
-        work.binding.allowed_resources.includes(resource),
-      ),
-      'ticket exceeds work resource scope',
+      paths.every((path) => active.has('file:' + path)),
+      'work lease is blocked or incomplete',
     );
+
+    return;
+  }
+
+  const implementation = new Set(paths);
+  requireState(
+    files.every((resource) => implementation.has(resource.slice(5)) && active.has(resource)),
+    'work lease is blocked or incomplete',
+  );
+}
+
+function validateWorkTickets(work: WorkState, tickets: readonly CoordinationTicket[]): void {
+  if (tickets.length) {
+    const allowed = new Set(work.binding.allowed_resources);
+
+    for (const ticket of tickets)
+      requireState(
+        [...ticket.active_resources, ...ticket.blocked_resources].every((resource: string): boolean =>
+          allowed.has(resource),
+        ),
+        'ticket exceeds work resource scope',
+      );
+  }
 
   if (work.lease) {
     const lease = work.lease;
@@ -6058,22 +6077,56 @@ function validatePair(work: WorkState | null, ledger: CoordinationLedger | null)
       )
     )
       throw new HostStateError('work lease reference is stale or foreign');
-    requireState(ticket.blocked_resources.length === 0, 'work lease is blocked or incomplete');
-    const files = ticket.exclusive_resources.filter((resource) => resource.startsWith('file:'));
 
-    if (files.length > 0) {
-      requireState(
-        work.lifecycle.assurance.correction_count === 0
-          ? work.binding.implementation_paths.every((path) => ticket.active_resources.includes('file:' + path))
-          : files.every(
-              (resource) =>
-                work.binding.implementation_paths.includes(resource.slice(5)) &&
-                ticket.active_resources.includes(resource),
-            ),
-        'work lease is blocked or incomplete',
-      );
-    }
+    validateLeaseResources(work, ticket);
   }
+}
+
+function requirePairLedger(work: WorkState, ledger: CoordinationLedger | null): asserts ledger is CoordinationLedger {
+  if (!(ledger && work.workspace_id === ledger.workspace_id))
+    throw new HostStateError('work requires its workspace ledger');
+}
+
+function validatePair(work: WorkState | null, ledger: CoordinationLedger | null): void {
+  if (!work) return;
+
+  requirePairLedger(work, ledger);
+  let key: string | undefined;
+
+  const tickets = ledger.tickets.filter(
+    (ticket) => identityKey(ticketIdentity(ticket)) === (key ??= identityKey(workIdentity(work))),
+  );
+
+  validateWorkTickets(work, tickets);
+}
+
+// A single checked ledger snapshot owns this index. Never reuse it across reads or writes.
+function ledgerPairValidator(ledger: CoordinationLedger | null) {
+  let groups: Map<string, CoordinationTicket[]> | undefined;
+
+  return (work: WorkState) => {
+    requirePairLedger(work, ledger);
+    let key: string | undefined;
+
+    if (!groups) {
+      const pending = new Map<string, CoordinationTicket[]>();
+
+      for (const ticket of ledger.tickets) {
+        const ticketKey = identityKey(ticketIdentity(ticket));
+        // Keep the first ticket check before work identity, even for malformed pairs.
+        key ??= identityKey(workIdentity(work));
+        const group = pending.get(ticketKey);
+
+        if (group) group.push(ticket);
+        else pending.set(ticketKey, [ticket]);
+      }
+
+      groups = pending;
+    }
+
+    const tickets = groups.size ? groups.get(key ?? identityKey(workIdentity(work))) : undefined;
+    validateWorkTickets(work, tickets ?? []);
+  };
 }
 
 function verifyCorrectiveWriterGrant(work: WorkState, ticket: CoordinationTicket | undefined, root?: string): void {
@@ -6216,20 +6269,65 @@ function contourComponent(ledger: CoordinationLedger, seed: CoordinationTicket):
     .sort((left, right) => left.sequence - right.sequence);
 }
 
-function validateMutableHistories(before: CoordinationLedger, ledger: CoordinationLedger, ownerKey: string): void {
+type HistoryOwnership = {
+  ownsTicket: (id: unknown) => boolean;
+  ownsContour: (id: unknown) => boolean;
+};
+
+function historyOwnership(
+  ledger: CoordinationLedger,
+  nextTickets: ReadonlyMap<unknown, CoordinationTicket>,
+  ownerKey: string,
+): HistoryOwnership {
+  const owned = new Map<CoordinationTicket, boolean>();
+
+  const ownsTicket: HistoryOwnership['ownsTicket'] = (ticketId) => {
+    const ticket = nextTickets.get(ticketId);
+
+    if (!ticket) return false;
+    const known = owned.get(ticket);
+
+    if (known !== undefined) return known;
+    const matches = identityKey(ticketIdentity(ticket)) === ownerKey;
+    owned.set(ticket, matches);
+
+    return matches;
+  };
+
+  const contours = new Map<unknown, CoordinationLedger['contours'][number]>();
+
+  for (const entry of ledger.contours) if (!contours.has(entry.contour_id)) contours.set(entry.contour_id, entry);
+
+  const ownsContour: HistoryOwnership['ownsContour'] = (id) => {
+    const ticketIds = contours.get(id)?.ticket_ids;
+
+    return isStringArray(ticketIds) && ticketIds.some(ownsTicket);
+  };
+
+  return { ownsTicket, ownsContour };
+}
+
+function validateNoticeHistory(
+  before: CoordinationLedger,
+  ledger: CoordinationLedger,
+  ownsTicket: HistoryOwnership['ownsTicket'],
+) {
   const priorNotices = new Map(before.notices.map((notice) => [recordId(notice, 'notice_id', 'notices'), notice]));
   requireState(
     [...priorNotices.keys()].every((id, index) => ledger.notices[index]?.notice_id === id),
     'existing notice order cannot change',
   );
 
+  const resolved = new Set(
+    ledger.dispositions.filter((entry) => entry.subject_kind === 'notice').map((entry) => entry.subject_id),
+  );
+
   for (const notice of ledger.notices) {
     const prior = priorNotices.get(String(notice.notice_id));
 
     if (!prior) continue;
-    const owner = ledger.tickets.find((ticket) => ticket.ticket_id === notice.owner_ticket_id);
-    const contender = ledger.tickets.find((ticket) => ticket.ticket_id === notice.contender_ticket_id);
-    const authority = [owner, contender].some((ticket) => ticket && identityKey(ticketIdentity(ticket)) === ownerKey);
+
+    const authority = ownsTicket(notice.owner_ticket_id) || ownsTicket(notice.contender_ticket_id);
 
     // Producer: prior/notice are CoordinationLedger notice entries, which envelopes.ts types as
     // Readonly<Record<string, unknown>> (a separate owner file). Ledger state is parsed canonical JSON -
@@ -6299,12 +6397,15 @@ function validateMutableHistories(before: CoordinationLedger, ledger: Coordinati
       requireState(notice.status !== 'open', 'notice acknowledgement must advance status');
 
     if (notice.status === 'resolved')
-      requireState(
-        ledger.dispositions.some((entry) => entry.subject_kind === 'notice' && entry.subject_id === notice.notice_id),
-        'resolved notice requires a disposition',
-      );
+      requireState(resolved.has(notice.notice_id), 'resolved notice requires a disposition');
   }
+}
 
+function validateBatchHistory(
+  before: CoordinationLedger,
+  ledger: CoordinationLedger,
+  ownsContour: HistoryOwnership['ownsContour'],
+) {
   const priorBatches = new Map(before.batches.map((batch) => [recordId(batch, 'batch_id', 'batches'), batch]));
   requireState(
     [...priorBatches.keys()].every((id, index) => ledger.batches[index]?.batch_id === id),
@@ -6329,18 +6430,8 @@ function validateMutableHistories(before: CoordinationLedger, ledger: Coordinati
     };
 
     const changed = !sameJson(prior, batch, coordinationComponentJson);
-    const contour = ledger.contours.find((entry) => entry.contour_id === batch.contour_id);
 
-    const contourTicketIds: unknown = contour?.ticket_ids;
-
-    const owned = isStringArray(contourTicketIds)
-      ? contourTicketIds.some((id) => {
-          const ticket = ledger.tickets.find((entry) => entry.ticket_id === id);
-
-          return ticket && identityKey(ticketIdentity(ticket)) === ownerKey;
-        })
-      : false;
-
+    const owned = ownsContour(batch.contour_id);
     requireState(!changed || owned, 'foreign batch mutation forbidden');
     requireState(
       sameJson(immutable(prior), immutable(batch), coordinationComponentJson),
@@ -6775,11 +6866,7 @@ function validateProgress(
       'existing claim order cannot change',
     );
 
-    const ownsTicket = (ticketId: unknown) => {
-      const ticket = nextTickets.get(ticketId);
-
-      return Boolean(ticket && identityKey(ticketIdentity(ticket)) === ownerKey);
-    };
+    const { ownsTicket, ownsContour } = historyOwnership(ledger, nextTickets, ownerKey);
 
     for (const claim of ledger.claims) {
       const owned = ownsTicket(claim.ticket_id);
@@ -6847,7 +6934,8 @@ function validateProgress(
         requireState(claim.generation > old.generation, 'expired claim renewal requires a new fencing generation');
     }
 
-    validateMutableHistories(before.ledger, ledger, ownerKey);
+    validateNoticeHistory(before.ledger, ledger, ownsTicket);
+    validateBatchHistory(before.ledger, ledger, ownsContour);
     const newOperations = ledger.operations.slice(before.ledger.operations.length);
     requireState(
       newOperations.every(
@@ -6971,15 +7059,6 @@ function validateProgress(
           ),
       'new coordination history transition invalid',
     );
-
-    const ownsContour = (contourId: unknown) => {
-      const contour = ledger.contours.find((entry) => entry.contour_id === contourId);
-
-      if (!contour) return false;
-      const ticketIds: unknown = contour.ticket_ids;
-
-      return isStringArray(ticketIds) && ticketIds.some((ticketId) => ownsTicket(ticketId));
-    };
 
     requireState(
       ledger.dispositions.slice(before.ledger.dispositions.length).every((entry) => {
@@ -7313,9 +7392,12 @@ export function inspectHostWorkspaceDatabase(
       }
     }
 
-    for (const entry of work)
-      if (!(ledger && (validatePair(entry.state, ledger), true)))
-        throw new HostStateError('workspace inspection coordination unavailable');
+    const validateEntry = ledgerPairValidator(ledger);
+
+    for (const entry of work) {
+      if (!ledger) throw new HostStateError('workspace inspection coordination unavailable');
+      validateEntry(entry.state);
+    }
 
     const hasJournals = Boolean(
       database
@@ -11278,6 +11360,8 @@ export class HostStateStore {
     requireState(ledger.workspace_id === this.#workspaceId, 'foreign workspace state');
     const keys = new Set<string>();
 
+    const validateEntry = ledgerPairValidator(ledger);
+
     for (const state of work) {
       const key = identityKey(workIdentity(state));
       requireState(state.workspace_id === this.#workspaceId && !keys.has(key), 'reconciled work identity invalid');
@@ -11286,7 +11370,7 @@ export class HostStateStore {
         'imported migration requires typed rebind',
       );
       keys.add(key);
-      validatePair(state, ledger);
+      validateEntry(state);
 
       if (state.lease) {
         const ticket = ledger.tickets.find((item) => item.ticket_id === state.lease!.ticket_id);
@@ -12666,11 +12750,13 @@ export class HostStateStore {
     const ledgerDecoded = ledgerRow ? this.#decodeStoredStateRow(ledgerRow) : null;
     const ledger: CoordinationLedger | null = ledgerDecoded?.schema === 'CoordinationLedger/v1' ? ledgerDecoded : null;
 
+    const validateEntry = ledgerPairValidator(ledger);
+
     const work = rows.map((row) => {
       const state = this.#decodeStoredStateRow(row);
 
       requireState(state.schema === 'WorkState/v1', 'stored state checksum or identity mismatch');
-      validatePair(state, ledger);
+      validateEntry(state);
 
       return {
         work: state,
