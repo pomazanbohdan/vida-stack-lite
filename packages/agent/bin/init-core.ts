@@ -953,14 +953,17 @@ function readPreparedInitializationConfig(
   return config;
 }
 
-/** @param {SafeRepositoryAccess} access @param {Buffer} bytes @param {RuntimeInitializationReceipt} receipt */
+function initializationArchivePath(createdAt: string) {
+  return `.agent/initialization-provenance/${createdAt.replace(/[^0-9]/g, '')}.v1.json`;
+}
+
 async function archivePendingIntent(
   access: SafeRepositoryAccess,
   bytes: Buffer,
   receipt: RuntimeInitializationReceipt,
   assertActive: () => void,
 ): Promise<void> {
-  const archive = `.agent/initialization-provenance/${receipt.created_at.replace(/[^0-9]/g, '')}.v1.json`;
+  const archive = initializationArchivePath(receipt.created_at);
   assertActive();
   await access.ensureDirectoryAsync('.agent/initialization-provenance', 'inactive initialization provenance');
   assertActive();
@@ -968,31 +971,28 @@ async function archivePendingIntent(
   assertActive();
 }
 
-/** @param {SafeRepositoryAccess} access @param {string} projectRoot @param {string} bundle @param {string} canonicalRoot @param {string} repository @param {readonly ProjectMapping[]} selectedProjects @param {SafeRepositoryAccess} packageAccess */
-function preparePendingInitialization(
-  access: InitializationObservation,
-  bundle: string,
-  canonicalRoot: string,
-  repository: string,
-  selectedProjects: readonly ProjectMapping[],
-  packageAccess: SafeRepositoryAccess,
-  preparedResume?: ExactPreparedResumeContext,
-  productRequest?: InitializationRequest,
-) {
-  const pendingBytes = access.readBytes(pendingReceiptPath, 'pending initialization intent');
-  /** @type {unknown} */
-  const parsedIntent: unknown = JSON.parse(pendingBytes.toString('utf8'));
+function parsePendingReceipt(pendingBytes: Buffer, packageAccess: SafeRepositoryAccess) {
+  const value: unknown = JSON.parse(pendingBytes.toString('utf8'));
 
   if (
-    isObjectValue(parsedIntent) &&
-    parsedIntent !== null &&
-    'schema' in parsedIntent &&
-    (parsedIntent.schema === 'ConsumerConfigurationOperation/v1' ||
-      parsedIntent.schema === 'ConsumerConfigurationOperation/v2')
+    isObjectValue(value) &&
+    value !== null &&
+    'schema' in value &&
+    (value.schema === 'ConsumerConfigurationOperation/v1' || value.schema === 'ConsumerConfigurationOperation/v2')
   )
     throw new Error('Pending consumer configuration requires its own recovery');
   const rawSchema = packageAccess.readText('schemas/runtime-initialization.v1.schema.json', 'initialization schema');
-  const intent = validateReceipt(rawSchema, parsedIntent);
+
+  return { rawSchema, intent: validateReceipt(rawSchema, value) };
+}
+
+function readPendingInitializationIntent(
+  access: InitializationObservation,
+  packageAccess: SafeRepositoryAccess,
+  preparedResume?: ExactPreparedResumeContext,
+) {
+  const pendingBytes = access.readBytes(pendingReceiptPath, 'pending initialization intent');
+  const { rawSchema, intent } = parsePendingReceipt(pendingBytes, packageAccess);
 
   if (preparedResume) {
     if (!pendingBytes.equals(Buffer.from(preparedResume.intent)))
@@ -1003,6 +1003,21 @@ function preparePendingInitialization(
 
   if (intent.workspace_binding_status !== 'pending')
     throw new Error('Pending initialization intent has no pending workspace binding');
+
+  return { pendingBytes, intent, rawSchema };
+}
+
+function preparePendingInitialization(
+  access: InitializationObservation,
+  bundle: string,
+  canonicalRoot: string,
+  repository: string,
+  selectedProjects: readonly ProjectMapping[],
+  packageAccess: SafeRepositoryAccess,
+  preparedResume?: ExactPreparedResumeContext,
+  productRequest?: InitializationRequest,
+) {
+  const { pendingBytes, intent, rawSchema } = readPendingInitializationIntent(access, packageAccess, preparedResume);
   let rendered: readonly RenderedTemplate[];
   let validatedConfig: AgentRuntimeConfig;
 
@@ -1060,31 +1075,36 @@ function preparePendingInitialization(
     .map((entry) => {
       const bytes = access.readBytes(entry.output, 'existing initialization output');
 
-      if (!bytes.length || (entry.output === 'AGENTS.md' && hash(bytes) !== entry.output_sha256))
+      const digest = hash(bytes);
+
+      if (!bytes.length || (entry.output === 'AGENTS.md' && digest !== entry.output_sha256))
         throw new Error('Managed AGENTS or empty owner output requires explicit diff resolution');
 
-      return { output: entry.output, output_sha256: hash(bytes) };
+      return { output: entry.output, output_sha256: digest };
     });
 
   const missing = rendered.filter((entry) => !existing.some((before) => before.output === entry.output));
 
-  const effectiveConfig = access.fileExists(
-    requireEntry(outputs, 2, 'Runtime configuration output')[1],
-    'owner runtime configuration',
-  )
-    ? preparedResume
-      ? readPreparedInitializationConfig(
-          access,
-          canonicalRoot,
-          preparedResume.receipt,
-          bundle,
-          repository,
-          selectedProjects,
-        )
-      : missing.length
-        ? requireRuntimeModule(runtimeConfig).readRuntimeConfigurationForInitializationRecovery(access, missing)
-        : readInitializationConfig(canonicalRoot)
-    : validatedConfig;
+  const resolveConfig = () => {
+    if (!access.fileExists(requireEntry(outputs, 2, 'Runtime configuration output')[1], 'owner runtime configuration'))
+      return validatedConfig;
+
+    if (preparedResume)
+      return readPreparedInitializationConfig(
+        access,
+        canonicalRoot,
+        preparedResume.receipt,
+        bundle,
+        repository,
+        selectedProjects,
+      );
+
+    return missing.length
+      ? requireRuntimeModule(runtimeConfig).readRuntimeConfigurationForInitializationRecovery(access, missing)
+      : readInitializationConfig(canonicalRoot);
+  };
+
+  const effectiveConfig = resolveConfig();
 
   validateExistingBindings(effectiveConfig, bundle, repository, selectedProjects);
   const policyTemplate = requireEntry(rendered, 3, 'Documentation policy template');
@@ -1551,6 +1571,21 @@ type ExactPreparedResumeContext = Readonly<{
   validatedConfig: AgentRuntimeConfig;
 }>;
 
+function assertProductMappings(
+  model: NonNullable<InitializationRequest['productModel']>,
+  repository: string,
+  mappings: readonly string[],
+) {
+  const rootsById = new Map(projectMappings(mappings).map(({ id, root }) => [id, root]));
+
+  if (
+    model.repository.repository_id !== repository ||
+    model.projects.length !== rootsById.size ||
+    model.projects.some((project) => rootsById.get(project.project_id) !== project.project_root)
+  )
+    throw new Error('Initialization product model differs from explicit project mappings');
+}
+
 function snapshotInitializationRequest(input: InitializationRequest): InitializationRequest {
   const { projectRoot, repository, projectMappings: mappings, reconcileExisting } = input;
 
@@ -1562,16 +1597,7 @@ function snapshotInitializationRequest(input: InitializationRequest): Initializa
   if (input.legacyProjectIdMap !== undefined && model === undefined)
     throw new Error('Legacy project identity mapping requires a complete product model');
 
-  if (model) {
-    const rootsById = new Map(projectMappings(mappings).map(({ id, root }) => [id, root]));
-
-    if (
-      model.repository.repository_id !== repository ||
-      model.projects.length !== rootsById.size ||
-      model.projects.some((project) => rootsById.get(project.project_id) !== project.project_root)
-    )
-      throw new Error('Initialization product model differs from explicit project mappings');
-  }
+  if (model) assertProductMappings(model, repository, mappings);
 
   const snapshot = {
     projectRoot,
@@ -1688,6 +1714,15 @@ export function captureInitializationRuntimeBinding(): Readonly<{
   });
 }
 
+function cleanInitializationContext(request: CleanInitializationRequest) {
+  return initializationContext({
+    projectRoot: request.projectRoot,
+    repository: request.repository,
+    mappings: request.projectMappings,
+    bundleRoot: executingPackageRoot,
+  });
+}
+
 /** Bind the inputs that the initializer reads, using uncached package observations. */
 function preparedInputs(
   request: CleanInitializationRequest,
@@ -1697,12 +1732,7 @@ function preparedInputs(
 ): PreparedInitialization {
   if (request.reconcileExisting) throw new Error('Prepared initialization requires a fresh request');
 
-  const context = initializationContext({
-    projectRoot: request.projectRoot,
-    repository: request.repository,
-    mappings: request.projectMappings,
-    bundleRoot: executingPackageRoot,
-  });
+  const context = cleanInitializationContext(request);
 
   const { receipt } = renderFreshInitialization(
     request,
@@ -1756,6 +1786,75 @@ type CleanInitializationWitness = {
   readonly assertUnchanged: (current: SafeRepositoryObservation) => void;
 };
 
+type CleanOperation = import('./consumer-clean-initialization-v2.ts').ConsumerCleanInitializationOperationV2;
+
+function matchesCleanRequest(operation: CleanOperation, request: CleanInitializationRequest) {
+  const workspace = requireRuntimeModule(workspaceIdentity).deriveWorkspaceId(request.repository, request.projectRoot);
+
+  return (
+    operation.root === request.projectRoot &&
+    operation.workspace_id === workspace &&
+    operation.request.projectRoot === request.projectRoot &&
+    operation.request.repository === request.repository &&
+    JSON.stringify(operation.request.projectMappings) === JSON.stringify(request.projectMappings) &&
+    operation.request.executorModel === request.executorModel
+  );
+}
+
+function cleanArchiveWitness(
+  access: SafeRepositoryObservation,
+  operation: CleanOperation,
+  request: CleanInitializationRequest,
+) {
+  const original = operation.inventory.find((entry) => entry.path === 'agent-runtime.config.v1.yaml');
+  const move = operation.moves.find((entry) => entry.source === 'agent-runtime.config.v1.yaml');
+
+  const readArchive = (current: SafeRepositoryObservation): Buffer | undefined => {
+    if (original === undefined || move === undefined || move.state !== 'completed') return undefined;
+    const bytes = current.readBytes(move.target, 'archived initialization configuration witness');
+
+    if (bytes.length !== original.size || hash(bytes) !== original.sha256)
+      throw new Error('Archived initialization configuration witness changed');
+
+    return bytes;
+  };
+
+  const archived = readArchive(access);
+
+  const archivedConfig =
+    archived === undefined
+      ? null
+      : requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(
+          new TextDecoder('utf-8', { fatal: true }).decode(archived),
+        );
+
+  if (request.productModel !== undefined) {
+    if (archivedConfig === null)
+      throw new Error('Product initialization requires the completed original configuration archive');
+    const model = requireRuntimeModule(runtimeConfig).productModelForRuntimeConfig(archivedConfig);
+
+    if (
+      requireRuntimeModule(publicIngress).canonicalJsonDigest(model ?? null) !==
+      requireRuntimeModule(publicIngress).canonicalJsonDigest(request.productModel)
+    )
+      throw new Error('Product initialization differs from the clean operation configuration');
+  }
+
+  return { archivedConfig, readArchive };
+}
+
+function matchesCleanPhase(operation: CleanOperation, expected?: PreparedInitialization) {
+  if (!expected) return operation.phase === 'archive_complete';
+  const stored = operation.prepared;
+
+  return (
+    (operation.phase === 'complete' ||
+      (operation.phase === 'initializing' && operation.initialization !== 'not-started')) &&
+    stored !== null &&
+    samePreparedInitialization({ ...stored, preserved: operation.preserved }, expected)
+  );
+}
+
 function assertCleanWitness(
   access: SafeRepositoryObservation,
   expectedHash: string,
@@ -1776,79 +1875,20 @@ function assertCleanWitness(
 
   if (hash(bytes) !== expectedHash) throw new Error('Clean initialization pending witness differs');
   const operation = requireRuntimeModule(cleanInitializationCodec).decodeCleanInitializationOperationV2(bytes);
-  const workspace = requireRuntimeModule(workspaceIdentity).deriveWorkspaceId(request.repository, request.projectRoot);
 
-  if (
-    operation.root === request.projectRoot &&
-    operation.workspace_id === workspace &&
-    operation.request.projectRoot === request.projectRoot &&
-    operation.request.repository === request.repository &&
-    JSON.stringify(operation.request.projectMappings) === JSON.stringify(request.projectMappings) &&
-    operation.request.executorModel === request.executorModel
-  ) {
-    const preserved = operation.preserved;
-    const original = operation.inventory.find((entry) => entry.path === 'agent-runtime.config.v1.yaml');
-    const move = operation.moves.find((entry) => entry.source === 'agent-runtime.config.v1.yaml');
+  if (!matchesCleanRequest(operation, request)) throw new Error('Clean initialization pending witness differs');
+  const { archivedConfig, readArchive } = cleanArchiveWitness(access, operation, request);
 
-    const readArchive = (current: SafeRepositoryObservation): Buffer | undefined => {
-      if (original === undefined || move === undefined || move.state !== 'completed') return undefined;
-      const bytes = current.readBytes(move.target, 'archived initialization configuration witness');
+  if (!matchesCleanPhase(operation, expectedPrepared)) throw new Error('Clean initialization pending witness differs');
 
-      if (bytes.length !== original.size || hash(bytes) !== original.sha256)
-        throw new Error('Archived initialization configuration witness changed');
-
-      return bytes;
-    };
-
-    const archived = readArchive(access);
-
-    const archivedConfig =
-      archived === undefined
-        ? null
-        : requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(
-            new TextDecoder('utf-8', { fatal: true }).decode(archived),
-          );
-
-    if (request.productModel !== undefined) {
-      if (archivedConfig === null)
-        throw new Error('Product initialization requires the completed original configuration archive');
-      const model = requireRuntimeModule(runtimeConfig).productModelForRuntimeConfig(archivedConfig);
-
-      if (
-        requireRuntimeModule(publicIngress).canonicalJsonDigest(model ?? null) !==
-        requireRuntimeModule(publicIngress).canonicalJsonDigest(request.productModel)
-      )
-        throw new Error('Product initialization differs from the clean operation configuration');
-    }
-
-    const witness: CleanInitializationWitness = {
-      archivedConfig,
-      preserved,
-      assertUnchanged(current) {
-        assertPendingUnchanged(current);
-        readArchive(current);
-      },
-    };
-
-    if (!expectedPrepared && operation.phase === 'archive_complete') return witness;
-    const stored = operation.prepared;
-
-    if (
-      expectedPrepared &&
-      (operation.phase === 'complete' ||
-        (operation.phase === 'initializing' && operation.initialization !== 'not-started')) &&
-      stored !== null &&
-      stored.intent === expectedPrepared.intent &&
-      stored.rootIdentity === expectedPrepared.rootIdentity &&
-      stored.bundleIdentity === expectedPrepared.bundleIdentity &&
-      stored.resourceDigest === expectedPrepared.resourceDigest &&
-      JSON.stringify(stored.projectIdentities) === JSON.stringify(expectedPrepared.projectIdentities) &&
-      JSON.stringify(preserved) === JSON.stringify(expectedPrepared.preserved ?? [])
-    )
-      return witness;
-  }
-
-  throw new Error('Clean initialization pending witness differs');
+  return {
+    archivedConfig,
+    preserved: operation.preserved,
+    assertUnchanged(current) {
+      assertPendingUnchanged(current);
+      readArchive(current);
+    },
+  };
 }
 
 /** Read-only. The caller owns the clean journal and must supply its current pending-byte hash. */
@@ -1886,6 +1926,28 @@ export function prepareInitializationUnderAdmission(
   return prepared;
 }
 
+function preparedCreationTime(intent: string) {
+  const parsed: unknown = JSON.parse(intent);
+
+  if (!isObjectValue(parsed) || parsed === null || !('created_at' in parsed) || !isStringValue(parsed.created_at))
+    throw new Error('Invalid prepared initialization intent');
+
+  return parsed.created_at;
+}
+
+function verifiedPreparedContext(request: CleanInitializationRequest, prepared: PreparedInitialization) {
+  const context = cleanInitializationContext(request);
+
+  const current = {
+    ...preparedInitializationBindings(context, prepared.preserved ?? []),
+    intent: prepared.intent,
+  };
+
+  if (!samePreparedInitialization(current, prepared)) throw new Error('Prepared initialization inputs changed');
+
+  return context;
+}
+
 /** Resume only the exact journaled legacy intent; a matching archived receipt is a read-only lost-ack result. */
 export async function finishPreparedInitializationUnderAdmission(
   proof: InitConfigAdmissionProof,
@@ -1899,25 +1961,8 @@ export async function finishPreparedInitializationUnderAdmission(
 
   if (request.reconcileExisting) throw new Error('Prepared initialization requires a fresh request');
   const prepared = snapshotPreparedInitialization(inputPrepared);
-  const parsed: unknown = JSON.parse(prepared.intent);
-
-  if (!isObjectValue(parsed) || parsed === null || !('created_at' in parsed) || !isStringValue(parsed.created_at))
-    throw new Error('Invalid prepared initialization intent');
-  const createdAt = parsed.created_at;
-
-  const context = initializationContext({
-    projectRoot: request.projectRoot,
-    repository: request.repository,
-    mappings: request.projectMappings,
-    bundleRoot: executingPackageRoot,
-  });
-
-  const beforeRendering = {
-    ...preparedInitializationBindings(context, prepared.preserved ?? []),
-    intent: prepared.intent,
-  };
-
-  if (!samePreparedInitialization(beforeRendering, prepared)) throw new Error('Prepared initialization inputs changed');
+  const createdAt = preparedCreationTime(prepared.intent);
+  const context = verifiedPreparedContext(request, prepared);
 
   const witness = assertCleanWitness(
     requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(context.access),
@@ -1943,19 +1988,7 @@ export async function finishPreparedInitializationUnderAdmission(
   const assertCurrent = () => {
     assertPreparedAdmission(proof, request);
 
-    const currentContext = initializationContext({
-      projectRoot: request.projectRoot,
-      repository: request.repository,
-      mappings: request.projectMappings,
-      bundleRoot: executingPackageRoot,
-    });
-
-    const current = {
-      ...preparedInitializationBindings(currentContext, prepared.preserved ?? []),
-      intent: expectedIntent,
-    };
-
-    if (!samePreparedInitialization(current, prepared)) throw new Error('Prepared initialization inputs changed');
+    const currentContext = verifiedPreparedContext(request, prepared);
     const access = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(currentContext.access);
     witness.assertUnchanged(access);
 
@@ -1986,41 +2019,44 @@ export async function finishPreparedInitializationUnderAdmission(
   reportCleanInitializationPhase('finish-context', phaseStartedAt);
   const access = context.access;
 
-  if (!access.fileExists(pendingReceiptPath, 'pending initialization intent')) {
-    const archive = `.agent/initialization-provenance/${parsed.created_at.replace(/[^0-9]/g, '')}.v1.json`;
+  const archive = initializationArchivePath(createdAt);
+
+  const readCompletion = () => {
     const hasArchive = access.fileExists(archive, 'archived initialization intent');
     const hasReceipt = access.fileExists(initializationReceiptPath(), 'initialization receipt');
 
-    if (hasArchive || hasReceipt) {
-      if (
-        !hasArchive ||
-        !hasReceipt ||
-        !access.readBytes(archive, 'archived initialization intent').equals(intentBytes) ||
-        !access.readBytes(initializationReceiptPath(), 'initialization receipt').equals(intentBytes)
-      )
-        throw new Error('Prepared initialization completion is unknown');
-      const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
+    if (!hasArchive && !hasReceipt) return null;
 
-      const receipt = validateExistingReceipt(
-        { ...observation, assertDirectory: access.assertDirectory },
-        request.projectRoot,
-        context.bundle,
-        context.canonicalRoot,
-        request.repository,
-        context.selectedProjects,
-        context.packageAccess,
-        prepared.intent,
-      );
+    if (
+      !hasArchive ||
+      !hasReceipt ||
+      !access.readBytes(archive, 'archived initialization intent').equals(intentBytes) ||
+      !access.readBytes(initializationReceiptPath(), 'initialization receipt').equals(intentBytes)
+    )
+      throw new Error('Prepared initialization completion is unknown');
+    const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
 
-      assertCurrent();
+    const receipt = validateExistingReceipt(
+      { ...observation, assertDirectory: access.assertDirectory },
+      request.projectRoot,
+      context.bundle,
+      context.canonicalRoot,
+      request.repository,
+      context.selectedProjects,
+      context.packageAccess,
+      prepared.intent,
+    );
 
-      return {
-        status: 'already_completed',
-        receipt: initializationReceiptPath(),
-        config_digest: receipt.config_digest,
-      };
-    }
+    assertCurrent();
 
+    return {
+      status: 'already_completed',
+      receipt: initializationReceiptPath(),
+      config_digest: receipt.config_digest,
+    };
+  };
+
+  const publishFresh = async () => {
     reportCleanInitializationPhase('finish-render', phaseStartedAt, { output_count: regenerated.rendered.length });
     const preservedPaths = new Set((prepared.preserved ?? []).map((entry) => entry.path));
 
@@ -2041,12 +2077,14 @@ export async function finishPreparedInitializationUnderAdmission(
     reportCleanInitializationPhase('finish-publish', phaseStartedAt);
 
     return result;
-  }
+  };
+
+  if (!access.fileExists(pendingReceiptPath, 'pending initialization intent'))
+    return readCompletion() ?? publishFresh();
 
   if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(intentBytes))
     throw new Error('Pending initialization intent differs from prepared bytes');
   const preparedResume: ExactPreparedResumeContext = Object.freeze({ intent: expectedIntent, ...regenerated });
-  const archive = `.agent/initialization-provenance/${parsed.created_at.replace(/[^0-9]/g, '')}.v1.json`;
 
   if (access.fileExists(archive, 'archived initialization intent'))
     throw new Error('Pending and archived initialization intents conflict');
@@ -2164,10 +2202,25 @@ export async function initializeProjectFromBundle(
   );
 }
 
+type ConfigurationCapture = ReturnType<typeof import('./init-configuration.ts').captureConsumerConfiguration>;
+
+function assertConfigurationCaptureUnchanged(checked: ConfigurationCapture, capture: ConfigurationCapture) {
+  if (
+    checked.plan.binding !== capture.plan.binding ||
+    !capture.receipt ||
+    !checked.receipt?.equals(capture.receipt) ||
+    checked.targetConfig !== capture.targetConfig ||
+    checked.targetPolicy !== capture.targetPolicy ||
+    checked.before.length !== capture.before.length ||
+    checked.before.some((bytes, index) => !capture.before[index]?.equals(bytes))
+  )
+    throw new Error('Receipt inputs changed during derivation');
+}
+
 /** Derive a receipt from the capture obtained under this admission, then revalidate it. */
 export async function derivePendingConfigurationReceipt(
   request: import('./init-configuration.ts').VersionedConsumerConfigurationRequest,
-  capture: ReturnType<typeof import('./init-configuration.ts').captureConsumerConfiguration>,
+  capture: ConfigurationCapture,
   assertActive: () => void,
   recovery?: import('./init-configuration.ts').ConfigurationRecovery,
   executorModel?: string,
@@ -2248,15 +2301,7 @@ export async function derivePendingConfigurationReceipt(
     ? captureConsumerConfigurationForRecovery(request, recovery, executorModel)
     : captureConsumerConfiguration(request, executorModel);
 
-  if (
-    checked.plan.binding !== capture.plan.binding ||
-    !checked.receipt?.equals(capture.receipt) ||
-    checked.targetConfig !== capture.targetConfig ||
-    checked.targetPolicy !== capture.targetPolicy ||
-    checked.before.length !== capture.before.length ||
-    checked.before.some((bytes, index) => !capture.before[index]?.equals(bytes))
-  )
-    throw new Error('Receipt inputs changed during derivation');
+  assertConfigurationCaptureUnchanged(checked, capture);
 
   return { beforeReceipt: capture.receipt, targetReceipt: JSON.stringify(receipt, null, 2) + '\n' };
 }
