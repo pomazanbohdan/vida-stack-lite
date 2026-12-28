@@ -651,6 +651,35 @@ interface DeliveredContinuationRepairPlan {
   readonly inspection: DeliveredContinuationRepairInspection;
   readonly digest: string;
 }
+
+function matchesContinuationLinkedState(
+  current: HostStateSnapshot,
+  inspection: DeliveredContinuationRepairInspection,
+): boolean {
+  return Boolean(
+    current.work &&
+    current.ledger &&
+    sameJson(current.work, inspection.work) &&
+    coordinationLedgerDigest(current.ledger) === coordinationLedgerDigest(inspection.ledger),
+  );
+}
+
+function matchesContinuationReplay(
+  current: HostStateSnapshot,
+  journal: ReturnType<typeof readWorkspaceMastraSqlRow>,
+  inspection: DeliveredContinuationRepairInspection,
+): boolean {
+  return (
+    matchesContinuationLinkedState(current, inspection) &&
+    sameJson(current.workVersion, inspection.work_version) &&
+    sameJson(current.ledgerVersion, inspection.ledger_version) &&
+    current.maintenanceGeneration === inspection.maintenance_generation &&
+    journal?.revision === inspection.journal.revision &&
+    journal.payload === inspection.journal.payload &&
+    journal.digest === inspection.journal.digest
+  );
+}
+
 /** Internal trusted-caller consistency; no native attestation or write authority. */
 
 export interface RecoveryReviewBinding {
@@ -18427,6 +18456,17 @@ export class HostStateStore {
       return snapshot(record);
     }).immediate();
   }
+
+  #readContinuationRepairReservation(operationKey: string, digest: string) {
+    this.#assertNoPendingSessionProducer();
+    const stored = this.#governanceReadOperation(deliveredContinuationRepairStore, operationKey);
+
+    if (!stored) throw new HostStateError('delivered-work continuation repair reservation is missing');
+    requireState(stored.record.request_digest === digest, 'delivered-work continuation repair plan changed');
+
+    return stored;
+  }
+
   applyDeliveredWorkContinuationRepair(value: unknown): {
     readonly status: 'applied' | 'already_applied';
     readonly digest: string;
@@ -18439,12 +18479,8 @@ export class HostStateStore {
     // Persist UNKNOWN in its own transaction before the only row effect. A restart resumes this exact plan.
     this.#database
       .transaction(() => {
-        this.#assertNoPendingSessionProducer();
-        const stored = this.#governanceReadOperation(deliveredContinuationRepairStore, operationKey);
-
-        if (!stored) throw new HostStateError('delivered-work continuation repair reservation is missing');
+        const stored = this.#readContinuationRepairReservation(operationKey, plan.digest);
         const current = stored.record;
-        requireState(current.request_digest === plan.digest, 'delivered-work continuation repair plan changed');
 
         if (current.status === 'reserved')
           this.#governanceWrite(
@@ -18463,12 +18499,8 @@ export class HostStateStore {
 
     return this.#database
       .transaction(() => {
-        this.#assertNoPendingSessionProducer();
-        const stored = this.#governanceReadOperation(deliveredContinuationRepairStore, operationKey);
-
-        if (!stored) throw new HostStateError('delivered-work continuation repair reservation is missing');
+        const stored = this.#readContinuationRepairReservation(operationKey, plan.digest);
         const operation = stored.record;
-        requireState(operation.request_digest === plan.digest, 'delivered-work continuation repair plan changed');
 
         if (operation.status === 'applied') {
           const row = this.#database
@@ -18486,16 +18518,7 @@ export class HostStateStore {
               row.payload === plan.inspection.row.payload &&
               row.digest === plan.inspection.row.after_digest &&
               operation.result_digest === canonicalJsonDigest({ payload: row.payload, digest: row.digest }) &&
-              current.work &&
-              current.ledger &&
-              sameJson(current.work, plan.inspection.work) &&
-              coordinationLedgerDigest(current.ledger) === coordinationLedgerDigest(plan.inspection.ledger) &&
-              sameJson(current.workVersion, plan.inspection.work_version) &&
-              sameJson(current.ledgerVersion, plan.inspection.ledger_version) &&
-              current.maintenanceGeneration === plan.inspection.maintenance_generation &&
-              journal?.revision === plan.inspection.journal.revision &&
-              journal.payload === plan.inspection.journal.payload &&
-              journal.digest === plan.inspection.journal.digest
+              matchesContinuationReplay(current, journal, plan.inspection)
             )
           )
             throw new HostStateError('applied delivered-work continuation repair afterimage differs');
@@ -18523,14 +18546,7 @@ export class HostStateStore {
         );
         const after = this.#read(identity);
 
-        if (
-          !(
-            after.work &&
-            after.ledger &&
-            sameJson(after.work, plan.inspection.work) &&
-            coordinationLedgerDigest(after.ledger) === coordinationLedgerDigest(plan.inspection.ledger)
-          )
-        )
+        if (!matchesContinuationLinkedState(after, plan.inspection))
           throw new HostStateError('delivered-work continuation repair changed linked state');
 
         const resultDigest = canonicalJsonDigest({
