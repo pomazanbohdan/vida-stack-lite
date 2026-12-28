@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { z } from 'zod';
+import { canonicalJsonWithDigest } from '../contracts/canonical-json-core.js';
 import { canonicalJson, canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../contracts/public-ingress.js';
 import {
   coordinationLedgerDigest,
@@ -162,6 +163,14 @@ export type PausedReleasePoint = Readonly<
   >
 >;
 
+function matchesCanonicalPayload(
+  value: LedgerRolloverReceipt | RolloverPause['locator'],
+  payload: string,
+  digest: string,
+) {
+  return canonicalJson(value) === payload && sha256Hex(payload) === digest;
+}
+
 /** Verifies only the locator row. Rollover must also check the referenced archive before reuse. */
 export function readPausedLocator(database: Database, workspaceId: string, point: PausedReleasePoint) {
   const rows = queryWorkspaceRowsUnknown(
@@ -184,8 +193,7 @@ export function readPausedLocator(database: Database, workspaceId: string, point
 
   if (
     row.kind !== locatorKinds[locator.schema] ||
-    canonicalJson(locator) !== decoded.payload ||
-    canonicalJsonDigest(locator) !== row.digest ||
+    !matchesCanonicalPayload(locator, decoded.payload, row.digest) ||
     canonicalJsonDigest({ identity, attempt, run_id, work_version, journal_version }) !== canonicalJsonDigest(point) ||
     locator.operation_id !== row.operation_id ||
     locator.archive.revision !== row.archived_revision ||
@@ -196,29 +204,36 @@ export function readPausedLocator(database: Database, workspaceId: string, point
   return locator;
 }
 
+function matchesBookkeepingOwner(ledger: CoordinationLedger, locator: z.infer<typeof bookkeepingLocatorSchema>) {
+  const tickets = ledger.tickets.filter((ticket) => ticket.ticket_id === locator.ticket_id);
+  const claims = ledger.claims.filter((claim) => claim.ticket_id === locator.ticket_id);
+  const ticket = tickets[0];
+
+  return (
+    tickets.length === 1 &&
+    ticket !== undefined &&
+    ticket.work_id === locator.identity.work_id &&
+    ticket.status === 'released' &&
+    ticket.generation === locator.lease_generation &&
+    ticket.thread_id === locator.lease_thread_id &&
+    claims.length === 1 &&
+    claims[0]?.claim_id === locator.claim_id
+  );
+}
+
 export function assertBookkeepingRelease(
   ledger: CoordinationLedger,
   locator: z.infer<typeof bookkeepingLocatorSchema>,
 ) {
-  const tickets = ledger.tickets.filter((ticket) => ticket.ticket_id === locator.ticket_id);
-  const claims = ledger.claims.filter((claim) => claim.ticket_id === locator.ticket_id);
   const releases = ledger.operations.filter((op) => op.kind === 'release' && op.ticket_id === locator.ticket_id);
   const op = releases[0];
-  const ticket = tickets[0];
 
   if (
-    tickets.length !== 1 ||
-    !ticket ||
-    ticket.work_id !== locator.identity.work_id ||
-    ticket.status !== 'released' ||
-    ticket.generation !== locator.lease_generation ||
-    ticket.thread_id !== locator.lease_thread_id ||
-    claims.length !== 1 ||
-    claims[0]?.claim_id !== locator.claim_id ||
+    !matchesBookkeepingOwner(ledger, locator) ||
     releases.length !== 1 ||
     !op ||
     op.operation_id !== locator.release_operation_id ||
-    op.thread_id !== ticket.thread_id ||
+    op.thread_id !== locator.lease_thread_id ||
     op.decided_by !== op.thread_id ||
     !['next_work', 'linked_correction'].some(
       (requestIntent) =>
@@ -586,37 +601,37 @@ export function insertWorkspaceLedgerArchive(
 ): void {
   const checked = receiptSchema.parse(receipt);
 
-  database
-    .query('INSERT INTO agent_host_ledger_archive VALUES (?,?,?,?,?,?,?)')
-    .run(
-      checked.workspace_id,
-      checked.archived_head.revision,
-      checked.archived_head.digest,
-      checked.operation_id,
-      ledgerBytes,
-      canonicalJson(checked),
-      canonicalJsonDigest(checked),
-    );
+  const statement = database.query('INSERT INTO agent_host_ledger_archive VALUES (?,?,?,?,?,?,?)');
+  const { json, digest } = canonicalJsonWithDigest(checked);
+  statement.run(
+    checked.workspace_id,
+    checked.archived_head.revision,
+    checked.archived_head.digest,
+    checked.operation_id,
+    ledgerBytes,
+    json,
+    digest,
+  );
 }
 
 export function insertWorkspacePausedReleaseLocator(database: Database, locator: RolloverPause['locator']): void {
   const checked = releaseLocatorSchema.parse(locator);
 
-  database
-    .query('INSERT INTO agent_host_ledger_archive_locator VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-    .run(
-      checked.archive.workspace_id,
-      locatorKinds[checked.schema],
-      checked.identity.work_id,
-      checked.attempt,
-      checked.run_id,
-      checked.work_version.revision,
-      checked.operation_id,
-      checked.archive.revision,
-      checked.archive.digest,
-      canonicalJson(checked),
-      canonicalJsonDigest(checked),
-    );
+  const statement = database.query('INSERT INTO agent_host_ledger_archive_locator VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+  const { json, digest } = canonicalJsonWithDigest(checked);
+  statement.run(
+    checked.archive.workspace_id,
+    locatorKinds[checked.schema],
+    checked.identity.work_id,
+    checked.attempt,
+    checked.run_id,
+    checked.work_version.revision,
+    checked.operation_id,
+    checked.archive.revision,
+    checked.archive.digest,
+    json,
+    digest,
+  );
 }
 
 /**
@@ -637,21 +652,23 @@ export function transferWorkspacePausedReleaseLocator(
 
   const next = pausedReleaseLocatorSchema.parse({ ...current.locator, journal_version: journalVersion });
 
-  const changed = database
-    .query(
-      "UPDATE agent_host_ledger_archive_locator SET payload=?,digest=? WHERE workspace_id=? AND kind='paused_release' " +
-        'AND work_id=? AND attempt=? AND run_id=? AND work_revision=? AND digest=?',
-    )
-    .run(
-      canonicalJson(next),
-      canonicalJsonDigest(next),
-      workspaceId,
-      from.identity.work_id,
-      from.attempt,
-      from.run_id,
-      from.work_version.revision,
-      canonicalJsonDigest(current.locator),
-    );
+  const statement = database.query(
+    "UPDATE agent_host_ledger_archive_locator SET payload=?,digest=? WHERE workspace_id=? AND kind='paused_release' " +
+      'AND work_id=? AND attempt=? AND run_id=? AND work_revision=? AND digest=?',
+  );
+
+  const { json, digest } = canonicalJsonWithDigest(next);
+
+  const changed = statement.run(
+    json,
+    digest,
+    workspaceId,
+    from.identity.work_id,
+    from.attempt,
+    from.run_id,
+    from.work_version.revision,
+    canonicalJsonDigest(current.locator),
+  );
 
   if (changed.changes !== 1) throw new Error('paused release locator transfer conflict');
 }
@@ -690,6 +707,21 @@ function verifyArchiveRow(
   )
     throw new Error('historical Ledger archive identity or canonical byte digest differs');
 
+  const receipt = readArchiveReceipt(database, workspaceId, row, key);
+  const ledger = readClosedLedger(database, workspaceId, row, key);
+
+  if (receipt.new_head.digest !== coordinationLedgerDigest(rolloverSuccessor(ledger)))
+    throw new Error('historical Ledger rollover receipt differs from its expected successor');
+
+  return { ledger, receipt };
+}
+
+function readArchiveReceipt(
+  database: Database,
+  workspaceId: string,
+  row: z.infer<typeof archiveProjection>,
+  key: LedgerRolloverReceipt['archived_head'],
+) {
   const receiptPayload = decodeWorkspaceSqlPayload(
     row.receipt_payload,
     row.receipt_bytes,
@@ -707,11 +739,19 @@ function verifyArchiveRow(
     receipt.start_head.revision > key.revision ||
     (receipt.start_head.revision === key.revision && receipt.start_head.digest !== key.digest) ||
     receipt.new_head.revision !== key.revision + 1 ||
-    canonicalJson(receipt) !== receiptPayload.payload ||
-    canonicalJsonDigest(receipt) !== row.receipt_digest
+    !matchesCanonicalPayload(receipt, receiptPayload.payload, row.receipt_digest)
   )
     throw new Error('historical Ledger rollover receipt differs from its exact archive key');
 
+  return receipt;
+}
+
+function readClosedLedger(
+  database: Database,
+  workspaceId: string,
+  row: z.infer<typeof archiveProjection>,
+  key: LedgerRolloverReceipt['archived_head'],
+) {
   const decoded = decodeWorkspaceSqlRow(
     'agent_host_state',
     {
@@ -738,8 +778,5 @@ function verifyArchiveRow(
   )
     throw new Error('historical Ledger still contains live coordination rights');
 
-  if (receipt.new_head.digest !== coordinationLedgerDigest(rolloverSuccessor(result.ledger)))
-    throw new Error('historical Ledger rollover receipt differs from its expected successor');
-
-  return { ledger: result.ledger, receipt };
+  return result.ledger;
 }
