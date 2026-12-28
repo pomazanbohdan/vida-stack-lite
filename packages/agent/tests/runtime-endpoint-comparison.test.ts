@@ -19,6 +19,10 @@ test('bounds the runtime union and compares only validated endpoint entries', ()
   const after = snapshotDeclaredSources(empty, paths.slice(256, 512));
 
   expect(compare(before, after)).toEqual([]);
+  const overlapping = snapshotDeclaredSources(empty, paths.slice(255, 512));
+  expect(compare(before, overlapping)).toEqual([]);
+  const unordered = { schema: before.schema, entries: [...before.entries].reverse() };
+  expect(() => compare({ ...unordered, digest: canonicalJsonDigest(unordered) }, after)).toThrow(/entries/);
   expect(() => compare(before, snapshotDeclaredSources(empty, paths.slice(256)))).toThrow(/bounded list/);
   expect(() => compare(before, { ...after, digest: '0'.repeat(64) })).toThrow(/digest/);
 
@@ -36,4 +40,10 @@ test('bounds the runtime union and compares only validated endpoint entries', ()
   expect(Object.isFrozen(removed)).toBe(true);
   expect(Object.isFrozen(removed[0])).toBe(true);
   expect(Object.isFrozen(removed[0]!.after)).toBe(true);
+
+  const reader = { fileExists: () => true, readBytes: () => Buffer.from('a') };
+  const left = snapshotDeclaredSources(reader, ['a', 'c', 'd', 'z']);
+  const right = snapshotDeclaredSources(reader, ['b', 'c', 'e']);
+  expect(compare(left, right).map(({ path }) => path)).toEqual(['a', 'b', 'd', 'e', 'z']);
+  expect(compare(right, left).map(({ path }) => path)).toEqual(['a', 'b', 'd', 'e', 'z']);
 });

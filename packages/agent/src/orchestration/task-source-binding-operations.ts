@@ -208,35 +208,20 @@ function readReport(repositoryRoot: string, relativePath: string) {
   return { expected_action_state_version: expectedVersion, report };
 }
 
-function currentSourceAuthority(
-  repositoryRoot: string,
-  request: TaskSourceBindingRequest,
-  currentWork: NonNullable<HostStateSnapshot['work']>,
+function withinAllowedSourcePath(relative: string, allowed: ReadonlySet<string>): boolean {
+  if (allowed.has(relative)) return true;
+
+  for (let slash = relative.indexOf('/'); slash >= 0; slash = relative.indexOf('/', slash + 1)) {
+    if (allowed.has(relative.slice(0, slash)) || allowed.has(relative.slice(0, slash + 1))) return true;
+  }
+
+  return false;
+}
+
+function requireCurrentSourceScope(
+  work: NonNullable<HostStateSnapshot['work']>,
   journal: MastraSessionLedgerState,
-  config: ReturnType<typeof loadRuntimeConfig>,
-  identity: WorkIdentity,
-  initialContinuation: InitialSourceContinuationLineageView | null,
-  successorReceipt: HistoricalCorrectiveSuccessorReceipt | null,
-  configuredFrontier?: ReturnType<HostStateStore['readConfiguredFrontierRecoveryView']>,
-) {
-  const work = currentWork;
-  requireOperation(
-    request.canonical_host_root === repositoryRoot &&
-      request.repository_id === config.repository.repository_id &&
-      request.config_digest === runtimeConfigDigest(config) &&
-      request.config_digest === work.binding.config_digest &&
-      request.repository_id === work.binding.repository_id &&
-      canonicalJsonDigest(request.project_ids) === canonicalJsonDigest(work.binding.project_ids) &&
-      request.project_context_digest ===
-        loadProjectSetContext(repositoryRoot, config, request.repository_id, request.project_ids)
-          .project_context_digest &&
-      identity.integrations_digest === work.binding.integrations_digest &&
-      request.thread_id === work.lease?.thread_id &&
-      request.work_id === work.binding.lifecycle_work_id &&
-      request.attempt === request.expected_host.journal.attempt &&
-      request.attempt === journal.attempt,
-    'task source request does not match the current Host configuration, ProjectContext or owner',
-  );
+): void {
   const sourceScope = journal.source_scope;
 
   requireOperation(
@@ -267,13 +252,43 @@ function currentSourceAuthority(
         !relative.startsWith('/') &&
         !/^[A-Za-z]:/.test(relative) &&
         relative.split('/').every((part) => part && part !== '.' && part !== '..') &&
-        [...allowedPaths].some(
-          (allowed) => relative === allowed || relative.startsWith(allowed.replace(/\/$/, '') + '/'),
-        )
+        withinAllowedSourcePath(relative, allowedPaths)
       );
     }),
     'task source journal scope exceeds the current Work scope',
   );
+}
+
+function currentSourceAuthority(
+  repositoryRoot: string,
+  request: TaskSourceBindingRequest,
+  currentWork: NonNullable<HostStateSnapshot['work']>,
+  journal: MastraSessionLedgerState,
+  config: ReturnType<typeof loadRuntimeConfig>,
+  identity: WorkIdentity,
+  initialContinuation: InitialSourceContinuationLineageView | null,
+  successorReceipt: HistoricalCorrectiveSuccessorReceipt | null,
+  configuredFrontier?: ReturnType<HostStateStore['readConfiguredFrontierRecoveryView']>,
+) {
+  const work = currentWork;
+  requireOperation(
+    request.canonical_host_root === repositoryRoot &&
+      request.repository_id === config.repository.repository_id &&
+      request.config_digest === runtimeConfigDigest(config) &&
+      request.config_digest === work.binding.config_digest &&
+      request.repository_id === work.binding.repository_id &&
+      canonicalJsonDigest(request.project_ids) === canonicalJsonDigest(work.binding.project_ids) &&
+      request.project_context_digest ===
+        loadProjectSetContext(repositoryRoot, config, request.repository_id, request.project_ids)
+          .project_context_digest &&
+      identity.integrations_digest === work.binding.integrations_digest &&
+      request.thread_id === work.lease?.thread_id &&
+      request.work_id === work.binding.lifecycle_work_id &&
+      request.attempt === request.expected_host.journal.attempt &&
+      request.attempt === journal.attempt,
+    'task source request does not match the current Host configuration, ProjectContext or owner',
+  );
+  requireCurrentSourceScope(work, journal);
 
   const approval = work.lifecycle.references.filter(
     (reference) =>

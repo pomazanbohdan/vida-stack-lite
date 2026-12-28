@@ -262,60 +262,74 @@ export function snapshotRuntimeManifestSources(
   return Object.freeze({ ...body, digest: canonicalJsonDigest(body) });
 }
 
-/** Preserve endpoint inventories; a temporary union represents only their per-file differences. */
+function validateRuntimeEndpoint(snapshot: ScopedSourceSnapshot): void {
+  requireSnapshot(
+    hasExactKeys(snapshot, ['schema', 'entries', 'digest']) &&
+      snapshot.schema === 'ScopedSourceSnapshot/v1' &&
+      Boolean(Array.isArray(snapshot.entries)) &&
+      isStringValue(snapshot.digest) &&
+      SHA256_HEX.test(snapshot.digest),
+    'runtime endpoint shape is invalid',
+  );
+  const paths = canonicalPaths(snapshot.entries.map((entry) => entry.path));
+  let totalBytes = 0;
+  requireSnapshot(
+    snapshot.entries.every((entry, index) => {
+      if (
+        !hasExactKeys(entry, ['path', 'exists', 'bytes', 'sha256']) ||
+        entry.path !== paths[index] ||
+        !isBooleanValue(entry.exists)
+      )
+        return false;
+
+      if (!entry.exists) return entry.bytes === null && entry.sha256 === null;
+
+      const bytes: unknown = entry.bytes;
+      const sha256: unknown = entry.sha256;
+
+      if (
+        !validPersistedScopeBytes(bytes) ||
+        bytes > MAX_RUNTIME_PACKAGE_RESOURCE_BYTES ||
+        !isStringValue(sha256) ||
+        !SHA256_HEX.test(sha256)
+      )
+        return false;
+      totalBytes += bytes;
+
+      return totalBytes <= 64 * 1024 * 1024;
+    }) && snapshot.digest === canonicalJsonDigest({ schema: snapshot.schema, entries: snapshot.entries }),
+    'runtime endpoint entries or digest are invalid',
+  );
+}
+
+function nextEndpointPath(before: ScopedSourceEntry | undefined, after: ScopedSourceEntry | undefined): string {
+  if (!before) return after!.path;
+
+  if (!after) return before.path;
+
+  return before.path < after.path ? before.path : after.path;
+}
+
+/** Preserve endpoint inventories; merge validated entries in canonical path order. */
 export function compareRuntimeEndpointSnapshots(
   before: ScopedSourceSnapshot,
   after: ScopedSourceSnapshot,
 ): readonly ScopedSourceChange[] {
-  for (const snapshot of [before, after]) {
-    requireSnapshot(
-      hasExactKeys(snapshot, ['schema', 'entries', 'digest']) &&
-        snapshot.schema === 'ScopedSourceSnapshot/v1' &&
-        Boolean(Array.isArray(snapshot.entries)) &&
-        isStringValue(snapshot.digest) &&
-        SHA256_HEX.test(snapshot.digest),
-      'runtime endpoint shape is invalid',
-    );
-    const paths = canonicalPaths(snapshot.entries.map((entry) => entry.path));
-    let totalBytes = 0;
-    requireSnapshot(
-      snapshot.entries.every((entry, index) => {
-        if (
-          !hasExactKeys(entry, ['path', 'exists', 'bytes', 'sha256']) ||
-          entry.path !== paths[index] ||
-          !isBooleanValue(entry.exists)
-        )
-          return false;
-
-        if (!entry.exists) return entry.bytes === null && entry.sha256 === null;
-
-        const bytes: unknown = entry.bytes;
-        const sha256: unknown = entry.sha256;
-
-        if (
-          !validPersistedScopeBytes(bytes) ||
-          bytes > MAX_RUNTIME_PACKAGE_RESOURCE_BYTES ||
-          !isStringValue(sha256) ||
-          !SHA256_HEX.test(sha256)
-        )
-          return false;
-        totalBytes += bytes;
-
-        return totalBytes <= 64 * 1024 * 1024;
-      }) && snapshot.digest === canonicalJsonDigest({ schema: snapshot.schema, entries: snapshot.entries }),
-      'runtime endpoint entries or digest are invalid',
-    );
-  }
-
-  const paths = canonicalPaths([...new Set([...before.entries, ...after.entries].map((entry) => entry.path))]);
-
-  const left = new Map(before.entries.map((entry) => [entry.path, entry]));
-  const right = new Map(after.entries.map((entry) => [entry.path, entry]));
+  validateRuntimeEndpoint(before);
+  validateRuntimeEndpoint(after);
   const changes: ScopedSourceChange[] = [];
   const absent = (path: string) => Object.freeze({ path, exists: false, bytes: null, sha256: null });
 
-  for (const path of paths) {
-    const change = scopedSourceChange(left.get(path) ?? absent(path), right.get(path) ?? absent(path));
+  let left = 0,
+    right = 0,
+    count = 0;
+
+  while (left < before.entries.length || right < after.entries.length) {
+    requirePathCount(++count);
+    const path = nextEndpointPath(before.entries[left], after.entries[right]);
+    const prior = before.entries[left]?.path === path ? before.entries[left++]! : absent(path);
+    const next = after.entries[right]?.path === path ? after.entries[right++]! : absent(path);
+    const change = scopedSourceChange(prior, next);
 
     if (change) changes.push(change);
   }
@@ -435,11 +449,12 @@ export function snapshotAdmittedTaskSources(input: {
   }
 }
 
+function requirePathCount(count: number): void {
+  requireSnapshot(count > 0 && count <= 512, 'scoped source paths must be a nonempty bounded list');
+}
+
 function canonicalPaths(paths: readonly string[]): readonly string[] {
-  requireSnapshot(
-    Boolean(Array.isArray(paths)) && paths.length > 0 && paths.length <= 512,
-    'scoped source paths must be a nonempty bounded list',
-  );
+  requirePathCount(Array.isArray(paths) ? paths.length : 0);
   const result = [...paths].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
 
   for (const value of result) requireCanonicalPath(value);

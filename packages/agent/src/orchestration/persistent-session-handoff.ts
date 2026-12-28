@@ -71,6 +71,7 @@ import {
   buildAdmittedDevelopmentPacket,
   readInitialSourceContinuationLineageView,
   type InitialSourceContinuationLineageView,
+  type AdmittedDevelopmentPacketInput,
 } from './admitted-development-packet.js';
 import { configuredFrontierRecoveryViewDigest } from './failed-prewriter-transition.js';
 import { initialSourceContinuationRecord } from './initial-source-continuation.js';
@@ -206,6 +207,66 @@ function sourcePreflightContinuationDigest(view: ReturnType<typeof sourcePreflig
   return configuredFrontierRecoveryViewDigest(view);
 }
 
+const preparationKinds = new Set([
+  'source_plan',
+  'platform_knowledge',
+  'implementation_policy',
+  'change_impact_pre',
+  'documentation_validation',
+]);
+
+type PolicyWorkItem = Extract<ReturnType<typeof parsePolicyWorkItem>, { success: true }>['data'];
+
+function capturePolicyEvidence(
+  input: Pick<AdmittedDevelopmentPacketInput, 'repositoryRoot' | 'config' | 'host' | 'sourceStore' | 'ledger'> & {
+    readonly workItem: PolicyWorkItem;
+  },
+  work: NonNullable<AdmittedDevelopmentPacketInput['host']['work']>,
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+  label: string,
+) {
+  const { ledger: journal, workItem } = input;
+
+  const selection: WorkItemSelection = {
+    team: work.binding.team_id,
+    kind: workItem.canonical_kind,
+    intent: workItem.intent,
+    project: workItem.project_id,
+    risk_flags: [...workItem.risk_flags],
+    labels: [...workItem.labels],
+  };
+
+  const {
+    packet: taskPacket,
+    planningJournal: planning,
+    scopeBytes,
+    acceptanceBytes,
+  } = buildAdmittedDevelopmentPacket(
+    {
+      ...input,
+      selection,
+      configuredContext: null,
+    },
+    'capture',
+  );
+
+  const planningJournal = journal.state.corrective_execution ? planning : null;
+
+  const preparations = work.lifecycle.references
+    .filter(
+      (reference) =>
+        preparationKinds.has(reference.kind) &&
+        reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
+        reference.disposition === 'current',
+    )
+    .map((reference) => ({
+      reference,
+      bytes: access.readBytes(reference.path, label),
+    }));
+
+  return { taskPacket, planningJournal, scopeBytes, acceptanceBytes, preparations };
+}
+
 function sourceWritePreflightResolver(
   repositoryRoot: string,
   getStore: () => HostStateStore,
@@ -265,55 +326,12 @@ function sourceWritePreflightResolver(
     )
       throw new Error('Source preflight admitted work item differs from Host');
 
-    const selection: WorkItemSelection = {
-      team: work.binding.team_id,
-      kind: workItem.canonical_kind,
-      intent: workItem.intent,
-      project: workItem.project_id,
-      risk_flags: [...workItem.risk_flags],
-      labels: [...workItem.labels],
-    };
-
-    const {
-      packet: taskPacket,
-      planningJournal: planning,
-      scopeBytes,
-      acceptanceBytes,
-    } = buildAdmittedDevelopmentPacket(
-      {
-        repositoryRoot,
-        config,
-        host: hostSnapshot,
-        sourceStore: store,
-        ledger: journal,
-        workItem,
-        selection,
-        configuredContext: null,
-      },
-      'capture',
+    const { taskPacket, planningJournal, scopeBytes, acceptanceBytes, preparations } = capturePolicyEvidence(
+      { repositoryRoot, config, host: hostSnapshot, sourceStore: store, ledger: journal, workItem },
+      work,
+      access,
+      'source preflight lifecycle preparation',
     );
-
-    const planningJournal = journal.state.corrective_execution ? planning : null;
-
-    const preparationKinds = new Set([
-      'source_plan',
-      'platform_knowledge',
-      'implementation_policy',
-      'change_impact_pre',
-      'documentation_validation',
-    ]);
-
-    const preparations = work.lifecycle.references
-      .filter(
-        (reference) =>
-          preparationKinds.has(reference.kind) &&
-          reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
-          reference.disposition === 'current',
-      )
-      .map((reference) => ({
-        reference,
-        bytes: access.readBytes(reference.path, 'source preflight lifecycle preparation'),
-      }));
 
     const localAuthorizations = work.lifecycle.references.filter((reference) =>
       isCurrentLocalSourceAuthorizationReference(reference),
@@ -446,6 +464,25 @@ function sourceWritePreflightResolver(
   };
 }
 
+function taskSourcePolicyOwner(
+  hostSnapshot: AdmittedDevelopmentPacketInput['host'],
+  request: TaskSourceMutationPolicyRequest,
+) {
+  const work = hostSnapshot.work;
+  requireState(
+    work !== null &&
+      work.binding.lifecycle_work_id === request.work_id &&
+      work.binding.config_digest === request.config_digest &&
+      work.lease?.thread_id === request.thread_id &&
+      canonicalJsonDigest(work.lease) === canonicalJsonDigest(request.lease),
+    'task-source policy Host identity or lease differs',
+  );
+  const projectId = work.binding.project_ids.length === 1 ? work.binding.project_ids[0]! : null;
+  requireState(projectId !== null && projectId !== '', 'task-source policy requires one admitted project');
+
+  return { work, projectId };
+}
+
 /** Build the trusted evidence for the Host-only TaskSource create issuer. */
 function taskSourceMutationPolicyResolver(
   repositoryRoot: string,
@@ -461,17 +498,7 @@ function taskSourceMutationPolicyResolver(
     const store = getStore(),
       hostSnapshot = store.readHostStateSnapshot(expectedIdentity);
 
-    const work = hostSnapshot.work;
-    requireState(
-      work !== null &&
-        work.binding.lifecycle_work_id === request.work_id &&
-        work.binding.config_digest === request.config_digest &&
-        work.lease?.thread_id === request.thread_id &&
-        canonicalJsonDigest(work.lease) === canonicalJsonDigest(request.lease),
-      'task-source policy Host identity or lease differs',
-    );
-    const projectId = work.binding.project_ids.length === 1 ? work.binding.project_ids[0]! : null;
-    requireState(projectId !== null && projectId !== '', 'task-source policy requires one admitted project');
+    const { work, projectId } = taskSourcePolicyOwner(hostSnapshot, request);
     const admitted = readAdmittedSessionExecutionContext(repositoryRoot, store, projectId, request.work_id);
 
     const config = loadRuntimeConfig(repositoryRoot),
@@ -502,52 +529,12 @@ function taskSourceMutationPolicyResolver(
       'task-source policy work item differs from Host',
     );
 
-    const selection: WorkItemSelection = {
-      team: work.binding.team_id,
-      kind: workItem.canonical_kind,
-      intent: workItem.intent,
-      project: workItem.project_id,
-      risk_flags: [...workItem.risk_flags],
-      labels: [...workItem.labels],
-    };
-
-    const {
-      packet: taskPacket,
-      planningJournal: planning,
-      scopeBytes,
-      acceptanceBytes,
-    } = buildAdmittedDevelopmentPacket(
-      {
-        repositoryRoot,
-        config,
-        host: hostSnapshot,
-        sourceStore: store,
-        ledger: journal,
-        workItem,
-        selection,
-        configuredContext: null,
-      },
-      'capture',
+    const { taskPacket, planningJournal, scopeBytes, acceptanceBytes, preparations } = capturePolicyEvidence(
+      { repositoryRoot, config, host: hostSnapshot, sourceStore: store, ledger: journal, workItem },
+      work,
+      access,
+      'task-source policy preparation',
     );
-
-    const planningJournal = journal.state.corrective_execution ? planning : null;
-
-    const preparationKinds = new Set([
-      'source_plan',
-      'platform_knowledge',
-      'implementation_policy',
-      'change_impact_pre',
-      'documentation_validation',
-    ]);
-
-    const preparations = work.lifecycle.references
-      .filter(
-        (reference) =>
-          preparationKinds.has(reference.kind) &&
-          reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
-          reference.disposition === 'current',
-      )
-      .map((reference) => ({ reference, bytes: access.readBytes(reference.path, 'task-source policy preparation') }));
 
     const authorizationReferences = work.lifecycle.references.filter((reference) =>
       isCurrentLocalSourceAuthorizationReference(reference),
