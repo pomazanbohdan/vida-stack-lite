@@ -1124,7 +1124,7 @@ export function runTaskProof(
     const capacity =
       cases || generated || mutationRequested
         ? 1
-        : taskShardJobs(file, env.VIDA_TEST_JOBS, env.VIDA_RETAINED_PAIR_FIXTURE);
+        : taskShardJobs(file, env.VIDA_TEST_JOBS, env.VIDA_RETAINED_PAIR_FIXTURE, env);
 
     const environment = {
       ...env,

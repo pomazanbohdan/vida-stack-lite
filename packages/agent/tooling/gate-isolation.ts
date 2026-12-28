@@ -15,6 +15,10 @@ import { isNumberValue } from '../src/contracts/predicate-primitives.js';
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const perTestTimeoutMs = 5000;
 
+export function skipCopiedBundleRecovery(env: NodeJS.ProcessEnv) {
+  return env.AGENT_RUNTIME_MUTATION_PART === 'bun' || env.AGENT_RUNTIME_V8_COVERAGE === '1';
+}
+
 export const rebindIsolationFamily = [
   'tests/runtime-config-rebind.test.ts',
   'tests/runtime-config-rebind-delivery.test.ts',

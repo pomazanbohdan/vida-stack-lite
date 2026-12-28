@@ -698,8 +698,9 @@ Their shared run-result parsers live once in a pure test-support module. Keep
 the four copied-bundle recovery case names and their enclosing describe name;
 path/name test references move to the new file, while production function IDs
 stay unchanged. Existing Bun mutation and V8 skip policy stays unchanged.
-All four recovery cases own one private copied bundle and run serially in that
-file. Consumer roots are fresh per case. Source schema/template dependencies
+Each recovery worker owns one private copied bundle and runs its assigned
+cases serially. The two staged groups share no copied bundle. Consumer roots
+are fresh per case. Source schema/template dependencies
 are immutable raw reads during the Source freeze: they create no CAS sidecars,
 and reviewed selected peers do not mutate those live files. Distinguish these
 read-only dependencies from actual shared-root CAS effects; ordinary bundle and

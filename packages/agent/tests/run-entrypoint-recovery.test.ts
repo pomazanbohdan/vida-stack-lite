@@ -10,6 +10,7 @@ import type { StateVersion } from '../src/host-state.ts';
 import { loadRuntimeConfig, type FlowIntent, type WorkItemKind } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { snapshotDeclaredSources, snapshotRuntimePackageSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { skipCopiedBundleRecovery } from '../tooling/gate-isolation.js';
 import * as run from './helpers/run-entrypoint-test-support.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
@@ -17,9 +18,8 @@ const packageRoot = path.resolve(import.meta.dirname, '..');
 const bundlePath = 'tools/agents';
 const bundleDirs = ['src', 'dist', 'bin', 'tooling', 'schemas', 'instructions', 'templates'];
 const copiedEntries = [...bundleDirs, 'package.json', 'TESTING.md', 'bun.lock', '.bun-version'];
-const ordinaryDescribe = process.env.AGENT_RUNTIME_MUTATION_PART === 'bun' ? describe.skip : describe;
-const v8CoverageMode = process.env.AGENT_RUNTIME_V8_COVERAGE === '1';
-const liveInstallTest = v8CoverageMode ? test.skip : test;
+
+const ordinaryDescribe = skipCopiedBundleRecovery(process.env) ? describe.skip : describe;
 
 const phaseBudget = executionBudget(undefined, 30_000);
 
@@ -465,36 +465,32 @@ function verifyBinding(route?: Route) {
 
 ordinaryDescribe('vida-agent run entrypoint', () => {
   for (const route of researchFirstRoutes)
-    liveInstallTest(
-      `copied bundle recovers interrupted ${route.workflow} research preparation by CAS`,
-      async () => {
-        const budget = phaseBudget.child(180_000);
-        const root = fs.mkdtempSync(path.join(tmpdir(), 'vida-run-session-'));
-        const failures: unknown[] = [];
+    test(`copied bundle recovers interrupted ${route.workflow} research preparation by CAS`, async () => {
+      const budget = phaseBudget.child(180_000);
+      const root = fs.mkdtempSync(path.join(tmpdir(), 'vida-run-session-'));
+      const failures: unknown[] = [];
 
-        try {
-          await checkRoute(root, route, budget);
-        } catch (error) {
-          failures.push(error);
-        }
+      try {
+        await checkRoute(root, route, budget);
+      } catch (error) {
+        failures.push(error);
+      }
 
-        try {
-          verifyBinding(route);
+      try {
+        verifyBinding(route);
 
-          if (!failures.length && !recoveryOutcomeUnknown) fs.rmSync(root, { recursive: true, force: true });
-        } catch (error) {
-          failures.push(error);
-        }
+        if (!failures.length && !recoveryOutcomeUnknown) fs.rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
 
-        if (failures.length || recoveryOutcomeUnknown) {
-          recoveryFixtureFailed = true;
-          process.stderr.write(`Retained failed or nonterminal recovery fixture: ${root}\n`);
-        }
+      if (failures.length || recoveryOutcomeUnknown) {
+        recoveryFixtureFailed = true;
+        process.stderr.write(`Retained failed or nonterminal recovery fixture: ${root}\n`);
+      }
 
-        if (failures.length > 1) throw new AggregateError(failures, 'recovery test and finalization both failed');
+      if (failures.length > 1) throw new AggregateError(failures, 'recovery test and finalization both failed');
 
-        if (failures.length) throw failures[0];
-      },
-      180_000,
-    );
+      if (failures.length) throw failures[0];
+    }, 180_000);
 });

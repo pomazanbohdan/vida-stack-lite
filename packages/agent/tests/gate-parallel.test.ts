@@ -270,6 +270,9 @@ test('staged capture counts each passed case once and requires the reused case a
   const suite = 'packages/agent/' + file;
   expect(taskShardJobs(suite, '1')).toBe(1);
   expect(taskShardJobs(suite, '2')).toBe(2);
+  const recovery = 'packages/agent/tests/run-entrypoint-recovery.test.ts';
+  expect(taskShardJobs(recovery, '2', undefined, { AGENT_RUNTIME_MUTATION_PART: 'bun' })).toBe(1);
+  expect(taskShardJobs(recovery, '2', undefined, { AGENT_RUNTIME_V8_COVERAGE: '1' })).toBe(1);
   const retarget = 'packages/agent/tests/release-retarget-state.test.ts';
   expect(taskShardJobs(retarget, '2')).toBe(2);
   expect(taskShardJobs(retarget, '2', 'terminal-proof')).toBe(1);
@@ -285,10 +288,11 @@ test('staged capture counts each passed case once and requires the reused case a
     'tests/bun/historical-corrective-rebind.test.ts',
     'tests/bun/persistent-session-handoff.test.ts',
     'tests/run-entrypoint-mutation.test.ts',
+    'tests/run-entrypoint-recovery.test.ts',
   ]) {
     expect(isolatedTaskSuite(path.resolve(selected))).toBe(selected);
     expect(taskShardJobs('packages/agent/' + selected, '1')).toBe(1);
-    expect(taskShardJobs('packages/agent/' + selected, '8')).toBe(3);
+    expect(taskShardJobs('packages/agent/' + selected, '8', undefined, {})).toBe(3);
     const units = parallelPlan([selected], readShardPlan());
     expect(taskUnits(path.resolve(import.meta.dirname, '..'), selected)).toEqual(units);
     expect(units.length).toBeGreaterThan(1);

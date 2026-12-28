@@ -1,3 +1,4 @@
+import { skipCopiedBundleRecovery } from './gate-isolation.js';
 import { readFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import path from 'node:path';
@@ -14,7 +15,10 @@ import {
 const retargetSuite = 'tests/release-retarget-state.test.ts';
 const rebindSuite = 'tests/runtime-config-rebind.test.ts';
 
+const recoverySuite = 'tests/run-entrypoint-recovery.test.ts';
+
 const stagedSuites = [
+  recoverySuite,
   retargetSuite,
   rebindSuite,
   'tests/stopped-source-capture.test.ts',
@@ -32,7 +36,14 @@ export function isolatedTaskSuite(absolute: string | undefined): string {
   return suite;
 }
 
-export function taskShardJobs(file: string, requested?: string, retainedPair?: string): number {
+export function taskShardJobs(
+  file: string,
+  requested?: string,
+  retainedPair?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  if (file === 'packages/agent/' + recoverySuite && skipCopiedBundleRecovery(env)) return 1;
+
   if (retainedPair && file === 'packages/agent/' + retargetSuite) return 1;
 
   if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
