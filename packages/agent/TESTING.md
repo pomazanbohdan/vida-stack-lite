@@ -214,7 +214,9 @@ Complete staged runs of `release-retarget-state`, `stopped-source-capture`, `aut
 `bun/historical-corrective-rebind`, `bun/persistent-session-handoff` and `run-entrypoint-mutation` use
 the full gate's name groups and complement with at most three workers.
 Complete staged runs of `run-entrypoint-recovery` use up to four workers.
-When sharding is enabled, each route runs in its own process with a separate copied package.
+Each recovery shard uses one process and one copied package. With fewer
+than four workers, routes in the same shard run sequentially. The staged
+report reader uses the same worker count as the scheduler.
 CLI calls within a route stay sequential so each restart reads the previous process's state.
 Complete staged runs of `runtime-config-rebind` use at most two processes.
 One selects profile and public cases by title prefix. The other runs every

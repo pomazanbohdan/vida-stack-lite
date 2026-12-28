@@ -8,14 +8,13 @@ import {
   jobCount,
   parallelPlan,
   readShardPlan,
+  recoverySuite,
   runUnit,
   shardCoverageFailures,
 } from './gate-parallel.js';
 
 const retargetSuite = 'tests/release-retarget-state.test.ts';
 const rebindSuite = 'tests/runtime-config-rebind.test.ts';
-
-const recoverySuite = 'tests/run-entrypoint-recovery.test.ts';
 
 const stagedSuites = [
   recoverySuite,
@@ -55,7 +54,7 @@ export function taskShardJobs(
   return Math.min(limit, jobCount(freemem(), availableParallelism(), requested));
 }
 
-export function taskUnits(root: string, file: string): readonly GateUnit[] {
+export function taskUnits(root: string, file: string, jobs?: number): readonly GateUnit[] {
   const plan = readShardPlan(root);
 
   // Only staged proof runs this file alone. Full gates keep the ordered delivery canary.
@@ -73,16 +72,21 @@ export function taskUnits(root: string, file: string): readonly GateUnit[] {
     }));
   }
 
-  const units = parallelPlan([file], plan);
+  const units = parallelPlan([file], plan, jobs);
+  const minimum = file === recoverySuite && jobs === 1 ? 1 : 2;
 
-  if (!stagedSuites.includes(file) || units.length < 2 || units.some((unit) => !unit.pattern || unit.phase !== 'pool'))
+  if (
+    !stagedSuites.includes(file) ||
+    units.length < minimum ||
+    units.some((unit) => !unit.pattern || unit.phase !== 'pool')
+  )
     throw new Error('Expected pool shards for staged suite ' + file);
 
   return units;
 }
 
-export function taskShardReports(root: string, directory: string, file: string) {
-  return taskUnits(root, file).map((_, index) => readFileSync(path.join(directory, index + '.xml'), 'utf8'));
+export function taskShardReports(root: string, directory: string, file: string, jobs: number) {
+  return taskUnits(root, file, jobs).map((_, index) => readFileSync(path.join(directory, index + '.xml'), 'utf8'));
 }
 
 export function validateTaskShards(file: string, reports: readonly string[]) {
@@ -126,12 +130,9 @@ if (import.meta.main) {
   if (!directory) throw new Error('Expected staged shard report directory');
 
   const file = isolatedTaskSuite(process.env.VIDA_ISOLATED_TEST_FILE);
-  const units = taskUnits(process.cwd(), file);
-
-  const jobs = Math.min(
-    units.length,
-    taskShardJobs('packages/agent/' + file, requested, process.env.VIDA_RETAINED_PAIR_FIXTURE),
-  );
+  const capacity = taskShardJobs('packages/agent/' + file, requested, process.env.VIDA_RETAINED_PAIR_FIXTURE);
+  const units = taskUnits(process.cwd(), file, capacity);
+  const jobs = Math.min(units.length, capacity);
 
   await runTaskQueue(units, jobs, async (unit, index) => {
     const report = path.join(directory, index + '.xml');

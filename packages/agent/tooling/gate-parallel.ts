@@ -81,8 +81,21 @@ export function shardPatterns(groups: readonly (readonly string[])[]): readonly 
   return [...groups.map((group) => `^${alternation(group)}$`), `^(?!${alternation(names)}$)`];
 }
 
+export const recoverySuite = 'tests/run-entrypoint-recovery.test.ts';
+
+function recoveryPatterns(patterns: readonly string[], jobs: number) {
+  if (jobs >= patterns.length) return patterns;
+
+  if (jobs === 1) return [patterns.join('|')];
+
+  // Pair the longest route with the short complement. With three workers start the combined group first.
+  if (jobs === 2) return [[patterns[0], patterns.at(-1)].join('|'), patterns.slice(1, -1).join('|')];
+
+  return [patterns.slice(jobs - 1).join('|'), ...patterns.slice(0, jobs - 1)];
+}
+
 /** Every listed file exactly once: whole, ordered pair, or a complete shard set. */
-export function parallelPlan(files: readonly string[], plan: ShardPlan): readonly GateUnit[] {
+export function parallelPlan(files: readonly string[], plan: ShardPlan, jobs = maximumJobs): readonly GateUnit[] {
   const units: GateUnit[] = [];
   const seconds = (file: string): number => plan.seconds[file] ?? 1;
 
@@ -116,7 +129,8 @@ export function parallelPlan(files: readonly string[], plan: ShardPlan): readonl
         continue;
       }
 
-      const patterns = shardPatterns(shards);
+      const groups = shardPatterns(shards);
+      const patterns = file === recoverySuite ? recoveryPatterns(groups, jobs) : groups;
 
       for (const [index, pattern] of patterns.entries())
         units.push({
@@ -330,8 +344,8 @@ export async function runParallelGate(select?: (available: readonly string[]) =>
     throw new Error(`gate-parallel: gate-shards.json names unscheduled files: ${unknown.join(', ')}`);
 
   const files = select ? select(available) : available;
-  const units = parallelPlan(files, plan);
   const jobs = jobCount(freemem(), availableParallelism(), process.env.VIDA_TEST_JOBS);
+  const units = parallelPlan(files, plan, jobs);
   await prepareGateInputs(files);
   const waves = gateWaves(units, process.platform, jobs);
 

@@ -1216,7 +1216,7 @@ export function runTaskProof(
         : ['test', '--reporter=junit', '--reporter-outfile=' + report, ...files.map((file) => './' + file), ...filter];
 
     execute(bun, args, cwd, environment);
-    const reports = jobs > 1 ? taskShardReports(cwd, directory, files[0]!) : [readFileSync(report, 'utf8')];
+    const reports = jobs > 1 ? taskShardReports(cwd, directory, files[0]!, jobs) : [readFileSync(report, 'utf8')];
     const xml = reports[0]!;
     const result = jobs > 1 ? validateTaskShards(files[0]!, reports) : validateReleaseSourceJUnit(xml, files);
 

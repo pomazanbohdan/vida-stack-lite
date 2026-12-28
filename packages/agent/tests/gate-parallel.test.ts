@@ -29,6 +29,29 @@ const discovered = discoverTestFiles();
 
 const { excluded } = readShardPlan();
 
+test('recovery shares one package per worker and covers each route and future cases once', () => {
+  const file = 'tests/run-entrypoint-recovery.test.ts';
+
+  const names = ['information_research_light', 'implementation_new', 'implementation_change', 'bug_fix', 'future'].map(
+    (route) => 'vida-agent run entrypoint copied bundle recovers interrupted ' + route + ' research preparation by CAS',
+  );
+
+  const plan = readShardPlan();
+
+  for (const jobs of [1, 2, 3, 4, 8]) {
+    const units = parallelPlan([file], plan, jobs);
+    expect(units).toHaveLength(Math.min(jobs, 4));
+    const patterns = units.map((unit) => new RegExp(unit.pattern!));
+
+    for (const name of names) expect(patterns.filter((pattern) => pattern.test(name))).toHaveLength(1);
+
+    if (jobs === 2)
+      expect(patterns.map((pattern) => names.slice(0, 4).filter((name) => pattern.test(name)).length)).toEqual([2, 2]);
+
+    expect(taskUnits(path.resolve(import.meta.dirname, '..'), file, jobs)).toEqual(units);
+  }
+});
+
 test('focused parallel runs select every recovery shard and refuse broad or excluded input', () => {
   const file = 'tests/run-entrypoint-recovery.test.ts';
   const available = gateFiles(manifest, discovered, excluded);
