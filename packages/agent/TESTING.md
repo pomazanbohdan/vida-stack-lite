@@ -211,8 +211,11 @@ the active branch. Unresolved conditions still require evidence. Focused
 runs check the selected cases separately.
 
 Complete staged runs of `release-retarget-state`, `stopped-source-capture`, `automatic-work-correction`,
-`bun/historical-corrective-rebind`, `bun/persistent-session-handoff`, `run-entrypoint-mutation` and `run-entrypoint-recovery` use
+`bun/historical-corrective-rebind`, `bun/persistent-session-handoff` and `run-entrypoint-mutation` use
 the full gate's name groups and complement with at most three workers.
+Complete staged runs of `run-entrypoint-recovery` use up to four workers.
+When sharding is enabled, each route runs in its own process with a separate copied package.
+CLI calls within a route stay sequential so each restart reads the previous process's state.
 Complete staged runs of `runtime-config-rebind` use at most two processes.
 One selects profile and public cases by title prefix. The other runs every
 remaining case. Full gates still run rebind and delivery together in order.

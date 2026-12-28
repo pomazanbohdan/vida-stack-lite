@@ -42,13 +42,15 @@ export function taskShardJobs(
   retainedPair?: string,
   env: NodeJS.ProcessEnv = process.env,
 ): number {
-  if (file === 'packages/agent/' + recoverySuite && skipCopiedBundleRecovery(env)) return 1;
+  const recovery = file === 'packages/agent/' + recoverySuite;
+
+  if (recovery && skipCopiedBundleRecovery(env)) return 1;
 
   if (retainedPair && file === 'packages/agent/' + retargetSuite) return 1;
 
   if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
 
-  const limit = file === 'packages/agent/' + rebindSuite ? 2 : 3;
+  const limit = recovery ? 4 : file === 'packages/agent/' + rebindSuite ? 2 : 3;
 
   return Math.min(limit, jobCount(freemem(), availableParallelism(), requested));
 }

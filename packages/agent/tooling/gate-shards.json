@@ -411,9 +411,10 @@
   "shards": {
     "tests/run-entrypoint-recovery.test.ts": [
       [
-        "vida-agent run entrypoint copied bundle recovers interrupted information_research_light research preparation by CAS",
-        "vida-agent run entrypoint copied bundle recovers interrupted bug_fix research preparation by CAS"
-      ]
+        "vida-agent run entrypoint copied bundle recovers interrupted information_research_light research preparation by CAS"
+      ],
+      ["vida-agent run entrypoint copied bundle recovers interrupted implementation_new research preparation by CAS"],
+      ["vida-agent run entrypoint copied bundle recovers interrupted implementation_change research preparation by CAS"]
     ],
     "tests/local-work-item-recovery.test.ts": [
       [
