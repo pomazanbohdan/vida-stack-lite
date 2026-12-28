@@ -153,6 +153,28 @@ function closeRuntimeLoaderAliases(
   for (const name of loaders) for (const alias of aliasesBySource.get(name) ?? []) loaders.add(alias);
 }
 
+function runtimeModuleSource(node: BabelNode): string | undefined {
+  if (node.type === 'ExportAllDeclaration') return node.exportKind === 'type' ? undefined : node.source.value;
+
+  if (node.type !== 'ImportDeclaration' && node.type !== 'ExportNamedDeclaration') return;
+
+  const kind = node.type === 'ImportDeclaration' ? node.importKind : node.exportKind;
+
+  if (!node.source || kind === 'type') return;
+
+  const runtime =
+    node.specifiers.length === 0 ||
+    node.specifiers.some((specifier) => {
+      if (specifier.type === 'ImportSpecifier') return specifier.importKind !== 'type';
+
+      if (specifier.type === 'ExportSpecifier') return specifier.exportKind !== 'type';
+
+      return true;
+    });
+
+  if (runtime) return node.source.value;
+}
+
 function runtimeImports(
   tree: BabelNode,
   file: string,
@@ -204,23 +226,9 @@ function runtimeImports(
     node?.type === 'Identifier' && node.name === value;
 
   const visit = (node: BabelNode): void => {
-    if (node.type === 'ImportDeclaration' && node.importKind !== 'type') {
-      const runtimeSpecifier =
-        node.specifiers.length === 0 ||
-        node.specifiers.some((specifier) => specifier.type !== 'ImportSpecifier' || specifier.importKind !== 'type');
+    const moduleSource = runtimeModuleSource(node);
 
-      if (runtimeSpecifier) imports.push(node.source.value);
-    }
-
-    if (node.type === 'ExportNamedDeclaration' && node.source && node.exportKind !== 'type') {
-      const runtimeSpecifier =
-        node.specifiers.length === 0 ||
-        node.specifiers.some((specifier) => specifier.type !== 'ExportSpecifier' || specifier.exportKind !== 'type');
-
-      if (runtimeSpecifier) imports.push(node.source.value);
-    }
-
-    if (node.type === 'ExportAllDeclaration' && node.exportKind !== 'type') imports.push(node.source.value);
+    if (moduleSource !== undefined) imports.push(moduleSource);
 
     const source =
       node.type === 'ImportExpression'
