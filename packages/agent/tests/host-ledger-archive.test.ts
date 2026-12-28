@@ -1,4 +1,5 @@
 import { fixtureSha256 as digest } from './helpers/fixture-sha256.ts';
+import { withWriterHandoffs } from './helpers/ledger-rollover-fixture.ts';
 import { Database } from 'bun:sqlite';
 import { expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -140,6 +141,18 @@ test('rollover separates pauses but keeps conflicting history for the same ticke
   });
 
   const later = { ...release, kind: 'renew', work_id: other.work_id, operation_id: 'later', to_ledger_revision: 7 };
+
+  const chain = withWriterHandoffs(historical);
+  const proof = { retainedReleaseId: originalId };
+  const linked = rolloverReleaseSelector(chain);
+  expect(linked([resource], identity, 'source-1', proof).ticket_id).toBe('execution-ticket-two');
+  expect(() => linked(['file:other'], identity, 'source-1', proof)).toThrow(/no exact owner/u);
+
+  for (const index of [0, 3]) {
+    const tickets = chain.tickets.map((ticket, i) => (i === index ? { ...ticket, project_ids: ['other'] } : ticket));
+    const invalid = rolloverReleaseSelector({ ...chain, tickets });
+    expect(() => invalid([resource], identity, 'source-1', proof)).toThrow(/exactly one released ticket/u);
+  }
 
   for (const drift of [
     { claims: [...ledger.claims, { ...claim, work_id: other.work_id, claim_id: 'unexpected' }] },

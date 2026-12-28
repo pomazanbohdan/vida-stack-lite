@@ -70,6 +70,17 @@ function assertReleaseHistory(ledger: ReleaseHistory, ticket: ReleasedTicket, re
   );
 }
 
+function permitsReleasedResources(allowed: readonly string[], resources: readonly string[], workId: string): boolean {
+  const permitted = resources.length > 1 ? new Set(allowed) : undefined;
+  const execution = 'execution:' + workId;
+
+  return resources.every(
+    (resource) =>
+      (permitted?.has(resource) ?? allowed.includes(resource)) &&
+      (resource.startsWith('file:') || resource === execution),
+  );
+}
+
 function resolvePausedLocalRelease(
   allowedResources: readonly string[],
   ledger: ReleaseHistory,
@@ -103,10 +114,7 @@ function resolvePausedLocalRelease(
       release &&
       oldClaim &&
       prior.source_revision === sourceDigest &&
-      prior.exclusive_resources.every((resource) => allowedResources.includes(resource)) &&
-      prior.exclusive_resources.every(
-        (resource) => resource.startsWith('file:') || resource === 'execution:' + identity.work_id,
-      ),
+      permitsReleasedResources(allowedResources, prior.exclusive_resources, identity.work_id),
     'no exact owner-attributed released ticket is available',
   );
   assertReleasedClaim(prior, oldClaim);
@@ -137,13 +145,15 @@ export function validatePausedLocalReleaseProvenance(
 }
 
 export function assertNoPausedLocalContenders(activeLedger: CoordinationLedger, prior: ReleasedTicket): void {
-  const contenders = activeLedger.tickets.filter(
+  const resources = new Set(prior.exclusive_resources);
+
+  const overlaps = activeLedger.tickets.some(
     (ticket) =>
       ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
-      ticket.exclusive_resources.some((resource) => prior.exclusive_resources.includes(resource)),
+      ticket.exclusive_resources.some((resource) => resources.has(resource)),
   );
 
-  requireResume(contenders.length === 0, 'overlapping earlier owner must be queued or reconciled');
+  requireResume(!overlaps, 'overlapping earlier owner must be queued or reconciled');
 }
 
 /** Select the same proven released owner before intent publication and lease reacquisition. */
@@ -204,6 +214,53 @@ function matchesPauseRelease(op: ReleaseOperation, proof: Exclude<PauseProof, { 
 
 const ambiguousPause = 'rollover needs exactly one released ticket for this pause';
 
+function checkedPauseRow(ticket: ReleasedTicket, history: ReleaseHistory) {
+  const op = history.operations.find((entry) => entry.kind === 'release')!;
+  const claim = history.claims[0];
+
+  requireResume(op.decided_by === ticket.thread_id, ambiguousPause);
+  assertOwnerRelease(ticket, op);
+
+  if (claim) {
+    requireResume(claim.status === 'released', ambiguousPause);
+    assertReleasedClaim(ticket, claim);
+    assertReleaseHistory(history, ticket, op);
+  } else requireResume(!ticket.claim_ids.length && history.operations.length === 1, ambiguousPause);
+
+  return { ticket, op, claim };
+}
+
+type PauseRow = ReturnType<typeof checkedPauseRow>;
+
+function handoffCancellationPrefix({ ticket, op }: PauseRow, next: PauseRow) {
+  const target = next.ticket.ticket_id;
+  const terminalPrefix = 'source-terminal-release-' + target + '-';
+  const terminal = target.startsWith('execution-ticket-') && op.operation_id === terminalPrefix + ticket.ticket_id;
+
+  requireResume(
+    ticket.sequence < next.ticket.sequence &&
+      isNumberValue(op.to_ledger_revision) &&
+      isNumberValue(next.op.from_ledger_revision) &&
+      op.to_ledger_revision <= next.op.from_ledger_revision &&
+      ((target.startsWith('writer-ticket-') && op.operation_id === 'writer-admission-release-' + target) || terminal),
+    ambiguousPause,
+  );
+
+  return terminal ? terminalPrefix : undefined;
+}
+
+function assertPausePeer(ticket: ReleasedTicket, pause: ReleasedTicket) {
+  requireResume(
+    ticket.repository_id === pause.repository_id &&
+      same(ticket.project_ids, pause.project_ids) &&
+      ticket.integrations_digest === pause.integrations_digest &&
+      ticket.thread_id === pause.thread_id &&
+      ticket.source_revision === pause.source_revision &&
+      ticket.generation === pause.generation,
+    ambiguousPause,
+  );
+}
+
 /** A claimless queue cancellation is not an owner. Every earlier owner must hand off to the next one. */
 function linkedPauseOwner(
   candidates: ReleasedTicket[],
@@ -211,28 +268,14 @@ function linkedPauseOwner(
   claims: Map<string, ReleasedClaim[]>,
   revision: number,
 ) {
-  const rows = candidates.map((ticket) => {
-    const history = {
+  const rows = candidates.map((ticket) =>
+    checkedPauseRow(ticket, {
       revision,
       tickets: [ticket],
       operations: operations.get(ticket.ticket_id)!,
       claims: claims.get(ticket.ticket_id) ?? [],
-    };
-
-    const op = history.operations.find((entry) => entry.kind === 'release')!;
-    const claim = history.claims[0];
-
-    requireResume(op.decided_by === ticket.thread_id, ambiguousPause);
-    assertOwnerRelease(ticket, op);
-
-    if (claim) {
-      requireResume(claim.status === 'released', ambiguousPause);
-      assertReleasedClaim(ticket, claim);
-      assertReleaseHistory(history, ticket, op);
-    } else requireResume(!ticket.claim_ids.length && history.operations.length === 1, ambiguousPause);
-
-    return { ticket, op, claim };
-  });
+    }),
+  );
 
   const owners = rows.filter((row) => row.claim).sort((a, b) => a.ticket.sequence - b.ticket.sequence);
   const pause = owners.at(-1);
@@ -240,36 +283,17 @@ function linkedPauseOwner(
   const cancellations = new Map<unknown, { op: ReleaseOperation; prefix: string }>();
   cancellations.set(pause.op.from_ledger_revision, { op: pause.op, prefix: pause.op.operation_id + '-' });
 
-  for (const [index, { ticket, op }] of owners.entries()) {
+  for (const [index, row] of owners.entries()) {
     const next = owners[index + 1];
 
     if (!next) break;
-    const target = next.ticket.ticket_id;
-    const terminalPrefix = 'source-terminal-release-' + target + '-';
-    const terminal = target.startsWith('execution-ticket-') && op.operation_id === terminalPrefix + ticket.ticket_id;
+    const prefix = handoffCancellationPrefix(row, next);
 
-    requireResume(
-      ticket.sequence < next.ticket.sequence &&
-        isNumberValue(op.to_ledger_revision) &&
-        isNumberValue(next.op.from_ledger_revision) &&
-        op.to_ledger_revision <= next.op.from_ledger_revision &&
-        ((target.startsWith('writer-ticket-') && op.operation_id === 'writer-admission-release-' + target) || terminal),
-      ambiguousPause,
-    );
-
-    if (terminal) cancellations.set(op.from_ledger_revision, { op, prefix: terminalPrefix });
+    if (prefix) cancellations.set(row.op.from_ledger_revision, { op: row.op, prefix });
   }
 
   for (const { ticket, op, claim } of rows) {
-    requireResume(
-      ticket.repository_id === pause.ticket.repository_id &&
-        same(ticket.project_ids, pause.ticket.project_ids) &&
-        ticket.integrations_digest === pause.ticket.integrations_digest &&
-        ticket.thread_id === pause.ticket.thread_id &&
-        ticket.source_revision === pause.ticket.source_revision &&
-        ticket.generation === pause.ticket.generation,
-      ambiguousPause,
-    );
+    assertPausePeer(ticket, pause.ticket);
 
     if (claim) continue;
     const parent = cancellations.get(op.from_ledger_revision);
