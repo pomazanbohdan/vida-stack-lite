@@ -6,9 +6,13 @@ export interface ConsumerProjectMove {
   readonly newRoot: string;
 }
 
-export function rebaseProjectPath(value: string, moves: readonly ConsumerProjectMove[]): string {
+function checkProjectPath(value: string) {
   if (value.includes('\\') || value.startsWith('/') || value.split('/').includes('..'))
     throw new Error('Ambiguous project path');
+}
+
+export function rebaseProjectPath(value: string, moves: readonly ConsumerProjectMove[]): string {
+  checkProjectPath(value);
   const wildcard = value.search(/[?*[\]{}!]/);
 
   for (const move of moves) {
@@ -33,52 +37,47 @@ export function rebaseDocumentationPolicy(text: string, moves: readonly Consumer
   const object = policy;
   let changed = false;
 
+  const rebase = (entry: string) => {
+    const next = rebaseProjectPath(entry, moves);
+    changed ||= next !== entry;
+
+    return next;
+  };
+
   for (const key of ['canonical_roots', 'map_paths', 'excluded_roots'] as const) {
     const values = object[key];
 
     if (!Array.isArray(values) || values.some((entry) => !isStringValue(entry)))
       throw new Error('Unsupported documentation policy paths');
-    object[key] = values.map((entry: string) => {
-      const next = rebaseProjectPath(entry, moves);
-      changed ||= next !== entry;
-
-      return next;
-    });
+    object[key] = values.map(rebase);
   }
 
-  if (object.changelog_path !== null && !isStringValue(object.changelog_path))
-    throw new Error('Unsupported documentation changelog path');
-
-  if (isStringValue(object.changelog_path)) {
-    const next = rebaseProjectPath(object.changelog_path, moves);
-    changed ||= next !== object.changelog_path;
-    object.changelog_path = next;
+  if (object.changelog_path !== null) {
+    if (!isStringValue(object.changelog_path)) throw new Error('Unsupported documentation changelog path');
+    object.changelog_path = rebase(object.changelog_path);
   }
 
   return changed ? JSON.stringify(object, null, 2) + '\n' : text;
 }
 
-const rootPattern = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 const idPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const reserved = new Set(['.git', '.vida', '.agent', '.planning']);
 
-function validRoot(value: string): boolean {
+export function isRelocationEntryName(part: string): boolean {
   return (
-    rootPattern.test(value) &&
-    value
-      .split('/')
-      .every(
-        (part) =>
-          part !== '.' &&
-          part !== '..' &&
-          !part.endsWith('.') &&
-          !reserved.has(part.toLowerCase()) &&
-          !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part),
-      )
+    /^[A-Za-z0-9._-]+$/.test(part) &&
+    part !== '.' &&
+    part !== '..' &&
+    !part.endsWith('.') &&
+    !reserved.has(part.toLowerCase()) &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
   );
 }
 
-// Clean inventory accepts opaque names while excluding Win32 path aliases.
+function validRoot(value: string): boolean {
+  return value.split('/').every(isRelocationEntryName);
+}
+
 function overlaps(left: string, right: string): boolean {
   const a = left.toLowerCase();
   const b = right.toLowerCase();
@@ -86,45 +85,66 @@ function overlaps(left: string, right: string): boolean {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
-/** Validate explicit one-to-one moves without touching the repository. */
-export function parseConsumerProjectMoves(
-  input: readonly string[] | undefined,
-  current: ReadonlyMap<string, string>,
-  desired: readonly { readonly id: string; readonly root: string }[],
-): readonly ConsumerProjectMove[] {
-  if (input !== undefined && !Array.isArray(input)) throw new Error('Project moves must be an array');
+function parseMove(value: string): ConsumerProjectMove {
+  if (!isStringValue(value)) throw new Error('Invalid project move');
+  const match = /^([^=]+)=([^:]+):([^:]+)$/.exec(value);
+  const id = match?.[1];
+  const oldRoot = match?.[2];
+  const newRoot = match?.[3];
 
-  const moves = (input ?? []).map((value): ConsumerProjectMove => {
-    if (!isStringValue(value)) throw new Error('Invalid project move');
-    const match = /^([^=]+)=([^:]+):([^:]+)$/.exec(value);
-    const id = match?.[1];
-    const oldRoot = match?.[2];
-    const newRoot = match?.[3];
+  if (!id || !oldRoot || !newRoot || !idPattern.test(id) || !validRoot(oldRoot) || !validRoot(newRoot))
+    throw new Error('Invalid project move');
 
-    if (!id || !oldRoot || !newRoot || !idPattern.test(id) || !validRoot(oldRoot) || !validRoot(newRoot))
-      throw new Error('Invalid project move');
+  return { id, oldRoot, newRoot };
+}
 
-    if (
-      current.get(id) !== oldRoot ||
-      desired.find((entry) => entry.id === id)?.root !== newRoot ||
-      oldRoot === newRoot
-    )
-      throw new Error('Project move does not match the existing and desired roots');
+function projectPrefixes(root: string) {
+  const prefixes: string[] = [];
+  const key = root.toLowerCase();
 
-    return { id, oldRoot, newRoot };
-  });
-
-  if (new Set(moves.map((move) => move.id)).size !== moves.length) throw new Error('Duplicate project move');
-
-  for (const [id, root] of current) {
-    const selected = desired.find((entry) => entry.id === id);
-
-    if (!selected) throw new Error('Removing or renaming a project is unsupported');
-
-    if (selected.root !== root && !moves.some((move) => move.id === id))
-      throw new Error('A changed project root requires an explicit move');
+  for (let slash = key.indexOf('/'); slash !== -1; slash = key.indexOf('/', slash + 1)) {
+    prefixes.push(key.slice(0, slash));
   }
 
+  return prefixes;
+}
+
+function moveOverlapIndex(moves: readonly ConsumerProjectMove[]) {
+  const owners = new Map<string, string>();
+  const descendants = new Map<string, Set<string>>();
+
+  for (const move of moves) {
+    for (const root of [move.oldRoot, move.newRoot]) {
+      const key = root.toLowerCase();
+
+      if (owners.has(key) || descendants.has(key)) throw new Error('Project move roots overlap');
+      owners.set(key, move.id);
+
+      for (const parent of projectPrefixes(key)) {
+        if (owners.has(parent)) throw new Error('Project move roots overlap');
+        const ids = descendants.get(parent) ?? new Set<string>();
+        ids.add(move.id);
+        descendants.set(parent, ids);
+      }
+    }
+  }
+
+  return (id: string, root: string) => {
+    const key = root.toLowerCase();
+    const below = descendants.get(key);
+
+    if (below && (below.size > 1 || !below.has(id))) return true;
+
+    return [key, ...projectPrefixes(key)].some((path) => owners.has(path) && owners.get(path) !== id);
+  };
+}
+
+function validateMoveRoots(
+  moves: readonly ConsumerProjectMove[],
+  current: ReadonlyMap<string, string>,
+  desired: readonly { id: string; root: string }[],
+) {
+  if (!moves.length) return;
   const roots = moves.flatMap((move) => [move.oldRoot, move.newRoot]);
 
   const integrationPaths = [
@@ -138,21 +158,61 @@ export function parseConsumerProjectMoves(
     for (const integration of integrationPaths)
       if (overlaps(root, integration)) throw new Error('Project move overlaps an integration output');
 
-  for (let i = 0; i < roots.length; i++)
-    for (let j = i + 1; j < roots.length; j++)
-      if (overlaps(roots[i]!, roots[j]!)) throw new Error('Project move roots overlap');
+  const overlapsOtherProject = moveOverlapIndex(moves);
 
-  for (const move of moves)
-    for (const [id, root] of current)
-      if (id !== move.id && (overlaps(root, move.oldRoot) || overlaps(root, move.newRoot)))
-        throw new Error('Project move overlaps another current project');
+  for (const [id, root] of current)
+    if (overlapsOtherProject(id, root)) throw new Error('Project move overlaps another current project');
 
-  for (const move of moves)
-    for (const project of desired)
-      if (project.id !== move.id && (overlaps(project.root, move.oldRoot) || overlaps(project.root, move.newRoot)))
-        throw new Error('Project move overlaps another desired project');
+  for (const project of desired)
+    if (overlapsOtherProject(project.id, project.root))
+      throw new Error('Project move overlaps another desired project');
+}
+
+/** Validate explicit one-to-one moves without touching the repository. */
+export function parseConsumerProjectMoves(
+  input: readonly string[] | undefined,
+  current: ReadonlyMap<string, string>,
+  desired: readonly { readonly id: string; readonly root: string }[],
+): readonly ConsumerProjectMove[] {
+  if (input !== undefined && !Array.isArray(input)) throw new Error('Project moves must be an array');
+
+  const desiredRoots = new Map<string, string>();
+
+  for (const project of desired) {
+    if (!desiredRoots.has(project.id)) desiredRoots.set(project.id, project.root);
+  }
+
+  const moves = (input ?? []).map((value: string): ConsumerProjectMove => {
+    const { id, oldRoot, newRoot } = parseMove(value);
+
+    if (current.get(id) !== oldRoot || desiredRoots.get(id) !== newRoot || oldRoot === newRoot)
+      throw new Error('Project move does not match the existing and desired roots');
+
+    return { id, oldRoot, newRoot };
+  });
+
+  const moved = new Set(moves.map((move) => move.id));
+
+  if (moved.size !== moves.length) throw new Error('Duplicate project move');
+
+  checkSelection(current, desiredRoots, moved);
+  validateMoveRoots(moves, current, desired);
 
   return moves.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function checkSelection(
+  current: ReadonlyMap<string, string>,
+  desiredRoots: ReadonlyMap<string, string>,
+  moved: ReadonlySet<string>,
+) {
+  for (const [id, root] of current) {
+    const selected = desiredRoots.get(id);
+
+    if (selected === undefined) throw new Error('Removing or renaming a project is unsupported');
+
+    if (selected !== root && !moved.has(id)) throw new Error('A changed project root requires an explicit move');
+  }
 }
 
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
@@ -194,15 +254,10 @@ function inventoryDevice(identity: string): string {
   if (!isIdentityRecord(value)) throw new Error('Native relocation identity is unavailable');
 
   if (
-    !isStringValue(value.dev) ||
-    !value.dev ||
-    value.dev === '0' ||
-    !isStringValue(value.ino) ||
-    !value.ino ||
-    value.ino === '0' ||
-    !isStringValue(value.birthtime_ns) ||
-    !value.birthtime_ns ||
-    value.birthtime_ns === '0'
+    ![value.dev, value.ino, value.birthtime_ns].every(
+      (field) => isStringValue(field) && field.length > 0 && field !== '0',
+    ) ||
+    !isStringValue(value.dev)
   )
     throw new Error('Native relocation identity is unavailable');
 
@@ -242,7 +297,7 @@ function* inventoryTree(
     directories.push({ path: directory, identity, entries });
 
     for (const name of entries) {
-      if (!validRoot(name) || name.includes('/')) throw new Error('Relocation entry name is unsupported');
+      if (!isRelocationEntryName(name)) throw new Error('Relocation entry name is unsupported');
       const source = `${directory}/${name}`;
       let isDirectory = false;
 
@@ -382,13 +437,20 @@ export function captureConsumerProjectMoveInventory(
   const destinationIdentity = access.directoryIdentity(move.newRoot, 'relocation destination');
   const rootIdentity = access.directoryIdentity('.', 'repository root');
   const device = inventoryDevice;
-  const expectedDevice = device(destinationIdentity);
 
-  if (
-    device(access.directoryIdentity(move.oldRoot, 'relocation source')) !== expectedDevice ||
-    device(rootIdentity) !== expectedDevice
-  )
-    throw new Error('Cross-volume relocation is unsupported');
+  const checkVolumes = () => {
+    const expectedDevice = device(destinationIdentity);
+
+    if (
+      device(access.directoryIdentity(move.oldRoot, 'relocation source')) !== expectedDevice ||
+      device(rootIdentity) !== expectedDevice
+    )
+      throw new Error('Cross-volume relocation is unsupported');
+
+    return expectedDevice;
+  };
+
+  const expectedDevice = checkVolumes();
 
   if (view.listFiles(move.newRoot, 'relocation destination').length !== 0)
     throw new Error('Relocation destination must be empty');
@@ -417,22 +479,26 @@ export function captureConsumerProjectMoveInventory(
     });
   }
 
-  assertInventoryDirectories(access, directories);
+  const recheckInventory = () => {
+    assertInventoryDirectories(access, directories);
 
-  for (const file of files) {
+    for (const file of files) {
+      if (
+        identify(file.source, 'relocation file') !== file.identity ||
+        !view.readBytes(file.source, 'relocation file').equals(file.bytes)
+      )
+        throw new Error('Relocation file changed during inventory');
+    }
+
     if (
-      identify(file.source, 'relocation file') !== file.identity ||
-      !view.readBytes(file.source, 'relocation file').equals(file.bytes)
+      access.directoryIdentity('.', 'repository root') !== rootIdentity ||
+      access.directoryIdentity(move.newRoot, 'relocation destination') !== destinationIdentity ||
+      view.listFiles(move.newRoot, 'relocation destination').length !== 0
     )
-      throw new Error('Relocation file changed during inventory');
-  }
+      throw new Error('Relocation destination changed during inventory');
+  };
 
-  if (
-    access.directoryIdentity('.', 'repository root') !== rootIdentity ||
-    access.directoryIdentity(move.newRoot, 'relocation destination') !== destinationIdentity ||
-    view.listFiles(move.newRoot, 'relocation destination').length !== 0
-  )
-    throw new Error('Relocation destination changed during inventory');
+  recheckInventory();
 
   return { move, rootIdentity, destinationIdentity, directories, files };
 }

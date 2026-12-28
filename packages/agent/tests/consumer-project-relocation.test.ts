@@ -79,7 +79,7 @@ test.skipIf(process.platform !== 'win32')(
 );
 
 test('rejects root, metadata, overlaps and unselected identities', () => {
-  for (const newRoot of ['.', '.agent/data', 'old/nested', 'other/nested', '../escape']) {
+  for (const newRoot of ['.', '.agent/data', 'old/nested', 'Other/nested', '../escape', 'data/CoM1.txt', 'data//sub']) {
     const next = [
       { id: 'alpha', root: newRoot },
       { id: 'beta', root: 'other' },
@@ -89,6 +89,19 @@ test('rejects root, metadata, overlaps and unselected identities', () => {
   }
 
   expect(() => parseConsumerProjectMoves(['missing=old:new'], current, desired)).toThrow();
+
+  const nested = [
+    { id: 'alpha', root: 'new' },
+    { id: 'beta', root: 'NEW/sub' },
+  ];
+
+  const moves = ['alpha=old:new', 'beta=other:NEW/sub'];
+
+  for (const input of [moves, [...moves].reverse()])
+    expect(() => parseConsumerProjectMoves(input, current, nested)).toThrow('Project move roots overlap');
+  expect(() =>
+    parseConsumerProjectMoves(['alpha=old:new'], current, [...desired, { id: 'gamma', root: 'NEW/sub' }]),
+  ).toThrow('overlaps another desired project');
 });
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

@@ -53,6 +53,8 @@ test('frozen relocation validates capture and rejects altered structure and asso
       changedFile({ size: 33554433 }),
       changedFile({ destination: 'new/../escape' }),
       changedFile({ identity: '{}' }),
+      changedFile({ identity: directory.identity }),
+      changedFile({ identity: file.identity.replace(/^\{("[^"]+":"\d+"),(.*)\}$/, '{$2,$1}') }),
       changedFile({ identity: '{"birthtime_ns":"1","dev":"01","ino":"2"}' }),
       {
         ...record,

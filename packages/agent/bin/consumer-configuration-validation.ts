@@ -11,9 +11,14 @@ import productSchema from '../schemas/product-model.v1.schema.json' with { type:
 import { productModelSchema, type ProductModelDefinition } from '../src/config/product-model.ts';
 import { parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
-import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isRecord } from './run-request-fields.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { projectMappings } from './project-mapping-contract.ts';
-import { parseConsumerProjectMoves, rebaseDocumentationPolicy } from './consumer-project-relocation.ts';
+import {
+  isRelocationEntryName,
+  parseConsumerProjectMoves,
+  rebaseDocumentationPolicy,
+} from './consumer-project-relocation.ts';
 import { sha256Hex } from '../src/contracts/check-primitives.ts';
 
 export interface ConsumerConfigurationRequestV1 {
@@ -116,13 +121,15 @@ const validateRelocation = new Ajv2020({
 
 export const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-/** Validate the complete frozen record and each retained byte string. */
-export function validateConsumerConfigurationOperation(value: unknown): ConsumerConfigurationOperation {
-  if (retiredConfigurationJournalSchema.safeParse(value).success) throw new Error(retiredConfigurationJournalRefusal);
+function verifiedBytes(entry: Bytes, message: string) {
+  const bytes = decoded(entry);
 
-  if (!validate(value)) throw new Error('Invalid consumer configuration operation');
-  consumerConfigurationProjectMappings(value.request);
+  if (bytes.toString('base64') !== entry.base64 || sha(bytes) !== entry.sha256) throw new Error(message);
 
+  return bytes;
+}
+
+function validateOperationBytes(value: ConsumerConfigurationOperation) {
   // The shared pending reader accepts at most 8 MiB, including the serialized newline.
   if (Buffer.byteLength(JSON.stringify(value) + '\n') > 8 * 1024 * 1024)
     throw new Error('Configuration operation exceeds pending reader limit');
@@ -132,11 +139,18 @@ export function validateConsumerConfigurationOperation(value: unknown): Consumer
     value.target,
     ...(value.receipt ? [value.receipt.before, value.receipt.target] : []),
   ]) {
-    const bytes = Buffer.from(entry.base64, 'base64');
-
-    if (bytes.toString('base64') !== entry.base64 || sha256Hex(bytes) !== entry.sha256)
-      throw new Error('Consumer configuration operation bytes differ from digest');
+    verifiedBytes(entry, 'Consumer configuration operation bytes differ from digest');
   }
+}
+
+/** Validate the complete frozen record and each retained byte string. */
+export function validateConsumerConfigurationOperation(value: unknown): ConsumerConfigurationOperation {
+  if (retiredConfigurationJournalSchema.safeParse(value).success) throw new Error(retiredConfigurationJournalRefusal);
+
+  if (!validate(value)) throw new Error('Invalid consumer configuration operation');
+  consumerConfigurationProjectMappings(value.request);
+
+  validateOperationBytes(value);
 
   if (
     value.request.projectRoot !== value.root ||
@@ -159,20 +173,11 @@ type RelocationValidationInput = Pick<
   'request' | 'before' | 'target' | 'root_identity'
 > & { readonly relocation: FrozenRelocation };
 
-export function validateFrozenRelocation(record: RelocationValidationInput): void {
+type InventoryItem = FrozenRelocation['inventory'][number];
+
+function validateMovePolicy(record: RelocationValidationInput) {
   const journal = record.relocation;
-
-  if (!validateRelocation(journal)) throw new Error('Invalid relocation schema');
-
-  const checkBytes = (entry: Bytes) => {
-    const bytes = decoded(entry);
-
-    if (bytes.toString('base64') !== entry.base64 || sha(bytes) !== entry.sha256)
-      throw new Error('Relocation bytes differ from digest');
-
-    return bytes;
-  };
-
+  const checkBytes = (entry: Bytes) => verifiedBytes(entry, 'Relocation bytes differ from digest');
   const beforePolicy = checkBytes(journal.policy.before);
   const targetPolicy = checkBytes(journal.policy.target);
 
@@ -196,130 +201,150 @@ export function validateFrozenRelocation(record: RelocationValidationInput): voi
     !Buffer.from(rebaseDocumentationPolicy(decoder.decode(beforePolicy), moves)).equals(targetPolicy)
   )
     throw new Error('Relocation request or policy differs');
+}
 
-  const device = (identity: string, directory: boolean): string => {
-    const id: unknown = JSON.parse(identity);
+function positiveDecimal(value: unknown): value is string {
+  return isStringValue(value) && /^[1-9][0-9]*$/.test(value);
+}
 
+function frozenDevice(identity: string, directory: boolean): string {
+  const id: unknown = JSON.parse(identity);
+
+  if (!isRecord(id) || !positiveDecimal(id.birthtime_ns) || !positiveDecimal(id.dev) || !positiveDecimal(id.ino))
+    throw new Error('Invalid relocation identity');
+
+  const fields = { birthtime_ns: id.birthtime_ns, dev: id.dev, ino: id.ino };
+
+  if (directory && !positiveDecimal(id.mode)) throw new Error('Invalid relocation identity');
+  const canonical = directory ? { ...fields, mode: id.mode } : fields;
+
+  if (identity !== JSON.stringify(canonical)) throw new Error('Invalid relocation identity');
+
+  return id.dev;
+}
+
+function sourceDirectories(item: InventoryItem, rootDevice: string, paths: Set<string>) {
+  const children = new Map<string, string[]>();
+
+  for (const dir of item.directories) {
     if (
-      !id ||
-      !isObjectValue(id) ||
-      Array.isArray(id) ||
-      !('birthtime_ns' in id) ||
-      !('dev' in id) ||
-      !('ino' in id) ||
-      !isStringValue(id.birthtime_ns) ||
-      !isStringValue(id.dev) ||
-      !isStringValue(id.ino) ||
-      !/^[1-9][0-9]*$/.test(id.birthtime_ns) ||
-      !/^[1-9][0-9]*$/.test(id.dev) ||
-      !/^[1-9][0-9]*$/.test(id.ino) ||
-      (directory ? !('mode' in id) || !isStringValue(id.mode) || !/^[1-9][0-9]*$/.test(id.mode) : 'mode' in id) ||
-      Object.keys(id).length !== (directory ? 4 : 3) ||
-      identity !==
-        (directory && 'mode' in id
-          ? JSON.stringify({ birthtime_ns: id.birthtime_ns, dev: id.dev, ino: id.ino, mode: id.mode })
-          : JSON.stringify({ birthtime_ns: id.birthtime_ns, dev: id.dev, ino: id.ino }))
+      (dir.path !== item.move.oldRoot && !dir.path.startsWith(item.move.oldRoot + '/')) ||
+      frozenDevice(dir.identity, true) !== rootDevice ||
+      paths.has(dir.path.toLowerCase()) ||
+      dir.entries.some((name) => !isRelocationEntryName(name)) ||
+      new Set(dir.entries.map((name) => name.toLowerCase())).size !== dir.entries.length ||
+      JSON.stringify([...dir.entries].sort()) !== JSON.stringify(dir.entries)
     )
-      throw new Error('Invalid relocation identity');
-
-    return id.dev;
-  };
-
-  const entryName = (name: string): boolean =>
-    /^[A-Za-z0-9._-]+$/.test(name) &&
-    name !== '.' &&
-    name !== '..' &&
-    !name.endsWith('.') &&
-    !['.git', '.vida', '.agent', '.planning'].includes(name.toLowerCase()) &&
-    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);
-
-  for (const item of journal.inventory) {
-    if (
-      item.rootIdentity !== record.root_identity ||
-      device(item.destinationIdentity, true) !== device(item.rootIdentity, true) ||
-      item.directories.length + item.files.length > 10000
-    )
-      throw new Error('Invalid relocation inventory');
-    const paths = new Set<string>();
-    const children = new Map<string, string[]>();
-    let total = 0;
-
-    for (const dir of item.directories) {
-      if (
-        (dir.path !== item.move.oldRoot && !dir.path.startsWith(item.move.oldRoot + '/')) ||
-        device(dir.identity, true) !== device(item.rootIdentity, true) ||
-        paths.has(dir.path.toLowerCase()) ||
-        dir.entries.some((name) => !entryName(name)) ||
-        new Set(dir.entries.map((name) => name.toLowerCase())).size !== dir.entries.length ||
-        JSON.stringify([...dir.entries].sort()) !== JSON.stringify(dir.entries)
-      )
-        throw new Error('Invalid relocation directory');
-      paths.add(dir.path.toLowerCase());
-      children.set(dir.path, []);
-    }
-
-    if (!children.has(item.move.oldRoot)) throw new Error('Missing relocation source directory');
-    const targetDirs = new Set<string>([item.move.newRoot.toLowerCase()]);
-
-    for (const dir of item.targetDirectories ?? []) {
-      const source = item.move.oldRoot + dir.path.slice(item.move.newRoot.length);
-
-      if (
-        !dir.path.startsWith(item.move.newRoot + '/') ||
-        !children.has(source) ||
-        targetDirs.has(dir.path.toLowerCase()) ||
-        device(dir.identity, true) !== device(item.rootIdentity, true)
-      )
-        throw new Error('Invalid relocation target directory');
-      targetDirs.add(dir.path.toLowerCase());
-    }
-
-    for (const dir of item.targetDirectories ?? [])
-      if (!targetDirs.has(dir.path.slice(0, dir.path.lastIndexOf('/')).toLowerCase()))
-        throw new Error('Missing relocation target parent');
-
-    if (item.pendingDirectory) {
-      const pendingDir = item.pendingDirectory;
-      const source = item.move.oldRoot + pendingDir.slice(item.move.newRoot.length);
-
-      if (
-        !pendingDir.startsWith(item.move.newRoot + '/') ||
-        !children.has(source) ||
-        targetDirs.has(pendingDir.toLowerCase()) ||
-        !targetDirs.has(pendingDir.slice(0, pendingDir.lastIndexOf('/')).toLowerCase())
-      )
-        throw new Error('Invalid pending relocation directory');
-    }
-
-    for (const file of item.files) {
-      total += file.size;
-
-      if (
-        !file.source.startsWith(item.move.oldRoot + '/') ||
-        file.destination !== item.move.newRoot + file.source.slice(item.move.oldRoot.length) ||
-        device(file.identity, false) !== device(item.rootIdentity, true) ||
-        paths.has(file.source.toLowerCase())
-      )
-        throw new Error('Invalid relocation file');
-      paths.add(file.source.toLowerCase());
-    }
-
-    if (total > 32 * 1024 * 1024) throw new Error('Relocation inventory exceeds limit');
-
-    for (const name of [...item.directories.map((dir) => dir.path), ...item.files.map((file) => file.source)]) {
-      if (name === item.move.oldRoot) continue;
-      const slash = name.lastIndexOf('/');
-      const parent = name.slice(0, slash);
-      const leaf = name.slice(slash + 1);
-
-      if (!entryName(leaf) || !children.has(parent)) throw new Error('Invalid relocation tree');
-      children.get(parent)!.push(leaf);
-    }
-
-    for (const dir of item.directories)
-      if (JSON.stringify(children.get(dir.path)!.sort()) !== JSON.stringify(dir.entries))
-        throw new Error('Relocation listing differs');
+      throw new Error('Invalid relocation directory');
+    paths.add(dir.path.toLowerCase());
+    children.set(dir.path, []);
   }
+
+  if (!children.has(item.move.oldRoot)) throw new Error('Missing relocation source directory');
+
+  return children;
+}
+
+function targetDirectories(item: InventoryItem, rootDevice: string, children: ReadonlyMap<string, string[]>) {
+  const targetDirs = new Set<string>([item.move.newRoot.toLowerCase()]);
+
+  for (const dir of item.targetDirectories ?? []) {
+    const source = item.move.oldRoot + dir.path.slice(item.move.newRoot.length);
+
+    if (
+      !dir.path.startsWith(item.move.newRoot + '/') ||
+      !children.has(source) ||
+      targetDirs.has(dir.path.toLowerCase()) ||
+      frozenDevice(dir.identity, true) !== rootDevice
+    )
+      throw new Error('Invalid relocation target directory');
+    targetDirs.add(dir.path.toLowerCase());
+  }
+
+  for (const dir of item.targetDirectories ?? [])
+    if (!targetDirs.has(dir.path.slice(0, dir.path.lastIndexOf('/')).toLowerCase()))
+      throw new Error('Missing relocation target parent');
+
+  return targetDirs;
+}
+
+function checkPendingDirectory(
+  item: InventoryItem,
+  children: ReadonlyMap<string, string[]>,
+  targetDirs: ReadonlySet<string>,
+) {
+  if (item.pendingDirectory) {
+    const pendingDir = item.pendingDirectory;
+    const source = item.move.oldRoot + pendingDir.slice(item.move.newRoot.length);
+
+    if (
+      !pendingDir.startsWith(item.move.newRoot + '/') ||
+      !children.has(source) ||
+      targetDirs.has(pendingDir.toLowerCase()) ||
+      !targetDirs.has(pendingDir.slice(0, pendingDir.lastIndexOf('/')).toLowerCase())
+    )
+      throw new Error('Invalid pending relocation directory');
+  }
+}
+
+function checkFiles(item: InventoryItem, rootDevice: string, paths: Set<string>) {
+  let total = 0;
+
+  for (const file of item.files) {
+    total += file.size;
+
+    if (
+      !file.source.startsWith(item.move.oldRoot + '/') ||
+      file.destination !== item.move.newRoot + file.source.slice(item.move.oldRoot.length) ||
+      frozenDevice(file.identity, false) !== rootDevice ||
+      paths.has(file.source.toLowerCase())
+    )
+      throw new Error('Invalid relocation file');
+    paths.add(file.source.toLowerCase());
+  }
+
+  if (total > 32 * 1024 * 1024) throw new Error('Relocation inventory exceeds limit');
+}
+
+function checkListing(item: InventoryItem, children: ReadonlyMap<string, string[]>) {
+  for (const name of [...item.directories.map((dir) => dir.path), ...item.files.map((file) => file.source)]) {
+    if (name === item.move.oldRoot) continue;
+    const slash = name.lastIndexOf('/');
+    const parent = name.slice(0, slash);
+    const leaf = name.slice(slash + 1);
+
+    if (!isRelocationEntryName(leaf) || !children.has(parent)) throw new Error('Invalid relocation tree');
+    children.get(parent)!.push(leaf);
+  }
+
+  for (const dir of item.directories)
+    if (JSON.stringify(children.get(dir.path)!.sort()) !== JSON.stringify(dir.entries))
+      throw new Error('Relocation listing differs');
+}
+
+function validateInventory(item: InventoryItem, rootIdentity: string) {
+  if (item.rootIdentity !== rootIdentity) throw new Error('Invalid relocation inventory');
+  const destinationDevice = frozenDevice(item.destinationIdentity, true);
+  const rootDevice = frozenDevice(item.rootIdentity, true);
+
+  if (destinationDevice !== rootDevice || item.directories.length + item.files.length > 10000)
+    throw new Error('Invalid relocation inventory');
+  const paths = new Set<string>();
+  const children = sourceDirectories(item, rootDevice, paths);
+  const targets = targetDirectories(item, rootDevice, children);
+  checkPendingDirectory(item, children, targets);
+  checkFiles(item, rootDevice, paths);
+  checkListing(item, children);
+}
+
+export function validateFrozenRelocation(record: RelocationValidationInput): void {
+  const journal = record.relocation;
+
+  if (!validateRelocation(journal)) throw new Error('Invalid relocation schema');
+
+  validateMovePolicy(record);
+
+  for (const item of journal.inventory) validateInventory(item, record.root_identity);
 
   if (journal.inventory.filter((item) => item.pendingDirectory).length > 1)
     throw new Error('Multiple relocation directories are pending');
