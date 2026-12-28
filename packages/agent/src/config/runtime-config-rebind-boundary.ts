@@ -1305,7 +1305,20 @@ export function uniqueOriginalContextSource(
   return source;
 }
 
-/** The legacy bin configured-context entry guard verbatim: the exact key shape plus the field form conjunctions for the unparsed retained entry. */
+function validRetainedContent(value: {
+  readonly sha256?: unknown;
+  readonly bytes?: unknown;
+  readonly content?: unknown;
+  readonly truncated?: unknown;
+}): boolean {
+  return (
+    (isStringValue(value.sha256) || value.sha256 === null) &&
+    (isNumberValue(value.bytes) || value.bytes === null) &&
+    (isStringValue(value.content) || value.content === null) &&
+    isBooleanValue(value.truncated)
+  );
+}
+
 export function isRebindConfiguredContextEntry(value: unknown): value is ConfiguredContext['entries'][number] {
   return (
     hasExactKeys(value, ['id', 'kind', 'location', 'title', 'status', 'sha256', 'bytes', 'content', 'truncated']) &&
@@ -1314,10 +1327,7 @@ export function isRebindConfiguredContextEntry(value: unknown): value is Configu
     isStringValue(value.location) &&
     isStringValue(value.title) &&
     (value.status === 'unfetched_reference' || value.status === 'local_excerpt') &&
-    (isStringValue(value.sha256) || value.sha256 === null) &&
-    (isNumberValue(value.bytes) || value.bytes === null) &&
-    (isStringValue(value.content) || value.content === null) &&
-    isBooleanValue(value.truncated)
+    validRetainedContent(value)
   );
 }
 

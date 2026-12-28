@@ -5,6 +5,7 @@ import {
   rfc3339TimestampMilliseconds,
 } from '../contracts/public-ingress.js';
 import { canonicalJsonComponents } from '../contracts/canonical-json-core.js';
+import { isRecord } from '../contracts/forward-controller-values.js';
 import {
   coordinationLedgerJson,
   coordinationLedgerDigest,
@@ -73,9 +74,18 @@ function required(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('vida repair delivered-work-continuation: ' + message);
 }
 
-function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
-  if (!isObjectValue(value) || value === null || Array.isArray(value))
-    throw new Error('configured-frontier engine snapshot is not an object');
+function isBridgeStatus(status: string): status is SessionBridgeSnapshot['status'] {
+  return (
+    status === 'suspended' ||
+    status === 'success' ||
+    status === 'failed' ||
+    status === 'canceled' ||
+    status === 'unknown'
+  );
+}
+
+export function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
+  if (!isRecord(value)) throw new Error('configured-frontier engine snapshot is not an object');
 
   const runId: unknown = Object.getOwnPropertyDescriptor(value, 'run_id')?.value;
   const status: unknown = Object.getOwnPropertyDescriptor(value, 'status')?.value;
@@ -85,13 +95,7 @@ function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
 
   if (!isStringValue(runId)) throw new Error('configured-frontier engine snapshot run_id is invalid');
 
-  if (
-    status !== 'suspended' &&
-    status !== 'success' &&
-    status !== 'failed' &&
-    status !== 'canceled' &&
-    status !== 'unknown'
-  )
+  if (!isStringValue(status) || !isBridgeStatus(status))
     throw new Error('configured-frontier engine snapshot status is invalid');
 
   if (stepId !== null && !isStringValue(stepId))

@@ -1,3 +1,4 @@
+import { parseSessionBridgeSnapshot } from '../../src/orchestration/delivered-work-continuation-repair.ts';
 import { invokeUntrusted } from './untrusted-call.ts';
 import { pathToFileURL } from 'node:url';
 import {
@@ -165,6 +166,24 @@ const staleRepair = async () => {
 };
 
 const snapshotValidation = () => {
+  const snapshot = { run_id: 'run', status: 'suspended' as const, step_id: null, requests: [], observations: [] };
+  expect(parseSessionBridgeSnapshot({ ...snapshot, extra: true })).toEqual(snapshot);
+
+  const fields = Object.entries(snapshot);
+
+  for (const [index, [key]] of fields.entries()) {
+    const partial = Object.fromEntries(fields.slice(0, index));
+    expect(() => parseSessionBridgeSnapshot(partial)).toThrow('configured-frontier engine snapshot ' + key);
+  }
+
+  const accessor = Object.defineProperty({ ...snapshot }, 'status', {
+    get() {
+      throw Error('unexpected getter');
+    },
+  });
+
+  expect(() => parseSessionBridgeSnapshot(accessor)).toThrow('configured-frontier engine snapshot status is invalid');
+
   const input = configuredFrontierRepairFixture(true);
   const { receipt } = input;
   expect(validateConfiguredFrontierRepairReceipt(input).branch).toBe('configured_frontier');

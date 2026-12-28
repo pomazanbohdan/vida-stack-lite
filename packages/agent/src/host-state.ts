@@ -326,6 +326,7 @@ import {
   type ConfiguredFrontierRecoveryView,
 } from './orchestration/failed-prewriter-transition.js';
 import {
+  parseSessionBridgeSnapshot,
   validateConfiguredFrontierReceiptStructure,
   validateConfiguredFrontierRepairReceipt,
   type ConfiguredFrontierReceipt,
@@ -478,7 +479,6 @@ import {
   isObjectValue,
   isStringValue,
 } from './contracts/predicate-primitives.js';
-import { z } from 'zod';
 import { sha256Hex, SHA256_HEX, hasPositiveStateVersionFields } from './contracts/check-primitives.js';
 
 function stoppedReleaseSegment(ledger: CoordinationLedger, record: StoppedSourceCaptureReceiptRecord) {
@@ -1527,41 +1527,6 @@ function checkedWorkStatePayload(payload: string): WorkState {
   return parsed;
 }
 
-const sessionBridgeSnapshotSchema = z.object({
-  run_id: z.string(),
-  status: z.enum(['suspended', 'success', 'failed', 'canceled', 'unknown']),
-  step_id: z.string().nullable(),
-  requests: z.array(z.unknown()),
-  observations: z.array(z.unknown()),
-});
-
-function parseSessionBridgeSnapshotValue(value: unknown): SessionBridgeSnapshot {
-  if (!isObjectRecord(value)) throw new Error('configured-frontier engine snapshot is not an object');
-  const parsed = sessionBridgeSnapshotSchema.safeParse(value);
-
-  if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
-
-    if (failed.has('run_id')) throw new Error('configured-frontier engine snapshot run_id is invalid');
-
-    if (failed.has('status')) throw new Error('configured-frontier engine snapshot status is invalid');
-
-    if (failed.has('step_id')) throw new Error('configured-frontier engine snapshot step_id is invalid');
-
-    if (failed.has('requests')) throw new Error('configured-frontier engine snapshot requests are invalid');
-
-    throw new Error('configured-frontier engine snapshot observations are invalid');
-  }
-
-  return {
-    run_id: parsed.data.run_id,
-    status: parsed.data.status,
-    step_id: parsed.data.step_id,
-    requests: parsed.data.requests.map((request) => parseSessionBridgeRequest(request)),
-    observations: parsed.data.observations.map((observation) => parseSessionBridgeObservation(observation)),
-  };
-}
-
 function hasThenFunction(value: unknown): boolean {
   return isThenCarrier(value) && isFunctionValue(value.then);
 }
@@ -1607,6 +1572,14 @@ function checkedReconciliationGateBinding(value: unknown): ReconciliationGateBin
   return value;
 }
 
+function validGateRevision(gate: { readonly status?: unknown; readonly revision?: unknown }): boolean {
+  return (
+    (gate.status === 'open' && gate.revision === 1) ||
+    (isStringValue(gate.status) && (gate.status === 'restoring' || gate.status === 'closed') && gate.revision === 2) ||
+    (gate.status === 'restored' && gate.revision === 3)
+  );
+}
+
 function assertReconciliationGate(value: unknown): asserts value is ReconciliationGate {
   requireState(isObjectRecord(value), 'reconciliation gate invalid');
   const gate = value;
@@ -1617,11 +1590,7 @@ function assertReconciliationGate(value: unknown): asserts value is Reconciliati
       gate.schema === 'ReconciliationGate/v1' &&
       isStringValue(gate.fencing_token) &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(gate.fencing_token) &&
-      ((gate.status === 'open' && gate.revision === 1) ||
-        (isStringValue(gate.status) &&
-          (gate.status === 'restoring' || gate.status === 'closed') &&
-          gate.revision === 2) ||
-        (gate.status === 'restored' && gate.revision === 3)) &&
+      validGateRevision(gate) &&
       (gate.status === 'closed'
         ? validGateVersion(gate.closed_work_version) && validGateVersion(gate.closed_ledger_version)
         : gate.closed_work_version === null && gate.closed_ledger_version === null),
@@ -2728,6 +2697,30 @@ function parseStoredRecord(payload: string, label: string): Record<string, Canon
   return value as Record<string, CanonicalJsonValue>;
 }
 
+function validDesktopIdentity(candidate: {
+  readonly schema?: unknown;
+  readonly issuer?: unknown;
+  readonly session_id?: unknown;
+  readonly thread_id?: unknown;
+  readonly repository_id?: unknown;
+  readonly principal?: unknown;
+  readonly project_ids?: unknown;
+}): boolean {
+  const projectIds = Array.isArray(candidate.project_ids) ? candidate.project_ids : [];
+
+  return (
+    candidate.schema === 'CodexDesktopAdapterContract/v1' &&
+    candidate.issuer === 'codex-desktop' &&
+    [candidate.session_id, candidate.thread_id, candidate.repository_id, candidate.principal].every(
+      (item) => isStringValue(item) && item.trim().length > 0 && item === item.trim() && !/\p{Cc}/u.test(item),
+    ) &&
+    Array.isArray(candidate.project_ids) &&
+    projectIds.length > 0 &&
+    projectIds.every((item) => isStringValue(item) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(item)) &&
+    projectIds.every((item, index) => index === 0 || String(projectIds[index - 1]) < String(item))
+  );
+}
+
 function assertCodexDesktopAdapterContractValue(value: unknown): asserts value is CodexDesktopAdapterContract {
   requireState(isObjectRecord(value), 'Desktop adapter contract invalid');
   const candidate = value;
@@ -2755,17 +2748,8 @@ function assertCodexDesktopAdapterContractValue(value: unknown): asserts value i
     Object.keys(candidate).length === required.length && required.every((key) => Object.hasOwn(candidate, key)),
     'Desktop adapter contract fields invalid',
   );
-  const projectIds = Array.isArray(candidate.project_ids) ? candidate.project_ids : [];
   requireState(
-    candidate.schema === 'CodexDesktopAdapterContract/v1' &&
-      candidate.issuer === 'codex-desktop' &&
-      [candidate.session_id, candidate.thread_id, candidate.repository_id, candidate.principal].every(
-        (item) => isStringValue(item) && item.trim().length > 0 && item === item.trim() && !/\p{Cc}/u.test(item),
-      ) &&
-      Array.isArray(candidate.project_ids) &&
-      projectIds.length > 0 &&
-      projectIds.every((item) => isStringValue(item) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(item)) &&
-      projectIds.every((item, index) => index === 0 || String(projectIds[index - 1]) < String(item)) &&
+    validDesktopIdentity(candidate) &&
       isStringValue(candidate.integrations_digest) &&
       hashPattern.test(candidate.integrations_digest) &&
       isStringValue(candidate.repository_root) &&
@@ -19815,7 +19799,7 @@ export class HostStateStore {
 
       const frontier = receipt,
         // checkedStoredWork has validated this immutable receipt and its engine snapshot.
-        engine = parseSessionBridgeSnapshotValue(
+        engine = parseSessionBridgeSnapshot(
           JSON.parse(Buffer.from(frontier.frontier_snapshot.snapshot_bytes_base64, 'base64').toString('utf8')),
         ),
         requestBinding = this.#configuredFrontierRepairBinding(frontier),
