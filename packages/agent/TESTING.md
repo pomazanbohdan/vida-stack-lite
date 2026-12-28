@@ -170,6 +170,29 @@ replaces it.
 Run on mains power: battery throttling and sleep expire case deadlines.
 This run is a functional check, not coverage or mutation admission.
 
+### Local WorkItem recovery feedback in WSL
+
+For repeated checks in a Linux checkout, use a private tmpfs directory for
+fixtures when memory permits. From `packages/agent`, check available RAM with
+`free -h` and verify the filesystem and free space with `df -hT /dev/shm`.
+Run this in Bash with the pinned Bun version.
+
+```bash
+(
+  test "$(stat -f -c %T /dev/shm)" = tmpfs || exit 1
+  test "$(bun --version)" = "$(cat .bun-version)" || exit 1
+  d=$(mktemp -d /dev/shm/vida-work.XXXXXXXX) || exit 1
+  printf 'Fixture directory %s\n' "$d"
+  TMPDIR="$d" TEMP="$d" TMP="$d" bun run test:targeted tests/local-work-item-recovery.test.ts
+)
+```
+
+Check that the logged fixture roots are under the printed directory and that
+all declared cases ran. The suite retains roots even on success. Preserve
+required evidence on persistent storage before WSL shuts down. Release only
+the owned directory after reconciling retained fixtures. Keep disk-backed
+checks for persistence and all required platform gates.
+
 ## Completion commands
 
 The [manifest](package.json) owns available commands and [Bun pin](.bun-version) owns runtime identity.
