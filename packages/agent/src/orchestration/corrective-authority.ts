@@ -12,6 +12,7 @@
  */
 import type { Buffer } from 'node:buffer';
 import { z } from 'zod';
+import type { WorkflowStage } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { isPlainRecord } from '../contracts/canonical-json-core.js';
 import { canonicalJson } from '../contracts/public-ingress.js';
@@ -53,6 +54,33 @@ export const correctiveAssignmentAuthorizationSchema = z
   .strict();
 
 export type CorrectiveAuthorization = z.infer<typeof correctiveAssignmentAuthorizationSchema>;
+
+/** Only validation and test dependencies propagate a correction beyond its selected roots. */
+export function invalidatedCorrectionStages(
+  stages: readonly Pick<WorkflowStage, 'id' | 'kind' | 'required_after'>[],
+  roots: readonly string[],
+): ReadonlySet<string> {
+  const dependents = new Map<string, string[]>();
+
+  for (const stage of stages) {
+    if (stage.kind !== 'validate' && stage.kind !== 'test') continue;
+
+    for (const prerequisite of stage.required_after) {
+      const next = dependents.get(prerequisite);
+
+      if (next) next.push(stage.id);
+      else dependents.set(prerequisite, [stage.id]);
+    }
+  }
+
+  const invalidated = new Set(roots);
+
+  for (const id of invalidated) {
+    for (const next of dependents.get(id) ?? []) invalidated.add(next);
+  }
+
+  return invalidated;
+}
 
 export function selectCorrectiveImplementationPaths(work: WorkState, requested: readonly string[]): readonly string[] {
   const selection = new Set(requested);

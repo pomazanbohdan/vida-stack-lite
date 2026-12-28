@@ -131,6 +131,7 @@ import {
   type LifecycleState,
   type LifecyclePhase,
 } from './lifecycle/lifecycle-state.js';
+import { invalidatedCorrectionStages } from './orchestration/corrective-authority.js';
 import {
   createFinalAssuranceState,
   prepareBoundFinalAssurance,
@@ -1643,6 +1644,175 @@ function trustedVerifier(
 
 function requireState(condition: boolean, message: string): asserts condition {
   if (!condition) throw new HostStateError(message);
+}
+
+type CorrectionRequest = {
+  identity: WorkIdentity;
+  attempt: number;
+  expectedWork: StateVersion;
+  expectedLedger: StateVersion;
+  expectedJournal: StateVersion;
+  stageIds: readonly string[];
+  implementationPaths?: readonly string[];
+  userInstructionRef: string;
+  config: import('./config/runtime-config.js').AgentRuntimeConfig;
+};
+
+type CorrectionWorkflow = CorrectionRequest['config']['workflows'][string];
+
+type FailedItems = ReturnType<typeof selectCorrectiveEvidence>['failed'];
+
+function correctiveOwner(host: HostStateSnapshot) {
+  const work = host.work;
+
+  if (
+    !(
+      work &&
+      host.ledger &&
+      work.lease &&
+      work.execution.status === 'active' &&
+      ['VERIFY', 'EXECUTE', 'PLAN'].includes(work.lifecycle.phase)
+    )
+  )
+    throw new HostStateError(
+      'corrective authorization requires truthfully prepared verification or a reacquired writer EXECUTE lifecycle',
+    );
+  const ticket = host.ledger.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id);
+
+  if (!(ticket?.status === 'active' && ticket.expires_at && timestamp(ticket.expires_at) > Date.now()))
+    throw new HostStateError('corrective lease is not live');
+  requireState(
+    work.execution.assignment_attempts.every(
+      (attempt) => attempt.status === 'completed' || attempt.status === 'no_effect',
+    ),
+    'corrective authorization has unknown Host effects',
+  );
+
+  return { work, ticket, ledger: host.ledger, lease: work.lease };
+}
+
+function correctionWorkflow(input: CorrectionRequest, work: WorkState) {
+  const workflow = input.config.workflows[work.binding.workflow_id];
+
+  if (!(workflow && work.binding.config_digest === canonicalJsonDigest(input.config)))
+    throw new HostStateError('corrective workflow configuration differs');
+
+  return workflow;
+}
+
+function originalCorrectionWriters(workflow: CorrectionWorkflow, failed: FailedItems) {
+  const stages = new Map<string, CorrectionWorkflow['stages'][number]>();
+
+  for (const stage of workflow.stages) {
+    if (!stages.has(stage.id)) stages.set(stage.id, stage);
+  }
+
+  const ancestors = new Set<string>(),
+    pending = failed.map((item) => item.request.stage_id);
+
+  while (pending.length) {
+    const id = pending.pop()!;
+
+    if (ancestors.has(id)) continue;
+    ancestors.add(id);
+    pending.push(...(stages.get(id)?.required_after ?? []));
+  }
+
+  return workflow.stages.filter((stage) => stage.kind === 'develop' && ancestors.has(stage.id));
+}
+
+function assertCorrectionSelection(
+  input: CorrectionRequest,
+  work: WorkState,
+  workflow: CorrectionWorkflow,
+  failed: FailedItems,
+  writerCapture: VerifiedWriterCorrectionCapture | null,
+) {
+  requireState(
+    failed.length > 0 &&
+      failed.every((item) =>
+        writerCapture
+          ? workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop'
+          : ['validate', 'test'].includes(
+              workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind ?? '',
+            ),
+      ),
+    'corrective operation requires accepted focused negative findings',
+  );
+
+  const writers = originalCorrectionWriters(workflow, failed);
+  requireState(
+    writerCapture
+      ? writers.length === 1
+      : writers.length > 0 &&
+          writers.every((stage) =>
+            work.execution.assignment_attempts.some(
+              (attempt) => attempt.stage_id === stage.id && attempt.status === 'completed',
+            ),
+          ),
+    'corrective operation requires completed original writer',
+  );
+  const selected = new Set(input.stageIds);
+  const repeatsSource = writers.some((stage) => selected.has(stage.id));
+
+  const invalidated = invalidatedCorrectionStages(
+    workflow.stages,
+    repeatsSource ? writers.map((stage) => stage.id) : failed.map(({ request }) => request.stage_id),
+  );
+
+  requireState(
+    input.stageIds.length === invalidated.size &&
+      selected.size === input.stageIds.length &&
+      input.stageIds.every((id) => invalidated.has(id)),
+    'corrective stage selection differs from invalidated configured closure',
+  );
+
+  return repeatsSource;
+}
+
+function correctionPaths(
+  input: CorrectionRequest,
+  work: WorkState,
+  ticket: CoordinationTicket,
+  repeatsSource: boolean,
+  writerCapture: VerifiedWriterCorrectionCapture | null,
+) {
+  requireState(!input.implementationPaths || repeatsSource, 'read-only correction cannot grant Source-write paths');
+
+  if (!repeatsSource || input.implementationPaths) {
+    const resources = ['execution:' + input.identity.work_id];
+    requireState(
+      sameCoordinationStrings(ticket.active_resources, resources) &&
+        sameCoordinationStrings(ticket.exclusive_resources, resources),
+      repeatsSource
+        ? 'scoped correction requires execution-only ownership'
+        : 'read-only correction requires execution-only ownership',
+    );
+  }
+
+  if (writerCapture) {
+    requireState(input.implementationPaths !== undefined, 'writer correction requires explicit implementation paths');
+
+    // Grant selection by verified shape: recorded zero-change re-issues
+    // the full issued set; capture-created partial grants exactly the
+    // nonempty owned affected set. The verifier admits no other shape.
+    const expectedPaths =
+      writerCapture.correctionKind === 'capture_created_partial'
+        ? writerCapture.affectedPaths
+        : work.binding.implementation_paths;
+
+    const selected = selectCorrectiveImplementationPaths(work, input.implementationPaths!);
+    requireState(
+      sameJson(selected, selectCorrectiveImplementationPaths(work, expectedPaths)),
+      'writer correction implementation paths differ from the capture-bound set',
+    );
+
+    return selected;
+  }
+
+  return input.implementationPaths
+    ? selectCorrectiveImplementationPaths(work, input.implementationPaths)
+    : work.lifecycle.scope.allowed_paths;
 }
 
 type LeaseOperation = 'lease renewal' | 'expired lease recovery';
@@ -19565,17 +19735,109 @@ export class HostStateStore {
     return snapshot(execution);
   }
 
-  authorizeCorrectiveExecution(input: {
-    identity: WorkIdentity;
-    attempt: number;
-    expectedWork: StateVersion;
-    expectedLedger: StateVersion;
-    expectedJournal: StateVersion;
-    stageIds: readonly string[];
-    implementationPaths?: readonly string[];
-    userInstructionRef: string;
-    config: import('./config/runtime-config.js').AgentRuntimeConfig;
-  }): CorrectiveExecution {
+  #readCorrectionJournal(input: CorrectionRequest, work: WorkState) {
+    const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
+
+    if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
+      throw new HostStateError('corrective journal CAS conflict');
+    const original = parseMastraSessionLedgerState(row.value);
+    requireState(
+      canonicalJsonDigest(original) === row.digest &&
+        original.work_id === input.identity.work_id &&
+        original.attempt === input.attempt &&
+        original.workspace_id === this.#workspaceId &&
+        original.run_id === (original.corrective_execution?.engine_run_id ?? work.execution.run_id),
+      'corrective journal has unfinished issued effects',
+    );
+
+    return { row, original };
+  }
+
+  #correctionCapture(
+    input: CorrectionRequest,
+    work: WorkState,
+    original: MastraSessionLedgerState,
+    workflow: CorrectionWorkflow,
+    row: StateVersion,
+  ) {
+    const settledFailed = settledSessionItems(original).observed.filter(
+      (item) => item.observation?.status === 'reported_failed',
+    );
+
+    const developFailed = settledFailed.filter(
+      (item) => workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop',
+    );
+
+    let writerCapture: VerifiedWriterCorrectionCapture | null = null;
+
+    if (developFailed.length > 0 && developFailed.length === settledFailed.length) {
+      requireState(developFailed.length === 1, 'writer correction requires exactly one failed writer action');
+      requireState(
+        (work.lifecycle.phase === 'EXECUTE' || work.lifecycle.phase === 'PLAN') &&
+          work.lifecycle.seal === null &&
+          work.lifecycle.assurance.correction_count === 0,
+        'writer correction requires a first-generation unsealed pre-writer lifecycle',
+      );
+      const writerItem = developFailed[0]!;
+      writerCapture = this.#resolveWriterCapture(
+        input.identity,
+        input.attempt,
+        writerItem.request.action_id,
+        work,
+      ).verified;
+      requireState(
+        canonicalJsonDigest(writerCapture.observation) === canonicalJsonDigest(writerItem.observation!) &&
+          sameJson(writerCapture.capturedJournalVersion, { revision: row.revision, digest: row.digest }),
+        'writer correction capture receipt does not bind the current journal',
+      );
+    }
+
+    return writerCapture;
+  }
+
+  #correctionSource(
+    input: CorrectionRequest,
+    host: HostStateSnapshot,
+    owner: ReturnType<typeof correctiveOwner>,
+    original: MastraSessionLedgerState,
+    row: NonNullable<ReturnType<typeof readWorkspaceMastraSqlRow>>,
+    writerCapture: VerifiedWriterCorrectionCapture | null,
+  ) {
+    const { work, ledger, lease } = owner;
+    const access = requireSafeRepositoryAccess(this.#repositoryRoot!);
+
+    const taskSource = ledger.tickets.some(
+      (entry) =>
+        entry.work_id === input.identity.work_id &&
+        entry.ticket_id.startsWith('task-source-ticket:') &&
+        entry.status !== 'queued',
+    )
+      ? this.#resolveTaskSource(input.identity, lease.thread_id, input.attempt, false, {
+          host,
+          journal: original,
+          journalRow: row,
+        }).binding
+      : null;
+
+    const source = snapshotDeclaredSources(
+      taskSource ? requireSafeRepositoryAccess(taskSource.source_root) : access,
+      work.lifecycle.scope.allowed_paths,
+    );
+
+    requireState(
+      writerCapture
+        ? source.digest === writerCapture.beforeimageDigest
+        : source.digest === original.source_scope?.digest &&
+            source.digest === work.lifecycle.seal?.implementation_fingerprint,
+      writerCapture
+        ? 'writer correction source differs from the capture beforeimage'
+        : 'corrective source/seal changed',
+    );
+
+    return { access, source };
+  }
+
+  authorizeCorrectiveExecution(input: CorrectionRequest): CorrectiveExecution {
     if (!(this.#repositoryRoot && input.userInstructionRef.trim() && input.userInstructionRef.length <= 512))
       throw new HostStateError('attributable corrective authorization missing');
     requireState(!this.#database.inTransaction, 'nested corrective authorization forbidden');
@@ -19583,205 +19845,18 @@ export class HostStateStore {
     return this.#transactionWithProducerFenceAndStoredWorkHistoryCache(() => {
       this.assertSessionProducerWriteAllowed();
 
-      const host = this.#read(input.identity),
-        work = host.work;
-
+      const host = this.#read(input.identity);
       matchesExpected(host.workVersion, input.expectedWork);
       matchesExpected(host.ledgerVersion, input.expectedLedger);
-
-      if (
-        !(
-          work &&
-          host.ledger &&
-          work.lease &&
-          work.execution.status === 'active' &&
-          (work.lifecycle.phase === 'VERIFY' || work.lifecycle.phase === 'EXECUTE' || work.lifecycle.phase === 'PLAN')
-        )
-      )
-        throw new HostStateError(
-          'corrective authorization requires truthfully prepared verification or a reacquired writer EXECUTE lifecycle',
-        );
-      const ticket = host.ledger.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id);
-
-      if (!(ticket?.status === 'active' && ticket.expires_at && timestamp(ticket.expires_at) > Date.now()))
-        throw new HostStateError('corrective lease is not live');
-      requireState(
-        work.execution.assignment_attempts.every(
-          (attempt) => attempt.status === 'completed' || attempt.status === 'no_effect',
-        ),
-        'corrective authorization has unknown Host effects',
-      );
-      const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
-
-      if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
-        throw new HostStateError('corrective journal CAS conflict');
-      const original = parseMastraSessionLedgerState(row.value);
-      requireState(
-        canonicalJsonDigest(original) === row.digest &&
-          original.work_id === input.identity.work_id &&
-          original.attempt === input.attempt &&
-          original.workspace_id === this.#workspaceId &&
-          original.run_id === (original.corrective_execution?.engine_run_id ?? work.execution.run_id),
-        'corrective journal has unfinished issued effects',
-      );
-      const workflow = input.config.workflows[work.binding.workflow_id];
-
-      if (!(workflow && work.binding.config_digest === canonicalJsonDigest(input.config)))
-        throw new HostStateError('corrective workflow configuration differs');
-
-      const settledFailed = settledSessionItems(original).observed.filter(
-        (item) => item.observation?.status === 'reported_failed',
-      );
-
-      const developFailed = settledFailed.filter(
-        (item) => workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop',
-      );
-
-      let writerCapture: VerifiedWriterCorrectionCapture | null = null;
-
-      if (developFailed.length > 0 && developFailed.length === settledFailed.length) {
-        requireState(developFailed.length === 1, 'writer correction requires exactly one failed writer action');
-        requireState(
-          (work.lifecycle.phase === 'EXECUTE' || work.lifecycle.phase === 'PLAN') &&
-            work.lifecycle.seal === null &&
-            work.lifecycle.assurance.correction_count === 0,
-          'writer correction requires a first-generation unsealed pre-writer lifecycle',
-        );
-        const writerItem = developFailed[0]!;
-        writerCapture = this.#resolveWriterCapture(
-          input.identity,
-          input.attempt,
-          writerItem.request.action_id,
-          work,
-        ).verified;
-        requireState(
-          canonicalJsonDigest(writerCapture.observation) === canonicalJsonDigest(writerItem.observation!) &&
-            sameJson(writerCapture.capturedJournalVersion, { revision: row.revision, digest: row.digest }),
-          'writer correction capture receipt does not bind the current journal',
-        );
-      }
-
+      const owner = correctiveOwner(host);
+      const { work, ticket, ledger } = owner;
+      const { row, original } = this.#readCorrectionJournal(input, work);
+      const workflow = correctionWorkflow(input, work);
+      const writerCapture = this.#correctionCapture(input, work, original, workflow, row);
       const { failed } = selectCorrectiveEvidence(original, workflow, writerCapture ?? undefined);
-      requireState(
-        failed.length > 0 &&
-          failed.every((item) =>
-            writerCapture
-              ? workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop'
-              : ['validate', 'test'].includes(
-                  workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind ?? '',
-                ),
-          ),
-        'corrective operation requires accepted focused negative findings',
-      );
-
-      const ancestors = new Set<string>(),
-        pending = failed.map((item) => item.request.stage_id);
-
-      while (pending.length) {
-        const id = pending.pop()!;
-
-        if (ancestors.has(id)) continue;
-        ancestors.add(id);
-        pending.push(...(workflow.stages.find((stage) => stage.id === id)?.required_after ?? []));
-      }
-
-      const writers = workflow.stages.filter((stage) => stage.kind === 'develop' && ancestors.has(stage.id));
-      requireState(
-        writerCapture
-          ? writers.length === 1
-          : writers.length > 0 &&
-              writers.every((stage) =>
-                work.execution.assignment_attempts.some(
-                  (attempt) => attempt.stage_id === stage.id && attempt.status === 'completed',
-                ),
-              ),
-        'corrective operation requires completed original writer',
-      );
-      const repeatsSource = writers.some((stage) => input.stageIds.includes(stage.id));
-
-      const invalidated = new Set(
-        repeatsSource ? writers.map((stage) => stage.id) : failed.map(({ request }) => request.stage_id),
-      );
-
-      for (let iteration = 0; iteration < workflow.stages.length; iteration++)
-        for (const stage of workflow.stages)
-          if (['validate', 'test'].includes(stage.kind) && stage.required_after.some((id) => invalidated.has(id)))
-            invalidated.add(stage.id);
-      requireState(
-        input.stageIds.length === invalidated.size &&
-          new Set(input.stageIds).size === input.stageIds.length &&
-          input.stageIds.every((id) => invalidated.has(id)),
-        'corrective stage selection differs from invalidated configured closure',
-      );
-      requireState(!input.implementationPaths || repeatsSource, 'read-only correction cannot grant Source-write paths');
-
-      if (!repeatsSource || input.implementationPaths) {
-        const resources = ['execution:' + input.identity.work_id];
-        requireState(
-          sameCoordinationStrings(ticket.active_resources, resources) &&
-            sameCoordinationStrings(ticket.exclusive_resources, resources),
-          repeatsSource
-            ? 'scoped correction requires execution-only ownership'
-            : 'read-only correction requires execution-only ownership',
-        );
-      }
-
-      if (writerCapture) {
-        requireState(
-          input.implementationPaths !== undefined,
-          'writer correction requires explicit implementation paths',
-        );
-
-        // Grant selection by verified shape: recorded zero-change re-issues
-        // the full issued set; capture-created partial grants exactly the
-        // nonempty owned affected set. The verifier admits no other shape.
-        const expectedPaths =
-          writerCapture.correctionKind === 'capture_created_partial'
-            ? writerCapture.affectedPaths
-            : work.binding.implementation_paths;
-
-        requireState(
-          sameJson(
-            selectCorrectiveImplementationPaths(work, input.implementationPaths!),
-            selectCorrectiveImplementationPaths(work, expectedPaths),
-          ),
-          'writer correction implementation paths differ from the capture-bound set',
-        );
-      }
-
-      const allowedPaths = input.implementationPaths
-        ? selectCorrectiveImplementationPaths(work, input.implementationPaths)
-        : work.lifecycle.scope.allowed_paths;
-
-      const access = requireSafeRepositoryAccess(this.#repositoryRoot!);
-
-      const taskSource = host.ledger.tickets.some(
-        (entry) =>
-          entry.work_id === input.identity.work_id &&
-          entry.ticket_id.startsWith('task-source-ticket:') &&
-          entry.status !== 'queued',
-      )
-        ? this.#resolveTaskSource(input.identity, work.lease.thread_id, input.attempt, false, {
-            host,
-            journal: original,
-            journalRow: row,
-          }).binding
-        : null;
-
-      const source = snapshotDeclaredSources(
-        taskSource ? requireSafeRepositoryAccess(taskSource.source_root) : access,
-        work.lifecycle.scope.allowed_paths,
-      );
-
-      requireState(
-        writerCapture
-          ? source.digest === writerCapture.beforeimageDigest
-          : source.digest === original.source_scope?.digest &&
-              source.digest === work.lifecycle.seal?.implementation_fingerprint,
-        writerCapture
-          ? 'writer correction source differs from the capture beforeimage'
-          : 'corrective source/seal changed',
-      );
+      const repeatsSource = assertCorrectionSelection(input, work, workflow, failed, writerCapture);
+      const allowedPaths = correctionPaths(input, work, ticket, repeatsSource, writerCapture);
+      const { access, source } = this.#correctionSource(input, host, owner, original, row, writerCapture);
       const generation = work.lifecycle.assurance.correction_count + 1;
       const base = `.agent/work/${input.identity.work_id}/correction-${generation}`;
 
@@ -19996,7 +20071,7 @@ export class HostStateStore {
         },
       };
 
-      const middleLedger = { ...host.ledger, revision: host.ledger.revision + 1 };
+      const middleLedger = { ...ledger, revision: ledger.revision + 1 };
 
       // The dedicated authorization path is the only validator caller allowed
       // to admit the writer-correction triple or dispatch its increment.
@@ -20015,14 +20090,7 @@ export class HostStateStore {
         persist(authorityFile);
         persist(recoveryFile);
         persist(feedbackFile);
-      } catch (error) {
-        // A clean restore rethrows the original denial. An incomplete restore
-        // throws its own chained error naming the unresolved paths instead.
-        restoreWrittenArtifacts(error);
-        throw error;
-      }
 
-      try {
         this.#validateProgress(
           {
             ...host,
@@ -20039,9 +20107,7 @@ export class HostStateStore {
           { allowWriterCorrection: writerCapture !== null },
         );
       } catch (error) {
-        // The projected transition denied: remove this invocation's own
-        // generation files so the denial leaves them absent, exactly as a
-        // persistence denial does above.
+        // Persistence and transition failures both restore only this invocation's files.
         restoreWrittenArtifacts(error);
         throw error;
       }
