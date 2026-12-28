@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import path from 'node:path';
 import { createDeferredAttestation, type DeferredAttestationState } from '../src/config/deferred-attestation.js';
 
 function countedAttestation(compute: (attempt: number) => Promise<boolean> = async () => true) {
@@ -138,6 +139,8 @@ test('a published attestation keeps drift revalidation exact', async () => {
   expect(await attestation.revalidate()).toBe(false);
   expect(attestation.state()).toBe('denied');
   expect(attestation.observe()).toBe(false);
+  attestation.markAttested();
+  expect(attestation.state()).toBe('denied');
   expect(await attestation.ensure()).toBe(false);
   expect(calls()).toBe(1);
 });
@@ -153,4 +156,52 @@ test('the async compute settles through the same publish path as markAttested', 
 
   expect(attestation.state()).toBe('attested');
   expect(attestation.observe()).toBe(true);
+});
+
+test('sync denial overrides pending qualification and its shared drift check', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  const { attestation, calls } = countedAttestation(() => pending.promise);
+  const first = attestation.ensure();
+
+  attestation.markAttested();
+  const drift = attestation.revalidate();
+
+  expect(drift).toBe(first);
+  attestation.deny();
+  expect(attestation.observe()).toBe(false);
+  pending.resolve(true);
+  expect(await first).toBe(false);
+  expect(await drift).toBe(false);
+  expect(await attestation.ensure()).toBe(false);
+  expect(attestation.state()).toBe('denied');
+  expect(calls()).toBe(1);
+});
+
+test('a native qualification exception denies subsequent async and sync repository access', () => {
+  const script = `
+    import assert from 'node:assert/strict';
+    import { mock } from 'bun:test';
+    import path from 'node:path';
+    import { detectSafeRepositoryAccess, ensureFsSafeAttestation } from './src/config/safe-repository-access.ts';
+    const native = path.join(path.dirname(require.resolve('@openclaw/fs-safe')), 'native.js');
+    const fault = new Error('native qualification failed');
+    let calls = 0;
+    mock.module(native, () => ({ getNativeBinding() { calls++; throw fault; } }));
+    assert.throws(() => detectSafeRepositoryAccess(process.cwd()), error =>
+      process.platform === 'linux'
+        ? error.message === 'safe repository access unavailable: fs-safe package file is unsafe: package.json'
+        : error === fault
+    );
+    assert.equal(await ensureFsSafeAttestation(), false);
+    assert.throws(() => detectSafeRepositoryAccess(process.cwd()), /attestation is not established/);
+    assert.equal(calls, 1);
+  `;
+
+  const child = Bun.spawnSync([process.execPath, '--no-env-file', '--no-install', '-e', script], {
+    cwd: path.resolve(import.meta.dir, '..'),
+    stderr: 'pipe',
+  });
+
+  expect(child.stderr.toString()).toBe('');
+  expect(child.exitCode).toBe(0);
 });

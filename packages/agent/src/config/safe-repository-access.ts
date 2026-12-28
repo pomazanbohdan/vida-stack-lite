@@ -370,17 +370,7 @@ function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: Win
   return digest.digest('hex');
 }
 
-/**
- * tsuka-async G6: fs-safe package attestation is deferred to first use. The former
- * module-load block (package root resolve + native target + full tree hash + binding
- * qualification) ran synchronously at import time (333 ms on the reference host);
- * the same qualification now runs exactly once per process inside the G1 deferred
- * seam, driven by the first entry point. Coordinator ruling: the async compute
- * publishes synchronously through markAttested and no sync-compute variant exists,
- * so every package read stays on async paths. Sync gates deny until attested
- * (unknown != attested, fail-closed); post-attestation drift sticks denied through
- * revalidate().
- */
+// Sync and async first use share the verified package identity and native methods.
 interface FsSafeAttestationState {
   readonly root: string;
   readonly nativeTarget: string;
@@ -415,15 +405,39 @@ function fsSafePackageAttested(): boolean {
   return fsSafeAttestation.observe();
 }
 
-// tsuka-async G6 (DESIGN family 5): the sync entry points attest synchronously on first
-// call — once per process, only when fs-safe is actually used. Unknown never reads as
-// attested (fail-closed); a failed qualification throws exactly like the former
-// module-load attestation and sticks denied for the process. The async variant remains
-// ensureFsSafeAttestation(); the seam itself stays async-compute only.
-let fsSafeSyncAttestationDenied = false;
+function captureFsSafeBindings(
+  root: string,
+  nativeTarget: string,
+  linuxBinding: LinuxNativeBinding | undefined,
+  windowsBinding: WindowsNativeBinding | undefined,
+): FsSafeAttestationState {
+  const directoryRenameDescriptor =
+    windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'renameNoReplaceWithIdentity');
+
+  const directoryRenameValue: unknown = directoryRenameDescriptor?.value;
+
+  const removalStatDescriptor = windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalStat');
+
+  const removalUnlinkDescriptor =
+    windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalUnlink');
+
+  const removalStatValue: unknown = removalStatDescriptor?.value;
+
+  const removalUnlinkValue: unknown = removalUnlinkDescriptor?.value;
+
+  return {
+    root,
+    nativeTarget,
+    linuxBinding,
+    windowsBinding,
+    directoryRename: isWindowsDirectoryRename(directoryRenameValue) ? directoryRenameValue : undefined,
+    removalStat: isWindowsRemovalStat(removalStatValue) ? removalStatValue : undefined,
+    removalUnlink: isWindowsRemovalUnlink(removalUnlinkValue) ? removalUnlinkValue : undefined,
+  };
+}
 
 function attestFsSafeRepositoryAccessSync(): void {
-  if (fsSafeAttestation.observe() || fsSafeSyncAttestationDenied) return;
+  if (fsSafeAttestation.state() !== 'unknown') return;
 
   try {
     const root = resolveFsSafePackageRoot();
@@ -454,33 +468,10 @@ function attestFsSafeRepositoryAccessSync(): void {
         ? qualifyFsSafeWindowsCloseBridge(loadWindowsNativeBinding())
         : undefined;
 
-    const directoryRenameDescriptor =
-      windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'renameNoReplaceWithIdentity');
-
-    const directoryRenameValue: unknown = directoryRenameDescriptor?.value;
-
-    const removalStatDescriptor = windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalStat');
-
-    const removalUnlinkDescriptor =
-      windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalUnlink');
-
-    const removalStatValue: unknown = removalStatDescriptor?.value;
-
-    const removalUnlinkValue: unknown = removalUnlinkDescriptor?.value;
-
-    fsSafeAttestationSlots = {
-      root,
-      nativeTarget,
-      linuxBinding,
-      windowsBinding,
-      directoryRename: isWindowsDirectoryRename(directoryRenameValue) ? directoryRenameValue : undefined,
-      removalStat: isWindowsRemovalStat(removalStatValue) ? removalStatValue : undefined,
-      removalUnlink: isWindowsRemovalUnlink(removalUnlinkValue) ? removalUnlinkValue : undefined,
-    };
+    fsSafeAttestationSlots = captureFsSafeBindings(root, nativeTarget, linuxBinding, windowsBinding);
   } catch (error) {
-    // Fail-first stays fail-first: the denial sticks for the process, and nothing can
-    // observe attested without a completed check (unknown is never attested).
-    fsSafeSyncAttestationDenied = true;
+    fsSafeAttestation.deny();
+    fsSafeAttestationSlots = undefined;
     throw error;
   }
 }
@@ -1080,9 +1071,7 @@ Object.defineProperty(closeFsSafeWindowsOwnedFd, windowsCloseBridgeMarker, {
   writable: false,
 });
 
-function qualifyFsSafeWindowsCloseBridge(binding: WindowsNativeBinding | undefined): WindowsNativeBinding | undefined {
-  if (binding === undefined || process.platform !== 'win32' || !isStringValue(process.versions.bun)) return binding;
-
+function windowsCloseDescriptor(binding: WindowsNativeBinding) {
   const descriptor = Object.getOwnPropertyDescriptor(binding, 'closeOwnedFd');
 
   if (
@@ -1093,6 +1082,16 @@ function qualifyFsSafeWindowsCloseBridge(binding: WindowsNativeBinding | undefin
     descriptor.set !== undefined
   )
     return undefined;
+
+  return descriptor;
+}
+
+function qualifyFsSafeWindowsCloseBridge(binding: WindowsNativeBinding | undefined): WindowsNativeBinding | undefined {
+  if (binding === undefined || process.platform !== 'win32' || !isStringValue(process.versions.bun)) return binding;
+
+  const descriptor = windowsCloseDescriptor(binding);
+
+  if (!descriptor) return undefined;
 
   if (Object.getOwnPropertyDescriptor(descriptor.value, windowsCloseBridgeMarker)?.value === true) return binding;
 
@@ -1404,31 +1403,10 @@ async function computeFsSafeAttestation(): Promise<boolean> {
       ? qualifyFsSafeWindowsCloseBridge(await loadWindowsNativeBindingAttestation(root, nativeTarget))
       : undefined;
 
-  // Exact native references captured from the attested binding once at attestation,
-  // mirroring the former module-load captures below.
-  const directoryRenameDescriptor =
-    windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'renameNoReplaceWithIdentity');
+  const slots = captureFsSafeBindings(root, nativeTarget, linuxBinding, windowsBinding);
 
-  const directoryRenameValue: unknown = directoryRenameDescriptor?.value;
-
-  const removalStatDescriptor = windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalStat');
-
-  const removalUnlinkDescriptor =
-    windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalUnlink');
-
-  const removalStatValue: unknown = removalStatDescriptor?.value;
-
-  const removalUnlinkValue: unknown = removalUnlinkDescriptor?.value;
-
-  fsSafeAttestationSlots = {
-    root,
-    nativeTarget,
-    linuxBinding,
-    windowsBinding,
-    directoryRename: isWindowsDirectoryRename(directoryRenameValue) ? directoryRenameValue : undefined,
-    removalStat: isWindowsRemovalStat(removalStatValue) ? removalStatValue : undefined,
-    removalUnlink: isWindowsRemovalUnlink(removalUnlinkValue) ? removalUnlinkValue : undefined,
-  };
+  if (fsSafeAttestation.state() === 'denied') return false;
+  fsSafeAttestationSlots = slots;
 
   return true;
 }

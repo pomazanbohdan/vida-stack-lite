@@ -1,11 +1,5 @@
-// Deferred-first-use attestation scaffolding (tsuka-async DESIGN §2b, §3.3 family 5): the
-// lazy state machine the module-level fs-safe attestation consts become in G6. Nothing in
-// the product imports it yet. The state starts unknown (never assume attested), a gated
-// sync read before the first ensure denies, concurrent first uses share exactly one
-// computation (single-flight), and any failed or drifted qualification flips the state to
-// denied for the rest of the process. Fail-closed is preserved by construction: every
-// gated consumer reads this one state object and nothing can observe attested before the
-// check ran.
+// First use may be synchronous or asynchronous. A failed qualification or
+// drift check denies both paths for the lifetime of the process.
 
 export type DeferredAttestationState = 'unknown' | 'attested' | 'denied';
 
@@ -22,14 +16,9 @@ export interface DeferredAttestation {
   /** Post-attestation drift check; only an attested state may re-run the computation. */
   revalidate(): Promise<boolean>;
 
-  /**
-   * Synchronous publish of a completed qualification (tsuka-async G6 coordinator
-   * ruling: the async compute publishes through this path; there is no sync-compute
-   * factory variant). The factory settle routes through it, and the product's sync
-   * entry points publish their own first-use qualification through it (DESIGN
-   * family 5); the seam object is module-internal, so the publish stays closed.
-   */
+  /** Publish a verified package without superseding an in-flight check or a denial. */
   markAttested(): void;
+  deny(): void;
 }
 
 export function createDeferredAttestation(compute: () => Promise<boolean>): DeferredAttestation {
@@ -37,18 +26,20 @@ export function createDeferredAttestation(compute: () => Promise<boolean>): Defe
   let flight: Promise<boolean> | undefined;
 
   const markAttested = (): void => {
-    state = 'attested';
-    flight = undefined;
+    if (state !== 'denied') state = 'attested';
+  };
+
+  const deny = (): void => {
+    state = 'denied';
   };
 
   const settle = (qualified: boolean): boolean => {
-    if (qualified) markAttested();
-    else {
-      state = 'denied';
-      flight = undefined;
-    }
+    flight = undefined;
 
-    return qualified;
+    if (qualified) markAttested();
+    else deny();
+
+    return state === 'attested';
   };
 
   const run = (): Promise<boolean> => {
@@ -79,6 +70,7 @@ export function createDeferredAttestation(compute: () => Promise<boolean>): Defe
     },
     observe: () => state === 'attested',
     markAttested,
+    deny,
     revalidate: () => (state === 'attested' ? run() : Promise.resolve(false)),
   };
 }
