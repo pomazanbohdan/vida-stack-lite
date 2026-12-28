@@ -78,11 +78,13 @@ export interface FailedFinalCorrectionFixture {
   readonly tracedHost: HostStateSnapshot | null;
   readonly tracedPlanHost: HostStateSnapshot | null;
   readonly plannedHost: HostStateSnapshot | null;
+  readonly args: string[];
   readonly preparationPath: string;
   close(completed: boolean | (() => boolean)): void;
 }
 
 interface FailedFinalCorrectionFixtureOptions {
+  readonly beforeAdmission?: (fixture: ReturnType<typeof createAutomaticWorkAdmissionFixture>) => Promise<void>;
   readonly capturePlanningTrace?: boolean;
   readonly preparationInputs?: false;
   readonly stopAfterDeliveryIssue?: boolean;
@@ -291,6 +293,8 @@ export async function createFailedFinalCorrectionFixture(
   };
 
   try {
+    await options?.beforeAdmission?.(fixture);
+
     const id = 'final-assurance-failed-' + randomUUID(),
       input = fixture.prepare(id, 'user:failed-final-correction');
 
@@ -988,6 +992,7 @@ export async function createFailedFinalCorrectionFixture(
       database: fixture.database,
       identity,
       journal,
+      args,
       admittedHost: admitted.host,
       tracedHost,
       tracedPlanHost,

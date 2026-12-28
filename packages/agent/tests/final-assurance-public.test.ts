@@ -12,8 +12,12 @@ import { z } from 'zod';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { createFailedFinalCorrectionFixture } from './helpers/failed-final-correction-fixture.ts';
 import { nativeDatabaseSnapshotReader } from './helpers/native-database-snapshot.ts';
-import { currentWork, withRestoration, runCase, admitPublicWriter } from './helpers/final-assurance-public-fixture.ts';
-import { createAutomaticWorkAdmissionFixture } from './helpers/automatic-work-admission-fixture.ts';
+import {
+  currentWork,
+  withRestoration,
+  runCase,
+  releaseFixtureMaintenance,
+} from './helpers/final-assurance-public-fixture.ts';
 import { prepareHistory } from './helpers/final-assurance-public-history.ts';
 import { verifyPublicAssurance } from './helpers/final-assurance-public-cli.ts';
 import { verifyCorrection } from './helpers/final-assurance-public-correction.ts';
@@ -21,14 +25,10 @@ import { verifyCorrection } from './helpers/final-assurance-public-correction.ts
 test('public final assurance commits three synthetic review reverse pairs at a released nonzero maintenance generation', async () => {
   const deadline = performance.now() + 90000;
 
-  const f = createAutomaticWorkAdmissionFixture(true, true);
+  const f = await createFailedFinalCorrectionFixture('passing', { beforeAdmission: releaseFixtureMaintenance });
   await runCase(
-    async () => {
-      const admission = await admitPublicWriter(f);
-      const history = await prepareHistory(admission);
-      verifyPublicAssurance(history);
-    },
-    (completed) => f.close({ retainRoot: () => !completed || performance.now() >= deadline }),
+    () => verifyPublicAssurance(prepareHistory(f)),
+    (completed) => f.close(() => completed && performance.now() < deadline),
   );
 }, 90000);
 

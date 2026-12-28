@@ -1,6 +1,7 @@
 import { expect, spyOn } from 'bun:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { sessionBridgeDatabaseRelativePath } from '../../src/config/project-paths.ts';
+import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -124,6 +125,31 @@ export function verifyPublicAssurance(history: Awaited<ReturnType<typeof prepare
   expect(f.store.readFinalAssurance(identity, 1)).toEqual(beforeDriftAssurance);
   expect(nativeRows()).toEqual(beforeDriftRows);
   writeFileSync(sourceFile, originalSource);
+
+  const engine = path.join(f.root, sessionBridgeDatabaseRelativePath(f.config));
+  const held = engine + '.held';
+  const workFiles = () => readdirSync(path.dirname(preparation)).sort();
+  const beforeMissingEngine = workFiles();
+  renameSync(engine, held);
+  withRestoration(
+    () => {
+      denied(withVersion(originalVersion, '--prepare-assurance', preparation));
+      expect(() =>
+        prepareFinalAssurance({
+          root: f.root,
+          config: f.config,
+          store: f.store,
+          identity,
+          journal: f.journal,
+          preparationPath,
+        }),
+      ).toThrow('persisted engine and Journal do not prove the same success');
+      expect(workFiles()).toEqual(beforeMissingEngine);
+      expect(nativeRows()).toEqual(beforeDriftRows);
+      expect(f.store.readFinalAssurance(identity, 1)).toBeNull();
+    },
+    () => renameSync(held, engine),
+  );
 
   const retainedReferences = currentWork(f.store.readHostStateSnapshot(identity)).lifecycle.references;
   let response = publicRun(withVersion(originalVersion, '--prepare-assurance', preparation));

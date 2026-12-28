@@ -1383,7 +1383,10 @@ function requireReusableFinalAssurance(
 }
 
 export function prepareFinalAssurance(input: AssurancePreparationInput): FinalAssuranceSnapshot {
-  return prepareLifecycleAssurance(input, 'final');
+  return prepareLifecycleAssurance(input, 'final', (work) => {
+    if (!input.journal.state.corrective_execution)
+      input.store.verifyOrdinaryAssuranceEngine(input.identity, work, input.journal);
+  });
 }
 /** Called by the Host with a preparation-only view bound to its producer transaction. */
 
@@ -1440,11 +1443,16 @@ function resolveWriterCorrectionCapture(
   return verified;
 }
 
-function prepareLifecycleAssurance(input: BoundAssurancePreparationInput, goal: 'final'): FinalAssuranceSnapshot;
+function prepareLifecycleAssurance(
+  input: BoundAssurancePreparationInput,
+  goal: 'final',
+  verifyEngine?: (work: WorkState) => void,
+): FinalAssuranceSnapshot;
 function prepareLifecycleAssurance(input: BoundAssurancePreparationInput, goal: 'correction'): HostStateSnapshot;
 function prepareLifecycleAssurance(
   input: BoundAssurancePreparationInput,
   goal: 'final' | 'correction',
+  verifyEngine?: (work: WorkState) => void,
 ): FinalAssuranceSnapshot | HostStateSnapshot {
   const { root, config, store, identity, journal, preparationPath } = input,
     access = requireSafeRepositoryAccess(root);
@@ -1563,6 +1571,8 @@ function prepareLifecycleAssurance(
   const existing = goal === 'final' ? store.readFinalAssurance(identity, preparation.attempt) : null;
 
   if (existing) return requireReusableFinalAssurance(existing, source.digest, preparationPath);
+
+  verifyEngine?.(work);
 
   const precheckBytes = readPreparationInput(
       preparation.documentation_precheck_path,

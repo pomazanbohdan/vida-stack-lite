@@ -150,6 +150,7 @@ import {
   type FinalAssuranceState,
   type FinalAssuranceSnapshot,
 } from './orchestration/final-assurance.js';
+import { ordinaryTerminalBinding, requireOrdinaryTerminalSuccess } from './orchestration/ordinary-terminal-engine.js';
 import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './orchestration/observed-verdicts.js';
 import {
   captureTerminalAssurancePreparation,
@@ -25138,6 +25139,24 @@ export class HostStateStore {
       })
       .deferred();
   }
+  verifyOrdinaryAssuranceEngine(
+    identity: WorkIdentity,
+    work: WorkState,
+    journal: Pick<WorkSessionJournalSnapshot, 'state' | 'version'>,
+  ): void {
+    const root = this.#repositoryRoot;
+
+    if (!root) throw new HostStateError('ordinary assurance requires repository binding');
+    const current = this.readWorkSessionJournal(identity);
+    matchesExpected(current?.version, journal.version);
+    requireState(current !== null && sameJson(current.state, journal.state), 'ordinary assurance journal differs');
+    const { binding } = ordinaryTerminalBinding(root, loadRuntimeConfig(root), work, current.state);
+    requireOrdinaryTerminalSuccess(
+      binding,
+      current.state.completed.flatMap((wave) => wave.items),
+    );
+  }
+
   /** Prepare an ordinary terminal attempt with one Host commit, keeping ordinary lease checks. */
   prepareFinalAssuranceAtomically(input: {
     readonly identity: WorkIdentity;

@@ -10,7 +10,11 @@ import {
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { HostWorkSessionSnapshot, WorkIdentity } from '../host-state-types.js';
-import { readAdmittedSessionIntakeForWork } from './admitted-session-execution.js';
+import {
+  ordinaryTerminalBinding,
+  requireOrdinaryTerminalSuccess,
+  requireTerminalEvidence,
+} from './ordinary-terminal-engine.js';
 import { finalAssurancePreparationSchema, settledSessionItems } from './final-assurance.js';
 import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
@@ -19,9 +23,7 @@ import {
   type QualifiedRuntimeCodeEndpoints,
 } from './qualified-runtime-code-continuation.js';
 import { snapshotDeclaredSources, snapshotRuntimePackageSources } from './scoped-source-snapshot.js';
-import { readSessionEngineSnapshot } from './session-engine-snapshot.js';
 import { createSessionActionProjector } from './session-handoff.js';
-import { workflowWorkItemSchema } from './workflow-session-reservation-contract.js';
 import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 const terminalAssuranceAuthorizationSchema = z
@@ -93,10 +95,6 @@ export function requireTerminalAssuranceAuthorization(
   };
 }
 
-function requireTerminalEvidence(condition: unknown, detail: string): asserts condition {
-  if (!condition) throw new Error('Terminal assurance evidence: ' + detail);
-}
-
 interface TerminalWorkEvidenceInput {
   readonly repositoryRoot: string;
   readonly sourceRoot: string;
@@ -146,7 +144,7 @@ function verifyTerminalWorkEvidence(
   );
   const state = journal.state;
   requireTerminalEvidence(
-    state.run_id === runId && state.step_id === null && state.items.length === 0,
+    state.work_id === identity.work_id && state.run_id === runId && state.step_id === null && state.items.length === 0,
     'Journal is not terminal',
   );
   const { observed } = settledSessionItems(state);
@@ -176,7 +174,7 @@ function verifyTerminalWorkEvidence(
     'one configured terminal delivery observation is required',
   );
 
-  const intake = readAdmittedSessionIntakeForWork(repositoryRoot, work);
+  const { intake, binding } = ordinaryTerminalBinding(repositoryRoot, config, work, state);
   const packageAccess = runtimePackageAccess();
   const runtimePaths = parent?.codePaths ?? runtimePackageCodePaths(config.runtime.bundle, packageAccess);
 
@@ -208,29 +206,7 @@ function verifyTerminalWorkEvidence(
       schemaDigest === work.binding.schema_digest,
     'admitted runtime inventory or schema differs',
   );
-  const workItem = workflowWorkItemSchema.parse(intake.work_item);
-  requireTerminalEvidence(
-    intake.native_session_handle === work.lease.thread_id &&
-      workItem.id === identity.work_id &&
-      work.binding.project_ids.length === 1 &&
-      work.binding.project_ids[0] === workItem.project_id,
-    'admitted work item or owner differs',
-  );
-
-  const selection = {
-    team: work.binding.team_id,
-    kind: workItem.canonical_kind,
-    intent: workItem.intent,
-    project: workItem.project_id,
-    risk_flags: [...workItem.risk_flags],
-    labels: [...workItem.labels],
-  };
-
-  const context = {
-    work_id: identity.work_id,
-    attempt: journal.attempt,
-    scope_digest: work.binding.work_source_revision,
-  };
+  const { selection, context } = binding;
 
   const actionProjector = createSessionActionProjector(
     config,
@@ -271,24 +247,7 @@ function verifyTerminalWorkEvidence(
     }
   }
 
-  const engine = readSessionEngineSnapshot({
-    repositoryRoot,
-    config,
-    selection,
-    context,
-    workflowId: work.binding.workflow_id,
-    runId,
-    lifecycleRisk: work.lifecycle.risk,
-  });
-
-  requireTerminalEvidence(
-    engine?.status === 'success' &&
-      engine.run_id === runId &&
-      engine.step_id === null &&
-      engine.requests.length === 0 &&
-      canonicalJson(engine.observations) === canonicalJson(observed.map(({ observation }) => observation)),
-    'persisted engine and Journal do not prove the same success',
-  );
+  const engine = requireOrdinaryTerminalSuccess(binding, observed);
 
   const writers = new Set<string>();
   let validationReports = 0;
