@@ -13,6 +13,7 @@ import type { HostStateStore } from '../host-state.js';
 import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state-types.js';
 import {
   correctiveAssignmentAuthorizationSchema,
+  type CorrectiveAuthorization,
   correctiveImplementationPaths,
   readCorrectiveAuthorizationArtifact,
   verifyCorrectiveScope,
@@ -69,6 +70,20 @@ export const lifecyclePreparationObservationSchema = z
   })
   .strict();
 
+function assertCorrectiveWriterBinding(work: WorkState, authority: CorrectiveAuthorization, generation: number) {
+  requireAssurance(
+    authority.correction_generation === generation &&
+      authority.work_id === work.binding.lifecycle_work_id &&
+      authority.run_id === work.execution.run_id &&
+      authority.base_run_id === work.execution.run_id &&
+      authority.scope_id === work.binding.scope_id &&
+      authority.source_revision === work.binding.work_source_revision &&
+      authority.config_digest === work.binding.config_digest &&
+      canonicalJson(authority.ac_ids) === canonicalJson(work.binding.ac_ids),
+    'corrective writer authority binding differs',
+  );
+}
+
 /** Resolve only the active correction's checked authority, including consumed references. */
 export function readCurrentCorrectiveWritePaths(work: WorkState, root?: string): readonly string[] {
   const generation = work.lifecycle.assurance.correction_count;
@@ -85,17 +100,7 @@ export function readCurrentCorrectiveWritePaths(work: WorkState, root?: string):
 
   requireAssurance(root && ref, 'current corrective writer authority missing');
   const authority = readCorrectiveAuthorizationArtifact(root, ref);
-  requireAssurance(
-    authority.correction_generation === generation &&
-      authority.work_id === work.binding.lifecycle_work_id &&
-      authority.run_id === work.execution.run_id &&
-      authority.base_run_id === work.execution.run_id &&
-      authority.scope_id === work.binding.scope_id &&
-      authority.source_revision === work.binding.work_source_revision &&
-      authority.config_digest === work.binding.config_digest &&
-      canonicalJson(authority.ac_ids) === canonicalJson(work.binding.ac_ids),
-    'corrective writer authority binding differs',
-  );
+  assertCorrectiveWriterBinding(work, authority, generation);
   const config = loadRuntimeConfig(root);
   requireAssurance(
     runtimeConfigDigest(config) === authority.config_digest &&
@@ -532,6 +537,17 @@ export function verifyWriterCaptureReceipt(
   });
 }
 
+function matchesWriterObservation(
+  capture: VerifiedWriterCorrectionCapture | null | undefined,
+  item: MastraSessionLedgerState['items'][number],
+): capture is VerifiedWriterCorrectionCapture {
+  return (
+    !!capture &&
+    capture.actionId === item.request.action_id &&
+    canonicalJsonDigest(capture.observation) === canonicalJsonDigest(item.observation!)
+  );
+}
+
 export function selectCorrectiveEvidence(
   journal: MastraSessionLedgerState,
   workflow: AgentRuntimeConfig['workflows'][string],
@@ -547,10 +563,8 @@ export function selectCorrectiveEvidence(
 
     if (kind === 'develop') {
       requireAssurance(
-        Boolean(writerCapture) &&
-          writerCapture!.actionId === item.request.action_id &&
-          canonicalJsonDigest(writerCapture!.observation) === canonicalJsonDigest(item.observation!) &&
-          canonicalJson(writerCapture!.affectedPaths) ===
+        matchesWriterObservation(writerCapture, item) &&
+          canonicalJson(writerCapture.affectedPaths) ===
             canonicalJson([...(item.observation!.changed_paths ?? [])].sort()),
         'corrective writer failure requires the verified capture receipt for the exact action',
       );
@@ -641,6 +655,59 @@ function readOnlyCorrective(
   );
 }
 
+function readFailedWriterCapture(
+  work: WorkState,
+  prior: MastraSessionLedgerState,
+  authority: CorrectiveAuthorization,
+  failed: MastraSessionLedgerState['items'],
+  workflow?: AgentRuntimeConfig['workflows'][string],
+  captureResolver?: WriterCaptureReceiptResolver,
+): VerifiedWriterCorrectionCapture | null {
+  if (!workflow) return null;
+
+  const writerFailedItems = failed.filter((item) => {
+    const stage = workflow.stages.find((candidate) => candidate.id === item.request.stage_id);
+
+    return stage?.kind === 'develop' && authority.stage_ids.includes(stage.id);
+  });
+
+  if (writerFailedItems.length === 0) return null;
+
+  // A failed writer requires a Host receipt. A matching fingerprint alone cannot authorize it.
+  requireAssurance(
+    writerFailedItems.length === 1,
+    'corrective writer packet requires exactly one failed writer action',
+  );
+  requireAssurance(captureResolver, 'corrective writer packet requires the Host capture receipt');
+  const item = writerFailedItems[0]!;
+
+  const record = captureResolver(
+    {
+      repository_id: work.binding.repository_id,
+      project_ids: work.binding.project_ids,
+      integrations_digest: work.binding.integrations_digest,
+      work_id: work.binding.lifecycle_work_id,
+    },
+    prior.attempt,
+    item.request.action_id,
+  );
+
+  const verified = verifyWriterCaptureReceipt(record, work.binding.implementation_paths);
+  requireAssurance(
+    verified &&
+      verified.actionId === item.request.action_id &&
+      verified.originalScopeDigest === prior.source_scope?.digest &&
+      canonicalJsonDigest(verified.observation) === canonicalJsonDigest(item.observation!),
+    'corrective writer capture receipt binding differs',
+  );
+  requireAssurance(
+    authority.implementation_fingerprint === verified.beforeimageDigest,
+    'corrective writer fingerprint differs from the capture-reproduced beforeimage',
+  );
+
+  return verified;
+}
+
 /** Planning provenance stays original. Feedback follows the immediate Host-authorized predecessor. */
 export function readCorrectivePacketJournals(
   root: string,
@@ -670,6 +737,19 @@ export function readCorrectivePacketJournals(
   const protectedWorkDigest = runtimeCodeContinuationProtectedWorkDigest(work);
   const bindingDigest = canonicalJsonDigest(work.binding);
 
+  function matchesArchivedWork(archivedWork: WorkState, generation: number) {
+    return (
+      archivedWork.workspace_id === work.workspace_id &&
+      archivedWork.binding.lifecycle_work_id === journal.state.work_id &&
+      archivedWork.execution.run_id === work.execution.run_id &&
+      archivedWork.lifecycle.assurance.correction_count === generation - 1 &&
+      (canonicalJsonDigest(archivedWork.binding) === bindingDigest ||
+        runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest ||
+        // A retained successor can link the original binding to the current one.
+        (lineage !== undefined && canonicalJson(archivedWork.binding) === canonicalJson(lineage.priorBinding)))
+    );
+  }
+
   const read = (generation: number) => {
     const missing =
       generation === 1 ? 'immutable original planning recovery missing' : 'immediate corrective recovery missing';
@@ -694,15 +774,7 @@ export function readCorrectivePacketJournals(
     requireAssurance(
       archive.work_id === journal.state.work_id &&
         archive.attempt === journal.state.attempt &&
-        archivedWork.workspace_id === work.workspace_id &&
-        archivedWork.binding.lifecycle_work_id === journal.state.work_id &&
-        archivedWork.execution.run_id === work.execution.run_id &&
-        archivedWork.lifecycle.assurance.correction_count === generation - 1 &&
-        (canonicalJsonDigest(archivedWork.binding) === bindingDigest ||
-          runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest ||
-          // Archive-lineage comparator: an A-captured archive is immutable
-          // evidence joined A→B by the retained successor record.
-          (lineage !== undefined && canonicalJson(archivedWork.binding) === canonicalJson(lineage.priorBinding))) &&
+        matchesArchivedWork(archivedWork, generation) &&
         state.workspace_id === work.workspace_id &&
         state.work_id === journal.state.work_id &&
         state.attempt === journal.state.attempt &&
@@ -715,75 +787,33 @@ export function readCorrectivePacketJournals(
 
   const planning = read(1);
   const prior = authority.correction_generation === 1 ? planning : read(authority.correction_generation);
-  const priorObserved = settledSessionItems(prior.state).observed;
 
-  const failedActionIds = priorObserved
-    .filter((item) => item.observation?.status === 'reported_failed')
-    .map(({ request }) => request.action_id);
-  // Writer family (A2b): the exact failed develop action appears both in the
-  // authority and in the archived prior journal, and the authority re-issues
-  // that develop stage. For this family the fingerprint leg is replaced by
-  // the Host capture-receipt join; missing, foreign or inconsistent receipts
-  // deny with no fallback to the fingerprint conjunct leg.
-
-  const writerFailedItems = workflow
-    ? priorObserved.filter((item) => {
-        if (item.observation?.status !== 'reported_failed') return false;
-        const stage = workflow.stages.find((candidate) => candidate.id === item.request.stage_id);
-
-        return stage?.kind === 'develop' && authority.stage_ids.includes(stage.id);
-      })
-    : [];
-
-  let writerCapture: VerifiedWriterCorrectionCapture | null = null;
-
-  if (writerFailedItems.length > 0) {
-    requireAssurance(
-      writerFailedItems.length === 1,
-      'corrective writer packet requires exactly one failed writer action',
-    );
-    requireAssurance(captureResolver, 'corrective writer packet requires the Host capture receipt');
-    const item = writerFailedItems[0]!;
-
-    const record = captureResolver!(
-      {
-        repository_id: work.binding.repository_id,
-        project_ids: work.binding.project_ids,
-        integrations_digest: work.binding.integrations_digest,
-        work_id: work.binding.lifecycle_work_id,
-      },
-      journal.state.attempt,
-      item.request.action_id,
+  const verifyPredecessor = () => {
+    const failed = settledSessionItems(prior.state).observed.filter(
+      (item) => item.observation?.status === 'reported_failed',
     );
 
-    const verified = verifyWriterCaptureReceipt(record, work.binding.implementation_paths);
-    requireAssurance(
-      verified &&
-        verified.actionId === item.request.action_id &&
-        verified.originalScopeDigest === prior.state.source_scope?.digest &&
-        canonicalJsonDigest(verified.observation) === canonicalJsonDigest(item.observation!),
-      'corrective writer capture receipt binding differs',
-    );
-    requireAssurance(
-      authority.implementation_fingerprint === verified.beforeimageDigest,
-      'corrective writer fingerprint differs from the capture-reproduced beforeimage',
-    );
-    writerCapture = verified;
-  }
+    const failedActionIds = failed.map(({ request }) => request.action_id);
+    const writerCapture = readFailedWriterCapture(work, prior.state, authority, failed, workflow, captureResolver);
 
-  requireAssurance(
-    canonicalJson(prior.version) === canonicalJson(authority.journal_version) &&
-      prior.archivedWork.revision === authority.work_version.revision &&
-      canonicalJsonDigest(prior.archivedWork) === authority.work_version.digest &&
-      canonicalJson(failedActionIds) === canonicalJson(authority.failed_action_ids),
-    'immediate corrective recovery does not match the authorized failure',
-  );
-
-  if (!writerCapture)
     requireAssurance(
-      prior.state.source_scope?.digest === authority.implementation_fingerprint,
+      canonicalJson(prior.version) === canonicalJson(authority.journal_version) &&
+        prior.archivedWork.revision === authority.work_version.revision &&
+        canonicalJsonDigest(prior.archivedWork) === authority.work_version.digest &&
+        canonicalJson(failedActionIds) === canonicalJson(authority.failed_action_ids),
       'immediate corrective recovery does not match the authorized failure',
     );
+
+    if (!writerCapture)
+      requireAssurance(
+        prior.state.source_scope?.digest === authority.implementation_fingerprint,
+        'immediate corrective recovery does not match the authorized failure',
+      );
+
+    return writerCapture;
+  };
+
+  const writerCapture = verifyPredecessor();
   const implementationPaths = correctiveImplementationPaths(work, authority.allowed_paths);
 
   if (!workflow || !readOnlyCorrective(workflow, journal.state.corrective_execution))
@@ -820,14 +850,7 @@ export function readCorrectivePacketJournals(
   let writer: RetainedCorrectiveObservation | undefined;
   const validations = new Map<string, RetainedCorrectiveObservation>();
 
-  for (
-    let generation = latestWriter.correction_generation + 1;
-    generation <= authority.correction_generation;
-    generation++
-  ) {
-    const archive =
-      generation === 1 ? planning : generation === authority.correction_generation ? prior : read(generation);
-
+  const retain = (archive: ReturnType<typeof read>) => {
     const { state, version, archivedWork } = archive;
     requireAssurance(
       state.source_scope?.digest === authority.implementation_fingerprint,
@@ -856,6 +879,14 @@ export function readCorrectivePacketJournals(
         validations.set(JSON.stringify([item.request.stage_id, item.request.assignment_index]), evidence);
       }
     }
+  };
+
+  for (
+    let generation = latestWriter.correction_generation + 1;
+    generation <= authority.correction_generation;
+    generation++
+  ) {
+    retain(generation === 1 ? planning : generation === authority.correction_generation ? prior : read(generation));
   }
 
   requireAssurance(writer, 'read-only correction retained writer observation is missing');
@@ -1421,14 +1452,7 @@ function resolveWriterCorrectionCapture(
     work.binding.implementation_paths,
   );
 
-  if (
-    !verified ||
-    verified.actionId !== item.request.action_id ||
-    canonicalJsonDigest(verified.observation) !== canonicalJsonDigest(item.observation!)
-  )
-    return null;
-
-  return verified;
+  return matchesWriterObservation(verified, item) ? verified : null;
 }
 
 function checkFocusedVerdicts(
