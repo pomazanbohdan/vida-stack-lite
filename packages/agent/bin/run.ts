@@ -3772,10 +3772,7 @@ function buildReadonlyReleaseRequest(
   return build(correctiveExecution === undefined ? args : { ...args, correctiveExecution });
 }
 
-/** @param {string[]} args */
-async function releaseCompletedReadonly(args: string[]) {
-  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
-
+function readonlyReleaseOptions(args: string[]) {
   if (args.length !== 6 || args[0] !== '--mode' || args[2] !== '--project-root' || args[4] !== '--request')
     throw Error('Readonly release requires mode, exact root and request');
 
@@ -3784,6 +3781,13 @@ async function releaseCompletedReadonly(args: string[]) {
     requestPath = requireReadonlyReleaseArg(args, 5);
 
   if (!['inspect', 'plan', 'apply', 'resume'].includes(mode)) throw Error('Readonly release mode invalid');
+
+  return { mode, root, requestPath };
+}
+
+async function readReadonlyReleaseHost(args: string[]) {
+  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+  const { mode, root, requestPath } = readonlyReleaseOptions(args);
   const { loadRuntimeConfig, runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { sessionHandoffDatabasePath, sessionBridgeDatabasePath } = await import('../src/config/project-paths.ts');
@@ -3805,24 +3809,29 @@ async function releaseCompletedReadonly(args: string[]) {
   const config = loadRuntimeConfig(root),
     access = requireSafeRepositoryAccess(root);
 
-  const requestBytes = access.readBytes(requestPath, 'completed readonly release request');
+  const readRequest = () => {
+    const requestBytes = access.readBytes(requestPath, 'completed readonly release request');
 
-  if (requestBytes.length > 65536) throw Error('Readonly release request exceeds bound');
-  /** @type {unknown} */
-  const decodedRequest: unknown = JSON.parse(requestBytes.toString('utf8'));
+    if (requestBytes.length > 65536) throw Error('Readonly release request exceeds bound');
+    /** @type {unknown} */
+    const decodedRequest: unknown = JSON.parse(requestBytes.toString('utf8'));
 
-  if (!isCompletedReadonlyReleaseRequest(decodedRequest)) throw Error('Readonly release identity differs');
+    if (!isCompletedReadonlyReleaseRequest(decodedRequest)) throw Error('Readonly release identity differs');
 
-  const request = decodedRequest,
-    equal = (/** @type {unknown} */ a: unknown, /** @type {unknown} */ b: unknown) =>
-      canonicalJsonDigest(a) === canonicalJsonDigest(b);
+    if (
+      decodedRequest.workspace_id !== deriveWorkspaceId(config.repository.repository_id, root) ||
+      decodedRequest.identity.project_ids.length !== 1 ||
+      (decodedRequest.requestIntent !== 'linked_correction' && decodedRequest.requestIntent !== 'next_work')
+    )
+      throw Error('Readonly release identity differs');
 
-  if (
-    request.workspace_id !== deriveWorkspaceId(config.repository.repository_id, root) ||
-    request.identity.project_ids.length !== 1 ||
-    (request.requestIntent !== 'linked_correction' && request.requestIntent !== 'next_work')
-  )
-    throw Error('Readonly release identity differs');
+    return { request: decodedRequest, requestBytes };
+  };
+
+  const { request, requestBytes } = readRequest();
+
+  const equal = (/** @type {unknown} */ a: unknown, /** @type {unknown} */ b: unknown) =>
+    canonicalJsonDigest(a) === canonicalJsonDigest(b);
 
   const databasePath = sessionHandoffDatabasePath(root, config),
     workspace = inspectCliHostWorkspaceDatabase(root, databasePath, request.workspace_id);
@@ -3833,8 +3842,43 @@ async function releaseCompletedReadonly(args: string[]) {
   if (!selected || !row || !equal(row.version, request.expectedJournal))
     throw Error('Readonly release journal identity/CAS differs');
 
-  const { settledSessionItems, configuredReadonlyAssignment, validateWorkSessionBinding } =
-    await import('../src/orchestration/final-assurance.ts');
+  return {
+    root,
+    mode,
+    requestPath,
+    config,
+    access,
+    request,
+    requestBytes,
+    equal,
+    selected,
+    workspace,
+    row,
+    databasePath,
+    engineTools: {
+      sessionBridgeDatabasePath,
+      parseSessionBridgeRequest,
+      parseSessionBridgeObservation,
+      parseSessionBridgeRunState,
+      sessionBridgeRunId,
+      buildSessionBridgeRequest,
+      configuredContextForStage,
+      sessionActionsForWave,
+    },
+    canonicalJsonDigest,
+    loadRuntimeConfig,
+    runtimeConfigDigest,
+    suspendCompletedReadOnlyWork,
+    readAdmittedSessionIntake,
+  };
+}
+
+function bindReadonlyRelease(
+  source: Awaited<ReturnType<typeof readReadonlyReleaseHost>>,
+  assurance: typeof import('../src/orchestration/final-assurance.ts'),
+) {
+  const { config, request, selected, row, runtimeConfigDigest } = source;
+  const { settledSessionItems, configuredReadonlyAssignment, validateWorkSessionBinding } = assurance;
 
   const work = selected.state,
     state = row.state,
@@ -3842,84 +3886,231 @@ async function releaseCompletedReadonly(args: string[]) {
     items = settlement.observed,
     inertItems = settlement.inert;
 
+  const validateBinding = () => {
+    if (
+      work.binding.config_digest !== runtimeConfigDigest(config) ||
+      state.run_id !== (state.corrective_execution?.engine_run_id ?? work.execution.run_id) ||
+      state.source_scope?.digest !== work.binding.work_source_revision ||
+      state.attempt !== request.attempt ||
+      work.execution.assignment_attempts.length !== 0 ||
+      !items.length
+    )
+      throw Error('Readonly release current binding or host effects differ');
+  };
+
+  validateBinding();
+
+  return {
+    ...source,
+    work,
+    state,
+    items,
+    inertItems,
+    engineTools: { ...source.engineTools, configuredReadonlyAssignment, validateWorkSessionBinding },
+  };
+}
+
+type ReadonlyHost = ReturnType<typeof bindReadonlyRelease>;
+
+function readonlyReleaseSnapshot(engine: ReturnType<typeof openCliWorkspaceDatabase>, runId: string) {
+  const rawSnapshots = readReadonlyReleaseSnapshotRows(engine, runId);
+
+  if (!isReadonlyReleaseSnapshotRows(rawSnapshots)) throw Error('Readonly release original engine missing/ambiguous');
+
+  const snapshotRow = requireOnlyReadonlyReleaseSnapshotRow(rawSnapshots),
+    snapshot = parseReadonlyReleaseEngineSnapshot(snapshotRow.snapshot);
+
+  if (!isReadonlyReleaseEngineSnapshot(snapshot)) throw Error('Readonly release original engine binding differs');
+
+  return { snapshot, snapshotRow };
+}
+
+function readonlyReleaseFrontier(
+  snapshot: ReturnType<typeof readonlyReleaseSnapshot>['snapshot'],
+  parseSessionBridgeRequest: ReadonlyHost['engineTools']['parseSessionBridgeRequest'],
+) {
+  const waveCandidates: ReadonlyReleaseEngineWaveCandidate[] = Object.entries(snapshot.context).map(([key, value]) => ({
+    waveIndex: /^wave-(\d+)$/.test(key) ? Number(key.slice(5)) : null,
+    value,
+  }));
+
+  const engineWaves = waveCandidates
+      .filter(isReadonlyReleaseEngineWave)
+      .sort(
+        (/** @type {ReadonlyReleaseEngineWave} */ a, /** @type {ReadonlyReleaseEngineWave} */ b) =>
+          a.waveIndex - b.waveIndex,
+      ),
+    frontiers = engineWaves.filter(isReadonlyReleaseSuspendedWave);
+
+  if (frontiers.length !== 1) throw Error('Readonly release actual engine frontier differs');
+
+  const frontier = requireFirstReadonlyReleaseValue(frontiers),
+    frontierStep = frontier.value;
+
+  if (engineWaves.some((entry) => !isReadonlyReleaseSuccessfulWave(entry) && entry.waveIndex !== frontier.waveIndex))
+    throw Error('Readonly release actual engine frontier differs');
+
+  if (!isReadonlyReleaseFrontierStep(frontierStep)) throw Error('Readonly release actual engine frontier differs');
+  const frontierRequests = frontierStep.suspendPayload.requests.map((value) => parseSessionBridgeRequest(value));
+
+  if (!frontierRequests.length) throw Error('Readonly release actual engine frontier differs');
+
+  return { frontier, frontierStep, frontierRequests, engineWaves };
+}
+
+type ReleaseInput = ReturnType<ReadonlyHost['engineTools']['parseSessionBridgeRunState']>;
+
+type ReleaseIssued = ReturnType<ReadonlyHost['engineTools']['parseSessionBridgeRequest']>;
+
+type ReleaseObservation = ReturnType<ReadonlyHost['engineTools']['parseSessionBridgeObservation']>;
+
+type ReleaseAction = { item: ReadonlyHost['items'][number]; issued: ReleaseIssued; observed: ReleaseObservation };
+
+function readonlyReleaseActions(
+  host: ReadonlyHost,
+  input: ReleaseInput,
+  correctiveExecution: ReleaseIssued['corrective_execution'],
+) {
+  const { items, equal, canonicalJsonDigest, state, config } = host;
+  const { parseSessionBridgeRequest, parseSessionBridgeObservation, configuredReadonlyAssignment } = host.engineTools;
+
+  const actionDiffers = (item: ReleaseAction['item'], issued: ReleaseIssued) =>
+    item.host_reservation ||
+    item.research_activation ||
+    item.research_normalization ||
+    !configuredReadonlyAssignment(config, issued, 'completed-readonly') ||
+    issued.run_id !== state.run_id ||
+    issued.config_digest !== input.config_digest ||
+    issued.scope_digest !== input.scope_digest ||
+    issued.workflow_id !== input.workflow_id;
+
+  const groupedItems = new Map<number, ReleaseAction[]>();
+  const observedIssueIds = new Set<string>();
+  const observedActionIds = new Set<string>();
+
+  const verifyAction = (item: ReleaseAction['item']) => {
+    const issued = parseSessionBridgeRequest(item.request),
+      observed = parseSessionBridgeObservation(item.observation);
+
+    if (
+      !equal(issued, item.request) ||
+      !equal(observed, item.observation) ||
+      !isDeepStrictEqual(issued.corrective_execution, correctiveExecution) ||
+      item.issue_id === null ||
+      observed.status !== 'reported_complete' ||
+      observed.action_id !== issued.action_id ||
+      observed.issue_id !== item.issue_id ||
+      observed.output_digest !== canonicalJsonDigest(observed.summary) ||
+      actionDiffers(item, issued)
+    )
+      throw Error('Readonly release actual accepted readonly action differs');
+
+    return { issued, observed, issueId: item.issue_id };
+  };
+
+  for (const item of items) {
+    const { issued, observed, issueId } = verifyAction(item);
+    observedIssueIds.add(issueId);
+    observedActionIds.add(issued.action_id);
+    const group = groupedItems.get(issued.wave_index) ?? [];
+    group.push({ item, issued, observed });
+    groupedItems.set(issued.wave_index, group);
+  }
+
+  if (observedIssueIds.size !== items.length || observedActionIds.size !== items.length)
+    throw Error('Readonly release actual accepted readonly action differs');
+
+  return groupedItems;
+}
+
+function matchReadonlyReleaseActions(
+  expectedRequests: readonly ReleaseIssued[],
+  journalItems: ReleaseAction[],
+  resumeObservations: readonly ReleaseObservation[],
+  equal: ReadonlyHost['equal'],
+) {
   if (
-    work.binding.config_digest !== runtimeConfigDigest(config) ||
-    state.run_id !== (state.corrective_execution?.engine_run_id ?? work.execution.run_id) ||
-    state.source_scope?.digest !== work.binding.work_source_revision ||
-    state.attempt !== request.attempt ||
-    work.execution.assignment_attempts.length !== 0 ||
-    !items.length
+    !expectedRequests.length ||
+    journalItems.length !== expectedRequests.length ||
+    resumeObservations.length !== expectedRequests.length
   )
-    throw Error('Readonly release current binding or host effects differ');
-  const engine = openCliWorkspaceDatabase(root, sessionBridgeDatabasePath(root, config), request.workspace_id, true);
+    throw Error('Readonly release actual engine completion differs');
 
-  try {
-    const rawSnapshots = readReadonlyReleaseSnapshotRows(engine, state.run_id);
+  const engineByAction = new Map(resumeObservations.map((entry) => [entry.action_id, entry]));
+  const journalByAction = new Map(journalItems.map((entry) => [entry.issued.action_id, entry]));
 
-    if (!isReadonlyReleaseSnapshotRows(rawSnapshots)) throw Error('Readonly release original engine missing/ambiguous');
+  if (engineByAction.size !== resumeObservations.length)
+    throw Error('Readonly release actual engine completion differs');
 
-    const snapshots = rawSnapshots,
-      snapshotRow = requireOnlyReadonlyReleaseSnapshotRow(snapshots),
-      snapshot = parseReadonlyReleaseEngineSnapshot(snapshotRow.snapshot);
+  const matches = (expected: ReleaseIssued) => {
+    const match = journalByAction.get(expected.action_id);
+    const engineMatch = engineByAction.get(expected.action_id);
 
-    if (!isReadonlyReleaseEngineSnapshot(snapshot)) throw Error('Readonly release original engine binding differs');
+    return (
+      match &&
+      engineMatch &&
+      equal(match.issued, expected) &&
+      equal(engineMatch, match.observed) &&
+      engineMatch.issue_id === match.item.issue_id
+    );
+  };
 
-    const parseRunState = (/** @type {unknown} */ value: unknown) => {
-        const parsed = parseSessionBridgeRunState(value);
+  if (!expectedRequests.every(matches)) throw Error('Readonly release actual engine completion differs');
+}
 
-        if (!equal(parsed, value)) throw Error('Readonly release actual engine completion differs');
+function verifyReadonlyReleaseEngine(host: ReadonlyHost, engine: ReturnType<typeof openCliWorkspaceDatabase>) {
+  const { root, config, state, request, work, equal, inertItems, canonicalJsonDigest } = host;
 
-        return parsed;
-      },
-      input = parseRunState(snapshot.context.input),
-      context = { work_id: input.work_id, attempt: input.attempt, scope_digest: input.scope_digest };
+  const {
+    parseSessionBridgeRunState,
+    parseSessionBridgeRequest,
+    parseSessionBridgeObservation,
+    sessionBridgeRunId,
+    buildSessionBridgeRequest,
+    configuredContextForStage,
+    sessionActionsForWave,
+    validateWorkSessionBinding,
+  } = host.engineTools;
 
+  const { snapshot, snapshotRow } = readonlyReleaseSnapshot(engine, state.run_id);
+
+  const parseRunState = (/** @type {unknown} */ value: unknown) => {
+      const parsed = parseSessionBridgeRunState(value);
+
+      if (!equal(parsed, value)) throw Error('Readonly release actual engine completion differs');
+
+      return parsed;
+    },
+    input = parseRunState(snapshot.context.input),
+    context = { work_id: input.work_id, attempt: input.attempt, scope_digest: input.scope_digest };
+
+  const validateEngineInput = () => {
     if (
       snapshot.status !== 'suspended' ||
       snapshot.runId !== state.run_id ||
       input.work_id !== request.identity.work_id ||
       input.attempt !== request.attempt ||
       input.config_digest !== work.binding.config_digest ||
-      input.scope_digest !== state.source_scope.digest ||
+      input.scope_digest !== state.source_scope?.digest ||
       input.workflow_id !== snapshotRow.workflow_name ||
       input.observations.length !== 0 ||
       !Array.isArray(input.selection?.risk_flags)
     )
       throw Error('Readonly release original engine binding differs');
-    /** @type {ReadonlyReleaseEngineWaveCandidate[]} */
+  };
 
-    const waveCandidates: ReadonlyReleaseEngineWaveCandidate[] = Object.entries(snapshot.context).map(
-      ([key, value]) => ({
-        waveIndex: /^wave-(\d+)$/.test(key) ? Number(key.slice(5)) : null,
-        value,
-      }),
-    );
+  validateEngineInput();
 
-    const engineWaves = waveCandidates
-        .filter(isReadonlyReleaseEngineWave)
-        .sort(
-          (/** @type {ReadonlyReleaseEngineWave} */ a, /** @type {ReadonlyReleaseEngineWave} */ b) =>
-            a.waveIndex - b.waveIndex,
-        ),
-      frontiers = engineWaves.filter(isReadonlyReleaseSuspendedWave);
+  const { frontier, frontierStep, frontierRequests, engineWaves } = readonlyReleaseFrontier(
+    snapshot,
+    parseSessionBridgeRequest,
+  );
 
-    if (frontiers.length !== 1) throw Error('Readonly release actual engine frontier differs');
+  const firstFrontierRequest = requireFirstReadonlyReleaseValue(frontierRequests),
+    correctiveExecution = firstFrontierRequest.corrective_execution,
+    baseRunId = sessionBridgeRunId(request.workspace_id, context, input.workflow_id);
 
-    const frontier = requireFirstReadonlyReleaseValue(frontiers),
-      frontierStep = frontier.value;
-
-    if (engineWaves.some((entry) => !isReadonlyReleaseSuccessfulWave(entry) && entry.waveIndex !== frontier.waveIndex))
-      throw Error('Readonly release actual engine frontier differs');
-
-    if (!isReadonlyReleaseFrontierStep(frontierStep)) throw Error('Readonly release actual engine frontier differs');
-    const frontierRequests = frontierStep.suspendPayload.requests.map((value) => parseSessionBridgeRequest(value));
-
-    if (!frontierRequests.length) throw Error('Readonly release actual engine frontier differs');
-
-    const firstFrontierRequest = requireFirstReadonlyReleaseValue(frontierRequests),
-      correctiveExecution = firstFrontierRequest.corrective_execution,
-      baseRunId = sessionBridgeRunId(request.workspace_id, context, input.workflow_id);
-
+  const validateExecution = () => {
     if (
       frontierRequests.some((entry) => !isDeepStrictEqual(entry.corrective_execution, correctiveExecution)) ||
       !isDeepStrictEqual(
@@ -3949,155 +4140,102 @@ async function releaseCompletedReadonly(args: string[]) {
         : state.run_id !== baseRunId
     )
       throw Error('Readonly release original engine binding differs');
-    /** @type {Map<number, {item: (typeof items)[number], issued: ReturnType<typeof parseSessionBridgeRequest>, observed: ReturnType<typeof parseSessionBridgeObservation>}[]>} */
+  };
 
-    const groupedItems: Map<
-      number,
-      {
-        item: (typeof items)[number];
-        issued: ReturnType<typeof parseSessionBridgeRequest>;
-        observed: ReturnType<typeof parseSessionBridgeObservation>;
-      }[]
-    > = new Map();
+  validateExecution();
+  const groupedItems = readonlyReleaseActions(host, input, correctiveExecution);
 
-    const observedIssueIds = new Set<string>();
-    const observedActionIds = new Set<string>();
+  const waveInputDiffers = (waveInput: typeof input, previous: typeof input) =>
+    !equal(waveInput, previous) ||
+    waveInput.work_id !== input.work_id ||
+    waveInput.attempt !== input.attempt ||
+    waveInput.workflow_id !== input.workflow_id ||
+    waveInput.config_digest !== input.config_digest ||
+    waveInput.scope_digest !== input.scope_digest ||
+    !equal(waveInput.selection, input.selection);
 
-    for (const item of items) {
-      const issued = parseSessionBridgeRequest(item.request),
-        observed = parseSessionBridgeObservation(item.observation);
+  const expectedWaveRequests = (waveInput: typeof input, waveIndex: number) => {
+    const actions = sessionActionsForWave(
+      config,
+      waveInput.selection,
+      context,
+      waveInput.workflow_id,
+      waveIndex,
+      [],
+      correctiveExecution,
+      work.lifecycle.risk,
+    );
 
-      if (
-        !equal(issued, item.request) ||
-        !equal(observed, item.observation) ||
-        !isDeepStrictEqual(issued.corrective_execution, correctiveExecution) ||
-        item.issue_id === null ||
-        observed.status !== 'reported_complete' ||
-        observed.action_id !== issued.action_id ||
-        observed.issue_id !== item.issue_id ||
-        observed.output_digest !== canonicalJsonDigest(observed.summary) ||
-        item.host_reservation ||
-        item.research_activation ||
-        item.research_normalization ||
-        !configuredReadonlyAssignment(config, issued, 'completed-readonly') ||
-        issued.run_id !== state.run_id ||
-        issued.config_digest !== input.config_digest ||
-        issued.scope_digest !== input.scope_digest ||
-        issued.workflow_id !== input.workflow_id
-      )
-        throw Error('Readonly release actual accepted readonly action differs');
-      observedIssueIds.add(item.issue_id);
-      observedActionIds.add(issued.action_id);
-      const group = groupedItems.get(issued.wave_index) ?? [];
-      group.push({ item, issued, observed });
-      groupedItems.set(issued.wave_index, group);
-    }
-
-    if (observedIssueIds.size !== items.length || observedActionIds.size !== items.length)
-      throw Error('Readonly release actual accepted readonly action differs');
-
-    const waveInputDiffers = (waveInput: typeof input, previous: typeof input) =>
-      !equal(waveInput, previous) ||
-      waveInput.work_id !== input.work_id ||
-      waveInput.attempt !== input.attempt ||
-      waveInput.workflow_id !== input.workflow_id ||
-      waveInput.config_digest !== input.config_digest ||
-      waveInput.scope_digest !== input.scope_digest ||
-      !equal(waveInput.selection, input.selection);
-
-    const expectedWaveRequests = (waveInput: typeof input, waveIndex: number) => {
-      const actions = sessionActionsForWave(
-        config,
-        waveInput.selection,
-        context,
-        waveInput.workflow_id,
-        waveIndex,
-        [],
+    return actions.map((action) =>
+      buildReadonlyReleaseRequest(
+        buildSessionBridgeRequest,
+        {
+          runId: state.run_id,
+          workflowId: waveInput.workflow_id,
+          configDigest: waveInput.config_digest,
+          context,
+          waveIndex,
+          action,
+          configuredContext: configuredContextForStage(root, config, waveInput.workflow_id, action.stage_id, context),
+          priorResults: waveInput.observations,
+        },
         correctiveExecution,
-        work.lifecycle.risk,
-      );
+      ),
+    );
+  };
 
-      return actions.map((action) =>
-        buildReadonlyReleaseRequest(
-          buildSessionBridgeRequest,
-          {
-            runId: state.run_id,
-            workflowId: waveInput.workflow_id,
-            configDigest: waveInput.config_digest,
-            context,
-            waveIndex,
-            action,
-            configuredContext: configuredContextForStage(root, config, waveInput.workflow_id, action.stage_id, context),
-            priorResults: waveInput.observations,
-          },
-          correctiveExecution,
-        ),
-      );
-    };
+  const resumedObservations = (
+    resumePayload: (typeof completedWaves)[number]['value']['resumePayload'] | undefined,
+  ) => {
+    if (!isRecord(resumePayload) || !Array.isArray(resumePayload.observations))
+      throw Error('Readonly release actual engine completion differs');
+    const resumeObservations = parseReadonlyReleaseArray(resumePayload.observations, parseSessionBridgeObservation);
 
-    let priorState = input;
-    const verifiedWaves = new Set();
+    if (!equal(resumePayload, { observations: resumeObservations }))
+      throw Error('Readonly release actual engine completion differs');
 
-    for (const { waveIndex, value: step } of engineWaves.filter(isReadonlyReleaseSuccessfulWave)) {
-      if (
-        waveIndex >= frontier.waveIndex ||
-        !Object.prototype.hasOwnProperty.call(step, 'payload') ||
-        !Object.prototype.hasOwnProperty.call(step, 'resumePayload') ||
-        !Object.prototype.hasOwnProperty.call(step, 'output') ||
-        Object.prototype.hasOwnProperty.call(step, 'suspendPayload')
-      )
-        throw Error('Readonly release actual engine completion differs');
-      const waveInput = parseRunState(step.payload);
+    return resumeObservations;
+  };
 
-      if (waveInputDiffers(waveInput, priorState)) throw Error('Readonly release actual engine completion differs');
-      const resumePayload = step.resumePayload;
+  const completedWaves = engineWaves.filter(isReadonlyReleaseSuccessfulWave);
 
-      if (!isRecord(resumePayload) || !Array.isArray(resumePayload.observations))
-        throw Error('Readonly release actual engine completion differs');
-      const resumeObservations = parseReadonlyReleaseArray(resumePayload.observations, parseSessionBridgeObservation);
+  const replayWave = ({ waveIndex, value: step }: (typeof completedWaves)[number], priorState: ReleaseInput) => {
+    if (
+      waveIndex >= frontier.waveIndex ||
+      !Object.hasOwn(step, 'payload') ||
+      !Object.hasOwn(step, 'resumePayload') ||
+      !Object.hasOwn(step, 'output') ||
+      Object.hasOwn(step, 'suspendPayload')
+    )
+      throw Error('Readonly release actual engine completion differs');
+    const waveInput = parseRunState(step.payload);
 
-      if (!equal(resumePayload, { observations: resumeObservations }))
-        throw Error('Readonly release actual engine completion differs');
+    if (waveInputDiffers(waveInput, priorState)) throw Error('Readonly release actual engine completion differs');
 
-      const output = parseRunState(step.output),
-        expectedOutput = { ...waveInput, observations: [...waveInput.observations, ...resumeObservations] };
+    const resumeObservations = resumedObservations(step.resumePayload);
 
-      if (!equal(output, expectedOutput)) throw Error('Readonly release actual engine completion differs');
+    const output = parseRunState(step.output),
+      expectedOutput = { ...waveInput, observations: [...waveInput.observations, ...resumeObservations] };
 
-      const expectedRequests = expectedWaveRequests(waveInput, waveIndex);
-      const journalItems = groupedItems.get(waveIndex) ?? [];
+    if (!equal(output, expectedOutput)) throw Error('Readonly release actual engine completion differs');
 
-      if (
-        !expectedRequests.length ||
-        journalItems.length !== expectedRequests.length ||
-        resumeObservations.length !== expectedRequests.length
-      )
-        throw Error('Readonly release actual engine completion differs');
+    const expectedRequests = expectedWaveRequests(waveInput, waveIndex);
+    const journalItems = groupedItems.get(waveIndex) ?? [];
 
-      const engineByAction = new Map(resumeObservations.map((entry) => [entry.action_id, entry]));
-      const journalByAction = new Map(journalItems.map((entry) => [entry.issued.action_id, entry]));
+    matchReadonlyReleaseActions(expectedRequests, journalItems, resumeObservations, equal);
 
-      if (engineByAction.size !== resumeObservations.length)
-        throw Error('Readonly release actual engine completion differs');
+    return output;
+  };
 
-      for (const expected of expectedRequests) {
-        const match = journalByAction.get(expected.action_id);
-        const engineMatch = engineByAction.get(expected.action_id);
+  let priorState = input;
+  const verifiedWaves = new Set();
 
-        if (
-          !match ||
-          !engineMatch ||
-          !equal(match.issued, expected) ||
-          !equal(engineMatch, match.observed) ||
-          engineMatch.issue_id !== match.item.issue_id
-        )
-          throw Error('Readonly release actual engine completion differs');
-      }
+  for (const wave of completedWaves) {
+    priorState = replayWave(wave, priorState);
+    verifiedWaves.add(wave.waveIndex);
+  }
 
-      verifiedWaves.add(waveIndex);
-      priorState = output;
-    }
-
+  const verifyFrontier = () => {
     const frontierInput = parseRunState(frontierStep.payload);
 
     if (waveInputDiffers(frontierInput, priorState)) throw Error('Readonly release actual engine frontier differs');
@@ -4130,23 +4268,119 @@ async function releaseCompletedReadonly(args: string[]) {
     const frontierJournalItems = groupedItems.get(frontier.waveIndex) ?? [],
       inertFrontier = inertItems.length === expectedFrontier.length && equal(inertRequests, expectedFrontier);
 
-    let observedFrontier = false;
-
     if (inertFrontier) {
       if (frontierJournalItems.length !== 0) throw Error('Readonly release actual engine frontier differs');
-    } else {
-      assertReadonlyReleaseObservedFrontier(
-        expectedFrontier,
-        frontierJournalItems,
-        inertItems.length,
-        equal,
-        canonicalJsonDigest,
-      );
-      observedFrontier = true;
+
+      return false;
     }
 
-    if (groupedItems.size !== verifiedWaves.size + (observedFrontier ? 1 : 0))
-      throw Error('Readonly release actual engine completion differs');
+    assertReadonlyReleaseObservedFrontier(
+      expectedFrontier,
+      frontierJournalItems,
+      inertItems.length,
+      equal,
+      canonicalJsonDigest,
+    );
+
+    return true;
+  };
+
+  const observedFrontier = verifyFrontier();
+
+  if (groupedItems.size !== verifiedWaves.size + (observedFrontier ? 1 : 0))
+    throw Error('Readonly release actual engine completion differs');
+}
+
+function applyReadonlyRelease(
+  host: ReadonlyHost,
+  store: ReturnType<typeof createCliHostStateStore>,
+  planPath: string,
+  projectId: string,
+) {
+  const {
+    root,
+    request,
+    canonicalJsonDigest,
+    access,
+    requestPath,
+    requestBytes,
+    runtimeConfigDigest,
+    loadRuntimeConfig,
+    work,
+    config,
+    row,
+    state,
+    suspendCompletedReadOnlyWork,
+  } = host;
+
+  const plan: unknown = JSON.parse(readFileSync(planPath, 'utf8'));
+
+  if (!isReadonlyReleasePlan(plan)) throw Error('Readonly release frozen context changed');
+
+  if (
+    plan.schema !== 'CompletedReadonlyReleasePlan/v1' ||
+    plan.request_digest !== canonicalJsonDigest(request) ||
+    !access.readBytes(requestPath, 'readonly release replay').equals(requestBytes) ||
+    runtimeConfigDigest(loadRuntimeConfig(root)) !== work.binding.config_digest
+  )
+    throw Error('Readonly release frozen context changed');
+
+  const result = suspendCompletedReadOnlyWork({
+    store,
+    identity: request.identity,
+    journal: { version: row.version, state, resume_status: 'ready_to_resume' },
+    expectedWork: request.expectedWork,
+    expectedLedger: request.expectedLedger,
+    nativeSessionHandle: request.nativeSessionHandle,
+    userRequestPointer: request.userRequestPointer,
+    requestIntent: request.requestIntent,
+    documentationContext: {
+      repository_root: root,
+      repository_id: request.identity.repository_id,
+      project_id: projectId,
+      work_id: request.identity.work_id,
+    },
+    config,
+  });
+
+  return {
+    status: 'completed_readonly_owner_released',
+    work_version: result.workVersion,
+    ledger_version: result.ledgerVersion,
+    rights_granted: false,
+    canonical_acceptance: false,
+    runtime_acceptance: false,
+  };
+}
+
+function previewReadonlyRelease(host: ReadonlyHost, planPath: string) {
+  const { mode, equal, selected, request, workspace, root } = host;
+
+  if (!equal(selected.version, request.expectedWork) || !equal(workspace.ledger_version, request.expectedLedger))
+    throw Error('Readonly release work/ledger CAS differs');
+
+  if (mode === 'plan') {
+    const plan = buildCompletedReadonlyReleasePlan(request);
+
+    writeCompletedReadonlyReleasePlan(planPath, controllerJson(plan));
+  }
+
+  return {
+    status: mode === 'plan' ? 'readonly_release_planned' : 'readonly_release_inspected',
+    plan_ref: path.relative(root, planPath).replaceAll(path.sep, '/'),
+    rights_granted: false,
+  };
+}
+
+async function releaseCompletedReadonly(args: string[]) {
+  const source = await readReadonlyReleaseHost(args);
+  const host = bindReadonlyRelease(source, await import('../src/orchestration/final-assurance.ts'));
+  const { root, mode, config, request, requestPath, databasePath, work, readAdmittedSessionIntake } = host;
+  const { sessionBridgeDatabasePath } = host.engineTools;
+  const engine = openCliWorkspaceDatabase(root, sessionBridgeDatabasePath(root, config), request.workspace_id, true);
+
+  try {
+    verifyReadonlyReleaseEngine(host, engine);
   } finally {
     closeWorkspaceDatabaseWithAdmission(engine);
   }
@@ -4160,33 +4394,10 @@ async function releaseCompletedReadonly(args: string[]) {
 
   if (!projectId) throw Error('Readonly release identity differs');
 
-  if (mode === 'inspect') {
-    const database = openCliWorkspaceDatabase(root, databasePath, request.workspace_id, true);
-
-    try {
-      const store = createCliHostStateStore(database, request.workspace_id),
-        intake = readAdmittedSessionIntake(root, store, request.identity);
-
-      if (
-        intake.native_session_handle !== request.nativeSessionHandle ||
-        readonlyReleaseOriginalOwnerDiffers(readonlyReleaseThreadId(work.binding), request.identity.thread_id)
-      )
-        throw Error('Readonly release original owner differs');
-
-      if (!equal(selected.version, request.expectedWork) || !equal(workspace.ledger_version, request.expectedLedger))
-        throw Error('Readonly release work/ledger CAS differs');
-
-      return {
-        status: 'readonly_release_inspected',
-        plan_ref: path.relative(root, planPath).replaceAll(path.sep, '/'),
-        rights_granted: false,
-      };
-    } finally {
-      closeWorkspaceDatabaseWithAdmission(database);
-    }
-  }
-
-  const database = openCliHostStateDatabase(root, databasePath, request.workspace_id);
+  const database =
+    mode === 'inspect'
+      ? openCliWorkspaceDatabase(root, databasePath, request.workspace_id, true)
+      : openCliHostStateDatabase(root, databasePath, request.workspace_id);
 
   try {
     const store = createCliHostStateStore(database, request.workspace_id),
@@ -4198,60 +4409,9 @@ async function releaseCompletedReadonly(args: string[]) {
     )
       throw Error('Readonly release original owner differs');
 
-    if (mode === 'plan') {
-      if (!equal(selected.version, request.expectedWork) || !equal(workspace.ledger_version, request.expectedLedger))
-        throw Error('Readonly release work/ledger CAS differs');
+    if (mode === 'apply' || mode === 'resume') return applyReadonlyRelease(host, store, planPath, projectId);
 
-      const plan = buildCompletedReadonlyReleasePlan(request);
-
-      writeCompletedReadonlyReleasePlan(planPath, controllerJson(plan));
-
-      return {
-        status: 'readonly_release_planned',
-        plan_ref: path.relative(root, planPath).replaceAll(path.sep, '/'),
-        rights_granted: false,
-      };
-    }
-    /** @type {unknown} */
-
-    const plan: unknown = JSON.parse(readFileSync(planPath, 'utf8'));
-
-    if (!isReadonlyReleasePlan(plan)) throw Error('Readonly release frozen context changed');
-
-    if (
-      plan.schema !== 'CompletedReadonlyReleasePlan/v1' ||
-      plan.request_digest !== canonicalJsonDigest(request) ||
-      !access.readBytes(requestPath, 'readonly release replay').equals(requestBytes) ||
-      runtimeConfigDigest(loadRuntimeConfig(root)) !== work.binding.config_digest
-    )
-      throw Error('Readonly release frozen context changed');
-
-    const result = suspendCompletedReadOnlyWork({
-      store,
-      identity: request.identity,
-      journal: { version: row.version, state, resume_status: 'ready_to_resume' },
-      expectedWork: request.expectedWork,
-      expectedLedger: request.expectedLedger,
-      nativeSessionHandle: request.nativeSessionHandle,
-      userRequestPointer: request.userRequestPointer,
-      requestIntent: request.requestIntent,
-      documentationContext: {
-        repository_root: root,
-        repository_id: request.identity.repository_id,
-        project_id: projectId,
-        work_id: request.identity.work_id,
-      },
-      config,
-    });
-
-    return {
-      status: 'completed_readonly_owner_released',
-      work_version: result.workVersion,
-      ledger_version: result.ledgerVersion,
-      rights_granted: false,
-      canonical_acceptance: false,
-      runtime_acceptance: false,
-    };
+    return previewReadonlyRelease(host, planPath);
   } finally {
     closeWorkspaceDatabaseWithAdmission(database);
   }
