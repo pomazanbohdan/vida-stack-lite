@@ -27,7 +27,6 @@ import {
   runScalarOptionFields,
   runRequiredFields,
   runChangingFields,
-  runSpecialSelectors,
   runSpecialModeOptions,
   runTaskSourceOperations,
 } from './run-cli-options.ts';
@@ -5649,7 +5648,6 @@ async function recoveryReview(args: string[]) {
   }
 }
 
-/** @param {readonly string[]} args @param {number} selectorIndex @returns {boolean} */
 /** @param {import('../src/runtime-initialization.ts').RuntimeInitializationAuthority} authority @param {string} integrationsDigest */
 function assertInitializationIntegrations(
   authority: import('../src/runtime-initialization.ts').RuntimeInitializationAuthority,
@@ -5659,13 +5657,6 @@ function assertInitializationIntegrations(
 
   if (authority.receipt.integrations_digest !== integrationsDigest)
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization integrations are stale.');
-}
-
-/** @param {readonly string[]} args @param {number} selectorIndex @returns {boolean} */
-function hasRunSpecialSelector(args: readonly string[], selectorIndex: number): boolean {
-  const selector = runSpecialSelectors[selectorIndex];
-
-  return isStringValue(selector) && args.includes(selector);
 }
 
 type RunSessionJournal = import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot;
@@ -7052,207 +7043,136 @@ async function requireCurrentRunInitialization(
   return initialization;
 }
 
-function selectUnpinnedRunCommand(args: readonly string[] & string[]) {
-  if (hasRunSpecialSelector(args, 0)) {
-    return async () => {
-      boundaryAssertInitialSourceContinuationSignal(args, runSpecialSelectors[0]);
+type SpecialRunMode = (typeof runSpecialModeOptions)[number];
+
+type SpecialRunCommand = {
+  guard: (args: readonly string[], selector: string, conflicts: readonly string[]) => void;
+  execute: (args: string[]) => Promise<object>;
+};
+
+const specialRunCommands = {
+  '--continue-initial-source': {
+    guard: boundaryAssertInitialSourceContinuationSignal,
+    execute: async (args) => {
       const { continueInitialSource } = await import('./continue-initial-source.ts');
 
-      return continueInitialSource(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 1)) {
-    return async () => {
-      boundaryAssertUnpreparedRecoverySignal(args, runSpecialSelectors[1]);
-
-      return recoverUnpreparedWork(args.slice(2));
-    };
-  }
-
-  return undefined;
-}
-
-function selectPinnedRunCommand(args: readonly string[] & string[]) {
-  if (hasRunSpecialSelector(args, 2)) {
-    return async () => {
-      boundaryAssertCompletedSourceReportRecoverySignal(
-        args,
-        runSpecialSelectors[2],
-        runSpecialModeOptions[2]?.conflicts ?? [],
-      );
+      return continueInitialSource(args);
+    },
+  },
+  '--recover-unprepared-work': {
+    guard: boundaryAssertUnpreparedRecoverySignal,
+    execute: recoverUnpreparedWork,
+  },
+  '--recover-completed-source-report': {
+    guard: boundaryAssertCompletedSourceReportRecoverySignal,
+    execute: async (args) => {
       const { recoverCompletedSourceReport } = await import('./recover-completed-source-report.ts');
 
-      return recoverCompletedSourceReport(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 3)) {
-    return async () => {
-      boundaryAssertFailedPrewriterTransitionSignal(args, runSpecialSelectors[3]);
+      return recoverCompletedSourceReport(args);
+    },
+  },
+  '--transition-failed-prewriter': {
+    guard: boundaryAssertFailedPrewriterTransitionSignal,
+    execute: async (args) => {
       const { transitionFailedPrewriter } = await import('./transition-failed-prewriter.ts');
 
-      return transitionFailedPrewriter(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 4)) {
-    return async () => {
-      boundaryAssertFailedPrewriterOwnerRecoverySignal(args, runSpecialSelectors[4]);
+      return transitionFailedPrewriter(args);
+    },
+  },
+  '--recover-failed-prewriter-owner': {
+    guard: boundaryAssertFailedPrewriterOwnerRecoverySignal,
+    execute: async (args) => {
       const { recoverFailedPrewriterOwner } = await import('./recover-failed-prewriter-owner.ts');
 
-      return recoverFailedPrewriterOwner(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 5)) {
-    return async () => {
-      boundaryAssertRecoveryReviewSignal(args, runSpecialSelectors[5]);
-
-      return recoveryReview(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 6)) {
-    return async () => {
-      boundaryAssertHistoricalReleaseSignal(args, runSpecialSelectors[6]);
-
-      return releaseHistoricalOwner(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 7)) {
-    return async () => {
-      boundaryAssertHistoricalNormalizationResumeSignal(
-        args,
-        runSpecialSelectors[7],
-        runSpecialModeOptions[7]?.conflicts ?? [],
-      );
+      return recoverFailedPrewriterOwner(args);
+    },
+  },
+  '--recovery-review': {
+    guard: boundaryAssertRecoveryReviewSignal,
+    execute: recoveryReview,
+  },
+  '--release-historical-owner': {
+    guard: boundaryAssertHistoricalReleaseSignal,
+    execute: releaseHistoricalOwner,
+  },
+  '--resume-historical-normalization': {
+    guard: boundaryAssertHistoricalNormalizationResumeSignal,
+    execute: async (args) => {
       const { resumeHistoricalNormalization } = await import('./historical-normalization-resume.ts');
 
-      return resumeHistoricalNormalization(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 8)) {
-    return async () => {
-      boundaryAssertHistoricalTerminalSynthesisCaptureSignal(
-        args,
-        runSpecialSelectors[8],
-        runSpecialModeOptions[8]?.conflicts ?? [],
-      );
+      return resumeHistoricalNormalization(args);
+    },
+  },
+  '--capture-historical-terminal-synthesis': {
+    guard: boundaryAssertHistoricalTerminalSynthesisCaptureSignal,
+    execute: async (args) => {
       const { captureHistoricalTerminalSynthesis } = await import('./historical-terminal-synthesis-capture.ts');
 
-      return captureHistoricalTerminalSynthesis(args.slice(2));
-    };
-  }
+      return captureHistoricalTerminalSynthesis(args);
+    },
+  },
+  '--release-unissued-owner': {
+    guard: boundaryAssertUnissuedOwnerReleaseSignal,
+    execute: (args) => releaseHistoricalOwner(args, true),
+  },
+  '--release-settled-research-owner': {
+    guard: boundaryAssertSettledResearchReleaseSignal,
+    execute: (args) => releaseHistoricalOwner(args, false, true),
+  },
+  '--release-readonly-bookkeeping-owner': {
+    guard: boundaryAssertReadonlyBookkeepingReleaseSignal,
+    execute: (args) => releaseHistoricalOwner(args, false, false, true),
+  },
+  '--retire-interrupted-source-owner': {
+    guard: boundaryAssertInterruptedSourceRetirementSignal,
+    execute: retireInterruptedSourceOwner,
+  },
+  '--release-completed-readonly': {
+    guard: boundaryAssertCompletedReadonlyReleaseSignal,
+    execute: releaseCompletedReadonly,
+  },
+  '--capture-retired-source': {
+    guard: boundaryAssertRetiredSourceCaptureSignal,
+    execute: captureRetiredSource,
+  },
+  '--capture-stopped-source': {
+    guard: boundaryAssertStoppedSourceCaptureSignal,
+    execute: captureStoppedSource,
+  },
+  '--release-terminal-owner': {
+    guard: boundaryAssertTerminalOwnerReleaseSignal,
+    execute: releaseTerminalOwner,
+  },
+  '--prepare-expired-terminal-assurance': {
+    guard: boundaryAssertPrepareExpiredTerminalAssuranceSignal,
+    execute: prepareExpiredTerminalAssurance,
+  },
+} satisfies Record<SpecialRunMode['selector'], SpecialRunCommand>;
 
-  if (hasRunSpecialSelector(args, 9)) {
-    return async () => {
-      boundaryAssertUnissuedOwnerReleaseSignal(args, runSpecialSelectors[9]);
+function selectSpecialRun(args: string[]) {
+  const supplied = new Set(args);
+  const mode = runSpecialModeOptions.find(({ selector }) => supplied.has(selector));
 
-      return releaseHistoricalOwner(args.slice(2), true);
-    };
-  }
+  if (!mode) return undefined;
+  const command = specialRunCommands[mode.selector];
 
-  if (hasRunSpecialSelector(args, 10)) {
-    return async () => {
-      boundaryAssertSettledResearchReleaseSignal(args, runSpecialSelectors[10]);
+  return {
+    unpinned: mode.selector === '--continue-initial-source' || mode.selector === '--recover-unprepared-work',
+    execute() {
+      command.guard(args, mode.selector, mode.conflicts ?? []);
 
-      return releaseHistoricalOwner(args.slice(2), false, true);
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 11)) {
-    return async () => {
-      boundaryAssertReadonlyBookkeepingReleaseSignal(args, runSpecialSelectors[11]);
-
-      return releaseHistoricalOwner(args.slice(2), false, false, true);
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 12)) {
-    return async () => {
-      boundaryAssertInterruptedSourceRetirementSignal(
-        args,
-        runSpecialSelectors[12],
-        runSpecialModeOptions[12]?.conflicts ?? [],
-      );
-
-      return retireInterruptedSourceOwner(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 13)) {
-    return async () => {
-      boundaryAssertCompletedReadonlyReleaseSignal(
-        args,
-        runSpecialSelectors[13],
-        runSpecialModeOptions[13]?.conflicts ?? [],
-      );
-
-      return releaseCompletedReadonly(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 14)) {
-    return async () => {
-      boundaryAssertRetiredSourceCaptureSignal(
-        args,
-        runSpecialSelectors[14],
-        runSpecialModeOptions[14]?.conflicts ?? [],
-      );
-
-      return captureRetiredSource(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 15)) {
-    return async () => {
-      boundaryAssertStoppedSourceCaptureSignal(
-        args,
-        runSpecialSelectors[15],
-        runSpecialModeOptions[15]?.conflicts ?? [],
-      );
-
-      return captureStoppedSource(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 16)) {
-    return async () => {
-      boundaryAssertTerminalOwnerReleaseSignal(
-        args,
-        runSpecialSelectors[16],
-        runSpecialModeOptions[16]?.conflicts ?? [],
-      );
-
-      return releaseTerminalOwner(args.slice(2));
-    };
-  }
-
-  if (hasRunSpecialSelector(args, 17)) {
-    return async () => {
-      boundaryAssertPrepareExpiredTerminalAssuranceSignal(
-        args,
-        runSpecialSelectors[17],
-        runSpecialModeOptions[17]?.conflicts ?? [],
-      );
-
-      return prepareExpiredTerminalAssurance(args.slice(2));
-    };
-  }
-
-  return undefined;
+      return command.execute(args.slice(2));
+    },
+  };
 }
 
 export async function run(args: string[] = process.argv.slice(2)) {
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
 
-  const unpinnedCommand = selectUnpinnedRunCommand(args);
+  const special = selectSpecialRun(args);
 
-  if (unpinnedCommand) return unpinnedCommand();
+  if (special?.unpinned) return special.execute();
 
   if (!isBunRuntime) {
     const { runPinnedBun } = await import('./bun.ts');
@@ -7263,9 +7183,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
     });
   }
 
-  const pinnedCommand = selectPinnedRunCommand(args);
-
-  if (pinnedCommand) return pinnedCommand();
+  if (special) return special.execute();
 
   const { checkManifest, readPin } = await import('./bun.ts');
   let values = parseArgs(args);

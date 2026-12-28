@@ -48,6 +48,9 @@ const checkMalformedSignals = async () => {
       await assert.rejects(run([contract.selector, 'true', conflict, 'true']), matchesRunError(message));
     }
 
+    for (const later of runSpecialModeOptions.slice(index + 1))
+      await assert.rejects(run([later.selector, 'false', contract.selector, 'false']), matchesRunError(message));
+
     precedingSelectors.add(contract.selector);
   }
 };

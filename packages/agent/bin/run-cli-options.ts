@@ -85,14 +85,14 @@ const specialPathLabels: Readonly<Record<string, string>> = Object.freeze({
 });
 
 type SpecialModeContract = {
-  selector: string;
+  selector: `--${string}`;
   options: string[];
   modes?: string[];
   optional?: string[];
   conflicts?: string[];
 };
 
-const specialModeContracts: SpecialModeContract[] = [
+const specialModeContracts = [
   {
     selector: '--continue-initial-source',
     options: ['--mode', '--project-root', '--request'],
@@ -238,10 +238,12 @@ const specialModeContracts: SpecialModeContract[] = [
     optional: ['--authorization'],
     conflicts: ['--report', '--issue-wave', '--prepare-assurance', '--recover-expired-lease'],
   },
-];
+] satisfies SpecialModeContract[];
+
+type SpecialRunSelector = (typeof specialModeContracts)[number]['selector'];
 
 export const runSpecialModeOptions = freezeCliDeclaration(
-  specialModeContracts.map((contract) => ({
+  specialModeContracts.map((contract: SpecialModeContract & { selector: SpecialRunSelector }) => ({
     ...contract,
     syntax: `${contract.selector} true ${contract.options
       .map((name) => {
@@ -253,7 +255,9 @@ export const runSpecialModeOptions = freezeCliDeclaration(
   })),
 );
 
-export const runSpecialSelectors = freezeCliDeclaration(runSpecialModeOptions.map(({ selector }) => selector));
+export const runSpecialSelectors: readonly string[] = freezeCliDeclaration(
+  runSpecialModeOptions.map(({ selector }) => selector),
+);
 
 export const runRequiredFields: readonly RunScalarOptionField[] = freezeCliDeclaration([
   'project_root',
