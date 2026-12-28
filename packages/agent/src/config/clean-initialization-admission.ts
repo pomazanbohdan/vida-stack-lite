@@ -1,7 +1,11 @@
 import type { Database } from 'bun:sqlite';
 import path from 'node:path';
 import { canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
-import { canonicalJsonImageWithNodeLimit, MAX_CANONICAL_NODES } from '../contracts/canonical-json-core.js';
+import {
+  canonicalJsonImageWithNodeLimit,
+  isPlainRecord,
+  MAX_CANONICAL_NODES,
+} from '../contracts/canonical-json-core.js';
 import {
   HostStateStore,
   type MaintenanceFence,
@@ -25,8 +29,8 @@ import {
   withExclusiveStorageInitConfigAdmission,
   type JoinedInitConfigAdmissionProof,
 } from './storage-read-admission.js';
-import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { isStringArrayValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 const label = 'Clean initialization Host admission';
 
@@ -79,35 +83,28 @@ const capabilities = new WeakMap<object, CapabilityState>();
 
 function isMaintenanceFenceBinding(value: unknown): value is MaintenanceFenceBinding {
   return (
-    isObjectValue(value) &&
-    value !== null &&
-    !Array.isArray(value) &&
-    'schema' in value &&
+    isPlainRecord(value) &&
     value.schema === 'MaintenanceFenceBinding/v1' &&
-    'project_ids' in value &&
-    Array.isArray(value.project_ids) &&
-    value.project_ids.every((projectId) => isStringValue(projectId)) &&
-    'operation_id' in value &&
+    isStringArrayValue(value.project_ids) &&
     isStringValue(value.operation_id) &&
-    'manifest_digest' in value &&
     isStringValue(value.manifest_digest) &&
-    'request_digest' in value &&
     isStringValue(value.request_digest) &&
-    'bindings_digest' in value &&
     isStringValue(value.bindings_digest) &&
-    'closure_digest' in value &&
     isStringValue(value.closure_digest) &&
-    'bundle_digest' in value &&
     isStringValue(value.bundle_digest)
   );
 }
 
-function snapshotBinding(binding: MaintenanceFenceBinding): MaintenanceFenceBinding {
-  const image: unknown = canonicalJsonImageWithNodeLimit(binding, 0, MAX_CANONICAL_NODES).image;
+function snapshotBinding(binding: MaintenanceFenceBinding, operationId: string) {
+  const { image, json } = canonicalJsonImageWithNodeLimit(binding, 0, MAX_CANONICAL_NODES);
+  requireAdmission(
+    isPlainRecord(image) && image.operation_id === operationId,
+    'expected fence binding operation differs',
+  );
 
   if (!isMaintenanceFenceBinding(image)) throw new Error(label + ': expected fence binding image is invalid');
 
-  return freezeJsonValue(image);
+  return { expectedFenceBinding: freezeJsonValue(image), expectedFenceBindingDigest: sha256Hex(json) };
 }
 
 function observeHostPathIdentity(access: ReturnType<typeof requireSafeRepositoryAccess>, relative: string): string {
@@ -140,13 +137,12 @@ function validateRequest<T>(request: HostAdmissionRequest<T>) {
     input = Object.freeze({ ...input, expectedPendingBytes: Buffer.from(input.expectedPendingBytes) });
   }
 
-  requireAdmission(
-    input.expectedFenceBinding.operation_id === input.operationId,
-    'expected fence binding operation differs',
+  const { expectedFenceBinding, expectedFenceBindingDigest } = snapshotBinding(
+    input.expectedFenceBinding,
+    input.operationId,
   );
-  const expectedFenceBinding = snapshotBinding(input.expectedFenceBinding);
-  const expectedFenceBindingDigest = canonicalJsonDigest(expectedFenceBinding);
   // Keep the opaque receipt reference intact for HostStateStore's native token verification.
+
   input = Object.freeze({ ...input, expectedFenceBinding });
 
   return { input, expectedFenceBindingDigest };

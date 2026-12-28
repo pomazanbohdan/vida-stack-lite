@@ -143,6 +143,20 @@ test('native Host admission refuses a mismatched fence binding before owner clos
     const expectedFenceBinding = { ...hostBinding, request_digest: '9'.repeat(64) };
     expect((await refused(fixture, { expectedFenceBinding }, 0)).message).toMatch(/binding/u);
     expect((await refused(fixture, { operationId: 'foreign-operation' }, 0)).message).toMatch(/binding operation/u);
+    let reads = 0;
+
+    const accessorBinding = {
+      ...hostBinding,
+      get operation_id() {
+        reads++;
+
+        return hostBinding.operation_id;
+      },
+    };
+
+    const error = await refused(fixture, { expectedFenceBinding: accessorBinding }, 0);
+    expect(reads).toBe(0);
+    expect(error.message).toContain('non-canonical property descriptor');
     await refused(fixture, { workspaceId: 'f'.repeat(64) }, 0);
   });
 });
