@@ -353,6 +353,26 @@ describe('admitted development packet', () => {
     );
   });
 
+  test('refuses changed research bytes before parsing an untrusted record', () => {
+    const input = addObservedSynthesis(controlledPacketSnapshot('implementation_change'));
+
+    try {
+      expect(buildAdmittedDevelopmentPacket(input).research_artifact_refs.length).toBeGreaterThan(0);
+
+      const researchPath = requiredValue(
+        input.artifactPaths.find((entry) => entry.endsWith('.research.json')),
+        'research artifact path',
+      );
+
+      writeFileSync(researchPath, '{');
+      expect(() => buildAdmittedDevelopmentPacket(input)).toThrow(
+        /research artifact bytes differ from observed digest/,
+      );
+    } finally {
+      for (const artifactPath of input.artifactPaths) rmSync(artifactPath, { force: true });
+    }
+  });
+
   test('consumes a current validated synthesis artifact and rejects changed artifact bytes', () => {
     const input = addObservedSynthesis(controlledPacketSnapshot('implementation_change'));
 

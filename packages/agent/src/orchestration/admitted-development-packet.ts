@@ -829,6 +829,16 @@ export function citedSynthesisConstraints(synthesis: ResearchSynthesis): readonl
   return projection;
 }
 
+function requireCorrectiveBudget(diagnostics: readonly { message: string }[], failedApproaches: readonly string[]) {
+  requirePacket(
+    diagnostics.length <= 32 &&
+      diagnostics.reduce((total, entry) => total + Buffer.byteLength(entry.message, 'utf8'), 0) <= 8192 &&
+      failedApproaches.length <= 32 &&
+      failedApproaches.every((entry) => Buffer.byteLength(entry, 'utf8') <= 4096),
+    'corrective evidence exceeds packet budget',
+  );
+}
+
 /** Project only current corrective validator/tester observations into the next packet. */
 export function correctivePacketEvidence(
   journal: Parameters<typeof selectCorrectiveEvidence>[0],
@@ -837,12 +847,13 @@ export function correctivePacketEvidence(
 ) {
   const { failed } = selectCorrectiveEvidence(journal, workflow, writerCapture);
 
+  const stageById = new Map(workflow.stages.map((stage) => [stage.id, stage]));
+
   if (writerCapture)
     requirePacket(
       failed.some(
         (item) =>
-          item.request.action_id === writerCapture.actionId &&
-          workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop',
+          item.request.action_id === writerCapture.actionId && stageById.get(item.request.stage_id)?.kind === 'develop',
       ),
       'writer capture binding has no failed writer action',
     );
@@ -853,7 +864,7 @@ export function correctivePacketEvidence(
 
   for (const item of failed) {
     const observation = item.observation!;
-    const stage = workflow.stages.find((stage) => stage.id === item.request.stage_id);
+    const stage = stageById.get(item.request.stage_id);
     const kind = stage?.kind;
     const logRef = observedReceiptEvidenceReference(snapshot, item.request.action_id, observation.output_digest);
 
@@ -889,29 +900,23 @@ export function correctivePacketEvidence(
     }
   }
 
-  requirePacket(
-    diagnostics.length <= 32 &&
-      diagnostics.reduce((total, entry) => total + Buffer.byteLength(entry.message, 'utf8'), 0) <= 8192 &&
-      failedApproaches.length <= 32 &&
-      failedApproaches.every((entry) => Buffer.byteLength(entry, 'utf8') <= 4096),
-    'corrective evidence exceeds packet budget',
-  );
+  requireCorrectiveBudget(diagnostics, failedApproaches);
 
   return { diagnostics, failed_approaches: failedApproaches, security_constraints: securityConstraints };
 }
 
-/** Builds a packet only from admitted, current and observed local evidence. */
 function readAdmittedPacketContracts(
   access: ReturnType<typeof requireSafeRepositoryAccess>,
   work: WorkState,
   expected: Pick<AdmittedDevelopmentPacketInput, 'scopeBytes' | 'acceptanceBytes'>,
 ) {
   const maxContractBytes = 64 * 1024;
+
+  const bounded = (bytes: Buffer | undefined) =>
+    bytes === undefined || (Buffer.isBuffer(bytes) && bytes.length <= maxContractBytes);
+
   requirePacket(
-    (expected.scopeBytes === undefined ||
-      (Buffer.isBuffer(expected.scopeBytes) && expected.scopeBytes.length <= maxContractBytes)) &&
-      (expected.acceptanceBytes === undefined ||
-        (Buffer.isBuffer(expected.acceptanceBytes) && expected.acceptanceBytes.length <= maxContractBytes)),
+    bounded(expected.scopeBytes) && bounded(expected.acceptanceBytes),
     'scope and acceptance bytes must be bounded',
   );
   const scopeBytes = access.readBytes(work.contracts.scope.path, 'packet current scope');
@@ -934,54 +939,14 @@ function readAdmittedPacketContracts(
   return { scopeBytes, acceptanceBytes };
 }
 
-export function buildAdmittedDevelopmentPacket(
-  input: AdmittedDevelopmentPacketInput,
-  output: 'capture',
-): AdmittedDevelopmentPacketCapture;
-export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketInput): DevelopmentTaskPacket;
-export function buildAdmittedDevelopmentPacket(
-  input: AdmittedDevelopmentPacketInput,
-  output?: 'capture',
-): DevelopmentTaskPacket | AdmittedDevelopmentPacketCapture {
-  const { repositoryRoot: root, config, host, ledger, workItem, selection, configuredContext } = input;
-  assertLoadedRuntimeConfig(config, root);
-  const work = host.work;
-  requirePacket(
-    work?.schema === 'WorkState/v1' && host.ledger !== null && work.lease !== null,
-    'current admitted work and lease are required',
-  );
-  const binding = work.binding;
-  const workflowId = selectWorkflow(config, selection).workflow_id;
-  requirePacket(
-    binding.lifecycle_work_id === workItem.id &&
-      binding.provider_work_item_id === workItem.id &&
-      binding.work_item_digest === canonicalJsonDigest(workItem) &&
-      binding.team_id === selection.team &&
-      binding.workflow_id === workflowId &&
-      binding.project_ids.includes(selection.project) &&
-      workItem.project_id === selection.project &&
-      workItem.intent === selection.intent &&
-      workItem.canonical_kind === selection.kind &&
-      canonicalJsonDigest(workItem.risk_flags) === canonicalJsonDigest(selection.risk_flags) &&
-      canonicalJsonDigest(workItem.labels) === canonicalJsonDigest(selection.labels) &&
-      binding.config_digest === runtimeConfigDigest(config),
-    'work item, workflow or configuration differs from admission',
-  );
+function packetLeaseExpiry(work: WorkState, ledger: NonNullable<HostStateSnapshot['ledger']>) {
+  const matchesLease = (entry: Pick<NonNullable<WorkState['lease']>, 'ticket_id' | 'thread_id' | 'generation'>) =>
+    entry.ticket_id === work.lease!.ticket_id &&
+    entry.thread_id === work.lease!.thread_id &&
+    entry.generation === work.lease!.generation;
 
-  const claim = host.ledger.claims.find(
-    (entry) =>
-      entry.ticket_id === work.lease!.ticket_id &&
-      entry.thread_id === work.lease!.thread_id &&
-      entry.generation === work.lease!.generation,
-  );
-
-  const ticket = host.ledger.tickets.find(
-    (entry) =>
-      entry.ticket_id === work.lease!.ticket_id &&
-      entry.thread_id === work.lease!.thread_id &&
-      entry.generation === work.lease!.generation,
-  );
-
+  const claim = ledger.claims.find(matchesLease);
+  const ticket = ledger.tickets.find(matchesLease);
   requirePacket(
     claim?.status === 'active' &&
       ticket?.status === 'active' &&
@@ -991,14 +956,60 @@ export function buildAdmittedDevelopmentPacket(
     'current active ticket and claim are required',
   );
 
-  const leaseExpiresAt = new Date(
-    Math.min(Date.parse(claim.lease_expires_at), Date.parse(ticket.expires_at)),
-  ).toISOString();
+  return new Date(Math.min(Date.parse(claim.lease_expires_at), Date.parse(ticket.expires_at))).toISOString();
+}
 
-  const access = requireSafeRepositoryAccess(root);
-  const { scopeBytes, acceptanceBytes } = readAdmittedPacketContracts(access, work, input);
-  const scopeValue: unknown = JSON.parse(scopeBytes.toString('utf8'));
-  const acceptanceValue: unknown = JSON.parse(acceptanceBytes.toString('utf8'));
+function packetAdmission(input: AdmittedDevelopmentPacketInput) {
+  const { repositoryRoot: root, config, host, ledger, workItem, selection, configuredContext } = input;
+  assertLoadedRuntimeConfig(config, root);
+  const work = host.work;
+  requirePacket(
+    work?.schema === 'WorkState/v1' && host.ledger !== null && work.lease !== null,
+    'current admitted work and lease are required',
+  );
+  const binding = work.binding;
+  const workflowId = selectWorkflow(config, selection).workflow_id;
+
+  const matchesSelection = () =>
+    workItem.project_id === selection.project &&
+    workItem.intent === selection.intent &&
+    workItem.canonical_kind === selection.kind &&
+    canonicalJsonDigest(workItem.risk_flags) === canonicalJsonDigest(selection.risk_flags) &&
+    canonicalJsonDigest(workItem.labels) === canonicalJsonDigest(selection.labels) &&
+    binding.config_digest === runtimeConfigDigest(config);
+
+  requirePacket(
+    binding.lifecycle_work_id === workItem.id &&
+      binding.provider_work_item_id === workItem.id &&
+      binding.work_item_digest === canonicalJsonDigest(workItem) &&
+      binding.team_id === selection.team &&
+      binding.workflow_id === workflowId &&
+      binding.project_ids.includes(selection.project) &&
+      matchesSelection(),
+    'work item, workflow or configuration differs from admission',
+  );
+
+  const leaseExpiresAt = packetLeaseExpiry(work, host.ledger);
+
+  return {
+    root,
+    config,
+    host,
+    ledger,
+    workItem,
+    selection,
+    configuredContext,
+    work,
+    binding,
+    workflowId,
+    leaseExpiresAt,
+  };
+}
+
+type PacketAdmission = ReturnType<typeof packetAdmission>;
+
+function packetContinuation(input: AdmittedDevelopmentPacketInput, admission: PacketAdmission) {
+  const { work, binding, ledger } = admission;
 
   const identity: WorkIdentity = {
     repository_id: binding.repository_id,
@@ -1022,11 +1033,8 @@ export function buildAdmittedDevelopmentPacket(
       initial.completedSourceReportRecovery,
     );
   }
-  // Host-stored historical corrective successor receipt: read beside the
-  // other continuation receipts so the packet prerequisite predicate below
-  // can join prior-configuration planning items. It is a third exclusive
-  // join; coexisting initial/configured receipts make it ambiguous.
 
+  // A historical corrective successor is exclusive with both continuation routes.
   const successorReceipt =
     input.sourceStore?.readHistoricalCorrectiveSuccessor?.(identity, ledger.state.attempt) ?? null;
 
@@ -1035,9 +1043,8 @@ export function buildAdmittedDevelopmentPacket(
     'multiple Host Source continuation records are ambiguous',
   );
 
-  const acceptedContinuation =
-    initial ??
-    (original
+  const configuredView = () =>
+    original
       ? {
           original,
           runtimeCodeContinuations:
@@ -1045,27 +1052,53 @@ export function buildAdmittedDevelopmentPacket(
             input.host.runtimeCodeContinuations ??
             [],
         }
-      : null);
+      : null;
 
+  const acceptedContinuation = initial ?? configuredView();
   const acceptedSourceRevision = acceptedContractSourceRevision(work, ledger, acceptedContinuation);
+
+  return { identity, original, successorReceipt, acceptedSourceRevision };
+}
+
+function packetContracts(input: AdmittedDevelopmentPacketInput, admission: PacketAdmission) {
+  const { root, work, binding, workItem } = admission;
+  const access = requireSafeRepositoryAccess(root);
+  const { scopeBytes, acceptanceBytes } = readAdmittedPacketContracts(access, work, input);
+  const scopeValue: unknown = JSON.parse(scopeBytes.toString('utf8'));
+  const acceptanceValue: unknown = JSON.parse(acceptanceBytes.toString('utf8'));
+
+  const continuation = packetContinuation(input, admission);
+  const { acceptedSourceRevision } = continuation;
+
+  const matchesScope = (scopeValue: Scope, acceptanceValue: Acceptance) =>
+    canonicalJsonDigest(scopeValue.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
+    canonicalJsonDigest(acceptanceValue.ac_ids) === canonicalJsonDigest(scopeValue.ac_ids) &&
+    canonicalJsonDigest(scopeValue.implementation_paths) === canonicalJsonDigest(binding.implementation_paths) &&
+    scopeValue.source_revision === acceptedSourceRevision &&
+    acceptanceValue.source_revision === acceptedSourceRevision;
 
   requirePacket(
     validScope(scopeValue) &&
       validAcceptance(acceptanceValue) &&
       scopeValue.work_id === workItem.id &&
       scopeValue.scope_id === binding.scope_id &&
-      scopeValue.attribution.thread_id === work.lease.thread_id &&
+      scopeValue.attribution.thread_id === work.lease!.thread_id &&
       acceptanceValue.scope === scopeValue.scope_id &&
-      canonicalJsonDigest(scopeValue.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
-      canonicalJsonDigest(acceptanceValue.ac_ids) === canonicalJsonDigest(scopeValue.ac_ids) &&
-      canonicalJsonDigest(scopeValue.implementation_paths) === canonicalJsonDigest(binding.implementation_paths) &&
-      scopeValue.source_revision === acceptedSourceRevision &&
-      acceptanceValue.source_revision === acceptedSourceRevision,
+      matchesScope(scopeValue, acceptanceValue),
     'scope, acceptance or thread binding differs from admitted work',
   );
 
   const scope = scopeValue;
   const acceptance: Acceptance = acceptanceValue;
+
+  return { scope, acceptance, access, scopeBytes, acceptanceBytes, continuation };
+}
+
+type PacketContracts = ReturnType<typeof packetContracts>;
+
+function packetSource(input: AdmittedDevelopmentPacketInput, admission: PacketAdmission, contracts: PacketContracts) {
+  const { root, host, work, workItem, ledger } = admission;
+  const { scope, access } = contracts;
 
   const source = input.sourceStore
     ? snapshotAdmittedTaskSources({
@@ -1090,6 +1123,17 @@ export function buildAdmittedDevelopmentPacket(
       canonicalJsonDigest(ledger.state.source_scope.entries) === canonicalJsonDigest(source.entries),
     'current scoped source differs from final observed snapshot',
   );
+
+  return source;
+}
+
+function packetPlanning(input: AdmittedDevelopmentPacketInput, admission: PacketAdmission, contracts: PacketContracts) {
+  const { config, workflowId, ledger, root, work, binding } = admission;
+
+  const {
+    scopeBytes,
+    continuation: { successorReceipt, identity, original },
+  } = contracts;
 
   const prerequisiteStages = new Set(
     config.workflows[workflowId]!.stages.filter(
@@ -1120,19 +1164,8 @@ export function buildAdmittedDevelopmentPacket(
   const planning = correctiveJournals?.planning ?? ledger.state;
 
   if (!correctiveJournals) validateWorkSessionBinding(work, planning, root);
-  // Successor join for prior planning prerequisites: the Host-stored receipt
-  // must join the exact work, attempt and base run and its successor binding
-  // must equal the current binding on every plane (full B endpoint), and the
-  // joined generation must be fresh under B — advanced beyond the retained
-  // prior correction count and bound by its own correction-authorization
-  // record — so a settled prior-configuration generation never joins. The
-  // prior scope/configuration is accepted only for items of the verified
-  // recovery-1 journal prefix that readCorrectivePacketJournals validated
-  // above (archive digest, archived-work lineage A->B, run binding). This
-  // single predicate backs both the general prerequisite check below and
-  // the task-synthesis recheck; absent, foreign or ambiguous receipts join
-  // nothing and the checks deny fail-closed.
 
+  // Only the verified journal prefix may justify a prior binding for a fresh successor.
   const successorJoin = historicalCorrectiveFreshSuccessorJoin({
     receipt: successorReceipt,
     identity,
@@ -1179,6 +1212,145 @@ export function buildAdmittedDevelopmentPacket(
     'prior research or synthesis has an unobserved, failed or mismatched action',
   );
 
+  return { correctiveJournals, planning, observed, currentOrOriginal };
+}
+
+type PacketPlanning = ReturnType<typeof packetPlanning>;
+
+type ObservedPrerequisite = PacketPlanning['observed'][number];
+
+function taskSynthesisEvidence(
+  workflowId: string,
+  items: ObservedPrerequisite[],
+  currentOrOriginal: PacketPlanning['currentOrOriginal'],
+) {
+  const taskSynthesisConstraints: string[] = [];
+
+  for (const item of items) {
+    const summary = item.observation!.summary;
+    requirePacket(
+      item.request.workflow_id === workflowId &&
+        currentOrOriginal(item) &&
+        item.issue_id !== null &&
+        item.observation!.issue_id === item.issue_id &&
+        item.observation!.action_id === item.request.action_id &&
+        item.observation!.status === 'reported_complete' &&
+        item.observation!.output_digest === canonicalJsonDigest(summary) &&
+        Buffer.byteLength(summary, 'utf8') > 0 &&
+        Buffer.byteLength(summary, 'utf8') <= 3000,
+      'task synthesis summary is missing, stale, mismatched or over budget',
+    );
+    const packetSummary = summary.replace(/[\r\n\t]/g, ' ');
+    taskSynthesisConstraints.push(
+      `Observed task synthesis ${item.request.action_id}/${item.observation!.output_digest}: ${packetSummary}`,
+    );
+  }
+
+  return taskSynthesisConstraints;
+}
+
+function packetNormalization(item: ObservedPrerequisite, kind: 'research' | 'synthesis') {
+  const plan = item.research_normalization;
+  requirePacket(
+    plan &&
+      (kind === 'research' || plan.schema === 'ObservedSynthesisRecordPlan/v1') &&
+      item.research_activation &&
+      plan.binding.action_id === item.request.action_id &&
+      plan.binding.issue_id === item.issue_id &&
+      plan.observation_digest === canonicalJsonDigest(item.observation) &&
+      canonicalJsonDigest(plan.binding) === canonicalJsonDigest(item.research_activation.plan.binding) &&
+      item.research_activation.plan.use_digest === item.research_activation.use.digest,
+    kind + ' action has no completed canonical normalization reservation',
+  );
+
+  return plan;
+}
+
+function packetArtifact(
+  admission: PacketAdmission,
+  access: PacketContracts['access'],
+  item: ObservedPrerequisite,
+  kind: 'research' | 'synthesis',
+) {
+  const { work, config } = admission;
+  const plan = packetNormalization(item, kind);
+  const schema = kind === 'research' ? 'ResearchResult/v1' : 'ResearchSynthesis/v1';
+
+  const artifact = work.artifacts.find(
+    (entry) =>
+      entry.sha256 === plan.record_sha256 &&
+      entry.path === plan.record_path &&
+      entry.stage_id === item.request.stage_id &&
+      entry.schema === schema &&
+      entry.path.startsWith(config.research_decision.paths.research_records + '/') &&
+      entry.path.endsWith('.' + kind + '.json'),
+  );
+
+  requirePacket(artifact !== undefined, kind + ' action has no current admitted typed artifact');
+  const bytes = access.readBytes(artifact.path, 'packet observed ' + kind + ' artifact');
+  requirePacket(
+    bytes.length <= 64 * 1024 && sha256(bytes) === artifact.sha256,
+    kind === 'research' ? 'research artifact bytes differ from observed digest' : 'synthesis artifact bytes changed',
+  );
+  // SAFETY: Each caller validates the decoded JSON with the corresponding research or synthesis schema before use.
+  const record = JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
+
+  return { artifact, plan, record };
+}
+
+function packetResearch(admission: PacketAdmission, contracts: PacketContracts, item: ObservedPrerequisite) {
+  const { scope, access } = contracts;
+  const { workItem } = admission;
+  const { artifact, plan, record } = packetArtifact(admission, access, item, 'research');
+  const result = validateResearchResult(record);
+  requirePacket(result.digest === plan.result_digest, 'research artifact bytes differ from observed digest');
+  // This pair was validated before artifact admission. Later sanctioned writes may
+  // advance the live source snapshot, while the admitted research bytes stay fixed.
+  requirePacket(
+    artifact.artifact_id === result.result_id &&
+      canonicalJsonDigest(result) === canonicalJsonDigest(record) &&
+      result.work_item_id === workItem.id &&
+      result.scope_id === scope.scope_id &&
+      result.source_revision === item.request.scope_digest &&
+      canonicalJsonDigest(result.ac_ids) === canonicalJsonDigest(scope.ac_ids),
+    'research result differs from admitted work',
+  );
+
+  return { artifact, result };
+}
+
+function packetSynthesis(
+  admission: PacketAdmission,
+  contracts: PacketContracts,
+  item: ObservedPrerequisite,
+  admittedResearchResults: ResearchResult[],
+) {
+  const { scope, access } = contracts;
+  const { workItem } = admission;
+  const { artifact, plan, record } = packetArtifact(admission, access, item, 'synthesis');
+  const synthesis = validateResearchSynthesis(record);
+  requirePacket(
+    synthesis.bundle_id === artifact.artifact_id &&
+      synthesis.digest === plan.result_digest &&
+      synthesis.work_item_id === workItem.id &&
+      synthesis.scope_id === scope.scope_id &&
+      synthesis.source_revision === item.request.scope_digest &&
+      canonicalJsonDigest(synthesis.ac_ids) === canonicalJsonDigest(scope.ac_ids),
+    'synthesis differs from admitted work',
+  );
+  requirePacket(
+    admittedResearchResults.length > 0,
+    'synthesis has no admitted research predecessors in the development packet',
+  );
+  validateSynthesisReferencesForResults(synthesis, admittedResearchResults);
+
+  return { artifact, synthesis };
+}
+
+function packetEvidence(admission: PacketAdmission, contracts: PacketContracts, history: PacketPlanning) {
+  const { workflowId, config } = admission;
+  const { observed, currentOrOriginal } = history;
+
   const researchStageIds = new Set(
     config.workflows[workflowId]!.stages.filter((stage) => stage.produces.includes('ResearchResult/v1')).map(
       (stage) => stage.id,
@@ -1200,71 +1372,15 @@ export function buildAdmittedDevelopmentPacket(
   const researchRefs: string[] = [];
   const researchConstraints: string[] = [];
   const admittedResearchResults: ResearchResult[] = [];
-  const taskSynthesisConstraints: string[] = [];
 
-  for (const item of observed.filter((entry) => taskSynthesisStageIds.has(entry.request.stage_id))) {
-    const summary = item.observation!.summary;
-    requirePacket(
-      item.request.workflow_id === workflowId &&
-        currentOrOriginal(item) &&
-        item.issue_id !== null &&
-        item.observation!.issue_id === item.issue_id &&
-        item.observation!.action_id === item.request.action_id &&
-        item.observation!.status === 'reported_complete' &&
-        item.observation!.output_digest === canonicalJsonDigest(summary) &&
-        Buffer.byteLength(summary, 'utf8') > 0 &&
-        Buffer.byteLength(summary, 'utf8') <= 3000,
-      'task synthesis summary is missing, stale, mismatched or over budget',
-    );
-    const packetSummary = summary.replace(/[\r\n\t]/g, ' ');
-    taskSynthesisConstraints.push(
-      `Observed task synthesis ${item.request.action_id}/${item.observation!.output_digest}: ${packetSummary}`,
-    );
-  }
+  const taskSynthesisConstraints = taskSynthesisEvidence(
+    workflowId,
+    observed.filter((entry) => taskSynthesisStageIds.has(entry.request.stage_id)),
+    currentOrOriginal,
+  );
 
   for (const item of observed.filter((entry) => researchStageIds.has(entry.request.stage_id))) {
-    const plan = item.research_normalization;
-    requirePacket(
-      plan &&
-        item.research_activation &&
-        plan.binding.action_id === item.request.action_id &&
-        plan.binding.issue_id === item.issue_id &&
-        plan.observation_digest === canonicalJsonDigest(item.observation) &&
-        canonicalJsonDigest(plan.binding) === canonicalJsonDigest(item.research_activation.plan.binding) &&
-        item.research_activation.plan.use_digest === item.research_activation.use.digest,
-      'research action has no completed canonical normalization reservation',
-    );
-
-    const artifact = work.artifacts.find(
-      (entry) =>
-        entry.sha256 === plan.record_sha256 &&
-        entry.path === plan.record_path &&
-        entry.stage_id === item.request.stage_id &&
-        entry.schema === 'ResearchResult/v1' &&
-        entry.path.startsWith(config.research_decision.paths.research_records + '/') &&
-        entry.path.endsWith('.research.json'),
-    );
-
-    requirePacket(artifact !== undefined, 'research action has no current admitted typed artifact');
-    const bytes = access.readBytes(artifact.path, 'packet observed research artifact');
-    // SAFETY: artifact bytes are JSON text by construction; validateResearchResult rechecks shape and canonical membership below.
-    const record = JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
-    const result = validateResearchResult(record);
-    requirePacket(
-      bytes.length <= 64 * 1024 && sha256(bytes) === artifact.sha256 && result.digest === plan.result_digest,
-      'research artifact bytes differ from observed digest',
-    );
-    // This pair was validated before artifact admission. Later sanctioned writes may
-    // advance the live source snapshot, while the admitted research bytes stay fixed.
-    requirePacket(
-      artifact.artifact_id === result.result_id &&
-        canonicalJsonDigest(result) === canonicalJsonDigest(record) &&
-        result.work_item_id === workItem.id &&
-        result.scope_id === scope.scope_id &&
-        result.source_revision === item.request.scope_digest &&
-        canonicalJsonDigest(result.ac_ids) === canonicalJsonDigest(scope.ac_ids),
-      'research result differs from admitted work',
-    );
+    const { artifact, result } = packetResearch(admission, contracts, item);
     researchRefs.push(`artifact://research/${result.result_id}/${artifact.sha256}`);
     researchConstraints.push(...citedResearchConstraints(result));
     admittedResearchResults.push(result);
@@ -1278,48 +1394,7 @@ export function buildAdmittedDevelopmentPacket(
   const synthesisConstraints: string[] = [];
 
   for (const item of observed.filter((entry) => synthesisStageIds.has(entry.request.stage_id))) {
-    const plan = item.research_normalization;
-    requirePacket(
-      plan &&
-        plan.schema === 'ObservedSynthesisRecordPlan/v1' &&
-        item.research_activation &&
-        plan.binding.action_id === item.request.action_id &&
-        plan.binding.issue_id === item.issue_id &&
-        plan.observation_digest === canonicalJsonDigest(item.observation) &&
-        canonicalJsonDigest(plan.binding) === canonicalJsonDigest(item.research_activation.plan.binding) &&
-        item.research_activation.plan.use_digest === item.research_activation.use.digest,
-      'synthesis action has no completed canonical normalization reservation',
-    );
-
-    const artifact = work.artifacts.find(
-      (entry) =>
-        entry.sha256 === plan.record_sha256 &&
-        entry.path === plan.record_path &&
-        entry.stage_id === item.request.stage_id &&
-        entry.schema === 'ResearchSynthesis/v1' &&
-        entry.path.startsWith(config.research_decision.paths.research_records + '/') &&
-        entry.path.endsWith('.synthesis.json'),
-    );
-
-    requirePacket(artifact !== undefined, 'synthesis action has no current admitted typed artifact');
-    const bytes = access.readBytes(artifact.path, 'packet observed synthesis artifact');
-    requirePacket(bytes.length <= 64 * 1024 && sha256(bytes) === artifact.sha256, 'synthesis artifact bytes changed');
-    // SAFETY: artifact bytes are JSON text by construction; validateResearchSynthesis rechecks shape and canonical membership below.
-    const synthesis = validateResearchSynthesis(JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue);
-    requirePacket(
-      synthesis.bundle_id === artifact.artifact_id &&
-        synthesis.digest === plan.result_digest &&
-        synthesis.work_item_id === workItem.id &&
-        synthesis.scope_id === scope.scope_id &&
-        synthesis.source_revision === item.request.scope_digest &&
-        canonicalJsonDigest(synthesis.ac_ids) === canonicalJsonDigest(scope.ac_ids),
-      'synthesis differs from admitted work',
-    );
-    requirePacket(
-      admittedResearchResults.length > 0,
-      'synthesis has no admitted research predecessors in the development packet',
-    );
-    validateSynthesisReferencesForResults(synthesis, admittedResearchResults);
+    const { artifact, synthesis } = packetSynthesis(admission, contracts, item, admittedResearchResults);
     synthesisRefs.push(`artifact://research/${synthesis.bundle_id}/${artifact.sha256}`);
     synthesisConstraints.push(...citedSynthesisConstraints(synthesis));
   }
@@ -1333,13 +1408,11 @@ export function buildAdmittedDevelopmentPacket(
     'task synthesis workflow needs one current observed summary per configured stage',
   );
 
-  const correction = correctiveJournals
-    ? correctivePacketEvidence(
-        correctiveJournals.predecessor,
-        config.workflows[workflowId]!,
-        correctiveJournals.writerCapture ?? undefined,
-      )
-    : { diagnostics: [], failed_approaches: [], security_constraints: [] };
+  return { researchRefs, synthesisRefs, researchConstraints, synthesisConstraints, taskSynthesisConstraints };
+}
+
+function validatePacketContext(admission: PacketAdmission, scope: Scope, acceptance: Acceptance) {
+  const { root, config, configuredContext, workItem, ledger } = admission;
 
   if (configuredContext !== null) {
     requirePacket(
@@ -1366,6 +1439,43 @@ export function buildAdmittedDevelopmentPacket(
     'acceptance contracts do not cover admitted ACs',
   );
 
+  return contracts;
+}
+
+/** Builds a packet only from admitted, current and observed local evidence. */
+export function buildAdmittedDevelopmentPacket(
+  input: AdmittedDevelopmentPacketInput,
+  output: 'capture',
+): AdmittedDevelopmentPacketCapture;
+export function buildAdmittedDevelopmentPacket(input: AdmittedDevelopmentPacketInput): DevelopmentTaskPacket;
+export function buildAdmittedDevelopmentPacket(
+  input: AdmittedDevelopmentPacketInput,
+  output?: 'capture',
+): DevelopmentTaskPacket | AdmittedDevelopmentPacketCapture {
+  const admission = packetAdmission(input);
+
+  const { work, workItem, workflowId, config, binding, ledger, selection, configuredContext, leaseExpiresAt } =
+    admission;
+
+  const admitted = packetContracts(input, admission);
+  const { scope, acceptance, scopeBytes, acceptanceBytes } = admitted;
+  const source = packetSource(input, admission, admitted);
+  const history = packetPlanning(input, admission, admitted);
+  const { planning, correctiveJournals, observed } = history;
+
+  const { researchRefs, synthesisRefs, researchConstraints, synthesisConstraints, taskSynthesisConstraints } =
+    packetEvidence(admission, admitted, history);
+
+  const correction = correctiveJournals
+    ? correctivePacketEvidence(
+        correctiveJournals.predecessor,
+        config.workflows[workflowId]!,
+        correctiveJournals.writerCapture ?? undefined,
+      )
+    : { diagnostics: [], failed_approaches: [], security_constraints: [] };
+
+  const contracts = validatePacketContext(admission, scope, acceptance);
+
   const packetId =
     'packet-' +
     canonicalJsonDigest({
@@ -1382,8 +1492,10 @@ export function buildAdmittedDevelopmentPacket(
       ),
     }).slice(0, 40);
 
+  const implementationPaths = new Set(scope.implementation_paths);
+
   const codeRefs = source.entries
-    .filter((entry) => entry.exists && scope.implementation_paths.includes(entry.path))
+    .filter((entry) => entry.exists && implementationPaths.has(entry.path))
     .map((entry) => entry.path);
 
   const documentationRefs =
