@@ -3474,7 +3474,11 @@ When releasing a rollover fence with a committed receipt, recheck the
 active Ledger revision and digest against the receipt's `new_head` in the
 final release transaction after authorization. A missing or different
 Ledger keeps the fence held. An ordinary rollover can still be abandoned
-before preparation. The first profile archive requires a committed receipt.
+before preparation. A retained locator for the same workspace and operation
+with no corresponding archive blocks fence recovery, publication and release.
+If the fence itself is missing, any archive or locator in that workspace
+blocks initial fence acquisition. A locator alone never grants authority.
+The first profile archive requires a committed receipt.
 A failed publication leaves the intent and none of those effects.
 Recovery requires the original recorded token, matching held fence and starting
 head. Pending state grants no authority. While pending, the workspace refuses
