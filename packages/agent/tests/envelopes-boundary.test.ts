@@ -1,11 +1,12 @@
 import { invokeUntrusted } from './helpers/untrusted-call.ts';
 import { describe, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import type { RuntimeEnvelope } from '../src/contracts/envelopes.js';
+import { validateCoordinationLedgerV1, type RuntimeEnvelope } from '../src/contracts/envelopes.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 import {
   readProperty,
+  coordinationLedgerFixture,
   loadFreshEnvelopes,
   assertLedgerRejection,
   assertLedgerAccepted,
@@ -21,6 +22,36 @@ import { releaseCases } from './helpers/envelopes-boundary-release.ts';
 import { authorizationCases } from './helpers/envelopes-boundary-authorization.ts';
 
 describe('runtime envelope canonicalization boundary', () => {
+  test('FIFO keeps the earliest waiter when another waiter follows the active sequence', () => {
+    const ledger = coordinationLedgerFixture();
+    const owner = { ...ledger.tickets[0]!, sequence: 2 };
+
+    const waiter = (sequence: number) => ({
+      ...owner,
+      ticket_id: 'waiter-' + sequence,
+      sequence,
+      status: 'queued' as const,
+      claim_ids: [],
+      active_resources: [],
+      blocked_resources: owner.exclusive_resources,
+      expires_at: null,
+    });
+
+    const later = waiter(3);
+    const earlier = waiter(1);
+
+    const check = (tickets: typeof ledger.tickets) =>
+      validateCoordinationLedgerV1({ ...ledger, next_sequence: 4, tickets });
+
+    assertLedgerAccepted(check([later, owner]), { ...ledger, next_sequence: 4, tickets: [later, owner] });
+
+    for (const tickets of [
+      [earlier, later, owner],
+      [later, earlier, owner],
+    ])
+      assertLedgerRejection(check(tickets), 'FIFO_VIOLATION', '$.tickets.2.active_resources');
+  });
+
   test.each([
     ['mixed offset', '2026-10-17T08:00:00Z', '2026-10-17T10:00:00+03:00'],
     ['submillisecond', '2026-10-17T07:00:00.0000009Z', '2026-10-17T10:00:00.0000001+03:00'],
@@ -31,7 +62,6 @@ describe('runtime envelope canonicalization boundary', () => {
   ] as const)(
     'projects the earliest %s lease by instant and preserves wire timestamps',
     async (_label, laterInstantWireExpiry, earlierInstantWireExpiry) => {
-      const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
       const twoClaims = leasePair(earlierInstantWireExpiry, laterInstantWireExpiry);
       const before = structuredClone(twoClaims);
 

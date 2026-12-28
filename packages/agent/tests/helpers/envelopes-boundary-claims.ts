@@ -173,6 +173,24 @@ export const claimsCases = {
         'FIFO_VIOLATION',
         '$.tickets.0.active_resources',
       ),
+      ...[0, 1].map((index) => {
+        const resources = ['file:src/a.ts', 'file:src/b.ts'];
+        const blocked = [resources[index]!, 'file:../private.ts'];
+
+        return rejection(
+          {
+            ...ledger,
+            tickets: [
+              { ...activeAfterWaiter, exclusive_resources: resources, active_resources: resources },
+              { ...earlierQueued, exclusive_resources: blocked, blocked_resources: blocked },
+            ],
+            claims: [{ ...claim, resources }],
+            next_sequence: 3,
+          },
+          index === 0 ? 'FIFO_VIOLATION' : 'RESOURCE_PATH_UNSAFE',
+          index === 0 ? '$.tickets.0.active_resources' : '$.tickets',
+        );
+      }),
       ...([' resource:unrelated', 'file:../private.ts'] as const).map((badKey) => ({
         value: {
           ...ledger,

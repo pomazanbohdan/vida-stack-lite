@@ -416,6 +416,66 @@ function releaseOperationMatchesTicketIdentity(
   );
 }
 
+function participatesInFifo(ticket: CoordinationTicket): boolean {
+  return ticket.status === 'queued' || ticket.status === 'active' || ticket.status === 'ready_for_handoff';
+}
+
+function failFifo(index: number): never {
+  return ledgerFail(
+    'FIFO_VIOLATION',
+    `$.tickets.${index}.active_resources`,
+    'resource activation violates coordination FIFO',
+  );
+}
+
+// A lower sequence can appear later in the wire image. The first active key
+// takes precedence over a malformed resource encountered after its match.
+function checkLaterTickets(tickets: readonly CoordinationTicket[], index: number, active: readonly string[]): void {
+  const requested = new Set(active);
+  const sequence = tickets[index]!.sequence;
+  let conflict = false;
+
+  for (let i = index + 1; i < tickets.length; i++) {
+    const candidate = tickets[i]!;
+
+    if (candidate.sequence >= sequence || !participatesInFifo(candidate)) continue;
+
+    for (const resource of [...candidate.active_resources, ...candidate.blocked_resources]) {
+      const key = ledgerResourceKey(resource, '$.tickets');
+
+      if (key === active[0]) failFifo(index);
+
+      if (requested.has(key)) conflict = true;
+    }
+  }
+
+  if (conflict) failFifo(index);
+}
+
+function ticketFifoCheck(tickets: readonly CoordinationTicket[]) {
+  const earliest = new Map<string, number>();
+  const suffixMinimum = new Array<number>(tickets.length + 1);
+  suffixMinimum[tickets.length] = Infinity;
+
+  for (let i = tickets.length - 1; i >= 0; i--)
+    suffixMinimum[i] = Math.min(tickets[i]!.sequence, suffixMinimum[i + 1]!);
+
+  return (index: number, active: readonly string[], resources: readonly string[]) => {
+    const ticket = tickets[index]!;
+    const conflicts = (key: string) => (earliest.get(key) ?? Infinity) < ticket.sequence;
+
+    if (active.length && suffixMinimum[index + 1]! < ticket.sequence) {
+      if (conflicts(active[0]!)) failFifo(index);
+      checkLaterTickets(tickets, index, active);
+    }
+
+    if (active.some(conflicts)) failFifo(index);
+
+    if (participatesInFifo(ticket))
+      for (const key of resources) earliest.set(key, Math.min(earliest.get(key) ?? Infinity, ticket.sequence));
+  };
+}
+
 function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, currentTimeMs: number | null): void {
   ledgerRequire(
     ledger.tickets.length +
@@ -500,17 +560,20 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
     ledger.retirements.map((entry) => entry.retirement_id),
   );
 
-  const activeClaimsByTicket = new Map<
-    string,
-    (ClaimLeaseOrderingValue & {
-      readonly claim: CoordinationClaim;
-      readonly resourceKeys: readonly string[];
-    })[]
-  >();
+  type ActiveClaim = ClaimLeaseOrderingValue & {
+    readonly claim: CoordinationClaim;
+    readonly resourceKeys: readonly string[];
+  };
+
+  const ownership = new Map<string, { ids: Set<string>; exclusive: Set<string>; active: ActiveClaim[] }>();
 
   const tickets = new Map(
     ledger.tickets.map((ticket) => {
-      activeClaimsByTicket.set(ticket.ticket_id, []);
+      ownership.set(ticket.ticket_id, {
+        ids: new Set(ticket.claim_ids),
+        exclusive: new Set(ticket.exclusive_resources),
+        active: [],
+      });
 
       return [ticket.ticket_id, ticket];
     }),
@@ -520,12 +583,13 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
   ledger.claims.forEach((claim, index) => {
     const ticket = tickets.get(claim.ticket_id);
     ledgerRequire(ticket, 'CLAIM_TICKET_MISSING', `$.claims.${index}.ticket_id`, 'claim ticket is missing');
+    const scope = ownership.get(claim.ticket_id)!;
     ledgerRequire(
       ticket.work_id === claim.work_id &&
         claim.generation <= ticket.generation &&
         (claim.status !== 'active' ||
           (claim.generation === ticket.generation && claim.thread_id === ticket.thread_id)) &&
-        ticket.claim_ids.includes(claim.claim_id),
+        scope.ids.has(claim.claim_id),
       'CLAIM_AUTHORITY_INVALID',
       `$.claims.${index}`,
       'claim authority binding invalid',
@@ -541,7 +605,7 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
 
     if (claim.status === 'active') {
       ledgerRequire(
-        claim.resources.every((resource) => ticket.exclusive_resources.includes(resource)),
+        claim.resources.every((resource) => scope.exclusive.has(resource)),
         'ACTIVE_CLAIM_SCOPE_INVALID',
         `$.claims.${index}.resources`,
         'active claim exceeds ticket resource scope',
@@ -553,9 +617,7 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
     ledgerTimestamp(claim.renewed_at, `$.claims.${index}.renewed_at`);
 
     if (claim.status === 'active') {
-      const activeClaims = activeClaimsByTicket.get(claim.ticket_id);
-      ledgerRequire(activeClaims, 'CLAIM_TICKET_MISSING', `$.claims.${index}.ticket_id`, 'claim ticket is missing');
-      activeClaims.push({
+      scope.active.push({
         claim,
         resourceKeys,
         leaseExpiry,
@@ -565,6 +627,8 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
       });
     }
   });
+
+  const checkFifo = ticketFifoCheck(ledger.tickets);
 
   ledger.tickets.forEach((ticket, index) => {
     ledgerTimestamp(ticket.created_at, `$.tickets.${index}.created_at`);
@@ -607,10 +671,10 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
       `$.tickets.${index}.sequence`,
       'ticket sequence is outside ledger order',
     );
+    const { active: activeClaims, exclusive } = ownership.get(ticket.ticket_id)!;
     ledgerRequire(
-      [...ticket.active_resources, ...ticket.blocked_resources].every((resource) =>
-        ticket.exclusive_resources.includes(resource),
-      ),
+      ticket.active_resources.every((resource) => exclusive.has(resource)) &&
+        ticket.blocked_resources.every((resource) => exclusive.has(resource)),
       'TICKET_RESOURCE_SCOPE_INVALID',
       `$.tickets.${index}`,
       'ticket resources exceed exclusive scope',
@@ -626,13 +690,6 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
       'TICKET_CLAIM_BINDING_INVALID',
       `$.tickets.${index}.claim_ids`,
       'ticket references a claim owned by another ticket',
-    );
-    const activeClaims = activeClaimsByTicket.get(ticket.ticket_id);
-    ledgerRequire(
-      activeClaims,
-      'TICKET_CLAIM_MISSING',
-      `$.tickets.${index}.claim_ids`,
-      'ticket references a missing claim',
     );
     uniqueLedgerValues(
       activeClaims.flatMap((row) => row.resourceKeys),
@@ -684,23 +741,7 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
         );
     }
 
-    for (const key of activeResourceKeys) {
-      const earlier = ledger.tickets.find(
-        (candidate) =>
-          candidate.sequence < ticket.sequence &&
-          ['queued', 'active', 'ready_for_handoff'].includes(candidate.status) &&
-          [...candidate.active_resources, ...candidate.blocked_resources].some(
-            (claimed) => ledgerResourceKey(claimed, '$.tickets') === key,
-          ),
-      );
-
-      ledgerRequire(
-        !earlier,
-        'FIFO_VIOLATION',
-        `$.tickets.${index}.active_resources`,
-        'resource activation violates coordination FIFO',
-      );
-    }
+    checkFifo(index, activeResourceKeys, ticketResourceKeys);
   });
 
   const notices = new Map(ledger.notices.map((entry) => [String(entry.notice_id), entry]));
