@@ -6900,78 +6900,66 @@ async function renewRunLease(
   }
 }
 
+type RunConfig = import('../src/config/runtime-config.ts').AgentRuntimeConfig;
+
+type WorkItemSchema =
+  typeof import('../src/orchestration/workflow-session-reservation-contract.ts').workflowWorkItemSchema;
+
 async function readSelectedWorkItem(
   values: StandardRunOptions,
-  config: import('../src/config/runtime-config.ts').AgentRuntimeConfig,
+  config: RunConfig,
   pathProject: import('../src/config/project-context.ts').ProjectPathResolution,
   requestedIntake: LocalSessionIntake | null,
+  workflowWorkItemSchema: WorkItemSchema,
 ): Promise<WorkItem | undefined> {
-  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
-  const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts');
+  if (requestedIntake) return parseWorkflowWorkItem(workflowWorkItemSchema, requestedIntake.work_item);
+  const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
+  const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
 
-  let selectedWorkItem: WorkItem | undefined;
+  const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
+    pathProject.project_id,
+  ]);
 
-  if (requestedIntake) selectedWorkItem = parseWorkflowWorkItem(workflowWorkItemSchema, requestedIntake.work_item);
-  else {
-    const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
-    const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-    const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+  const selectionLedger = values.inspect
+    ? openConfiguredMastraSessionLedger(values.project_root, { config })
+    : openConfiguredMastraSessionLedger(values.project_root);
 
-    const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
-      pathProject.project_id,
-    ]);
+  if (!selectionLedger) return undefined;
 
-    const selectionLedger = values.inspect
-      ? openConfiguredMastraSessionLedger(values.project_root, { config })
-      : openConfiguredMastraSessionLedger(values.project_root);
+  return withWorkspaceDatabaseClose(
+    selectionLedger,
+    () => {
+      const work = selectionLedger.hostState.readHostStateSnapshot({
+        repository_id: project.repository_id,
+        project_ids: project.project_ids,
+        integrations_digest: project.integrations_digest,
+        work_id: values.work_id,
+      }).work;
 
-    if (selectionLedger) {
-      let selectionCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+      if (!work) return undefined;
 
-      try {
-        const work = selectionLedger.hostState.readHostStateSnapshot({
-          repository_id: project.repository_id,
-          project_ids: project.project_ids,
-          integrations_digest: project.integrations_digest,
-          work_id: values.work_id,
-        }).work;
+      const ref = work.artifacts.find(
+        (entry) => entry.artifact_id === 'local-session-intake' && entry.schema === 'VidaLocalSessionIntake/v1',
+      );
 
-        if (work) {
-          const ref = work.artifacts.find(
-            (entry) => entry.artifact_id === 'local-session-intake' && entry.schema === 'VidaLocalSessionIntake/v1',
-          );
+      if (!ref) fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake is missing.');
 
-          if (!ref) fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake is missing.');
+      const bytes = requireSafeRepositoryAccess(values.project_root).readBytes(ref.path, 'current selection intake');
 
-          const bytes = requireSafeRepositoryAccess(values.project_root).readBytes(
-            ref.path,
-            'current selection intake',
-          );
+      if (bytes.length > 32768 || digest(bytes) !== ref.sha256)
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake changed.');
+      const intakeValue: unknown = JSON.parse(bytes.toString('utf8'));
+      const selectedWorkItem = parseAdmittedIntakeWorkItem(workflowWorkItemSchema, intakeValue);
 
-          if (bytes.length > 32768 || digest(bytes) !== ref.sha256)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted intake changed.');
-          /** @type {unknown} */
-          const intakeValue: unknown = JSON.parse(bytes.toString('utf8'));
-          selectedWorkItem = parseAdmittedIntakeWorkItem(workflowWorkItemSchema, intakeValue);
+      if (canonicalJsonDigest(selectedWorkItem) !== work.binding.work_item_digest)
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted work item changed.');
 
-          if (canonicalJsonDigest(selectedWorkItem) !== work.binding.work_item_digest)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted work item changed.');
-        }
-      } catch (error) {
-        selectionCloseOutcome = { ok: false, error };
-        throw error;
-      } finally {
-        finishWorkspaceDatabaseClose(
-          selectionLedger,
-          selectionCloseOutcome,
-          (owner) => owner.close(),
-          'Run operation and owned ledger close both failed',
-        );
-      }
-    }
-  }
-
-  return selectedWorkItem;
+      return selectedWorkItem;
+    },
+    (owner) => owner.close(),
+    'Run operation and owned ledger close both failed',
+  );
 }
 
 async function runTaskSourceOperation(
@@ -7002,7 +6990,6 @@ async function requireCurrentRunInitialization(
   config: import('../src/config/runtime-config.ts').AgentRuntimeConfig,
   configDigest: string,
 ) {
-  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
   const { runtimePackageAccess } = await import('../src/config/runtime-config.ts');
 
@@ -7166,25 +7153,7 @@ function selectSpecialRun(args: string[]) {
   };
 }
 
-export async function run(args: string[] = process.argv.slice(2)) {
-  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
-  const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
-
-  const special = selectSpecialRun(args);
-
-  if (special?.unpinned) return special.execute();
-
-  if (!isBunRuntime) {
-    const { runPinnedBun } = await import('./bun.ts');
-
-    return runPinnedBun([fileURLToPath(import.meta.url), ...args], {
-      root: bundleRoot,
-      cwd: bundleRoot,
-    });
-  }
-
-  if (special) return special.execute();
-
+async function initializeRun(args: string[]) {
   const { checkManifest, readPin } = await import('./bun.ts');
   let values = parseArgs(args);
   // The pre-activation cutover directory is expected to exist when exporting
@@ -7192,10 +7161,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
   const selector = values.export_staged_witness ? null : activeSelector(values.project_root);
   assertNoActiveCutoverMaintenance(selector);
 
-  const { loadRuntimeConfig, runtimeConfigDigest, selectWorkflow } = await import('../src/config/runtime-config.ts');
+  const { loadRuntimeConfig, runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
 
-  const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts');
-  const { resolveSelectedProjectForRepositoryPath } = await import('../src/config/project-context.ts');
   const pin = readPin(bundleRoot);
   checkManifest(bundleRoot, pin);
 
@@ -7225,9 +7192,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected bundle differs from configured runtime.');
   const initialization = await requireCurrentRunInitialization(values, config, configDigest);
 
-  if (values.task_source_operation) return runTaskSourceOperation(values, initialization);
+  return { values, config, configDigest, initialization, selector };
+}
 
-  assertStandardRunOptions(values);
+async function selectedRunProject(values: StandardRunOptions, config: RunConfig) {
+  const { resolveSelectedProjectForRepositoryPath } = await import('../src/config/project-context.ts');
 
   if (values.projects.some((id) => !config.projects.some((project) => project.project_id === id)))
     fail('GAP-VIDA-RUN-CONTEXT-001', 'The project context is not bound to the requested identity.');
@@ -7241,8 +7210,23 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
   if (!values.projects.includes(pathProject.project_id))
     fail('GAP-VIDA-RUN-CONTEXT-001', 'The work path is outside the selected project context.');
+
+  return pathProject;
+}
+
+async function selectRunWorkflow(values: StandardRunOptions, config: RunConfig) {
+  const { selectWorkflow } = await import('../src/config/runtime-config.ts');
+  const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts');
+  const pathProject = await selectedRunProject(values, config);
   const requestedIntake = values.intake ? await readLocalSessionIntake(values.intake) : null;
-  const selectedWorkItem = await readSelectedWorkItem(values, config, pathProject, requestedIntake);
+
+  const selectedWorkItem = await readSelectedWorkItem(
+    values,
+    config,
+    pathProject,
+    requestedIntake,
+    workflowWorkItemSchema,
+  );
 
   const selectionBase = workflowSelectionBase(
     workflowWorkItemSchema,
@@ -7260,6 +7244,46 @@ export async function run(args: string[] = process.argv.slice(2)) {
     fail('GAP-VIDA-RUN-WORKFLOW-001', 'The requested workflow is not the configured workflow for this selection.');
   const activeWorkflow = config.workflows[values.workflow];
   requireRunValue(activeWorkflow, 'Configured workflow is unavailable for the selected run.');
+
+  return { pathProject, requestedIntake, selectionBase, activeWorkflow, workflowWorkItemSchema };
+}
+
+function shouldAdvanceCutoff(values: StandardRunOptions): boolean {
+  return (
+    !values.inspect &&
+    !values.issue_wave &&
+    !values.report &&
+    !values.correct &&
+    !values.prepare_assurance &&
+    !values.reconcile
+  );
+}
+
+export async function run(args: string[] = process.argv.slice(2)) {
+  const special = selectSpecialRun(args);
+
+  if (special?.unpinned) return special.execute();
+
+  if (!isBunRuntime) {
+    const { runPinnedBun } = await import('./bun.ts');
+
+    return runPinnedBun([fileURLToPath(import.meta.url), ...args], {
+      root: bundleRoot,
+      cwd: bundleRoot,
+    });
+  }
+
+  if (special) return special.execute();
+
+  const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
+  const { values, config, configDigest, initialization, selector } = await initializeRun(args);
+
+  if (values.task_source_operation) return runTaskSourceOperation(values, initialization);
+
+  assertStandardRunOptions(values);
+
+  const { pathProject, requestedIntake, selectionBase, activeWorkflow, workflowWorkItemSchema } =
+    await selectRunWorkflow(values, config);
 
   if (values.export_staged_witness) return exportStagedWitness(values, config, selectionBase, pathProject);
 
@@ -7293,15 +7317,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
     if (prepared) return prepared;
   }
 
-  if (
-    !values.inspect &&
-    !values.issue_wave &&
-    !values.report &&
-    !values.correct &&
-    !values.prepare_assurance &&
-    !values.reconcile
-  )
-    await advanceCutoff(selector, values);
+  if (shouldAdvanceCutoff(values)) await advanceCutoff(selector, values);
   {
     const { parseSessionBridgeObservation, sessionBridgeRunId } =
       await import('../src/orchestration/mastra-session-bridge-contract.ts');
