@@ -103,6 +103,7 @@ test('readonly terminal refuses foreign parent, active thread and unrelated brie
     before = subject.snapshot();
 
   for (const patch of [
+    { status: 'failed' },
     { parentThreadId: 'other-parent' },
     { activeRunId: 'still-running' },
     { pendingRequestCount: 1 },
@@ -118,6 +119,61 @@ test('readonly terminal refuses foreign parent, active thread and unrelated brie
   subject.rewrite('currentThread', json(subject.threadRead));
   subject.rewrite('frozenBrief', '# Unrelated substituted brief\n');
   await assert.rejects(run(subject.args('inspect')), /brief/);
+  expect(subject.snapshot()).toEqual(before);
+});
+
+for (const [name, historyInput, pattern, replacement] of [
+  ['wrong attempt', true, /attempt1/, 'attempt 10'],
+  ['fractional attempt', true, /attempt1/, 'attempt 1.5'],
+  ['grouped attempt', false, /attempt1/, 'attempt 1,000'],
+  ['wrong action', true, /action /, 'action foreign-'],
+] as const) {
+  test('readonly terminal refuses frozen input with ' + name, async () => {
+    const subject = readonlyFixture('completed', historyInput),
+      before = subject.snapshot(),
+      history = readFileSync(path.join(subject.f.root, subject.base.evidence.frozenBrief.path), 'utf8');
+
+    subject.rewrite('frozenBrief', history.replace(pattern, replacement));
+    await assert.rejects(run(subject.args('inspect')), /brief/);
+    expect(subject.snapshot()).toEqual(before);
+  });
+}
+
+test('readonly terminal refuses matching empty dispatch identifiers', async () => {
+  const subject = readonlyFixture(),
+    before = subject.snapshot(),
+    dispatch = record<unknown>(
+      JSON.parse(readFileSync(path.join(subject.f.root, subject.base.evidence.originalDispatch.path), 'utf8')),
+    );
+
+  subject.rewrite('originalDispatch', json({ ...dispatch, taskId: '' }));
+  subject.rewrite('currentTask', json({ ...subject.task, taskId: '' }));
+  await assert.rejects(run(subject.args('inspect')), /provenance/);
+  expect(subject.snapshot()).toEqual(before);
+});
+
+test('readonly terminal refuses truncated final content', async () => {
+  const subject = readonlyFixture(),
+    before = subject.snapshot();
+
+  subject.rewrite(
+    'currentThread',
+    json({
+      ...subject.threadRead,
+      items: subject.threadRead.items.map((item) => ({ ...item, textTruncated: true })),
+    }),
+  );
+  await assert.rejects(run(subject.args('inspect')), /final content/);
+  expect(subject.snapshot()).toEqual(before);
+
+  subject.rewrite(
+    'currentThread',
+    json({
+      ...subject.threadRead,
+      items: [...subject.threadRead.items, { ...subject.threadRead.items[0], text: 'later result' }],
+    }),
+  );
+  await assert.rejects(run(subject.args('inspect')), /final content/);
   expect(subject.snapshot()).toEqual(before);
 });
 

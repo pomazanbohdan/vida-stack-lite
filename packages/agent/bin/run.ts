@@ -2372,9 +2372,26 @@ function parseTerminalOwnerEvidenceJson(bytes: Uint8Array, label: string): Canon
   }
 }
 
+function matchesTerminalReadonlyBrief(
+  text: string,
+  issueId: string,
+  actionId: string,
+  workId: string,
+  attempt: number,
+) {
+  const attempts = /\battempt(?:\s*[:=])?\s*(\d+)(?=[.,;]?(?:\s|$))/gi;
+  const match = attempts.exec(text);
+
+  if (match?.[1] !== String(attempt) || attempts.test(text)) return false;
+
+  const tokens = new Set(text.match(/[\w-]+(?:\.[\w-]+)*/g));
+
+  return tokens.has(issueId) && tokens.has(actionId) && tokens.has(workId);
+}
+
 function requireTerminalReadonlyFrozenBrief(
   text: string,
-  input: { readonly identity: WorkIdentity; readonly nativeSessionHandle: string },
+  input: { readonly identity: WorkIdentity; readonly nativeSessionHandle: string; readonly attempt: number },
   issueId: string,
   actionId: string,
   dispatch: Record<string, CanonicalJsonValue>,
@@ -2386,9 +2403,7 @@ function requireTerminalReadonlyFrozenBrief(
   } catch {
     if (
       !text.startsWith('# Actual issued bounded synthesis') ||
-      !text.includes(issueId) ||
-      !text.includes(actionId) ||
-      !text.includes(input.identity.work_id)
+      !matchesTerminalReadonlyBrief(text, issueId, actionId, input.identity.work_id, input.attempt)
     )
       throw Error('Frozen readonly brief does not bind the original issue, action and work');
 
@@ -2420,13 +2435,73 @@ function requireTerminalReadonlyFrozenBrief(
     historyThread.activeRunId !== null ||
     value.hasMore !== false ||
     messages.length !== 1 ||
-    !messages[0]!.text.includes(issueId) ||
-    !messages[0]!.text.includes(input.identity.work_id) ||
-    !/attempt\s*1/i.test(messages[0]!.text)
+    !matchesTerminalReadonlyBrief(messages[0]!.text, issueId, actionId, input.identity.work_id, input.attempt)
   )
     throw Error('Frozen readonly user brief is not the complete issued thread input');
 
   return messages[0]!.text;
+}
+
+type TerminalReadonlyRecord = Record<string, CanonicalJsonValue>;
+
+function matchesTerminalReadonlyDispatch(launch: TerminalReadonlyRecord, status: TerminalReadonlyRecord) {
+  return ['taskId', 'childThreadId', 'childRunId', 'childNodeId', 'providerInstanceId'].every(
+    (key) => isString(launch[key]) && launch[key].trim().length > 0 && status[key] === launch[key],
+  );
+}
+
+function isTerminalReadonlyResult(status: TerminalReadonlyRecord) {
+  return (
+    isString(status.status) &&
+    ['completed', 'failed', 'stopped', 'cancelled'].includes(status.status) &&
+    status.latestTerminalStatus === status.status &&
+    status.workState === 'result_available' &&
+    status.hasPendingChildRuns === false &&
+    status.hasPendingQuestion === false &&
+    status.pendingApproval === null &&
+    status.waitTimedOut === false
+  );
+}
+
+function matchesTerminalReadonlyThread(
+  thread: TerminalReadonlyRecord,
+  launch: TerminalReadonlyRecord,
+  status: TerminalReadonlyRecord,
+  parent: string,
+) {
+  return (
+    thread.threadId === launch.childThreadId &&
+    thread.parentThreadId === parent &&
+    thread.latestRunId === launch.childRunId &&
+    thread.providerInstanceId === launch.providerInstanceId &&
+    thread.model === status.model &&
+    thread.status === status.status &&
+    thread.activeRunId === null &&
+    thread.pendingRequestCount === 0
+  );
+}
+
+function hasTerminalReadonlyContent(threadRead: CanonicalJsonValue, status: TerminalReadonlyRecord) {
+  if (
+    !isRecord(threadRead) ||
+    threadRead.hasMore !== false ||
+    !Array.isArray(threadRead.items) ||
+    !isString(status.summary) ||
+    !status.summary.length
+  )
+    return false;
+
+  const items: CanonicalJsonValue[] = threadRead.items;
+
+  const final = items.findLast(
+    (item) => isRecord(item) && item.runId === status.childRunId && item.type === 'assistant_message',
+  );
+
+  return (
+    isRecord(final) &&
+    (final.textTruncated === undefined || final.textTruncated === false) &&
+    final.text === status.summary
+  );
 }
 
 function requireTerminalReadonlyProvenance(
@@ -2441,7 +2516,7 @@ function requireTerminalReadonlyProvenance(
     readonly nativeSessionHandle: string;
     readonly originalConfigDigest: string;
     readonly originalConfig: import('../src/config/runtime-config.js').AgentRuntimeConfig;
-    readonly journal: import('../src/orchestration/persistent-session-handoff.js').MastraSessionLedgerSnapshot;
+    readonly items: readonly import('../src/orchestration/persistent-session-handoff.js').MastraLedgerItem[];
     readonly configuredReadonlyAssignment: typeof import('../src/orchestration/final-assurance.js').configuredReadonlyAssignment;
     readonly parseRequest: (
       value: unknown,
@@ -2453,8 +2528,7 @@ function requireTerminalReadonlyProvenance(
     action = issue.action,
     launch = isRecord(dispatch) ? dispatch : {},
     status = isRecord(task) ? task : {},
-    thread = isRecord(threadRead) && isRecord(threadRead.thread) ? threadRead.thread : {},
-    items = isRecord(threadRead) && Array.isArray(threadRead.items) ? threadRead.items : [];
+    thread = isRecord(threadRead) && isRecord(threadRead.thread) ? threadRead.thread : {};
 
   if (
     !isString(issue.issue_id) ||
@@ -2490,10 +2564,9 @@ function requireTerminalReadonlyProvenance(
   )
     throw Error('Original readonly action differs from its native request');
 
-  const originalItem = [
-    ...input.journal.state.completed.flatMap((wave) => wave.items),
-    ...input.journal.state.items,
-  ].filter((item) => item.issue_id === issue.issue_id && item.request.action_id === request.action_id);
+  const originalItem = input.items.filter(
+    (item) => item.issue_id === issue.issue_id && item.request.action_id === request.action_id,
+  );
 
   if (
     originalItem.length !== 1 ||
@@ -2519,54 +2592,17 @@ function requireTerminalReadonlyProvenance(
     throw Error('Original readonly egress policy differs');
 
   if (
-    !isString(launch.taskId) ||
-    !isString(launch.childThreadId) ||
-    !isString(launch.childRunId) ||
-    !isString(launch.childNodeId) ||
-    !isString(launch.providerInstanceId) ||
-    status.taskId !== launch.taskId ||
-    status.childThreadId !== launch.childThreadId ||
-    status.childRunId !== launch.childRunId ||
-    status.childNodeId !== launch.childNodeId ||
-    status.providerInstanceId !== launch.providerInstanceId ||
+    !matchesTerminalReadonlyDispatch(launch, status) ||
+    !isString(action.model) ||
+    !action.model.trim() ||
     status.model !== action.model ||
-    !isString(status.status) ||
-    !['completed', 'failed', 'stopped', 'cancelled'].includes(status.status) ||
-    status.workState !== 'result_available' ||
-    status.hasPendingChildRuns !== false ||
     status.latestTerminalRunId !== launch.childRunId ||
-    !isString(status.latestTerminalStatus) ||
-    !['completed', 'failed', 'stopped', 'cancelled'].includes(status.latestTerminalStatus) ||
-    status.latestTerminalStatus !== status.status ||
-    status.hasPendingQuestion !== false ||
-    status.pendingApproval !== null ||
-    status.waitTimedOut !== false ||
-    !isString(status.summary) ||
-    status.summary.length === 0 ||
-    thread.threadId !== launch.childThreadId ||
-    thread.parentThreadId !== input.nativeSessionHandle ||
-    thread.latestRunId !== launch.childRunId ||
-    thread.providerInstanceId !== launch.providerInstanceId ||
-    thread.model !== action.model ||
-    !isString(thread.status) ||
-    !['completed', 'failed', 'stopped', 'cancelled'].includes(thread.status) ||
-    thread.activeRunId !== null ||
-    thread.pendingRequestCount !== 0 ||
-    !isRecord(threadRead) ||
-    threadRead.hasMore !== false ||
-    !items.some(
-      (item) =>
-        isRecord(item) &&
-        item.runId === launch.childRunId &&
-        item.type === 'assistant_message' &&
-        isString(item.text) &&
-        item.text === status.summary,
-    )
+    !isTerminalReadonlyResult(status) ||
+    !matchesTerminalReadonlyThread(thread, launch, status, input.nativeSessionHandle) ||
+    !hasTerminalReadonlyContent(threadRead, status)
   )
     throw Error('Current builtin terminal task/thread provenance differs or lacks final content');
 
-  if (!isString(issue.issue_id) || !isRecord(action) || !isString(action.action_id) || !isString(request.action_id))
-    throw Error('Original readonly issue binding or configured rights differ');
   const resolvedIssueId = issue.issue_id;
   const resolvedActionId = action.action_id;
   const resolvedRequestActionId = request.action_id;
@@ -4389,7 +4425,7 @@ async function releaseTerminalOwner(args: string[]) {
     const allItems = [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items],
       scopes = [...new Set(allItems.map((item) => item.request.scope_digest))];
 
-    if (!scopes.length || scopes.length !== 1) throw Error('Terminal owner journal scope is missing or mixed');
+    if (scopes.length !== 1) throw Error('Terminal owner journal scope is missing or mixed');
 
     const resumeStatus = allItems.some((item) => item.issue_id !== null && item.observation === null)
       ? 'issued_outcome_uncertain'
@@ -4403,7 +4439,8 @@ async function releaseTerminalOwner(args: string[]) {
       resume_status: resumeStatus,
     };
 
-    let engineSnapshot: RunSessionSnapshot | undefined,
+    let readEngine: ((config: typeof currentConfig) => RunSessionSnapshot | null) | undefined,
+      engineSnapshot: RunSessionSnapshot | undefined,
       verifiedCurrentSource: import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot | undefined,
       sourceEvidence:
         | {
@@ -4419,7 +4456,7 @@ async function releaseTerminalOwner(args: string[]) {
       engineBinding: string | null = null,
       authorityBinding: string;
 
-    const evidenceRefs: { readonly path: string; readonly bytes: Buffer }[] = [];
+    const evidenceRefs: { readonly path: string; readonly bytes: Buffer; readonly sha256: string }[] = [];
 
     if (request.kind === 'corrective_source_frontier' || request.kind === 'ordinary_completed_writer_failed_test') {
       if (work.binding.config_digest !== currentConfigDigest || originalConfigDigest !== currentConfigDigest)
@@ -4487,7 +4524,6 @@ async function releaseTerminalOwner(args: string[]) {
         context = { work_id: identity.work_id, attempt: request.attempt, scope_digest: scopes[0]! },
         readerBinding = {
           repositoryRoot: root,
-          config: currentConfig,
           selection,
           context,
           workflowId: work.binding.workflow_id,
@@ -4497,7 +4533,8 @@ async function releaseTerminalOwner(args: string[]) {
         },
         reader = await import('../src/orchestration/session-engine-snapshot.ts');
 
-      engineSnapshot = reader.readSessionEngineSnapshot(readerBinding) ?? undefined;
+      readEngine = (config) => reader.readSessionEngineSnapshot({ ...readerBinding, config });
+      engineSnapshot = readEngine(currentConfig) ?? undefined;
 
       if (!engineSnapshot) throw Error('Corrective terminal persisted engine snapshot is missing');
       engineBinding = digestJson(engineSnapshot);
@@ -4522,7 +4559,7 @@ async function releaseTerminalOwner(args: string[]) {
         const bytes = access.readCapturedBytes(ref.path, label, 1024 * 1024);
 
         if (digest(bytes) !== ref.sha256) throw Error(`${label} bytes or digest differ`);
-        evidenceRefs.push({ path: ref.path, bytes });
+        evidenceRefs.push({ path: ref.path, bytes, sha256: ref.sha256 });
 
         return bytes;
       };
@@ -4548,7 +4585,7 @@ async function releaseTerminalOwner(args: string[]) {
             nativeSessionHandle,
             originalConfigDigest,
             originalConfig,
-            journal: journalSnapshot,
+            items: allItems,
             configuredReadonlyAssignment,
             parseRequest: parseSessionBridgeRequest,
             digestJson,
@@ -4556,9 +4593,7 @@ async function releaseTerminalOwner(args: string[]) {
         );
 
       terminalIssue = { action_id: provenance.actionId, issue_id: provenance.issueId };
-      evidenceBinding = digestJson(
-        evidenceRefs.map(({ path: refPath, bytes }) => ({ path: refPath, sha256: digest(bytes) })),
-      );
+      evidenceBinding = digestJson(evidenceRefs.map(({ path: refPath, sha256 }) => ({ path: refPath, sha256 })));
       authorityBinding = provenance.binding;
     }
 
@@ -4718,41 +4753,10 @@ async function releaseTerminalOwner(args: string[]) {
     )
       throw Error('Terminal owner current configuration or accepted authority changed before CAS');
 
-    if (request.kind === 'corrective_source_frontier' || request.kind === 'ordinary_completed_writer_failed_test') {
-      const freshEngine = (await import('../src/orchestration/session-engine-snapshot.ts')).readSessionEngineSnapshot({
-        repositoryRoot: root,
-        config: freshConfig,
-        selection: {
-          team: work.binding.team_id,
-          kind: (
-            await import('../src/orchestration/workflow-session-reservation-contract.ts')
-          ).workflowWorkItemSchema.parse(intake.work_item).canonical_kind,
-          intent: (
-            await import('../src/orchestration/workflow-session-reservation-contract.ts')
-          ).workflowWorkItemSchema.parse(intake.work_item).intent,
-          project: (
-            await import('../src/orchestration/workflow-session-reservation-contract.ts')
-          ).workflowWorkItemSchema.parse(intake.work_item).project_id,
-          risk_flags: [
-            ...(
-              await import('../src/orchestration/workflow-session-reservation-contract.ts')
-            ).workflowWorkItemSchema.parse(intake.work_item).risk_flags,
-          ],
-          labels: [
-            ...(
-              await import('../src/orchestration/workflow-session-reservation-contract.ts')
-            ).workflowWorkItemSchema.parse(intake.work_item).labels,
-          ],
-        },
-        context: { work_id: identity.work_id, attempt: request.attempt, scope_digest: scopes[0]! },
-        workflowId: work.binding.workflow_id,
-        runId: journal.state.run_id,
-        lifecycleRisk: work.lifecycle.risk,
-        correctiveExecution: journal.state.corrective_execution ?? undefined,
-      });
+    if (readEngine) {
+      const freshEngine = readEngine(freshConfig);
 
-      if (digestJson(freshEngine) !== digestJson(engineSnapshot))
-        throw Error('Terminal owner persisted engine changed before CAS');
+      if (digestJson(freshEngine) !== engineBinding) throw Error('Terminal owner persisted engine changed before CAS');
     }
 
     const result = suspendTerminalOwnerWork(suspension, requestDigest);
