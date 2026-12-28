@@ -452,6 +452,7 @@ import {
   assertRetiredSourceCaptureRetryDigest,
   decodeStoppedSourceCaptureRetryRecord,
   decodeStoppedSourceCaptureStoredRow,
+  stoppedCaptureReceiptSchema,
   deliveredWorkRepairRetainedReceiptMatchesBranch,
   isFailedPrewriterRecoveryReceiptValue,
   parseRetiredSourceCaptureReceipt,
@@ -471,7 +472,7 @@ import { sha256Hex, SHA256_HEX, hasPositiveStateVersionFields } from './contract
 
 function stoppedSourceRelease(
   ledger: CoordinationLedger,
-  record: Readonly<ReturnType<typeof decodeStoppedSourceCaptureRetryRecord>>,
+  record: StoppedSourceCaptureReceiptRecord,
   actionId: string,
   publishing = false,
 ) {
@@ -20113,6 +20114,22 @@ export class HostStateStore {
       .deferred();
   }
 
+  #assertStoppedCaptureVersions(record: StoppedSourceCaptureReceiptRecord): void {
+    const { expectedWork, expectedJournal } = record.request;
+    const journal = record.original_journal;
+    requireState(
+      validGateVersion(expectedWork) &&
+        sameJson(version(record.original_work), expectedWork) &&
+        isPlainRecord(expectedJournal) &&
+        hasPositiveStateVersionFields(expectedJournal) &&
+        isPlainRecord(journal.version) &&
+        journal.version.revision === expectedJournal.revision &&
+        journal.version.digest === expectedJournal.digest &&
+        canonicalJsonDigest(journal.state) === expectedJournal.digest,
+      'stopped-source capture receipt versions differ; history remains retained and fenced',
+    );
+  }
+
   #assertStoppedCaptureOrigin(
     record: StoppedSourceCaptureReceiptRecord,
     identity: WorkIdentity,
@@ -20132,6 +20149,7 @@ export class HostStateStore {
         journal.run_id === work.execution?.run_id,
       'stopped-source capture receipt binding differs; history remains retained and fenced',
     );
+    this.#assertStoppedCaptureVersions(record);
   }
 
   #readStoppedSourceCaptureRecord(
@@ -21741,18 +21759,11 @@ export class HostStateStore {
     request: StoppedCaptureInput,
     requestDigest: string,
     observation: StoppedObservation,
-    presenceCandidate: boolean,
     verifyCurrent: () => void,
   ): HostStateSnapshot {
-    const record = decodeStoppedSourceCaptureRetryRecord(
-      existing.payload,
-      existing.digest,
-      requestDigest,
-      presenceCandidate,
-      request,
-      request.candidateSnapshot,
-    );
+    const record = decodeStoppedSourceCaptureRetryRecord(existing.payload, existing.digest, requestDigest, request);
 
+    this.#assertStoppedCaptureOrigin(record, request.identity, request.attempt);
     requireSynchronousVerification(verifyCurrent(), 'stopped Source proof must finish synchronously');
     const current = this.#read(request.identity);
     requireState(
@@ -21841,7 +21852,6 @@ export class HostStateStore {
     const observation = stoppedCaptureObservation(input, verifyCurrent);
     const candidateSnapshot = input.candidateSnapshot;
     validateStoppedCandidate(candidateSnapshot);
-    const presenceCandidate = candidateSnapshot.schema !== 'UnverifiedSourceSnapshot/v1';
     const requestDigest = sha256Hex(sourceCaptureRequestJson(request));
 
     return this.#transactionWithProducerFence(() => {
@@ -21857,14 +21867,7 @@ export class HostStateStore {
         .get(this.#workspaceId, input.identity.work_id, input.attempt, observation.action_id);
 
       if (existing)
-        return this.#retryStoppedSourceCapture(
-          existing,
-          request,
-          requestDigest,
-          observation,
-          presenceCandidate,
-          verifyCurrent,
-        );
+        return this.#retryStoppedSourceCapture(existing, request, requestDigest, observation, verifyCurrent);
 
       const before = this.#read(input.identity);
       const { work, ledger, lease } = stoppedCaptureOwner(before, input);
@@ -21971,12 +21974,7 @@ export class HostStateStore {
       );
 
       const record = {
-        schema:
-          input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1'
-            ? 'StoppedSourceCaptureReceipt/v3'
-            : presenceCandidate
-              ? 'StoppedSourceCaptureReceipt/v2'
-              : 'StoppedSourceCaptureReceipt/v1',
+        schema: stoppedCaptureReceiptSchema(input.candidateSnapshot),
         request_digest: requestDigest,
         request,
         original_work: before.work,

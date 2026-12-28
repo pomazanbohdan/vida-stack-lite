@@ -36,16 +36,9 @@ import { sha256Hex, hasPositiveStateVersionFields } from '../contracts/check-pri
  *   receipt digest differs; history remains retained and fenced'. The
  *   snapshot() canonical-freeze wrapper stays in host-state after the
  *   boundary decode, preserving the legacy evaluation order.
- * - Site 17 (stopped-source capture retry): the existing-row branch of
- *   `captureStoppedSourceObservation` parsed the stored receipt and ran one
- *   requireState conjunction in this order: schema-version selection
- *   (v3/v2/v1 from the caller's candidate snapshot schema and the presence
- *   candidate flag), stored column digest cross-check, request digest
- *   cross-check, then the presence-candidate request and candidate snapshot
- *   equality checks. One message: 'stopped-source capture retry differs'.
- *   The conjunction moves verbatim; short-circuit order is preserved, and
- *   the record stays consumable by the host-state retry bookkeeping that
- *   follows.
+ * - Site 17 verifies a stopped-source retry against the frozen request and
+ *   candidate for every receipt schema. Host checks the original work and
+ *   journal before invoking the caller's verifier.
  * - Site 18 (retired-source capture retry): the existing-row branch of
  *   `captureRetiredSourceObservation` parsed the stored receipt, then read
  *   the current snapshot and the journal row before a two-check
@@ -177,15 +170,11 @@ export function sourceCaptureRequestJson(value: unknown, depth = 0): string {
   );
 }
 
-/**
- * Verbatim migration of the host-state owner-named stopped-source capture
- * receipt shape guard (site 16): the same conditions in the same order, the
- * same single message, thrown as the same HostStateError.
- */
-function assertStoppedSourceCaptureReceiptRecord(value: unknown): asserts value is StoppedSourceCaptureReceiptRecord {
+function assertStoppedSourceCaptureReceiptRecord(
+  value: ReturnType<typeof parseStoredRecord>,
+): asserts value is StoppedSourceCaptureReceiptRecord {
   requireReceiptBoundaryState(
-    isPlainRecord(value) &&
-      isStringValue(value.schema) &&
+    isStringValue(value.schema) &&
       isStringValue(value.request_digest) &&
       isPlainRecord(value.request) &&
       isPlainRecord(value.request.observation) &&
@@ -265,7 +254,6 @@ export function deliveredWorkRepairRetainedReceiptMatchesBranch(payload: string,
 export function decodeStoppedSourceCaptureStoredRow(payload: string, digest: string) {
   const recordValue = parseStoredRecord(payload, 'stopped-source capture receipt');
 
-  // oxlint-disable-next-line anti-slop/no-known-value-widening -- the owner-named guard accepts the parsed stored receipt as unknown and establishes its contract field by field inside the guard; the call-site argument is the parse result by design (B-E18d byte-exact scope).
   assertStoppedSourceCaptureReceiptRecord(recordValue);
   const record = recordValue;
 
@@ -278,41 +266,31 @@ export function decodeStoppedSourceCaptureStoredRow(payload: string, digest: str
   return { record, digest };
 }
 
-/**
- * Site 17 (stopped-source capture retry): parse with the legacy label, then
- * the legacy retry conjunction verbatim in the legacy order - schema-version
- * selection from the caller's candidate snapshot schema and presence
- * candidate flag, stored column digest, request digest, then the
- * presence-candidate request and candidate snapshot equality checks - under
- * the legacy single message. Short-circuit order is preserved; the decoded
- * record stays consumable by the caller's retry bookkeeping.
- */
+export function stoppedCaptureReceiptSchema(candidate: { readonly schema: string }): string {
+  if (candidate.schema === 'StoppedSourceDriftCandidate/v1') return 'StoppedSourceCaptureReceipt/v3';
+
+  return candidate.schema === 'UnverifiedSourceSnapshot/v1'
+    ? 'StoppedSourceCaptureReceipt/v1'
+    : 'StoppedSourceCaptureReceipt/v2';
+}
+
 export function decodeStoppedSourceCaptureRetryRecord(
   payload: string,
   existingDigest: string,
   requestDigest: string,
-  presenceCandidate: boolean,
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- the legacy retry compared the stored record.request against the caller's canonical request image via sameJson; no domain type exists at the boundary without importing host-state's inline request shape, so the byte-exact migration keeps the unknown comparison.
-  request: unknown,
-  candidateSnapshot: { readonly schema: string },
-  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the parsed stored receipt stays an unknown-valued record for the caller's retry bookkeeping (B-E18d byte-exact scope).
-): Record<string, unknown> {
+  request: { readonly candidateSnapshot: { readonly schema: string } },
+): StoppedSourceCaptureReceiptRecord {
   const record = parseStoredRecord(payload, 'stopped-source capture receipt');
 
   requireReceiptBoundaryState(
-    record.schema ===
-      (candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1'
-        ? 'StoppedSourceCaptureReceipt/v3'
-        : presenceCandidate
-          ? 'StoppedSourceCaptureReceipt/v2'
-          : 'StoppedSourceCaptureReceipt/v1') &&
+    record.schema === stoppedCaptureReceiptSchema(request.candidateSnapshot) &&
       sourceCaptureRecord(record).digest === existingDigest &&
       record.request_digest === requestDigest &&
-      (!presenceCandidate ||
-        (sameJson(record.request, request, sourceCaptureRequestJson) &&
-          sameJson(record.candidate_snapshot, candidateSnapshot, coordinationComponentJson))),
+      sameJson(record.request, request, sourceCaptureRequestJson) &&
+      sameJson(record.candidate_snapshot, request.candidateSnapshot, coordinationComponentJson),
     'stopped-source capture retry differs',
   );
+  assertStoppedSourceCaptureReceiptRecord(record);
 
   return record;
 }

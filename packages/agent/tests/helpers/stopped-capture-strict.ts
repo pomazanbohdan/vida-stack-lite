@@ -520,31 +520,74 @@ const bindSnapshot = async () => {
             'stopped-source capture receipt binding differs',
           );
         }
+      } finally {
+        active.exec('ROLLBACK TO misplaced_capture; RELEASE misplaced_capture');
+      }
 
+      const original = sourceCaptureRecord(receipt);
+
+      const updateReceipt = db.query(
+        'UPDATE agent_host_stopped_source_capture SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
+      );
+
+      const replaceReceipt = (encoded: typeof original) => {
+        expect(
+          updateReceipt.run(encoded.payload, encoded.digest, f.workspace, identity.work_id, attempt, actionId).changes,
+        ).toBe(1);
+      };
+
+      let verifiedRetries = 0;
+
+      const retry = () =>
+        f.store.captureStoppedSourceObservation({
+          ...c.operation,
+          candidateSnapshot: ownedCandidate,
+          verifyCurrent: () => {
+            verifiedRetries++;
+            c.verifyCurrent();
+          },
+        });
+
+      try {
         const work = receipt.original_work;
         const journal = receipt.original_journal;
 
         if (!isRecord(work) || !isRecord(work.binding) || !isRecord(journal) || !isRecord(journal.state))
           throw new Error('Missing captured work or journal');
 
-        const update = active.query(
-          'UPDATE agent_host_stopped_source_capture SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
-        );
-
         for (const change of [
+          { original_journal: { ...journal, state: { ...journal.state, work_id: 'foreign' } } },
           { original_work: { ...work, workspace_id: 'foreign' } },
           { original_work: { ...work, binding: { ...work.binding, repository_id: 'foreign' } } },
           { original_journal: { ...journal, state: { ...journal.state, attempt: attempt + 1 } } },
           { original_journal: { ...journal, state: { ...journal.state, run_id: 'foreign' } } },
         ]) {
-          const foreign = sourceCaptureRecord({ ...receipt, ...change });
-          expect(
-            update.run(foreign.payload, foreign.digest, f.workspace, identity.work_id, attempt, actionId).changes,
-          ).toBe(1);
+          replaceReceipt(sourceCaptureRecord({ ...receipt, ...change }));
           expect(() => read(identity, attempt, actionId)).toThrow('stopped-source capture receipt binding differs');
+          expect(retry).toThrow('stopped-source capture receipt binding differs');
         }
+
+        for (const change of [
+          { original_work: { ...work, revision: 0 } },
+          { original_journal: { ...journal, version: { ...c.operation.expectedJournal, revision: 0 } } },
+          { original_journal: { ...journal, state: { ...journal.state, items: [] } } },
+        ]) {
+          replaceReceipt(sourceCaptureRecord({ ...receipt, ...change }));
+          expect(() => read(identity, attempt, actionId)).toThrow('stopped-source capture receipt versions differ');
+          expect(retry).toThrow('stopped-source capture receipt versions differ');
+        }
+
+        for (const change of [
+          { request: { ...receipt.request, attempt: attempt + 1 } },
+          { candidate_snapshot: c.operation.candidateSnapshot },
+        ]) {
+          replaceReceipt(sourceCaptureRecord({ ...receipt, ...change }));
+          expect(retry).toThrow('stopped-source capture retry differs');
+        }
+
+        expect(verifiedRetries).toBe(0);
       } finally {
-        active.exec('ROLLBACK TO misplaced_capture; RELEASE misplaced_capture');
+        replaceReceipt(original);
       }
 
       expect(read(identity, attempt + 1, actionId)).toBeNull();
@@ -552,12 +595,8 @@ const bindSnapshot = async () => {
         'stopped-source capture receipt binding differs',
       );
 
-      const repeated = f.store.captureStoppedSourceObservation({
-        ...c.operation,
-        candidateSnapshot: ownedCandidate,
-        verifyCurrent: c.verifyCurrent,
-      });
-
+      const repeated = retry();
+      expect(verifiedRetries).toBe(1);
       expect(repeated.workVersion).toEqual(result.workVersion);
       expect(repeated.work).toEqual(result.work);
     } finally {
