@@ -11,6 +11,7 @@ import { selectWorkflow, type AgentRuntimeConfig, type WorkItemSelection } from 
 import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
 import { isDeepStrictEqual } from 'node:util';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { isNonEmptyString } from '../contracts/run-stage-predicates.js';
 import { sha256Hex } from '../contracts/check-primitives.js';
 
 /**
@@ -611,8 +612,7 @@ export function readAdmittedSessionIntakeForWork(
 
   requireIntakeBoundaryExecution(
     canonicalJsonDigest(workItem) === work.binding.work_item_digest &&
-      isStringValue(nativeSessionHandle) &&
-      nativeSessionHandle.length > 0 &&
+      isNonEmptyString(nativeSessionHandle) &&
       unknownArray(runtimeCodePaths) &&
       isAdmittedRuntimeInventory(runtimeCodePaths),
     admittedIdentityError,
@@ -621,8 +621,7 @@ export function readAdmittedSessionIntakeForWork(
   const sourceAuthorizationPath: unknown = parsedIntake.source_authorization_path;
 
   requireIntakeBoundaryExecution(
-    sourceAuthorizationPath === undefined ||
-      (isStringValue(sourceAuthorizationPath) && sourceAuthorizationPath.length > 0),
+    sourceAuthorizationPath === undefined || isNonEmptyString(sourceAuthorizationPath),
     'admitted local session intake Source authorization path is invalid',
   );
 
