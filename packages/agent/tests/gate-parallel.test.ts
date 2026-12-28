@@ -270,18 +270,35 @@ test('failed staged worker stops dispatch and waits for active peers', async () 
 test('staged rebind splits profile cases from the complement without splitting the delivery canary', () => {
   const file = 'tests/runtime-config-rebind.test.ts';
   const suite = 'packages/agent/' + file;
-  expect(taskShardJobs(suite, '1')).toBe(1);
-  expect(taskShardJobs(suite, '8')).toBe(2);
-  const units = taskUnits(path.resolve(import.meta.dirname, '..'), file);
-  expect(units).toHaveLength(2);
+  const root = path.resolve(import.meta.dirname, '..');
+  expect(taskUnits(root, file)).toEqual(taskUnits(root, file, 2));
 
-  const patterns = units.map((unit) => new RegExp(unit.pattern!));
-  const selection = (title: string) => patterns.map((pattern) => pattern.test(title));
+  for (const requested of [1, 2, 3, 4, 8]) {
+    const jobs = taskShardJobs(suite, String(requested));
+    expect(jobs).toBe(Math.min(requested, 4));
+    const patterns = taskUnits(root, file, jobs).map((unit) => new RegExp(unit.pattern!));
+    expect(patterns).toHaveLength(jobs);
+    const selected = (title: string) => patterns.flatMap((pattern, i) => (pattern.test(title) ? [i] : []));
 
-  for (const title of ['profile configure', 'public review', 'a normal profile rebind'])
-    expect(selection(title)).toEqual([true, false]);
+    expect(selected('profile configure rebind')).toEqual([0]);
+    expect(selected('public review')).toEqual([jobs > 2 ? 1 : 0]);
+    expect(selected('closed Source')).toEqual([jobs === 3 ? 1 : Math.min(2, jobs - 1)]);
 
-  for (const title of ['new case', 'profiled']) expect(selection(title)).toEqual([false, true]);
+    for (const title of [
+      'a normal profile rebind',
+      'profile planning',
+      'terminal proof',
+      'released UNKNOWN',
+      'internal recovery',
+      'known terminal',
+    ])
+      expect(selected(title)).toHaveLength(1);
+
+    for (const title of ['new case', 'profiled', 'publicity', 'profile configured']) {
+      const group = title === 'profile configured' && jobs < 4 ? 0 : jobs - 1;
+      expect(selected(title)).toEqual([group]);
+    }
+  }
 
   expect(parallelPlan(interferenceCanaryPair, readShardPlan())).toMatchObject([
     { files: interferenceCanaryPair, ordered: true },

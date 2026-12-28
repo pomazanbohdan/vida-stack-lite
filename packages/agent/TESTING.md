@@ -218,9 +218,10 @@ Each recovery shard uses one process and one copied package. With fewer
 than four workers, routes in the same shard run sequentially. The staged
 report reader uses the same worker count as the scheduler.
 CLI calls within a route stay sequential so each restart reads the previous process's state.
-Complete staged runs of `runtime-config-rebind` use at most two processes.
-One selects profile and public cases by title prefix. The other runs every
-remaining case. Full gates still run rebind and delivery together in order.
+Complete staged runs of `runtime-config-rebind` use up to four processes.
+The scheduler groups title prefixes by measured duration for the available
+worker count. The last worker runs every remaining case. Full gates still
+run rebind and delivery together in order.
 On failure the queue stops dispatching and waits for active workers.
 Each worker inherits the staged environment
 and the original test deadlines. The parent checks identical JUnit inventories

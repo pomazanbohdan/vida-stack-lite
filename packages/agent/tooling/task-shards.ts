@@ -49,9 +49,25 @@ export function taskShardJobs(
 
   if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
 
-  const limit = recovery ? 4 : file === 'packages/agent/' + rebindSuite ? 2 : 3;
+  const limit = recovery || file === 'packages/agent/' + rebindSuite ? 4 : 3;
 
   return Math.min(limit, jobCount(freemem(), availableParallelism(), requested));
+}
+
+function rebindPatterns(jobs = 2) {
+  if (jobs === 1) return ['^'];
+
+  // Group measured title prefixes by cost. The complement also owns new cases.
+  const groups =
+    jobs === 2
+      ? ['profile|public|a normal profile']
+      : jobs === 3
+        ? ['profile|a normal profile', 'public|closed|internal']
+        : ['profile configure', 'public|a normal profile|terminal', 'closed|internal|released|known'];
+
+  const prefixes = groups.map((group) => '(?:' + group + ') ');
+
+  return [...prefixes.map((prefix) => '^' + prefix), '^(?!' + prefixes.join('|') + ')'];
 }
 
 export function taskUnits(root: string, file: string, jobs?: number): readonly GateUnit[] {
@@ -59,8 +75,7 @@ export function taskUnits(root: string, file: string, jobs?: number): readonly G
 
   // Only staged proof runs this file alone. Full gates keep the ordered delivery canary.
   if (file === rebindSuite) {
-    const prefix = '(?:profile|public|a normal profile) ';
-    const patterns = ['^' + prefix, '^(?!' + prefix + ')'];
+    const patterns = rebindPatterns(jobs);
 
     return patterns.map((pattern, index) => ({
       files: [file],
