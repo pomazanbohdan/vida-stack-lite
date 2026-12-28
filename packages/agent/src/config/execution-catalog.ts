@@ -267,10 +267,7 @@ interface CatalogProvenance {
  * `project-configuration.schema.json` (catalog_* fields) and the referenced
  * `agent-runtime-config.v1.schema.json` definitions (config_id). The remaining
  * manifest fields stay schema-owned: the compiled project validator enforces
- * them and internal code does not access them. `projects` rows stay loose
- * because the unmodified contract test compares them against loosely typed
- * fixture rows; the product shape is enforced by the runtime validator and
- * consumers guard at access.
+ * them. Public consumers still validate restored rows at access.
  */
 type VidaProjectManifest = Readonly<{
   readonly schema: 'VidaProjectConfig';
@@ -299,9 +296,20 @@ export type ExecutionCatalog = Readonly<{
   file_digests: Readonly<Record<string, string>>;
 }>;
 
+// Only the parser has the synchronous schema proof for product rows and origin-specific metadata.
+type ParsedManifest = Omit<VidaProjectManifest, 'projects'> & {
+  readonly projects: readonly Pick<AgentRuntimeConfig['projects'][number], 'project_id'>[];
+};
+
+type ParsedComponent = ExecutionCatalogComponent &
+  (
+    | { readonly origin: 'package'; readonly meta: { readonly source: CatalogComponentSource } }
+    | { readonly origin: 'custom' }
+  );
+
 type CatalogValidators = Readonly<{
-  project: ValidateFunction<VidaProjectManifest>;
-  component: ValidateFunction<ExecutionCatalogComponent>;
+  project: ValidateFunction<ParsedManifest>;
+  component: ValidateFunction<ParsedComponent>;
   enablement: ValidateFunction<CatalogEnablement>;
   routing: ValidateFunction<ExecutionRoutingDocument>;
 }>;
@@ -349,8 +357,8 @@ function compileValidators(): CatalogValidators {
   const ajv = new Ajv2020({ strict: true, allErrors: true, ownProperties: true });
   ajv.addSchema(runtimeSchema);
   validators = Object.freeze({
-    project: ajv.compile<VidaProjectManifest>(projectSchema),
-    component: ajv.compile<ExecutionCatalogComponent>(componentSchema),
+    project: ajv.compile<ParsedManifest>(projectSchema),
+    component: ajv.compile<ParsedComponent>(componentSchema),
     enablement: ajv.compile<CatalogEnablement>(enablementSchema),
     routing: ajv.compile<ExecutionRoutingDocument>(routingSchema),
   });
@@ -363,11 +371,12 @@ function assertSchema<Input, Validated>(
   validate: ValidateFunction<Validated>,
   label: string,
 ): asserts value is Input & Validated {
+  // Synchronous Ajv validators populate errors before returning false.
   if (!validate(value))
     fail(
       label +
         ' does not match its strict schema: ' +
-        (validate.errors ?? []).map((error) => error.instancePath + ' ' + error.message).join('; '),
+        validate.errors!.map((error) => error.instancePath + ' ' + error.message).join('; '),
     );
 }
 
@@ -413,14 +422,11 @@ function assertFileDigest(
   if (digests[path] !== canonicalJsonDigest(value)) fail('Catalog file digest does not bind exact document: ' + path);
 }
 
-function productIds(project: VidaProjectManifest): Set<string> {
+function productIds(project: ParsedManifest): Set<string> {
   const ids = new Set<string>();
 
-  for (const row of project.projects) {
-    if (!isPlainRecord(row)) fail('Project manifest contains an invalid product.');
-    const id = row.project_id;
-
-    if (!isStringValue(id) || ids.has(id)) fail('Project manifest product identities must be unique.');
+  for (const { project_id: id } of project.projects) {
+    if (ids.has(id)) fail('Project manifest product identities must be unique.');
     ids.add(id);
   }
 
@@ -443,35 +449,28 @@ function assertTimestamps(meta: DocumentFileIdentity, label: string): void {
     fail(label + ' timestamps are invalid or out of order.');
 }
 
-function assertComponentMeta(
-  component: ExecutionCatalogComponent,
-  project: VidaProjectManifest,
-  origin: CatalogOrigin,
-): void {
-  const meta = component.meta;
-  assertTimestamps(meta, 'Component metadata');
+function assertComponentMeta(component: ParsedComponent, project: VidaProjectManifest): void {
+  assertTimestamps(component.meta, 'Component metadata');
 
-  if (origin !== 'package') return;
-  const source = meta.source;
-
-  if (source === undefined) fail('Package source metadata must be a plain object.');
+  if (component.origin !== 'package') return;
+  const source = component.meta.source;
   const expected = project.catalog_source;
 
   for (const field of ['package_id', 'package_version', 'source_id'] as const)
     if (source[field] !== expected[field]) fail('Package component provenance source is inconsistent.');
 }
 
-function componentDocuments(componentsValue: CanonicalJsonValue): CatalogDocuments {
+function componentDocuments(componentsValue: CanonicalJsonValue) {
   asRecord(componentsValue, 'Catalog components');
   const groups = componentsValue;
   assertExactKeys(groups, ['package', 'custom'], 'Catalog components');
 
-  function readOrigin(origin: CatalogOrigin): Record<CatalogKind, ExecutionCatalogComponent> {
+  function readOrigin(origin: CatalogOrigin): Record<CatalogKind, ParsedComponent> {
     const groupValue = groups[origin];
     asRecord(groupValue, origin + ' components');
     assertExactKeys(groupValue, CATALOG_KINDS, origin + ' components');
 
-    function readDocument(group: CanonicalJsonObject, kind: CatalogKind): ExecutionCatalogComponent {
+    function readDocument(group: CanonicalJsonObject, kind: CatalogKind): ParsedComponent {
       const label = origin + ' ' + kind + ' component';
       const documentValue = group[kind];
       asRecord(documentValue, label);
@@ -815,7 +814,7 @@ export function parseExecutionCatalog(input: unknown): ExecutionCatalog {
   assertManifestPins(projectValue, documents, digestsValue, enabledValue, routingValue);
 
   for (const origin of ['package', 'custom'] as const)
-    for (const kind of KINDS_BY_ORIGIN) assertComponentMeta(documents[origin][kind], projectValue, origin);
+    for (const kind of KINDS_BY_ORIGIN) assertComponentMeta(documents[origin][kind], projectValue);
   const knownProducts = productIds(projectValue);
   const refs = indexQualifiedEntries(documents, knownProducts);
   const enabled = assertEnablement(enabledValue, refs);

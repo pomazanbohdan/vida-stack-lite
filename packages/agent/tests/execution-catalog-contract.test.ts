@@ -82,6 +82,8 @@ test('catalog-t01-refuse-malformed-model-foreign-identity', () => {
   malformed.project.schema = 'VidaProjectConfig/v1';
   expect(() => parsed(malformed)).toThrow(/Project manifest.*\/schema/u);
   const valid = makeInput();
+  const project = { ...valid.project, projects: [null] };
+  expect(() => parseExecutionCatalog({ ...valid, project })).toThrow(/Project manifest.*\/projects\/0 must be object/u);
   expect(() => parseExecutionCatalog({ ...valid, enabled: null })).toThrow(/auxiliary document/u);
   expect(() => parseExecutionCatalog({ ...valid, enabled: { ...valid.enabled, meta: null } })).toThrow(
     /auxiliary metadata/u,
@@ -176,6 +178,11 @@ test('catalog-t01-bind-file-identity-revision-timestamps-to-digest', () => {
   const source = makeInput();
   source.components.package.roles.meta.source!.source_id = 'other-source';
   expect(() => parsed(source)).toThrow(/provenance source/u);
+  delete source.components.package.roles.meta.source;
+  expect(() => parsed(source)).toThrow(/package roles component.*\/meta.*required property 'source'/u);
+  const custom = makeInput();
+  custom.components.custom.roles.meta.source = input.components.package.roles.meta.source!;
+  expect(() => parsed(custom)).toThrow(/custom roles component.*\/meta/u);
   const drift = makeInput();
   drift.file_digests['.vida/project.yaml'] = 'broken';
   expect(() => parseExecutionCatalog(drift)).toThrow(/digest is malformed/u);
@@ -427,27 +434,17 @@ test('catalog-t01-keep-resolved-route-level-team-digest-stable-on-restart', () =
 });
 
 test('catalog-t01-preserve-obligations-across-intent-labels-flags', () => {
-  const catalog = parsed();
-
-  const first = resolveExecutionRoute({
-    ...routeInput(catalog),
-    intent: 'implementation_new',
-    labels: ['a'],
-    risk_flags: [],
-  });
+  const input = routeInput(parsed());
+  const first = resolveExecutionRoute({ ...input, intent: 'implementation_new', labels: ['a'], risk_flags: [] });
 
   const second = resolveExecutionRoute({
-    ...routeInput(catalog),
+    ...input,
     intent: 'implementation_change',
     labels: ['b'],
     risk_flags: ['security'],
   });
 
-  expect([first.route_id, first.workflow_ref, first.route_digest]).toEqual([
-    second.route_id,
-    second.workflow_ref,
-    second.route_digest,
-  ]);
+  expect(first).toEqual(second);
   expect(
     deriveWorkflowObligations({ risk: 'high', effects: ['source_write'], completion: 'source_only' }),
   ).toMatchObject({
