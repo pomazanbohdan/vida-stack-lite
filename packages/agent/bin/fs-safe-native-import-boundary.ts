@@ -813,6 +813,10 @@ interface WindowsCacheCalls {
   readonly qualifiedRoot: CallExpression;
 }
 
+function attestationOperand(node: Node | null): Node | null {
+  return node?.type === 'LogicalExpression' && node.right.type === 'BinaryExpression' ? node.right.left : null;
+}
+
 function windowsCacheCalls(functions: BoundaryDeclarations['functions']): WindowsCacheCalls | null {
   const module = initializer(functions.get('windowsBindingCandidate'), 2);
   const load = module?.type === 'LogicalExpression' ? erased(module.right) : null;
@@ -821,13 +825,10 @@ function windowsCacheCalls(functions: BoundaryDeclarations['functions']): Window
   const qualifiedRoot = initializer(functions.get('matchesWindowsNativeBinding'), 1);
   const attempt = functions.get('rememberWindowsModulesSync')?.body.body[1];
 
-  if (
-    attempt?.type !== 'TryStatement' ||
-    attested?.type !== 'LogicalExpression' ||
-    attested.right.type !== 'BinaryExpression' ||
-    attested.right.left.type !== 'CallExpression'
-  )
-    return null;
+  if (attempt?.type !== 'TryStatement') return null;
+  const recheck = attestationOperand(attested);
+
+  if (recheck?.type !== 'CallExpression') return null;
   const [jsKey, nativeRoot, nativeKey] = attempt.block.body.map(declarationInitializer);
 
   if (
@@ -841,18 +842,28 @@ function windowsCacheCalls(functions: BoundaryDeclarations['functions']): Window
 
   return {
     loads: [load, jsKey, nativeKey],
-    recheck: attested.right.left,
+    recheck,
     nativeRoot,
     qualifiedRoot,
   };
 }
 
-/** Collects module-identity loads inside one recipe-pinned declaration. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- AST walker entry: the node is already-parsed recipe syntax; every access below is shape-checked (Array.isArray/object/isCallExpression/type checks) before use.
-function collectLoaderCalls(node: unknown): CallExpression[] {
-  const found: CallExpression[] = [];
+function isModuleLoad({ callee }: CallExpression): boolean {
+  if (!object(callee)) return false;
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- same AST-walker boundary as the entry; shape-checked before each access.
+  if (callee.type === 'Identifier') return String(callee.name) === 'moduleRequire';
+
+  return (
+    callee.type === 'MemberExpression' &&
+    isIdentifierNode(callee.object) &&
+    callee.object.name === 'moduleRequire' &&
+    isIdentifierNode(callee.property) &&
+    callee.property.name === 'resolve'
+  );
+}
+
+function visitCalls(node: FunctionDeclaration, observe: (call: CallExpression) => void): void {
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- AST children include scalar metadata. Check each child before traversing it.
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) {
       value.forEach(visit);
@@ -862,34 +873,12 @@ function collectLoaderCalls(node: unknown): CallExpression[] {
 
     if (!object(value)) return;
 
-    if (isCallExpression(value)) {
-      const callee: unknown = value.callee;
+    if (isCallExpression(value)) observe(value);
 
-      // SAFETY: every cast below is guarded by the adjacent object()/type === 'Identifier'|'MemberExpression' checks in this same expression.
-      const isOwner =
-        object(callee) && callee.type === 'Identifier'
-          ? String((callee as { name?: string }).name) === 'moduleRequire'
-          : object(callee) &&
-            callee.type === 'MemberExpression' &&
-            object((callee as { object?: unknown }).object) &&
-            (callee as { object: { type?: string; name?: string } }).object.type === 'Identifier' &&
-            (callee as { object: { name?: string } }).object.name === 'moduleRequire' &&
-            object((callee as { property?: unknown }).property) &&
-            (callee as { property: { type?: string; name?: string } }).property.type === 'Identifier' &&
-            (callee as { property: { name?: string } }).property.name === 'resolve';
-
-      if (isOwner) found.push(value);
-    }
-
-    for (const key of Object.keys(value)) {
-      // SAFETY: object(value) checked above; Object.keys yields only own keys of the checked node.
-      visit((value as Record<string, unknown>)[key]); // oxlint-disable-line anti-slop/no-unsafe-dictionary-type -- syntax-tree child walk over the already shape-checked node's own properties.
-    }
+    for (const key of Object.keys(value)) visit(value[key]);
   };
 
   visit(node);
-
-  return found;
 }
 
 function matchPinnedWindowsRecipe(
@@ -1049,7 +1038,7 @@ function hasClosedBoundaryReferences(
     } else {
       const still = initializer(functions.get(name), name === 'loadLinuxNativeBinding' ? 6 : 18);
 
-      if (still?.type === 'LogicalExpression' && still.right.type === 'BinaryExpression') register(still.right.left);
+      register(attestationOperand(still));
     }
   }
 
@@ -1058,36 +1047,9 @@ function hasClosedBoundaryReferences(
   const syncAttestation = functions.get('attestFsSafeRepositoryAccessSync');
 
   if (syncAttestation) {
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- AST walker closure: the attestation function is already-parsed syntax; every access is shape-checked before use.
-    const visitSync = (value: unknown): void => {
-      if (Array.isArray(value)) {
-        value.forEach(visitSync);
-
-        return;
-      }
-
-      if (!object(value)) return;
-
-      // SAFETY: object(value) checked above; the narrow shape only reads type/callee fields for the equality test.
-      const node = value as { type?: string; callee?: { type?: string; name?: string } };
-
-      if (
-        node.type === 'CallExpression' &&
-        node.callee?.type === 'Identifier' &&
-        node.callee.name === 'fsSafePackageTreeHash'
-      ) {
-        const rawNode: unknown = value;
-        // SAFETY: the equality test above established CallExpression shape on the checked node.
-        register(rawNode as Node);
-      }
-
-      for (const key of Object.keys(value)) {
-        // SAFETY: object(value) checked above; Object.keys yields only own keys of the checked node.
-        visitSync((value as Record<string, unknown>)[key]); // oxlint-disable-line anti-slop/no-unsafe-dictionary-type -- syntax-tree child walk over the already shape-checked node's own properties.
-      }
-    };
-
-    visitSync(syncAttestation);
+    visitCalls(syncAttestation, (call) => {
+      if (call.callee?.type === 'Identifier' && call.callee.name === 'fsSafePackageTreeHash') register(call);
+    });
   }
 
   // tsuka-async G6: the former fsSafePackageAttested constant no longer exists (the
@@ -1305,254 +1267,237 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
     },
   ];
 
-  const finish = (): ReadonlySet<CallExpression> => {
-    const allowed = new Set<CallExpression>();
+  const hasUniqueBindings = (): boolean =>
+    !ambiguous &&
+    [...required].every((name) => counts.get(name) === 1) &&
+    !builtins.some((name) => counts.has(name)) &&
+    [...expectedImports].every(([name, source]) => imported.get(name) === source);
 
-    if (
-      ambiguous ||
-      [...required].some((name) => counts.get(name) !== 1) ||
-      builtins.some((name) => counts.has(name)) ||
-      [...expectedImports].some(([name, source]) => imported.get(name) !== source)
-    )
-      return allowed;
+  const matchesPackageAccess = (): boolean =>
+    matches(
+      constants.get('moduleRequire'),
+      variable(
+        'moduleRequire',
+        call(id('createRequire'), {
+          type: 'MemberExpression',
+          computed: false,
+          object: { type: 'MetaProperty', meta: id('import'), property: id('meta') },
+          property: id('url'),
+        }),
+      ),
+    ) &&
+    functionMatches(
+      functions.get('fsSafeAttestedSlots'),
+      [],
+      [
+        variable('slots', id('fsSafeAttestationSlots')),
+        {
+          type: 'IfStatement',
+          test: logical('||', unary('!', call(member(id('fsSafeAttestation'), 'observe'))), unary('!', id('slots'))),
+          consequent: expression(call(id('fail'), text('fs-safe package attestation is not established'))),
+          alternate: null,
+        },
+        returned(id('slots')),
+      ],
+    ) &&
+    functionMatches(
+      functions.get('fsSafePackageRoot'),
+      [],
+      [returned(member(call(id('fsSafeAttestedSlots')), 'root'))],
+    ) &&
+    functionMatches(
+      functions.get('fsSafePackageNativeTarget'),
+      [],
+      [returned(member(call(id('fsSafeAttestedSlots')), 'nativeTarget'))],
+    ) &&
+    functionMatches(
+      functions.get('fsSafePackageAttested'),
+      [],
+      [returned(call(member(id('fsSafeAttestation'), 'observe')))],
+    );
 
-    if (
-      !matches(
-        constants.get('moduleRequire'),
+  const matchesPackageResolution = (): boolean =>
+    functionMatches(
+      functions.get('resolveFsSafePackageRoot'),
+      [],
+      [
         variable(
-          'moduleRequire',
-          call(id('createRequire'), {
-            type: 'MemberExpression',
-            computed: false,
-            object: { type: 'MetaProperty', meta: id('import'), property: id('meta') },
-            property: id('url'),
-          }),
+          'entry',
+          call(id('realpathSync'), call(member(id('moduleRequire'), 'resolve'), text('@openclaw/fs-safe'))),
         ),
-      ) ||
-      !functionMatches(
-        functions.get('fsSafeAttestedSlots'),
-        [],
-        [
-          variable('slots', id('fsSafeAttestationSlots')),
-          {
-            type: 'IfStatement',
-            test: logical('||', unary('!', call(member(id('fsSafeAttestation'), 'observe'))), unary('!', id('slots'))),
-            consequent: expression(call(id('fail'), text('fs-safe package attestation is not established'))),
-            alternate: null,
-          },
-          returned(id('slots')),
-        ],
-      ) ||
-      !functionMatches(
-        functions.get('fsSafePackageRoot'),
-        [],
-        [returned(member(call(id('fsSafeAttestedSlots')), 'root'))],
-      ) ||
-      !functionMatches(
-        functions.get('fsSafePackageNativeTarget'),
-        [],
-        [returned(member(call(id('fsSafeAttestedSlots')), 'nativeTarget'))],
-      ) ||
-      !functionMatches(
-        functions.get('fsSafePackageAttested'),
-        [],
-        [returned(call(member(id('fsSafeAttestation'), 'observe')))],
-      )
-    )
-      return allowed;
-
-    if (
-      !functionMatches(
-        functions.get('resolveFsSafePackageRoot'),
-        [],
-        [
-          variable(
-            'entry',
-            call(id('realpathSync'), call(member(id('moduleRequire'), 'resolve'), text('@openclaw/fs-safe'))),
-          ),
-          variable(
-            'root',
-            call(member(id('path'), 'resolve'), call(member(id('path'), 'dirname'), id('entry')), text('..')),
-          ),
-          variable('metadataValue', metadata(id('root'))),
-          {
-            type: 'IfStatement',
-            test: unary('!', call(id('isRecordValue'), id('metadataValue'))),
-            consequent: expression(call(id('fail'), text('fs-safe package identity is invalid'))),
-            alternate: null,
-          },
-          variable('metadata', id('metadataValue')),
-          reject(
-            call(
-              id('any'),
-              binary('!==', member(id('metadata'), 'name'), text('@openclaw/fs-safe')),
-              binary('!==', member(id('metadata'), 'version'), id('fsSafeVersion')),
-            ),
-            'fs-safe package identity is invalid',
-          ),
-          returned(id('root')),
-        ],
-      ) ||
-      !functionMatches(
-        functions.get('resolveFsSafeNativePackageRoot'),
-        ['root', 'nativeTarget'],
-        [
-          variable('name', binary('+', text('@openclaw/fs-safe-'), id('nativeTarget'))),
-          variable(
-            'packageRequire',
-            call(id('createRequire'), call(member(id('path'), 'join'), id('root'), text('dist'), text('native.js'))),
-          ),
-          variable('entry', call(id('realpathSync'), call(member(id('packageRequire'), 'resolve'), id('name')))),
-          variable('nativeRoot', call(member(id('path'), 'dirname'), id('entry'))),
-          variable('metadataValue', metadata(id('nativeRoot'))),
-          {
-            type: 'IfStatement',
-            test: unary('!', call(id('isRecordValue'), id('metadataValue'))),
-            consequent: expression(call(id('fail'), text('fs-safe native package identity is invalid'))),
-            alternate: null,
-          },
-          variable('metadata', id('metadataValue')),
-          reject(
-            call(
-              id('any'),
-              binary('!==', member(id('metadata'), 'name'), id('name')),
-              binary('!==', member(id('metadata'), 'version'), id('fsSafeVersion')),
-              binary('!==', member(id('metadata'), 'main'), text('fs-safe-native.node')),
-            ),
-            'fs-safe native package identity is invalid',
-          ),
-          reject(
-            binary('!==', id('entry'), call(member(id('path'), 'join'), id('nativeRoot'), text('fs-safe-native.node'))),
-            'fs-safe native entry is invalid',
-          ),
-          returned(id('nativeRoot')),
-        ],
-      ) ||
-      !functionMatches(
-        functions.get('matchesAttestedNativeBinding'),
-        ['binding', 'packageStillAttested'],
-        [
-          {
-            type: 'IfStatement',
-            test: logical('||', unary('!', id('packageStillAttested')), unary('!', id('binding'))),
-            consequent: returned({ type: 'BooleanLiteral', value: false }),
-            alternate: null,
-          },
-          variable('nativeRoot', call(id('resolveFsSafeNativePackageRoot'), root, target)),
-          returned(
-            binary(
-              '===',
-              id('binding'),
-              call(
-                id('moduleRequire'),
-                call(member(id('path'), 'join'), id('nativeRoot'), text('fs-safe-native.node')),
-              ),
-            ),
-          ),
-        ],
-      )
-    )
-      return allowed;
-
-    const windowsCache = windowsRecipe
-      ? matchPinnedWindowsRecipe(windowsRecipe, declarations, qualificationReferences)
-      : null;
-
-    if (
-      (windowsRecipe
-        ? windowsCache === null
-        : !functionMatches(functions.get('fsSafePackageTreeHash'), ['root', 'nativeTarget'], treeHashBody)) ||
-      !functionMatches(functions.get('readFsSafePackageFile'), ['root', 'relative'], readerBody) ||
-      !matches(
-        constants.get('fsSafePackageMaxBytes'),
         variable(
-          'fsSafePackageMaxBytes',
-          binary('*', binary('*', { type: 'NumericLiteral', value: 64 }, { type: 'NumericLiteral', value: 1024 }), {
-            type: 'NumericLiteral',
-            value: 1024,
-          }),
+          'root',
+          call(member(id('path'), 'resolve'), call(member(id('path'), 'dirname'), id('entry')), text('..')),
         ),
-      )
-    )
-      return allowed;
+        variable('metadataValue', metadata(id('root'))),
+        {
+          type: 'IfStatement',
+          test: unary('!', call(id('isRecordValue'), id('metadataValue'))),
+          consequent: expression(call(id('fail'), text('fs-safe package identity is invalid'))),
+          alternate: null,
+        },
+        variable('metadata', id('metadataValue')),
+        reject(
+          call(
+            id('any'),
+            binary('!==', member(id('metadata'), 'name'), text('@openclaw/fs-safe')),
+            binary('!==', member(id('metadata'), 'version'), id('fsSafeVersion')),
+          ),
+          'fs-safe package identity is invalid',
+        ),
+        returned(id('root')),
+      ],
+    ) &&
+    functionMatches(
+      functions.get('resolveFsSafeNativePackageRoot'),
+      ['root', 'nativeTarget'],
+      [
+        variable('name', binary('+', text('@openclaw/fs-safe-'), id('nativeTarget'))),
+        variable(
+          'packageRequire',
+          call(id('createRequire'), call(member(id('path'), 'join'), id('root'), text('dist'), text('native.js'))),
+        ),
+        variable('entry', call(id('realpathSync'), call(member(id('packageRequire'), 'resolve'), id('name')))),
+        variable('nativeRoot', call(member(id('path'), 'dirname'), id('entry'))),
+        variable('metadataValue', metadata(id('nativeRoot'))),
+        {
+          type: 'IfStatement',
+          test: unary('!', call(id('isRecordValue'), id('metadataValue'))),
+          consequent: expression(call(id('fail'), text('fs-safe native package identity is invalid'))),
+          alternate: null,
+        },
+        variable('metadata', id('metadataValue')),
+        reject(
+          call(
+            id('any'),
+            binary('!==', member(id('metadata'), 'name'), id('name')),
+            binary('!==', member(id('metadata'), 'version'), id('fsSafeVersion')),
+            binary('!==', member(id('metadata'), 'main'), text('fs-safe-native.node')),
+          ),
+          'fs-safe native package identity is invalid',
+        ),
+        reject(
+          binary('!==', id('entry'), call(member(id('path'), 'join'), id('nativeRoot'), text('fs-safe-native.node'))),
+          'fs-safe native entry is invalid',
+        ),
+        returned(id('nativeRoot')),
+      ],
+    ) &&
+    functionMatches(
+      functions.get('matchesAttestedNativeBinding'),
+      ['binding', 'packageStillAttested'],
+      [
+        {
+          type: 'IfStatement',
+          test: logical('||', unary('!', id('packageStillAttested')), unary('!', id('binding'))),
+          consequent: returned({ type: 'BooleanLiteral', value: false }),
+          alternate: null,
+        },
+        variable('nativeRoot', call(id('resolveFsSafeNativePackageRoot'), root, target)),
+        returned(
+          binary(
+            '===',
+            id('binding'),
+            call(id('moduleRequire'), call(member(id('path'), 'join'), id('nativeRoot'), text('fs-safe-native.node'))),
+          ),
+        ),
+      ],
+    );
+
+  const matchesPackageFiles = (windowsCache: WindowsCacheCalls | null): boolean =>
+    (windowsRecipe
+      ? windowsCache !== null
+      : functionMatches(functions.get('fsSafePackageTreeHash'), ['root', 'nativeTarget'], treeHashBody)) &&
+    functionMatches(functions.get('readFsSafePackageFile'), ['root', 'relative'], readerBody) &&
+    matches(
+      constants.get('fsSafePackageMaxBytes'),
+      variable(
+        'fsSafePackageMaxBytes',
+        binary('*', binary('*', { type: 'NumericLiteral', value: 64 }, { type: 'NumericLiteral', value: 1024 }), {
+          type: 'NumericLiteral',
+          value: 1024,
+        }),
+      ),
+    );
+
+  const matchesNativeTarget = (): boolean => {
     // Pin the finite supported platform table; the libc selector is a boolean
     // converted to 0/1, so it cannot introduce a foreign native package suffix.
     const targetFn = functions.get('fsSafeNativeTarget');
 
-    if (
-      !functionMatches(
-        targetFn,
-        [],
-        [
-          variable('reportValue', {
-            type: 'ConditionalExpression',
-            test: binary('===', member(id('process'), 'platform'), text('linux')),
-            consequent: {
-              type: 'OptionalCallExpression',
+    return functionMatches(
+      targetFn,
+      [],
+      [
+        variable('reportValue', {
+          type: 'ConditionalExpression',
+          test: binary('===', member(id('process'), 'platform'), text('linux')),
+          consequent: {
+            type: 'OptionalCallExpression',
+            optional: true,
+            arguments: [],
+            callee: {
+              type: 'OptionalMemberExpression',
+              computed: false,
               optional: true,
-              arguments: [],
-              callee: {
-                type: 'OptionalMemberExpression',
-                computed: false,
-                optional: true,
-                object: member(id('process'), 'report'),
-                property: id('getReport'),
-              },
+              object: member(id('process'), 'report'),
+              property: id('getReport'),
             },
-            alternate: id('undefined'),
-          }),
-          variable('glibcVersionRuntime', {
-            type: 'ConditionalExpression',
-            test: logical(
-              '&&',
-              call(id('isRecordValue'), id('reportValue')),
-              call(id('isRecordValue'), member(id('reportValue'), 'header')),
-            ),
-            consequent: member(member(id('reportValue'), 'header'), 'glibcVersionRuntime'),
-            alternate: id('undefined'),
-          }),
-          variable('libc', {
-            type: 'MemberExpression',
-            computed: true,
-            object: { type: 'ArrayExpression', elements: [text('musl'), text('gnu')] },
-            property: call(id('Number'), call(id('Boolean'), id('glibcVersionRuntime'))),
-          }),
+          },
+          alternate: id('undefined'),
+        }),
+        variable('glibcVersionRuntime', {
+          type: 'ConditionalExpression',
+          test: logical(
+            '&&',
+            call(id('isRecordValue'), id('reportValue')),
+            call(id('isRecordValue'), member(id('reportValue'), 'header')),
+          ),
+          consequent: member(member(id('reportValue'), 'header'), 'glibcVersionRuntime'),
+          alternate: id('undefined'),
+        }),
+        variable('libc', {
+          type: 'MemberExpression',
+          computed: true,
+          object: { type: 'ArrayExpression', elements: [text('musl'), text('gnu')] },
+          property: call(id('Number'), call(id('Boolean'), id('glibcVersionRuntime'))),
+        }),
 
-          variable('targets', {
-            type: 'ObjectExpression',
-            properties: [
-              { type: 'ObjectProperty', computed: false, key: text('win32-x64'), value: text('win32-x64-msvc') },
-              {
-                type: 'ObjectProperty',
-                computed: false,
-                key: text('linux-x64'),
-                value: binary('+', text('linux-x64-'), id('libc')),
-              },
-              {
-                type: 'ObjectProperty',
-                computed: false,
-                key: text('linux-arm64'),
-                value: binary('+', text('linux-arm64-'), id('libc')),
-              },
-            ],
-          }),
-          variable('target', {
-            type: 'MemberExpression',
-            computed: true,
-            object: id('targets'),
-            property: binary(
-              '+',
-              binary('+', member(id('process'), 'platform'), text('-')),
-              member(id('process'), 'arch'),
-            ),
-          }),
-          reject(unary('!', id('target')), 'fs-safe native target is unsupported'),
-          returned(id('target')),
-        ],
-      )
-    )
-      return allowed;
+        variable('targets', {
+          type: 'ObjectExpression',
+          properties: [
+            { type: 'ObjectProperty', computed: false, key: text('win32-x64'), value: text('win32-x64-msvc') },
+            {
+              type: 'ObjectProperty',
+              computed: false,
+              key: text('linux-x64'),
+              value: binary('+', text('linux-x64-'), id('libc')),
+            },
+            {
+              type: 'ObjectProperty',
+              computed: false,
+              key: text('linux-arm64'),
+              value: binary('+', text('linux-arm64-'), id('libc')),
+            },
+          ],
+        }),
+        variable('target', {
+          type: 'MemberExpression',
+          computed: true,
+          object: id('targets'),
+          property: binary(
+            '+',
+            binary('+', member(id('process'), 'platform'), text('-')),
+            member(id('process'), 'arch'),
+          ),
+        }),
+        reject(unary('!', id('target')), 'fs-safe native target is unsupported'),
+        returned(id('target')),
+      ],
+    );
+  };
 
+  const admitSyncLoads = (allowed: Set<CallExpression>, windowsCache: WindowsCacheCalls | null): boolean => {
     for (const [name, platform, methods] of [
       ['loadLinuxNativeBinding', 'linux', ['cloneFileExclusive', 'renameNoReplace', 'renameReplace']],
       [
@@ -1638,27 +1583,25 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
           ],
         )
       )
-        return new Set();
+        return false;
       const load = erased(initializer(fn, 1));
 
       if (isCallExpression(load)) allowed.add(load);
     }
 
+    return true;
+  };
+
+  const admitResolutions = (allowed: Set<CallExpression>): void => {
     const resolution = erased(initializer(functions.get('resolveFsSafeNativePackageRoot'), 2));
     const deferredResolution = erased(initializer(functions.get('resolveFsSafeNativePackageRootAsync'), 2));
     const identity = functions.get('matchesAttestedNativeBinding')?.body.body[2];
 
-    const firstArgument: unknown =
-      object(resolution) && Array.isArray(resolution.arguments) ? resolution.arguments[0] : undefined;
+    for (const value of [resolution, deferredResolution]) {
+      const first: unknown = object(value) && Array.isArray(value.arguments) ? value.arguments[0] : undefined;
 
-    const deferredFirstArgument: unknown =
-      object(deferredResolution) && Array.isArray(deferredResolution.arguments)
-        ? deferredResolution.arguments[0]
-        : undefined;
-
-    if (isCallExpression(firstArgument)) allowed.add(firstArgument);
-
-    if (isCallExpression(deferredFirstArgument)) allowed.add(deferredFirstArgument);
+      if (isCallExpression(first)) allowed.add(first);
+    }
 
     if (
       identity?.type === 'ReturnStatement' &&
@@ -1666,7 +1609,9 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
       identity.argument.right.type === 'CallExpression'
     )
       allowed.add(identity.argument.right);
+  };
 
+  const admitDeferredLoads = (allowed: Set<CallExpression>): boolean => {
     // tsuka-async G6: the deferred qualification cores hold the same module-identity
     // loads as the pinned sync loaders. Admit each call only in its exact pinned
     // shape, so a mutated argument stays unsealed exactly like the sync loaders.
@@ -1674,7 +1619,7 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
     const pinnedIdentity = functions.get('matchesAttestedNativeBindingAsync');
     const pinnedWindowsLoad = functions.get('attestWindowsCandidateAsync');
 
-    if (!pinnedLinuxLoad || !pinnedIdentity || !pinnedWindowsLoad) return new Set();
+    if (!pinnedLinuxLoad || !pinnedIdentity || !pinnedWindowsLoad) return false;
 
     if (
       !matches(
@@ -1695,7 +1640,7 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
         ),
       )
     )
-      return new Set();
+      return false;
 
     type PinnedDeclaration = { declarations: { init: CallExpression }[] };
 
@@ -1708,7 +1653,28 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
     allowed.add(identityRight);
 
     // The Windows deferred core is pinned whole by the recipe above; its loads follow it.
-    for (const load of collectLoaderCalls(pinnedWindowsLoad)) allowed.add(load);
+    visitCalls(pinnedWindowsLoad, (load) => {
+      if (isModuleLoad(load)) allowed.add(load);
+    });
+
+    return true;
+  };
+
+  const finish = (): ReadonlySet<CallExpression> => {
+    const allowed = new Set<CallExpression>();
+
+    if (!hasUniqueBindings() || !matchesPackageAccess() || !matchesPackageResolution()) return allowed;
+
+    const windowsCache = windowsRecipe
+      ? matchPinnedWindowsRecipe(windowsRecipe, declarations, qualificationReferences)
+      : null;
+
+    if (!matchesPackageFiles(windowsCache) || !matchesNativeTarget()) return allowed;
+
+    if (!admitSyncLoads(allowed, windowsCache)) return new Set();
+    admitResolutions(allowed);
+
+    if (!admitDeferredLoads(allowed)) return new Set();
 
     if (!hasClosedBoundaryReferences(functions, constants, callReferences, windowsCache)) return new Set();
 
