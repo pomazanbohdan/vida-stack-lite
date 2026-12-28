@@ -432,6 +432,30 @@ function requestRoleMatchesConfiguredAssignment(config: AgentRuntimeConfig, requ
   );
 }
 
+function distinctReadonlyIssues(left: MastraLedgerItem, right: MastraLedgerItem): boolean {
+  return (
+    left !== right &&
+    left.issue_id !== null &&
+    right.issue_id !== null &&
+    left.issue_id !== right.issue_id &&
+    left.request.action_id !== right.request.action_id &&
+    !left.host_reservation &&
+    !right.host_reservation
+  );
+}
+
+function sameInvocationContext(left: SessionBridgeRequest, right: SessionBridgeRequest): boolean {
+  return (
+    left.run_id === right.run_id &&
+    left.wave_index === right.wave_index &&
+    left.config_digest === right.config_digest &&
+    left.scope_digest === right.scope_digest &&
+    canonicalJsonDigest(left.configured_context_files ?? []) ===
+      canonicalJsonDigest(right.configured_context_files ?? []) &&
+    left.configured_context_digest === right.configured_context_digest
+  );
+}
+
 /** The only configured slot pair allowed to share one caller-reported tool invocation. */
 export function mayShareReadonlySessionInvocation(
   config: AgentRuntimeConfig,
@@ -439,53 +463,36 @@ export function mayShareReadonlySessionInvocation(
   right: MastraLedgerItem,
   rightObservation: SessionBridgeObservation,
 ): boolean {
-  const leftRequest = left.request;
-  const rightRequest = right.request;
-
-  if (
-    left === right ||
-    left.issue_id === null ||
-    right.issue_id === null ||
-    left.issue_id === right.issue_id ||
-    leftRequest.action_id === rightRequest.action_id ||
-    left.host_reservation ||
-    right.host_reservation ||
-    !requestRoleMatchesConfiguredAssignment(config, leftRequest) ||
-    !requestRoleMatchesConfiguredAssignment(config, rightRequest) ||
-    leftRequest.workflow_id !== 'task_execution' ||
-    rightRequest.workflow_id !== 'task_execution' ||
-    leftRequest.workflow_id !== rightRequest.workflow_id ||
-    leftRequest.run_id !== rightRequest.run_id ||
-    leftRequest.stage_id !== 'validate_focused' ||
-    rightRequest.stage_id !== leftRequest.stage_id ||
-    leftRequest.wave_index !== rightRequest.wave_index ||
-    leftRequest.config_digest !== rightRequest.config_digest ||
-    leftRequest.scope_digest !== rightRequest.scope_digest ||
-    canonicalJsonDigest(leftRequest.configured_context_files ?? []) !==
-      canonicalJsonDigest(rightRequest.configured_context_files ?? []) ||
-    leftRequest.configured_context_digest !== rightRequest.configured_context_digest
-  )
-    return false;
-
-  if (
-    left.observation?.tool_call_ref !== rightObservation.tool_call_ref ||
-    left.observation?.agent_id !== rightObservation.agent_id
-  )
-    return false;
-
-  return allowsSharedInvocationForConfiguredSlots(
-    config,
-    {
-      workflow_id: leftRequest.workflow_id,
-      stage_id: leftRequest.stage_id,
-      assignment_index: leftRequest.assignment_index,
-    },
-    {
-      workflow_id: rightRequest.workflow_id,
-      stage_id: rightRequest.stage_id,
-      assignment_index: rightRequest.assignment_index,
-    },
+  return (
+    distinctReadonlyIssues(left, right) &&
+    requestRoleMatchesConfiguredAssignment(config, left.request) &&
+    requestRoleMatchesConfiguredAssignment(config, right.request) &&
+    allowsSharedInvocationForConfiguredSlots(config, left.request, right.request) &&
+    sameInvocationContext(left.request, right.request) &&
+    left.observation?.tool_call_ref === rightObservation.tool_call_ref &&
+    left.observation?.agent_id === rightObservation.agent_id
   );
+}
+
+function allowsInvocationReference(
+  config: AgentRuntimeConfig,
+  state: MastraSessionLedgerState,
+  item: MastraLedgerItem,
+  observation: SessionBridgeObservation,
+): boolean {
+  const matches = (entry: MastraLedgerItem) => entry.observation?.tool_call_ref === observation.tool_call_ref;
+
+  if (state.completed.some((wave) => wave.items.some(matches))) return false;
+  let peer: MastraLedgerItem | undefined;
+
+  for (const entry of state.items) {
+    if (!matches(entry)) continue;
+
+    if (peer) return false;
+    peer = entry;
+  }
+
+  return !peer || mayShareReadonlySessionInvocation(config, peer, item, observation);
 }
 
 export function requireState(condition: boolean, message: string): asserts condition {
@@ -1360,13 +1367,6 @@ export class MastraSessionLedger {
     );
   }
 
-  #mayShareReadonlyInvocation(
-    left: MastraLedgerItem,
-    right: MastraLedgerItem,
-    rightObservation: SessionBridgeObservation,
-  ): boolean {
-    return mayShareReadonlySessionInvocation(this.#config, left, right, rightObservation);
-  }
   #maintenanceState() {
     const result = this.#database
       .query(
@@ -2532,18 +2532,7 @@ export class MastraSessionLedger {
         'Mastra session report output digest differs',
       );
       requireState(
-        (() => {
-          const matches = [...state.items, ...state.completed.flatMap((entry) => entry.items)].filter(
-            (entry) => entry.observation?.tool_call_ref === observation.tool_call_ref,
-          );
-
-          return (
-            matches.length === 0 ||
-            (matches.length === 1 &&
-              state.items.includes(matches[0]!) &&
-              this.#mayShareReadonlyInvocation(matches[0]!, item!, observation))
-          );
-        })(),
+        allowsInvocationReference(this.#config, state, item, observation),
         'Mastra session tool call reference was replayed outside an allowed read-only slot batch',
       );
 
