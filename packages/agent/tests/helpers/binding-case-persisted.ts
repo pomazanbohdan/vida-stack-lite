@@ -1,4 +1,7 @@
 import { expect } from 'bun:test';
+import { expectRejection } from './expect-rejection.ts';
+import { invokeUntrusted } from './untrusted-call.ts';
+import { evaluateTaskSourceMutationPolicy } from '../../src/orchestration/source-preflight-operations.ts';
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -205,7 +208,7 @@ const prepareRetry = () => {
   expectSingleBindingRow(database, 'operation');
 };
 
-const policyDto = () => {
+const policyDto = async () => {
   selectTaskSource();
   const prepared = prepare();
 
@@ -231,6 +234,32 @@ const policyDto = () => {
   });
   const { operation_hash, ...unsigned } = dto;
   expect(operation_hash).toBe(canonicalJsonDigest(unsigned));
+
+  const invalidFields = [
+    { operation_id: 'invalid id' },
+    { request_id: '' },
+    { operation_hash: 'x'.repeat(64) },
+    { work_id: '' },
+    { thread_id: '' },
+    { scope_digest: '0' },
+    { config_digest: null },
+    { branch_ref: 'refs/tags/other' },
+    { source_root: 'relative' },
+    { proposed_argv: ['git', ''] },
+  ];
+
+  for (const { patch, reason } of [
+    ...invalidFields.map((patch) => ({ patch, reason: 'task-source policy request is invalid' })),
+    { patch: { extra: true, operation_id: '' }, reason: 'task-source policy request has unexpected fields' },
+    { patch: { prepared_record_cas: null }, reason: 'task-source prepared-record CAS is invalid' },
+  ]) {
+    const request = { ...dto, ...patch };
+    await expectRejection(
+      invokeUntrusted(evaluateTaskSourceMutationPolicy, [{ repositoryRoot: root, request }]),
+      reason,
+    );
+  }
+
   expect(() =>
     createTaskSourceMutationPolicyRequest({
       ...policyInput,

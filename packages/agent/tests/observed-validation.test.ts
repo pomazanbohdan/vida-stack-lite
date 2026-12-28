@@ -213,7 +213,13 @@ test('rejects foreign action, work, report, stale fingerprint, and inconsistent 
     issueWith({ journal: { ...journal, state: { ...journal.state, ...delta } } });
 
   const replace = (entry: Entry) => change({ completed: completed(entry).state.completed });
-  expect(() => issueWith({ actionId: wrong })).toThrow(/persisted observation/);
+  const missing = /no unique persisted observation/;
+  const waves = journal.state.completed;
+  const retained = /retained validation cannot replace a current corrective assignment/;
+  expect(() => issueWith({ actionId: wrong })).toThrow(missing);
+  expect(() => issueWith({ retainedValidation: { journal, item } })).toThrow(retained);
+  expect(() => change({ completed: [...waves, ...waves] })).toThrow(missing);
+  expect(() => change({ completed: [], items: [item] })).toThrow(missing);
   expect(() => issueWith({ implementationResult: { ...result, implementation_fingerprint: wrong } })).toThrow(mismatch);
   expect(() => change({ work_id: 'foreign-work' })).toThrow(mismatch);
   expect(() => change({ run_id: 'foreign-run' })).toThrow(mismatch);
@@ -321,13 +327,7 @@ function completedDevelopmentFixture() {
     reconciliation: null,
   } satisfies AssignmentAttempt;
 
-  const common = {
-    configDigest,
-    teamId: team,
-    workflowId,
-    assignmentIndex: developer.assignment_index,
-    input: {},
-  };
+  const common = { configDigest, teamId: team, workflowId, assignmentIndex: developer.assignment_index, input: {} };
 
   const assignmentRequest = {
     ...common,

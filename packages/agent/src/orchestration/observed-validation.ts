@@ -21,7 +21,7 @@ function requireValidation(condition: unknown, message: string): asserts conditi
   if (!condition) throw new Error('observed validation: ' + message);
 }
 
-export function issueObservedValidationReceipt(input: {
+interface ObservedValidationInput {
   repositoryRoot: string;
   config: AgentRuntimeConfig;
   packet: DevelopmentTaskPacket;
@@ -32,15 +32,9 @@ export function issueObservedValidationReceipt(input: {
   authority: DeliveryEvidenceAuthority;
   host?: HostStateSnapshot;
   sourceStore?: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'>;
-}): ValidationReceipt {
-  const { repositoryRoot, config, packet, implementationResult, journal, actionId, authority } = input;
+}
 
-  if (journal.state.corrective_execution) {
-    requireValidation(input.host?.work, 'corrective receipt requires current Host binding');
-    validateWorkSessionBinding(input.host.work, journal.state, repositoryRoot);
-  }
-
-  const { retainedValidation } = input;
+function persistedValidatorObservation({ retainedValidation, journal, actionId }: ObservedValidationInput) {
   requireValidation(
     !retainedValidation ||
       (journal.state.corrective_execution &&
@@ -57,6 +51,52 @@ export function issueObservedValidationReceipt(input: {
   requireValidation(matches.length === 1, 'validator has no unique persisted observation');
   const item = matches[0]!;
   requireValidation(!retainedValidation || retainedValidation.item === item, 'retained validation item differs');
+
+  return { item, observedJournal };
+}
+
+function configuredValidatorRole(
+  config: AgentRuntimeConfig,
+  packet: DevelopmentTaskPacket,
+  request: SessionBridgeRequest,
+  observedJournal: RetainedCorrectiveObservation['journal'],
+) {
+  const selection = { team: packet.team_id, ...packet.work_item };
+
+  const actions = sessionActionsForWave(
+    config,
+    selection,
+    { work_id: packet.work_item_id, attempt: packet.attempt, scope_digest: packet.source_revision },
+    packet.workflow_id,
+    request.wave_index,
+    [],
+    observedJournal.state.corrective_execution ?? undefined,
+  );
+
+  const action = actions.find((item) => item.action_id === request.action_id);
+  requireValidation(
+    action?.stage_kind === 'validate' &&
+      action.produces.includes('ValidationReceipt/v1') &&
+      action.stage_id === request.stage_id &&
+      action.assignment_index === request.assignment_index &&
+      action.role === request.role &&
+      request.scope_digest === packet.source_revision &&
+      request.config_digest === runtimeConfigDigest(config),
+    'validator request is outside the configured stage or packet',
+  );
+
+  return action.role;
+}
+
+export function issueObservedValidationReceipt(input: ObservedValidationInput): ValidationReceipt {
+  const { repositoryRoot, config, packet, implementationResult, journal, authority } = input;
+
+  if (journal.state.corrective_execution) {
+    requireValidation(input.host?.work, 'corrective receipt requires current Host binding');
+    validateWorkSessionBinding(input.host.work, journal.state, repositoryRoot);
+  }
+
+  const { item, observedJournal } = persistedValidatorObservation(input);
   const request: SessionBridgeRequest = item.request;
   const issueId = item.issue_id!;
   const observation: SessionBridgeObservation = item.observation!;
@@ -94,29 +134,7 @@ export function issueObservedValidationReceipt(input: {
     source.digest === implementationResult.implementation_fingerprint,
     'source changed after implementation evidence',
   );
-  const selection = { team: packet.team_id, ...packet.work_item };
-
-  const actions = sessionActionsForWave(
-    config,
-    selection,
-    { work_id: packet.work_item_id, attempt: packet.attempt, scope_digest: packet.source_revision },
-    packet.workflow_id,
-    request.wave_index,
-    [],
-    observedJournal.state.corrective_execution ?? undefined,
-  );
-
-  const action = actions.find((item) => item.action_id === request.action_id);
-  requireValidation(
-    action?.stage_kind === 'validate' &&
-      action.produces.includes('ValidationReceipt/v1') &&
-      action.stage_id === request.stage_id &&
-      action.assignment_index === request.assignment_index &&
-      action.role === request.role &&
-      request.scope_digest === packet.source_revision &&
-      request.config_digest === runtimeConfigDigest(config),
-    'validator request is outside the configured stage or packet',
-  );
+  const role = configuredValidatorRole(config, packet, request, observedJournal);
   requireValidation(
     observation.action_id === request.action_id &&
       observation.issue_id === issueId &&
@@ -140,7 +158,7 @@ export function issueObservedValidationReceipt(input: {
     packet_id: packet.packet_id,
     packet_digest: packet.digest,
     implementation_fingerprint: implementationResult.implementation_fingerprint,
-    validator_role: action.role,
+    validator_role: role,
     verdict: verdict.verdict,
     findings: verdict.findings,
     evidence_refs: [observedReceiptEvidenceReference(observedJournal, request.action_id, observation.output_digest)],

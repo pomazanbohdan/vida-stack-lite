@@ -1385,6 +1385,45 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
   }
 }
 
+function validMutationOperation(request: TaskSourceMutationPolicyRequest) {
+  return (
+    request.schema === 'TaskSourceMutationPolicyRequest/v1' &&
+    request.action === 'source.write' &&
+    isStringValue(request.operation_id) &&
+    /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(request.operation_id) &&
+    isStringValue(request.request_id) &&
+    /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(request.request_id) &&
+    isStringValue(request.operation_hash) &&
+    SHA256_HEX.test(request.operation_hash)
+  );
+}
+
+function validMutationOwner(request: TaskSourceMutationPolicyRequest) {
+  return (
+    isStringValue(request.work_id) &&
+    request.work_id.length > 0 &&
+    isStringValue(request.thread_id) &&
+    request.thread_id.length > 0 &&
+    isStringValue(request.scope_digest) &&
+    SHA256_HEX.test(request.scope_digest) &&
+    isStringValue(request.config_digest) &&
+    SHA256_HEX.test(request.config_digest)
+  );
+}
+
+function validMutationCommand(request: TaskSourceMutationPolicyRequest) {
+  return (
+    isStringValue(request.branch_ref) &&
+    request.branch_ref.startsWith('refs/heads/') &&
+    isStringValue(request.source_root) &&
+    path.isAbsolute(request.source_root) &&
+    path.resolve(request.source_root) === request.source_root &&
+    Array.isArray(request.proposed_argv) &&
+    request.proposed_argv.length > 0 &&
+    request.proposed_argv.every((argument) => isStringValue(argument) && argument.length > 0)
+  );
+}
+
 function validateTaskSourceMutationBinding(input: {
   readonly repositoryRoot: string;
   readonly request: TaskSourceMutationPolicyRequest;
@@ -1414,30 +1453,7 @@ function validateTaskSourceMutationBinding(input: {
     'task-source policy request has unexpected fields',
   );
   requireCurrent(
-    request.schema === 'TaskSourceMutationPolicyRequest/v1' &&
-      request.action === 'source.write' &&
-      isStringValue(request.operation_id) &&
-      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(request.operation_id) &&
-      isStringValue(request.request_id) &&
-      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(request.request_id) &&
-      isStringValue(request.operation_hash) &&
-      SHA256_HEX.test(request.operation_hash) &&
-      isStringValue(request.work_id) &&
-      request.work_id.length > 0 &&
-      isStringValue(request.thread_id) &&
-      request.thread_id.length > 0 &&
-      isStringValue(request.scope_digest) &&
-      SHA256_HEX.test(request.scope_digest) &&
-      isStringValue(request.config_digest) &&
-      SHA256_HEX.test(request.config_digest) &&
-      isStringValue(request.branch_ref) &&
-      request.branch_ref.startsWith('refs/heads/') &&
-      isStringValue(request.source_root) &&
-      path.isAbsolute(request.source_root) &&
-      path.resolve(request.source_root) === request.source_root &&
-      Array.isArray(request.proposed_argv) &&
-      request.proposed_argv.length > 0 &&
-      request.proposed_argv.every((argument) => isStringValue(argument) && argument.length > 0),
+    validMutationOperation(request) && validMutationOwner(request) && validMutationCommand(request),
     'task-source policy request is invalid',
   );
   const cas = request.prepared_record_cas;

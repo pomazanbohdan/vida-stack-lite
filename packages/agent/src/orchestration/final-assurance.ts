@@ -1443,6 +1443,66 @@ function resolveWriterCorrectionCapture(
   return verified;
 }
 
+function checkFocusedVerdicts(
+  completed: readonly MastraSessionLedgerState['items'][number][],
+  stages: readonly (AgentRuntimeConfig['workflows'][string]['stages'][number] | undefined)[],
+  goal: 'final' | 'correction',
+) {
+  for (const [index, item] of completed.entries()) {
+    const stage = stages[index];
+    const kind = stage?.kind;
+
+    if (kind === 'validate' && stage?.produces.includes('ValidationReceipt/v1')) {
+      const verdict = parseObservedValidatorVerdict(item.observation!);
+      requireAssurance(goal === 'correction' || verdict.verdict === 'pass', 'focused validator failed');
+    }
+
+    if (kind === 'test') {
+      const verdict = parseObservedTesterVerdict(item.observation!);
+      requireAssurance(goal === 'correction' || verdict.status === 'pass', 'focused tester failed');
+    }
+  }
+}
+
+function focusedAssuranceEvidence(
+  journal: MastraSessionLedgerSnapshot,
+  workflow: AgentRuntimeConfig['workflows'][string],
+  retained: RetainedFocusedEvidence | null,
+  goal: 'final' | 'correction',
+) {
+  const current =
+    goal === 'correction'
+      ? selectCorrectiveEvidence(journal.state, workflow).observed
+      : journal.state.completed.flatMap((wave) => wave.items);
+
+  const completed = retained
+    ? [retained.writer.item, ...retained.validations.map(({ item }) => item), ...current]
+    : current;
+
+  requireAssurance(
+    completed.length > 0 &&
+      completed.every(
+        (item) =>
+          item.issue_id &&
+          item.observation &&
+          (goal === 'correction' || item.observation.status === 'reported_complete'),
+      ),
+    'focused workflow has failed or unknown outcomes',
+  );
+  const stages = completed.map((item) => workflow.stages.find((stage) => stage.id === item.request.stage_id));
+  const kinds = stages.map((stage) => stage?.kind);
+  requireAssurance(
+    kinds.includes('develop') &&
+      stages.some((stage) => stage?.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1')) &&
+      (goal === 'correction' || kinds.includes('test')),
+    'accepted writer and required focused stages are missing',
+  );
+
+  checkFocusedVerdicts(completed, stages, goal);
+
+  return { completed, stages, kinds };
+}
+
 function prepareLifecycleAssurance(
   input: BoundAssurancePreparationInput,
   goal: 'final',
@@ -1512,49 +1572,7 @@ function prepareLifecycleAssurance(
   );
   requireAssurance(workflow, 'configured workflow missing');
 
-  const current =
-    goal === 'correction'
-      ? selectCorrectiveEvidence(journal.state, workflow).observed
-      : journal.state.completed.flatMap((wave) => wave.items);
-
-  const completed = retained
-    ? [retained.writer.item, ...retained.validations.map(({ item }) => item), ...current]
-    : current;
-
-  requireAssurance(
-    workflow &&
-      completed.length > 0 &&
-      completed.every(
-        (item) =>
-          item.issue_id &&
-          item.observation &&
-          (goal === 'correction' || item.observation.status === 'reported_complete'),
-      ),
-    'focused workflow has failed or unknown outcomes',
-  );
-  const stages = completed.map((item) => workflow.stages.find((stage) => stage.id === item.request.stage_id));
-  const kinds = stages.map((stage) => stage?.kind);
-  requireAssurance(
-    kinds.includes('develop') &&
-      stages.some((stage) => stage?.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1')) &&
-      (goal === 'correction' || kinds.includes('test')),
-    'accepted writer and required focused stages are missing',
-  );
-
-  for (const item of completed) {
-    const stage = workflow.stages.find((stage) => stage.id === item.request.stage_id);
-    const kind = stage?.kind;
-
-    if (kind === 'validate' && stage?.produces.includes('ValidationReceipt/v1')) {
-      const verdict = parseObservedValidatorVerdict(item.observation!);
-      requireAssurance(goal === 'correction' || verdict.verdict === 'pass', 'focused validator failed');
-    }
-
-    if (kind === 'test') {
-      const verdict = parseObservedTesterVerdict(item.observation!);
-      requireAssurance(goal === 'correction' || verdict.status === 'pass', 'focused tester failed');
-    }
-  }
+  const { completed, stages, kinds } = focusedAssuranceEvidence(journal, workflow, retained, goal);
 
   const source = snapshotAdmittedTaskSources({
     store,
