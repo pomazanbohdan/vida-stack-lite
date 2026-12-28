@@ -3782,15 +3782,34 @@ function persistedWorkspaceSqlRow(row: WorkspaceSqlRow) {
   return { row: persisted, value: row.value };
 }
 
+function taskSourcePathMatcher({ allowed_paths, implementation_paths }: WorkState['lifecycle']['scope']) {
+  const exact = new Set([...allowed_paths, ...implementation_paths]);
+  const prefixes = new Set<string>();
+  let longest = 0;
+
+  for (const path of exact) {
+    const prefix = path.endsWith('/') ? path : path + '/';
+    prefixes.add(prefix);
+    longest = Math.max(longest, prefix.length);
+  }
+
+  return (relative: string): boolean => {
+    if (exact.has(relative)) return true;
+    const limit = Math.min(longest, relative.length);
+
+    for (let i = 0; i < limit; i++) {
+      if (relative[i] === '/' && prefixes.has(relative.slice(0, i + 1))) return true;
+    }
+
+    return false;
+  };
+}
+
 function assertTaskSourceJournalScopeWithinWork(scope: ScopedSourceSnapshot, work: WorkState): void {
-  const allowedPaths = [
-    ...new Set([...work.lifecycle.scope.allowed_paths, ...work.lifecycle.scope.implementation_paths]),
-  ];
+  const allowed = taskSourcePathMatcher(work.lifecycle.scope);
 
   requireState(
-    scope.entries.every((entry) =>
-      allowedPaths.some((allowed) => entry.path === allowed || entry.path.startsWith(allowed.replace(/\/$/, '') + '/')),
-    ),
+    scope.entries.every((entry) => allowed(entry.path)),
     'task source current journal scope exceeds the active Work scope',
   );
 }
@@ -14485,20 +14504,12 @@ export class HostStateStore {
   ): ScopedSourceSnapshot {
     requireState(this.#repositoryRoot !== undefined, 'task source snapshot requires a configured canonical Host root');
 
-    const allowedPaths = [
-      ...new Set([...work.lifecycle.scope.allowed_paths, ...work.lifecycle.scope.implementation_paths]),
-    ];
+    const allowed = taskSourcePathMatcher(work.lifecycle.scope);
 
     requireState(
       Array.isArray(paths) &&
         paths.length > 0 &&
-        paths.every(
-          (relative) =>
-            isStringValue(relative) &&
-            allowedPaths.some(
-              (allowed) => relative === allowed || relative.startsWith(allowed.replace(/\/$/, '') + '/'),
-            ),
-        ),
+        paths.every((relative) => isStringValue(relative) && allowed(relative)),
       'task source snapshot paths exceed current Work scope',
     );
 

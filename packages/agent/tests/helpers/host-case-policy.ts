@@ -313,6 +313,9 @@ const historicalActions = async (reportMode: 'direct' | 'recovered-unknown') => 
     };
 
     expectHostEntry();
+    expect(() =>
+      f.store.snapshotCurrentTaskSourceSources(f.identity, f.request.thread_id, ['src/task.ts', 'src/task.ts.bak'], 1),
+    ).toThrow('task source snapshot paths exceed current Work scope');
     const beforeReadSchema = sqliteSchemaRows(f.database);
     expect(currentBinding()).toBeNull();
     expect(sqliteSchemaRows(f.database)).toEqual(beforeReadSchema);
