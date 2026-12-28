@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync } from 'node:fs';
+import { lstatSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
@@ -59,6 +59,16 @@ function exactPathExists(
   return true;
 }
 
+function privateFile(stat: BigIntStats) {
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n;
+}
+
+function stableFile(before: BigIntStats, after: BigIntStats, length: number) {
+  return (
+    before.dev === after.dev && before.ino === after.ino && before.size === after.size && length === Number(after.size)
+  );
+}
+
 function fileObservation(root: string, relative: string, access: ReturnType<typeof requireSafeRepositoryAccess>) {
   const identify = access.observeReadOnlyFileIdentity ?? access.observeFileIdentity;
   const capture = access.readVerifiedCaptureBytes;
@@ -67,21 +77,17 @@ function fileObservation(root: string, relative: string, access: ReturnType<type
   const parent = path.posix.dirname(relative);
   const parentIdentity = access.directoryIdentity(parent, 'clean initialization file parent');
   const identity = identify(relative, 'clean initialization file');
-  const before = lstatSync(path.join(root, ...relative.split('/')), { bigint: true });
+  const absolute = path.join(root, ...relative.split('/'));
+  const before = lstatSync(absolute, { bigint: true });
 
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n) fail('source is not a private regular file');
+  if (!privateFile(before)) fail('source is not a private regular file');
   const bytes = capture(relative, 'clean initialization file', maxFileBytes);
-  const after = lstatSync(path.join(root, ...relative.split('/')), { bigint: true });
+  const after = lstatSync(absolute, { bigint: true });
 
   if (
-    !after.isFile() ||
-    after.isSymbolicLink() ||
-    after.nlink !== 1n ||
+    !privateFile(after) ||
     identify(relative, 'clean initialization file') !== identity ||
-    before.dev !== after.dev ||
-    before.ino !== after.ino ||
-    before.size !== after.size ||
-    bytes.byteLength !== Number(after.size) ||
+    !stableFile(before, after, bytes.byteLength) ||
     access.directoryIdentity(parent, 'clean initialization file parent') !== parentIdentity
   )
     fail('file identity or parent changed during capture');
@@ -148,6 +154,21 @@ export function consumerCleanInitializationProtectedPaths(config: AgentRuntimeCo
   return protectedPaths(config, []);
 }
 
+function checkProjectRoots(
+  mappings: ReturnType<typeof projectMappings>,
+  context: ReturnType<typeof loadProjectSetContext>,
+) {
+  const roots = new Map<string, string>();
+
+  for (const binding of context.project_bindings) {
+    if (!roots.has(binding.project_id)) roots.set(binding.project_id, binding.project_root);
+  }
+
+  for (const mapping of mappings) {
+    if (roots.get(mapping.id) !== mapping.root) fail('requested project mapping differs from current binding');
+  }
+}
+
 /** Capture a v2 plan from the current validated project config without publishing or creating anything. */
 export function captureConsumerCleanInitializationV2(
   input: {
@@ -174,12 +195,7 @@ export function captureConsumerCleanInitializationV2(
     mappings.map((mapping) => mapping.id),
   );
 
-  for (const mapping of mappings) {
-    const current = context.project_bindings.find((binding) => binding.project_id === mapping.id);
-
-    if (!current || current.project_root !== mapping.root)
-      fail('requested project mapping differs from current binding');
-  }
+  checkProjectRoots(mappings, context);
 
   const workspace = deriveWorkspaceId(request.repository, root);
   const access = requireSafeRepositoryAccess(root);

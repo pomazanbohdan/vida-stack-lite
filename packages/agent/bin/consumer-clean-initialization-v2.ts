@@ -219,30 +219,19 @@ function immutableBinding(record: ConsumerCleanInitializationOperationV2): strin
   return sha256Hex(capture(immutablePlan(record)).json);
 }
 
-function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
-  lexicalRoot(record.root);
-
-  if (record.root !== record.request.projectRoot || !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(record.request.repository))
-    fail('request identity');
-  const mappings = projectMappings(record.request.projectMappings);
-  const expectedArchiveRoot = `.agent/clean-initialization-history/${record.operation_id}/payload`;
-
-  if (record.archive_root !== expectedArchiveRoot) fail('archive root');
-
+function checkPaths(record: ConsumerCleanInitializationOperationV2) {
   const sources = record.moves.map((move) => move.source);
   const targets = record.moves.map((move) => move.target);
   const inventoryPaths = record.inventory.map((entry) => entry.path);
   const preservedPaths = record.preserved.map((entry) => entry.path);
   const protectedPaths = record.protected_paths;
+  const containers = record.containers.map((entry) => entry.path);
   uniquePaths(sources, true);
   uniquePaths(targets, true);
   uniquePaths(inventoryPaths, false);
   uniquePaths(preservedPaths, false);
   uniquePaths(protectedPaths, false, true);
-  uniquePaths(
-    record.containers.map((entry) => entry.path),
-    false,
-  );
+  uniquePaths(containers, false);
   uniquePaths([...sources, ...targets, ...preservedPaths], true);
   consistentPathCase([
     record.archive_root,
@@ -251,43 +240,48 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
     ...inventoryPaths,
     ...preservedPaths,
     ...protectedPaths,
-    ...record.containers.map((entry) => entry.path),
+    ...containers,
   ]);
   ordered(sources);
   ordered(inventoryPaths);
   ordered(preservedPaths);
   ordered(protectedPaths);
-  ordered(record.containers.map((entry) => entry.path));
+  ordered(containers);
 
   for (const required of REQUIRED_PROTECTED_PATHS) {
     if (!protectedPaths.includes(required)) fail('required protected path');
   }
 
+  return { targets, containers };
+}
+
+function checkMoves(record: ConsumerCleanInitializationOperationV2) {
   if (record.inventory.length !== record.moves.length) fail('file inventory and move counts differ');
 
   for (const move of record.moves) {
     if (!isArchiveSource(move.source)) fail('archive source');
 
-    if (move.target !== `${expectedArchiveRoot}/${move.source}`) fail('archive target');
+    if (move.target !== `${record.archive_root}/${move.source}`) fail('archive target');
     const file = record.inventory.find((entry) => entry.path === move.source);
 
     if (!file || file.identity !== move.source_identity) fail('move inventory identity');
 
     if (
-      protectedPaths.some(
+      record.protected_paths.some(
         (entry) =>
           entry === '.' || overlap(folded(entry), folded(move.source)) || overlap(folded(entry), folded(move.target)),
       )
     )
       fail('protected archive source or target');
   }
+}
 
-  for (const entry of record.preserved) {
-    if (!isPreservableSource(entry.path)) fail('preserved source');
-  }
-
+function checkContainers(
+  record: ConsumerCleanInitializationOperationV2,
+  targets: readonly string[],
+  actualContainers: readonly string[],
+) {
   const expectedContainers = cleanInitializationArchiveContainerPaths(targets);
-  const actualContainers = record.containers.map((entry) => entry.path);
 
   if (
     actualContainers.length !== expectedContainers.size ||
@@ -302,17 +296,18 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
     )
       fail('container identity');
   }
+}
 
-  const allDone = [...record.moves, ...record.containers].every((effect) => effect.state === 'completed');
+function checkPhase(record: ConsumerCleanInitializationOperationV2) {
+  const effects = [...record.moves, ...record.containers];
+  const allDone = effects.every((effect) => effect.state === 'completed');
 
-  if (
-    record.phase === 'intent' &&
-    [...record.moves, ...record.containers].some((effect) => effect.state !== 'not-started')
-  )
-    fail('intent effects');
+  if (record.phase === 'intent' && effects.some((effect) => effect.state !== 'not-started')) fail('intent effects');
 
   if (['archive_complete', 'initializing', 'complete'].includes(record.phase) && !allDone) fail('incomplete archive');
+}
 
+function checkInitialization(record: ConsumerCleanInitializationOperationV2) {
   if (
     ['intent', 'archiving', 'archive_complete'].includes(record.phase) &&
     (record.prepared !== null || record.initialization !== 'not-started')
@@ -322,15 +317,40 @@ function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
   if (record.initialization !== 'not-started' && record.prepared === null) fail('missing prepared initialization');
 
   if (record.phase === 'complete' && record.initialization !== 'completed') fail('incomplete initialization');
+}
 
+function checkPreparedFacts(record: ConsumerCleanInitializationOperationV2, projectCount: number) {
   if (
     record.prepared &&
     (record.prepared.rootIdentity !== record.root_identity ||
       record.prepared.bundleIdentity !== record.runtime.bundle_identity ||
       record.prepared.resourceDigest !== record.runtime.resource_digest ||
-      record.prepared.projectIdentities.length !== mappings.length)
+      record.prepared.projectIdentities.length !== projectCount)
   )
     fail('prepared facts differ');
+}
+
+function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {
+  lexicalRoot(record.root);
+
+  if (record.root !== record.request.projectRoot || !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(record.request.repository))
+    fail('request identity');
+  const mappings = projectMappings(record.request.projectMappings);
+  const expectedArchiveRoot = `.agent/clean-initialization-history/${record.operation_id}/payload`;
+
+  if (record.archive_root !== expectedArchiveRoot) fail('archive root');
+
+  const { targets, containers } = checkPaths(record);
+  checkMoves(record);
+
+  for (const entry of record.preserved) {
+    if (!isPreservableSource(entry.path)) fail('preserved source');
+  }
+
+  checkContainers(record, targets, containers);
+  checkPhase(record);
+  checkInitialization(record);
+  checkPreparedFacts(record, mappings.length);
 }
 
 function captureValidatedOperation(value: unknown): ConsumerCleanInitializationOperationV2 {

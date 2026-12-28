@@ -35,61 +35,69 @@ function isOperationId(value: string | undefined): value is UUID {
   return value !== undefined && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value);
 }
 
-export function cleanInitializationArguments(args: readonly string[]): Parsed {
-  const mode = cleanInitializationModes.find((candidate) => candidate === args[0]);
-
-  if (!mode) throw Error('Invalid clean-init mode');
+function readOptions(args: readonly string[], mode: Parsed['mode']) {
   const scalar = new Map<string, string>();
   const mappings: string[] = [];
   const allowed = cliOptionsForMode(cliCommandContracts['clean-init'].options, mode);
 
-  for (let index = 1; index < args.length;) {
+  for (let index = 1; index < args.length; index += 2) {
     const key = args[index];
     const option = allowed.find(({ name }) => name === key);
 
     if (!option) throw Error('Invalid clean-init option');
 
-    if (option.name === '--project') {
-      const value = args[index + 1];
+    const value = args[index + 1];
 
+    if (option.name === '--project') {
       if (!value || value.startsWith('--') || !/^[a-z0-9][a-z0-9-]{0,63}=[^=]+$/u.test(value))
         throw Error('Invalid --project mapping');
       mappings.push(value);
-      index += 2;
-      continue;
+    } else {
+      if (!value || value.startsWith('--') || scalar.has(option.name))
+        throw Error(`Invalid or duplicate ${option.name}`);
+      scalar.set(option.name, value);
     }
-
-    const value = args[index + 1];
-
-    if (!value || value.startsWith('--') || scalar.has(option.name)) throw Error(`Invalid or duplicate ${option.name}`);
-    scalar.set(option.name, value);
-    index += 2;
   }
 
-  const projectRoot = scalar.get('--project-root');
+  return { scalar, mappings };
+}
 
-  if (!projectRoot || !path.isAbsolute(projectRoot) || path.resolve(projectRoot) !== projectRoot)
-    throw Error('--project-root must be canonical and absolute');
+function recoveryArguments(
+  mode: 'resume' | 'retire',
+  projectRoot: string,
+  scalar: ReadonlyMap<string, string>,
+): Parsed {
+  const operationId = scalar.get('--operation-id');
+  const planBinding = scalar.get('--approve-plan');
+  const pendingSha256 = scalar.get('--pending-sha256');
 
-  if (mode === 'inspect') return { mode, projectRoot };
+  if (
+    !isOperationId(operationId) ||
+    !planBinding ||
+    !SHA256_HEX.test(planBinding) ||
+    !pendingSha256 ||
+    !SHA256_HEX.test(pendingSha256)
+  )
+    throw Error(`${mode} requires --operation-id, --approve-plan and exact --pending-sha256`);
 
-  if (mode === 'resume' || mode === 'retire') {
-    const operationId = scalar.get('--operation-id');
-    const planBinding = scalar.get('--approve-plan');
-    const pendingSha256 = scalar.get('--pending-sha256');
+  return { mode, projectRoot, operationId, planBinding, pendingSha256 };
+}
 
-    if (
-      !isOperationId(operationId) ||
-      !planBinding ||
-      !SHA256_HEX.test(planBinding) ||
-      !pendingSha256 ||
-      !SHA256_HEX.test(pendingSha256)
-    )
-      throw Error(`${mode} requires --operation-id, --approve-plan and exact --pending-sha256`);
+function applyApproval(scalar: ReadonlyMap<string, string>) {
+  const operationId = scalar.get('--operation-id');
+  const planBinding = scalar.get('--approve-plan');
 
-    return { mode, projectRoot, operationId, planBinding, pendingSha256 };
-  }
+  if (!isOperationId(operationId) || !planBinding || !SHA256_HEX.test(planBinding))
+    throw Error('apply requires --operation-id and --approve-plan from the exact reviewed plan');
 
+  return { operationId, planBinding };
+}
+
+function projectArguments(
+  mode: 'plan' | 'apply',
+  projectRoot: string,
+  { scalar, mappings }: ReturnType<typeof readOptions>,
+): Parsed {
   const repository = scalar.get('--repository');
 
   if (!repository || !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(repository) || mappings.length === 0)
@@ -100,37 +108,32 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
   if (executorModel !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(executorModel))
     throw Error('Invalid --executor-model');
 
-  if (mode === 'plan') {
-    const planResult = {
-      mode,
-      projectRoot,
-      repository,
-      projectMappings: mappings,
-    };
+  const project = { mode, projectRoot, repository, projectMappings: mappings };
 
-    if (executorModel !== undefined) Object.assign(planResult, { executorModel });
+  if (mode === 'plan') return executorModel === undefined ? { ...project, mode } : { ...project, mode, executorModel };
 
-    return planResult;
-  }
+  const result = { ...project, mode, ...applyApproval(scalar) };
 
-  const operationId = scalar.get('--operation-id');
-  const planBinding = scalar.get('--approve-plan');
+  return executorModel === undefined ? result : { ...result, executorModel };
+}
 
-  if (!isOperationId(operationId) || !planBinding || !SHA256_HEX.test(planBinding))
-    throw Error('apply requires --operation-id and --approve-plan from the exact reviewed plan');
+export function cleanInitializationArguments(args: readonly string[]): Parsed {
+  const mode = cleanInitializationModes.find((candidate) => candidate === args[0]);
 
-  const applyResult = {
-    mode,
-    projectRoot,
-    repository,
-    projectMappings: mappings,
-    operationId,
-    planBinding,
-  };
+  if (!mode) throw Error('Invalid clean-init mode');
+  const options = readOptions(args, mode);
+  const { scalar } = options;
 
-  if (executorModel !== undefined) Object.assign(applyResult, { executorModel });
+  const projectRoot = scalar.get('--project-root');
 
-  return applyResult;
+  if (!projectRoot || !path.isAbsolute(projectRoot) || path.resolve(projectRoot) !== projectRoot)
+    throw Error('--project-root must be canonical and absolute');
+
+  if (mode === 'inspect') return { mode, projectRoot };
+
+  if (mode === 'resume' || mode === 'retire') return recoveryArguments(mode, projectRoot, scalar);
+
+  return projectArguments(mode, projectRoot, options);
 }
 
 type CleanInitializationOperation = typeof import('./consumer-clean-initialization-operation.ts');

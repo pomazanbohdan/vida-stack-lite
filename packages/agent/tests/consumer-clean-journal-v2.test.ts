@@ -178,6 +178,10 @@ describe('clean initialization v2 contract', () => {
     const wrongTarget = draft();
     wrongTarget.moves[0]!.target = archiveRoot + '/other.md';
     expect(() => sealCleanInitializationOperationV2(wrongTarget)).toThrow('archive target');
+    const shifted = draft();
+    shifted.inventory.unshift({ ...shifted.inventory[0]!, path: 'A', identity: 'other' });
+    shifted.moves.push(draft('zzz').moves[0]!);
+    expect(() => sealCleanInitializationOperationV2(shifted)).toThrow('archive source');
     const overlapping = draft();
     overlapping.inventory.push({ ...overlapping.inventory[0]!, path: 'AGENTS.md/record' });
     overlapping.moves.push({
