@@ -1,4 +1,5 @@
 import { captureMethod } from '../helpers/capture-method.js';
+import { checkFinalAssurance } from '../helpers/host-case-assurance.ts';
 import assert from 'node:assert/strict';
 import { expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
@@ -246,6 +247,15 @@ function checkAcceptedWriter(fixture: Fixture) {
     snapshotDeclaredSources(requireSafeRepositoryAccess(binding.source_root), ['AGENT.sidecar.md']).digest,
   );
 }
+
+test(
+  'final assurance verifies and delivers the adopted TaskSource independently of Host bytes',
+  () =>
+    checkFinalAssurance('split', () =>
+      createFailedFinalCorrectionFixture('passing', { bindWriterSource: bindSplitRootForWriter }),
+    ),
+  90_000,
+);
 
 test('public writer report accepts the changed bytes of the adopted TaskSource', async () => {
   let bound: { owner: Fixture; sourceRoot: string } | undefined;

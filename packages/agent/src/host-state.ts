@@ -25318,6 +25318,7 @@ export class HostStateStore {
 
     if (!(host.work?.lease && host.ledger)) throw new HostStateError('current final assurance lease missing');
     const ticket = host.ledger.tickets.find((ticket) => ticket.ticket_id === host.work!.lease!.ticket_id);
+    let sourceRoot: string | undefined;
 
     if (permit) {
       requireState(
@@ -25328,12 +25329,15 @@ export class HostStateStore {
           sameJson(state, createFinalAssuranceState(state.packet)),
         'expired terminal assurance may only prepare the original attempt',
       );
+      sourceRoot = permit.sourceRoot;
     } else {
       if (!(ticket?.expires_at && timestamp(ticket.expires_at) > Date.now()))
         throw new HostStateError('final assurance lease expired');
+      sourceRoot = this.#resolveTaskSource(input.identity, host.work.lease.thread_id, input.attempt, true).binding
+        ?.source_root;
     }
 
-    this.#assertFinalAssuranceBinding(host.work, state, true, permit?.sourceRoot);
+    this.#assertFinalAssuranceBinding(host.work, state, true, sourceRoot);
     requireState(host.work.lifecycle.phase === 'VERIFY', 'final assurance cannot progress after delivery');
     const before = this.readFinalAssurance(input.identity, input.attempt);
     matchesExpected(before?.version ?? null, input.expected);
@@ -25375,6 +25379,39 @@ export class HostStateStore {
     return snapshot({ version: { revision, digest }, state });
   }
 
+  #assertDeliveryEvidence(state: FinalAssuranceState, references: readonly LifecycleArtifactReference[]) {
+    if (!this.#repositoryRoot) throw new HostStateError('assurance delivery repository missing');
+    const access = requireSafeRepositoryAccess(this.#repositoryRoot);
+    const reports = state.actions;
+    requireState(references.length === 8, 'six reports, CLEAR and delivery manifest required');
+
+    for (const action of reports) {
+      const report = action.observation!,
+        ref = references.find((ref) => ref.record_id === action.action_id);
+
+      if (
+        !(
+          ref &&
+          ref.kind === (action.kind === 'review' ? 'review_receipt' : 'reverse_validation') &&
+          ref.principal === report.agent_id &&
+          ref.decision === 'pass'
+        )
+      )
+        throw new HostStateError('review reference differs from issued report');
+      const bytes = access.readBytes(ref.path, 'assurance report');
+      requireState(
+        sha256Hex(bytes) === ref.sha256 && sameJson(JSON.parse(bytes.toString('utf8')), report),
+        'report bytes differ from accepted observation',
+      );
+    }
+
+    for (const ref of references)
+      requireState(
+        sha256Hex(access.readBytes(ref.path, 'assurance evidence')) === ref.sha256,
+        'assurance reference bytes changed',
+      );
+  }
+
   /** Validate the append and phase transition separately, publish both in one Host transaction. */
   commitFinalAssuranceDelivery(input: {
     identity: WorkIdentity;
@@ -25403,42 +25440,14 @@ export class HostStateStore {
       const work = before.work,
         ledger = before.ledger;
 
-      this.#assertFinalAssuranceBinding(work, assurance.state, true);
+      const { binding } = this.#resolveTaskSource(input.identity, before.work.lease.thread_id, input.attempt, true);
+      this.#assertFinalAssuranceBinding(work, assurance.state, true, binding?.source_root);
       const ticket = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id);
 
       if (!(ticket?.expires_at && timestamp(ticket.expires_at) > Date.now()))
         throw new HostStateError('assurance delivery lease expired');
 
-      if (!this.#repositoryRoot) throw new HostStateError('assurance delivery repository missing');
-      const access = requireSafeRepositoryAccess(this.#repositoryRoot);
-      const reports = assurance.state.actions;
-      requireState(input.references.length === 8, 'six reports, CLEAR and delivery manifest required');
-
-      for (const action of reports) {
-        const report = action.observation!,
-          ref = input.references.find((ref) => ref.record_id === action.action_id);
-
-        if (
-          !(
-            ref &&
-            ref.kind === (action.kind === 'review' ? 'review_receipt' : 'reverse_validation') &&
-            ref.principal === report.agent_id &&
-            ref.decision === 'pass'
-          )
-        )
-          throw new HostStateError('review reference differs from issued report');
-        const bytes = access.readBytes(ref.path, 'assurance report');
-        requireState(
-          sha256Hex(bytes) === ref.sha256 && sameJson(JSON.parse(bytes.toString('utf8')), report),
-          'report bytes differ from accepted observation',
-        );
-      }
-
-      for (const ref of input.references)
-        requireState(
-          sha256Hex(access.readBytes(ref.path, 'assurance evidence')) === ref.sha256,
-          'assurance reference bytes changed',
-        );
+      this.#assertDeliveryEvidence(assurance.state, input.references);
 
       const verified: WorkState = {
         ...work,
@@ -25478,7 +25487,7 @@ export class HostStateStore {
         checkedLedger(deliveryLedger),
         input.documentationContext,
       );
-      this.#assertFinalAssuranceBinding(delivered, assurance.state, true);
+      this.#assertFinalAssuranceBinding(delivered, assurance.state, true, binding?.source_root);
 
       for (const [kind, id, value, expected] of [
         ['work', identityKey(input.identity), delivered, before.workVersion!],

@@ -1,5 +1,8 @@
 import { expect } from 'bun:test';
-import { createFailedFinalCorrectionFixture } from './failed-final-correction-fixture.ts';
+import {
+  createFailedFinalCorrectionFixture,
+  type FailedFinalCorrectionFixture,
+} from './failed-final-correction-fixture.ts';
 import {
   prepareFinalAssurance,
   createFinalAssuranceState,
@@ -21,9 +24,11 @@ import {
 } from './host-state-test-shared.ts';
 import { staleHostVersion, withHostProbeCleanup } from './host-case-source.ts';
 
-const finalAssurance = async () => {
+const finalAssurance = () => checkFinalAssurance('host', () => createFailedFinalCorrectionFixture('passing'));
+
+export async function checkFinalAssurance(mode: 'host' | 'split', create: () => Promise<FailedFinalCorrectionFixture>) {
   const deadline = performance.now() + nativeHostWorkflowCaseTimeoutMs;
-  const f = await createFailedFinalCorrectionFixture('passing');
+  const f = await create();
   let completed = false;
   let primaryFailure: { error: unknown } | undefined;
 
@@ -32,6 +37,16 @@ const finalAssurance = async () => {
     const journal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'Completed assurance Journal');
     expect(f.store.readFinalAssurance(f.identity, 1)).toBeNull();
     const unprepared = readPresentSnapshot(f.store, f.identity);
+    const lease = requiredValue(unprepared.work.lease, 'Assurance lease');
+    const binding = f.store.readCurrentTaskSourceBinding(f.identity, lease.thread_id, 1);
+
+    if (mode === 'split') {
+      const source = requiredValue(binding, 'Adopted TaskSource').source_root;
+      const file = requiredValue(unprepared.work.lifecycle.scope.allowed_paths[0], 'Admitted Source path');
+      expect(source).not.toBe(f.root);
+      expect(readFileSync(path.join(source, file))).not.toEqual(readFileSync(path.join(f.root, file)));
+    } else expect(binding).toBeNull();
+
     expect(() =>
       f.store.commitFinalAssuranceDelivery({
         identity: f.identity,
@@ -99,8 +114,8 @@ const finalAssurance = async () => {
       expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
     };
 
-    const changedBytesRefusal = <T>(relative: string, operation: () => T, message: string) => {
-      const file = path.join(f.root, relative),
+    const changedBytesRefusal = <T>(relative: string, operation: () => T, message: string, root = f.root) => {
+      const file = path.join(root, relative),
         bytes = readFileSync(file);
 
       withHostProbeCleanup(
@@ -117,11 +132,17 @@ const finalAssurance = async () => {
       expect(readFileSync(file)).toEqual(bytes);
     };
 
-    changedBytesRefusal(
-      requiredValue(before.work.lifecycle.scope.allowed_paths[0], 'Admitted Source path'),
-      () => save(issued),
-      'source changed; normal correction and new assurance required',
-    );
+    const refuseSourceDrift = <T>(operation: () => T) =>
+      changedBytesRefusal(
+        requiredValue(before.work.lifecycle.scope.allowed_paths[0], 'Admitted Source path'),
+        operation,
+        binding
+          ? 'current task Source bytes differ from the durable Host journal scope'
+          : 'source changed; normal correction and new assurance required',
+        binding?.source_root,
+      );
+
+    refuseSourceDrift(() => save(issued));
     changedBytesRefusal(
       requiredValue(
         before.work.lifecycle.references.find(
@@ -247,6 +268,7 @@ const finalAssurance = async () => {
       expectUnchangedAssurance();
     }
 
+    refuseSourceDrift(() => f.store.commitFinalAssuranceDelivery(request));
     changedBytesRefusal(
       requiredValue(references[0], 'Bound review reference').path,
       () => f.store.commitFinalAssuranceDelivery(request),
@@ -284,6 +306,6 @@ const finalAssurance = async () => {
   } finally {
     completeDeadlineFixtureClose(f, completed, deadline, primaryFailure);
   }
-};
+}
 
 export { finalAssurance };
