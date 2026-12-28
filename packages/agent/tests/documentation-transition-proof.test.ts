@@ -10,6 +10,8 @@ import { configuredTestContext } from './configured-context.ts';
 import policyTemplate from '../templates/documentation-policy.template.v1.json' with { type: 'json' };
 import * as runtime from '../src/index.ts';
 import {
+  parseDocumentationPolicyTransitionEnvelope,
+  parseForwardDocumentationEvent,
   parseForwardClearCheckpoint,
   parseForwardPolicyIdentity,
   verifyCommittedParentPolicyProof,
@@ -254,7 +256,7 @@ test('forward proof import captures scope schema without compiling its Ajv valid
   }
 });
 
-test('forward proof parsers compile private Ajv validators on first use', async () => {
+test('forward proof parsers share compiled schemas and isolate private checkpoint validators', async () => {
   const compilation = observeAjvCompiles((schema) => schemaId(schema) !== undefined);
   const observedSchemaIds = () => compilation.schemas.map(schemaId);
   const fixture = forwardCheckpointFixture();
@@ -277,30 +279,29 @@ test('forward proof parsers compile private Ajv validators on first use', async 
 
     const parsers = [
       {
-        id: schemaIds.policy,
+        warm: (bytes: Uint8Array) => parseForwardPolicyIdentity(bytes, policy.source_path),
         parse: (bytes: Uint8Array) => fresh.parseForwardPolicyIdentity(bytes, policy.source_path),
         message: 'forward documentation proof: canonical policy identity differs',
       },
       {
-        id: schemaIds.transition,
+        warm: parseDocumentationPolicyTransitionEnvelope,
         parse: fresh.parseDocumentationPolicyTransitionEnvelope,
         message: 'forward documentation proof: operation schema invalid',
       },
       {
-        id: schemaIds.event,
+        warm: parseForwardDocumentationEvent,
         parse: fresh.parseForwardDocumentationEvent,
         message: 'forward documentation proof: documentation event schema invalid',
       },
     ] as const;
 
-    for (const { id, parse, message } of parsers) {
+    for (const { warm, parse, message } of parsers) {
+      expect(() => warm(Buffer.from('{}'))).toThrow(message);
+      const warmed = observedSchemaIds();
+
       for (let attempt = 0; attempt < 2; attempt++) {
         expect(() => parse(Buffer.from('{}'))).toThrow(message);
-        expect(
-          observedSchemaIds()
-            .slice(producerCompilations.length)
-            .filter((observed) => observed === id),
-        ).toHaveLength(1);
+        expect(observedSchemaIds()).toEqual(warmed);
       }
     }
 

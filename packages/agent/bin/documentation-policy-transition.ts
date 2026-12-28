@@ -11,7 +11,10 @@ import path from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import scopeSchema from '../schemas/implementation-scope.v1.schema.json' with { type: 'json' };
 import policySchema from '../schemas/documentation-policy.v1.schema.json' with { type: 'json' };
-import baselineSchema from '../schemas/documentation-clear-checkpoint.v1.schema.json' with { type: 'json' };
+import {
+  checkpointSuffix,
+  validateDocumentationClearCheckpointSchema as validBaseline,
+} from '../src/documentation/clear-checkpoint-validator.ts';
 import eventSchema from '../schemas/documentation-change-event.v1.schema.json' with { type: 'json' };
 import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
@@ -23,9 +26,10 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { currentState } from './runtime-config-rebind.ts';
 import { hasForwardOverlay, verifyForwardCandidateAdmission } from './forward-candidate-admission.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
-import { executeDocumentationClearFromWork } from '../src/documentation/clear.ts';
+import { executeDocumentationClearFromWork, within as withinDocumentationRoot } from '../src/documentation/clear.ts';
 import {
   documentationPolicyTransitionPath,
+  buildTransitionEvent,
   validatePolicyMapAddition,
   parseDocumentationPolicyTransition,
   documentationPolicyTransitionFence,
@@ -289,7 +293,7 @@ function readScopeEvidence(bytes: Uint8Array): ScopeEvidence {
   return value;
 }
 
-function readBaselineEvidence(bytes: Uint8Array): BaselineEvidence {
+function readBaselineEvidence(bytes: Uint8Array) {
   const value: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
 
   if (!isBaselineEvidence(value)) throw Error('documentation policy transition: baseline shape invalid');
@@ -442,7 +446,6 @@ const ajv = new Ajv2020({ strict: true, allErrors: true, formats: { 'date-time':
 
 const validScope = ajv.compile(scopeSchema),
   validPolicy = ajv.compile(policySchema),
-  validBaseline = ajv.compile(baselineSchema),
   validEvent = ajv.compile(eventSchema);
 
 function parse(args: string[]): CliValues {
@@ -515,16 +518,13 @@ function planning(
     'actual source scope/attribution differs',
   );
   const baselinePath = values['--baseline'];
-  requireTransition(
-    new RegExp(`^\\.agent/work/${workId}/documentation-baseline-[0-9]{4}\\.v1\\.json$`).test(baselinePath),
-    'baseline path differs',
-  );
+  const suffix = checkpointSuffix(baselinePath, workId, 'baseline');
   const baselineBytes = access.readBytes(baselinePath, 'genuine pre-edit baseline');
   const baseline = readBaselineEvidence(baselineBytes);
   const { digest, ...baselineBody } = baseline;
   const scopeDigest = canonicalJsonDigest([...new Set(scope.allowed_paths)].sort());
   requireTransition(
-    validBaseline(baseline) &&
+    baseline.clear_id === `documentation-clear-${workId}-baseline-${suffix}` &&
       digest === canonicalJsonDigest(baselineBody) &&
       baseline.phase === 'baseline' &&
       baseline.status === 'pass' &&
@@ -560,20 +560,21 @@ function planning(
   );
   const added = validatePolicyMapAddition(oldBytes.toString('utf8'), targetBytes.toString('utf8'));
 
-  const approvedMaps = scope.documentation_paths
-    .filter((file) => !baseline.documents.some((entry) => entry.path === file))
-    .sort();
+  const governed = new Set(baseline.documents.map((entry) => entry.path));
+  const approvedMaps = scope.documentation_paths.filter((file) => !governed.has(file)).sort();
 
   requireTransition(
     canonicalJsonDigest(added) === canonicalJsonDigest(approvedMaps),
     'target map additions differ from exact accepted documentation scope',
   );
 
+  const allowed = new Set(scope.allowed_paths);
+
   const addedMaps = added.map((file) => {
     requireTransition(
-      scope.allowed_paths.includes(file) &&
-        !baseline.documents.some((entry) => entry.path === file) &&
-        !target.excluded_roots.some((directory) => file === directory || file.startsWith(directory + '/')),
+      allowed.has(file) &&
+        !governed.has(file) &&
+        !target.excluded_roots.some((directory) => withinDocumentationRoot(file, directory)),
       'added map is outside scope or already governed/excluded',
     );
     const bytes = access.readBytes(file, 'new map pre-edit body');
@@ -658,6 +659,95 @@ function planning(
   return parseTransition(Buffer.from(json(operation)));
 }
 
+function transitionTarget(plan: TransitionPlan, values: CliValues, root: string) {
+  requireTransition(
+    plan.operation_id === values['--repair-id'] &&
+      plan.repository_root === root &&
+      plan.work_id === values['--work-id'] &&
+      plan.repository_id === values['--repository'] &&
+      plan.project_id === values['--project'],
+    'operation identity differs',
+  );
+
+  const input = {
+    repository_root: root,
+    repository_id: plan.repository_id,
+    project_id: plan.project_id,
+    work_id: plan.work_id,
+    source_revision: plan.source_revision,
+  };
+
+  const suffix = checkpointSuffix(plan.baseline_path, plan.work_id, 'baseline');
+
+  return { input, suffix, closeoutPath: `.agent/work/${plan.work_id}/documentation-closeout-${suffix}.v1.json` };
+}
+
+function transitionBaseline(
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+  plan: TransitionPlan,
+  suffix: string,
+) {
+  const bytes = access.readBytes(plan.baseline_path, 'immutable baseline');
+  requireTransition(sha(bytes) === plan.baseline_file_digest, 'config/scope/baseline/selector/global versions changed');
+  const baseline = readBaselineEvidence(bytes);
+  const { digest, ...body } = baseline;
+  requireTransition(
+    baseline.clear_id === `documentation-clear-${plan.work_id}-baseline-${suffix}` &&
+      baseline.work_id === plan.work_id &&
+      baseline.phase === 'baseline' &&
+      baseline.status === 'pass' &&
+      digest === plan.baseline_digest &&
+      digest === canonicalJsonDigest(body),
+    'baseline cycle differs',
+  );
+
+  return baseline;
+}
+
+function transitionAdmission(
+  values: CliValues,
+  root: string,
+  config: ReturnType<typeof loadRuntimeConfig>,
+  saved: TransitionOperation | null,
+) {
+  const frozenAdmission = saved?.plan.source_admission ?? null;
+  const admitted = values['--forward-operation'] || frozenAdmission;
+  requireTransition(
+    !hasForwardOverlay(root) || admitted,
+    'forward maintenance requires sealed administrative admission',
+  );
+
+  if (!admitted) return null;
+  const targetPath = requiredTargetPath(values['--target-policy'] ?? frozenAdmission?.target_path);
+  const admittedContext = loadProjectContext(root, config, values['--repository'], values['--project']);
+  requireTransition(
+    targetPath ===
+      projectBindingFor(admittedContext, values['--project'])?.path_profile.paths.documentation_policy_path,
+    'admitted target differs from configured canonical policy',
+  );
+
+  const verifiedAdmission = verifyForwardCandidateAdmission({
+    root,
+    payloadRoot: requiredAdmissionString(values['--payload-root'] ?? frozenAdmission?.payload_root, 'payload root'),
+    operationId: requiredAdmissionString(
+      values['--forward-operation'] ?? frozenAdmission?.operation_id,
+      'operation ID',
+    ),
+    moduleUrl: import.meta.url,
+    targetPath,
+  });
+
+  if (!isForwardAdmission(verifiedAdmission))
+    throw Error('documentation policy transition: forward admission evidence is malformed');
+
+  requireTransition(
+    !frozenAdmission || canonicalJsonDigest(verifiedAdmission) === canonicalJsonDigest(frozenAdmission),
+    'frozen administrative source admission differs',
+  );
+
+  return verifiedAdmission;
+}
+
 /** Owner authors policy; this command publishes only audit/checkpoints and its owned fence. */
 export async function runDocumentationPolicyTransition(
   args: string[],
@@ -674,42 +764,7 @@ export async function runDocumentationPolicyTransition(
     ? null
     : parseTransition(access.readBytes(operationPath, 'policy transition admission'));
 
-  const frozenAdmission = saved?.plan.source_admission ?? null;
-  const admitted = values['--forward-operation'] || frozenAdmission;
-  requireTransition(
-    !hasForwardOverlay(root) || admitted,
-    'forward maintenance requires sealed administrative admission',
-  );
-  let sourceAdmission: VerifiedForwardAdmission | null = null;
-
-  if (admitted) {
-    const targetPath = requiredTargetPath(values['--target-policy'] ?? frozenAdmission?.target_path);
-    const admittedContext = loadProjectContext(root, config, values['--repository'], values['--project']);
-    requireTransition(
-      targetPath ===
-        projectBindingFor(admittedContext, values['--project'])?.path_profile.paths.documentation_policy_path,
-      'admitted target differs from configured canonical policy',
-    );
-
-    const verifiedAdmission = verifyForwardCandidateAdmission({
-      root,
-      payloadRoot: requiredAdmissionString(values['--payload-root'] ?? frozenAdmission?.payload_root, 'payload root'),
-      operationId: requiredAdmissionString(
-        values['--forward-operation'] ?? frozenAdmission?.operation_id,
-        'operation ID',
-      ),
-      moduleUrl: import.meta.url,
-      targetPath,
-    });
-
-    if (!isForwardAdmission(verifiedAdmission))
-      throw Error('documentation policy transition: forward admission evidence is malformed');
-    sourceAdmission = verifiedAdmission;
-    requireTransition(
-      !frozenAdmission || canonicalJsonDigest(sourceAdmission) === canonicalJsonDigest(frozenAdmission),
-      'frozen administrative source admission differs',
-    );
-  }
+  const sourceAdmission = transitionAdmission(values, root, config, saved);
 
   const databasePath = sessionHandoffDatabaseRelativePath(config);
   access.readBytes(databasePath, 'existing host database');
@@ -740,21 +795,13 @@ export async function runDocumentationPolicyTransition(
         operation = parseTransition(bytes);
 
       const plan = operation.plan;
-      requireTransition(
-        plan.operation_id === values['--repair-id'] &&
-          plan.repository_root === root &&
-          plan.work_id === values['--work-id'] &&
-          plan.repository_id === values['--repository'] &&
-          plan.project_id === values['--project'],
-        'operation identity differs',
-      );
+      const { input, suffix, closeoutPath } = transitionTarget(plan, values, root);
 
-      const input = {
-        repository_root: root,
-        repository_id: plan.repository_id,
-        project_id: plan.project_id,
-        work_id: plan.work_id,
-        source_revision: plan.source_revision,
+      const verifyCloseout = async () => {
+        const result = await executeDocumentationClearFromWork(input, 'verify');
+        requireTransition(result.path === closeoutPath, 'closeout cycle differs');
+
+        return result;
       };
 
       const save = async (changes: TransitionChanges): Promise<void> => {
@@ -770,11 +817,11 @@ export async function runDocumentationPolicyTransition(
           runtimeConfigDigest(loadRuntimeConfig(root)) === plan.config_digest &&
             sha(access.readBytes(`.agent/work/${plan.work_id}/scope.json`, 'accepted scope')) ===
               plan.scope_file_digest &&
-            sha(access.readBytes(plan.baseline_path, 'immutable baseline')) === plan.baseline_file_digest &&
             sha(access.readBytes('.agent/active-runtime-selector.v1.json', 'selector')) === plan.selector_digest &&
             currentState(db, plan.workspace_id, root, config) === plan.state_digest,
           'config/scope/baseline/selector/global versions changed',
         );
+        transitionBaseline(access, plan, suffix);
         const policy = access.readText(plan.policy_path, 'authored policy');
         requireTransition(
           policy === plan.old_policy_bytes || policy === plan.target_policy_bytes,
@@ -802,7 +849,7 @@ export async function runDocumentationPolicyTransition(
             if (!current.old || current.actual !== plan.changelog_preimage) return null;
           } else if (operation.phase === 'applied') {
             if (current.old || current.actual !== current.expectedChangelog) return null;
-            await executeDocumentationClearFromWork(input, 'verify');
+            await verifyCloseout();
           } else return null;
 
           return {
@@ -818,7 +865,9 @@ export async function runDocumentationPolicyTransition(
       const store = createCliHostStateStore(db, plan.workspace_id, undefined, undefined, undefined, verifier, root);
       const current = context();
 
-      if (values['--mode'] === 'restore')
+      const restore = values['--mode'] === 'restore';
+
+      const assertNoEffect = () => {
         requireTransition(
           current.old &&
             current.actual === plan.changelog_preimage &&
@@ -826,67 +875,65 @@ export async function runDocumentationPolicyTransition(
             operation.closeout === null,
           'actual rollback forbidden; resume forward',
         );
+      };
+
+      if (restore) assertNoEffect();
 
       if (operation.maintenance_released) {
         requireTransition(['applied', 'abandoned_no_effect'].includes(operation.phase), 'terminal phase differs');
 
-        if (operation.phase === 'applied') await executeDocumentationClearFromWork(input, 'verify');
+        if (operation.phase === 'applied') await verifyCloseout();
 
         return { status: operation.phase, rollback_performed: false, writes_policy: false };
       }
 
-      let held = store.readMaintenanceFence();
+      const held = store.readMaintenanceFence();
       const own = held && canonicalJsonDigest(held.binding) === canonicalJsonDigest(plan.fence_binding);
 
-      if (values['--mode'] === 'restore') {
+      const release = async () => {
+        requireTransition(held !== null, 'maintenance fence is unavailable for release');
+
+        if (held.status === 'held') await store.releaseMaintenanceFence({ fence: held, token: plan.token });
+        else requireTransition(held.status === 'released', 'release state differs');
+        onPhase?.('released');
+        await save({ maintenance_released: true });
+
+        return { status: operation.phase, rollback_performed: false, writes_policy: false };
+      };
+
+      const abandon = async () => {
         requireTransition(
-          current.old &&
-            current.actual === plan.changelog_preimage &&
-            operation.events.length === 0 &&
-            !operation.closeout &&
-            plan.added_maps.every((entry) => sha(access.readBytes(entry.path, 'unchanged map')) === entry.sha256),
+          plan.added_maps.every((entry) => sha(access.readBytes(entry.path, 'unchanged map')) === entry.sha256),
           'actual rollback forbidden; resume forward',
         );
 
-        if (access.fileExists(plan.baseline_path.replace('baseline', 'closeout'), 'no-effect closeout absence'))
+        if (access.fileExists(closeoutPath, 'no-effect closeout absence'))
           throw Error('documentation policy transition: closeout exists; cleanup is not no-effect');
         requireTransition(!held || held.status === 'released' || own, 'foreign fence');
         await save({ phase: 'abandoned_no_effect', maintenance_released: !own });
 
         if (!own) return { status: 'abandoned_no_effect', rollback_performed: false, writes_policy: false };
-      } else if (operation.phase === 'planned') {
+
+        return release();
+      };
+
+      const acquire = async () => {
         requireTransition(
           current.old &&
             plan.added_maps.every((entry) => sha(access.readBytes(entry.path, 'pre-edit map')) === entry.sha256),
           'policy/maps edited before fence',
         );
-        held = store.acquireMaintenanceFenceWithRecordedToken(plan.fence_binding, plan.token).fence;
+        store.acquireMaintenanceFenceWithRecordedToken(plan.fence_binding, plan.token);
         onPhase?.('fence_acquired');
         await save({ phase: 'fenced' });
         onPhase?.('fenced');
 
         return { status: 'author_policy_required', maintenance_held: true, writes_policy: false };
-      } else {
-        requireTransition(held !== null, 'owned maintenance fence is unavailable');
-        requireTransition(
-          own && (held.status === 'held' || (held.status === 'released' && operation.phase === 'applied')),
-          'own held fence or applied release required',
-        );
-        requireTransition(held !== null, 'owned maintenance fence is unavailable');
+      };
 
-        if (held.status === 'released') {
-          await executeDocumentationClearFromWork(input, 'verify');
-          await save({ maintenance_released: true });
-
-          return { status: 'applied', writes_policy: false, rollback_performed: false };
-        }
-
-        store.assertMaintenanceFence({ fence: held, token: plan.token });
-
-        if (current.old) return { status: 'author_policy_required', maintenance_held: true, writes_policy: false };
-
+      const publish = async () => {
         if (!operation.events.length) {
-          const baseline = readBaselineEvidence(Buffer.from(access.readText(plan.baseline_path, 'baseline')));
+          const baseline = transitionBaseline(access, plan, suffix);
 
           const scope = readScopeEvidence(
             Buffer.from(access.readText(`.agent/work/${plan.work_id}/scope.json`, 'scope')),
@@ -899,25 +946,7 @@ export async function runDocumentationPolicyTransition(
 
             if (after === entry.sha256) return [];
             requireTransition(scope.allowed_paths.includes(entry.path), 'unscoped documentation mutation');
-            const eventId = `documentation-transition-${canonicalJsonDigest({ work: plan.work_id, path: entry.path, before: entry.sha256, after })}`;
-
-            const event = {
-              schema: 'DocumentationChangeEvent/v1',
-              event_id: eventId,
-              logical_edit_id: eventId,
-              work_id: plan.work_id,
-              source_revision: plan.source_revision,
-              operation: 'finalize',
-              document_id: entry.path,
-              path_before: entry.path,
-              path_after: entry.path,
-              before_sha256: entry.sha256,
-              after_sha256: after,
-              actor: plan.actor,
-              pointer: plan.instruction_ref,
-              timestamp: plan.created_at,
-            };
-
+            const event = buildTransitionEvent(plan, entry.path, entry.sha256, after);
             requireTransition(validEvent(event), 'event schema invalid');
 
             return [{ path: entry.path, bytes: JSON.stringify(event) + '\n' }];
@@ -943,11 +972,10 @@ export async function runDocumentationPolicyTransition(
             );
         });
         onPhase?.('events_published');
-        const closeoutPath = plan.baseline_path.replace('baseline', 'closeout');
 
         if (!access.fileExists(closeoutPath, 'actual closeout'))
           await executeDocumentationClearFromWork(input, 'closeout');
-        const result = await executeDocumentationClearFromWork(input, 'verify');
+        const result = await verifyCloseout();
         const closeout = { path: result.path, sha256: result.sha256, checkpoint_digest: result.checkpoint_digest };
         requireTransition(
           !operation.closeout || canonicalJsonDigest(operation.closeout) === canonicalJsonDigest(closeout),
@@ -955,16 +983,36 @@ export async function runDocumentationPolicyTransition(
         );
         await save({ phase: 'applied', closeout });
         onPhase?.('applied');
-      }
+      };
 
-      requireTransition(held !== null, 'maintenance fence is unavailable for release');
+      const resume = async () => {
+        requireTransition(held !== null, 'owned maintenance fence is unavailable');
+        requireTransition(
+          own && (held.status === 'held' || (held.status === 'released' && operation.phase === 'applied')),
+          'own held fence or applied release required',
+        );
 
-      if (held.status === 'held') await store.releaseMaintenanceFence({ fence: held, token: plan.token });
-      else requireTransition(held.status === 'released', 'release state differs');
-      onPhase?.('released');
-      await save({ maintenance_released: true });
+        if (held.status === 'released') {
+          await verifyCloseout();
+          await save({ maintenance_released: true });
 
-      return { status: operation.phase, rollback_performed: false, writes_policy: false };
+          return { status: 'applied', writes_policy: false, rollback_performed: false };
+        }
+
+        store.assertMaintenanceFence({ fence: held, token: plan.token });
+
+        if (current.old) return { status: 'author_policy_required', maintenance_held: true, writes_policy: false };
+
+        await publish();
+
+        return release();
+      };
+
+      if (restore) return abandon();
+
+      if (operation.phase === 'planned') return acquire();
+
+      return resume();
     });
   } finally {
     closeWorkspaceDatabaseWithAdmission(db);

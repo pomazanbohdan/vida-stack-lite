@@ -1,7 +1,10 @@
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { sharedValidator } from '../contracts/schema-registry.js';
-import { validateDocumentationClearCheckpointSchema as validCheckpoint } from './clear-checkpoint-validator.js';
+import {
+  checkpointSuffix,
+  validateDocumentationClearCheckpointSchema as validCheckpoint,
+} from './clear-checkpoint-validator.js';
 import eventSchema from '../../schemas/documentation-change-event.v1.schema.json' with { type: 'json' };
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
@@ -60,7 +63,7 @@ export type DocumentationClearInput = {
 
 const validEvent = sharedValidator(eventSchema, { strict: true, allErrors: true, formats: { 'date-time': true } });
 
-const within = (file: string, root: string): boolean => file === root || file.startsWith(root + '/');
+export const within = (file: string, root: string): boolean => file === root || file.startsWith(root + '/');
 
 const asRecord = (value: unknown): RecordValue => {
   if (!isPlainRecord(value)) throw new Error('documentation record invalid');
@@ -78,20 +81,6 @@ function assertCheckpointDigest<T>(value: T): asserts value is DocumentationClea
     throw new Error('documentation CLEAR checkpoint digest invalid');
 
   if (Number.isNaN(Date.parse(value.created_at))) throw new Error('documentation CLEAR checkpoint timestamp invalid');
-}
-
-function checkpointSuffix(file: string, workId: string, phase: 'baseline' | 'closeout'): string {
-  const match =
-    /^\.agent\/work\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/documentation-(baseline|closeout)-(\d{4})\.v1\.json$/u.exec(
-      file,
-    );
-
-  if (!match || match[1] !== workId || match[2] !== phase || match[3] === '0000')
-    throw new Error(
-      phase === 'baseline' ? 'documentation baseline cycle invalid' : 'documentation CLEAR reference path invalid',
-    );
-
-  return match[3]!;
 }
 
 function assertBaselineCycle(baseline: DocumentationClearCheckpoint, file: string, workId: string, cycle = 1): void {

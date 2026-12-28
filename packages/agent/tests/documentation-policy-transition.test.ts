@@ -1,6 +1,9 @@
+import fc from 'fast-check';
+import { assertProperty } from './helpers/assert-property.js';
+import { runDocumentationPolicyTransition } from '../bin/documentation-policy-transition.ts';
 import { expect, test } from 'bun:test';
 import path from 'node:path';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { policy, preparedFixture } from './helpers/documentation-policy-fixture.ts';
 import { prepareAuditedPolicyTransition } from './helpers/documentation-policy-cycle.ts';
 import { runReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
@@ -10,6 +13,7 @@ import { verifySelectedForwardPolicyProof } from '../src/documentation/transitio
 import { expectAsyncReturned, expectRejection } from './helpers/expect-rejection.ts';
 import {
   documentationPolicyTransitionPath,
+  documentationPolicyTransitionFence,
   validatePolicyMapAddition,
   parseDocumentationPolicyTransition,
 } from '../src/documentation/policy-transition.ts';
@@ -47,6 +51,38 @@ test('policy transition paths reject unsafe work IDs and preserve valid length b
 
 test('policy registration accepts additive maps with every other field exact', () => {
   expect(validatePolicyMapAddition(bytes(policy), bytes(target))).toEqual(['bundle/TESTING.md']);
+  const step = fc.record({ index: fc.integer({ min: 0, max: 5 }), prepend: fc.boolean() });
+
+  assertProperty(
+    fc.property(fc.array(step, { minLength: 2, maxLength: 12 }), (steps) => {
+      const commands = steps.map(({ index, prepend }) => {
+        const file = `docs/map-${index}.md`;
+
+        return {
+          check: () => true,
+          toString: () => (prepend ? 'prepend ' : 'append ') + file,
+          run(model: Set<string>, real: { map_paths: string[] }) {
+            const maps = real.map_paths;
+            const next = { ...policy, map_paths: prepend ? [file, ...maps] : [...maps, file] };
+            const register = () => validatePolicyMapAddition(bytes({ ...policy, map_paths: maps }), bytes(next));
+
+            if (model.has(file)) {
+              expect(register).toThrow('duplicate');
+
+              return;
+            }
+
+            expect(register()).toEqual([file]);
+            model.add(file);
+            real.map_paths = next.map_paths;
+          },
+        };
+      });
+
+      fc.modelRun(() => ({ model: new Set(policy.map_paths), real: { map_paths: [...policy.map_paths] } }), commands);
+    }),
+    { seed: 20261229, numRuns: 32 },
+  );
 });
 
 test('policy registration rejects ownership, timestamp and relations changes', () => {
@@ -109,6 +145,42 @@ test('public policy transition rejects a persisted malformed source admission be
   expect(readFileSync(path.join(f.root, f.policyPath))).toEqual(policyBefore);
   expect(readFileSync(path.join(f.root, baseline.path))).toEqual(baselineBefore);
   expect(readFileSync(path.join(f.root, f.oldPolicy.changelog_path))).toEqual(changelogBefore);
+}, 30000);
+
+test('policy resume and restore reject a copied baseline before taking the fence', async () => {
+  const { f, baseline, args, before } = await preparedFixture();
+  await runReconcileArtifacts(args('plan'));
+  const file = documentationPolicyTransitionPath(f.work);
+  const original = parseDocumentationPolicyTransition(readFileSync(path.join(f.root, file)));
+  const baseline_path = baseline.path.replace('0001', '0002');
+  f.put(baseline_path, before);
+  const plan = { ...original.plan, baseline_path };
+  const rebound = { ...plan, fence_binding: documentationPolicyTransitionFence(plan) };
+  const { operation_digest: _digest, ...operation } = original;
+  const body = { ...operation, plan: rebound, plan_digest: canonicalJsonDigest(rebound) };
+  const saved = f.json({ ...body, operation_digest: canonicalJsonDigest(body) });
+  f.put(file, saved);
+
+  for (const mode of ['resume', 'restore']) {
+    await expectRejection(runDocumentationPolicyTransition(args(mode)), 'baseline cycle differs');
+    expect(readFileSync(path.join(f.root, file), 'utf8')).toBe(saved);
+  }
+}, 30000);
+
+test('restore checks the actual closeout in a work directory containing baseline', async () => {
+  const { f, args } = await preparedFixture();
+  await runReconcileArtifacts(args('plan'));
+  await runReconcileArtifacts(args('apply'));
+  const closeout = `.agent/work/${f.work}/documentation-closeout-0001.v1.json`;
+  f.put(closeout, 'occupied');
+  await expectRejection(runReconcileArtifacts(args('restore')), 'closeout exists');
+  expect(readFileSync(path.join(f.root, closeout), 'utf8')).toBe('occupied');
+  unlinkSync(path.join(f.root, closeout));
+  expect(statusOf(await runReconcileArtifacts(args('restore')))).toBe('abandoned_no_effect');
+  const operation = readFileSync(path.join(f.root, documentationPolicyTransitionPath(f.work)));
+  expect(parseDocumentationPolicyTransition(operation).maintenance_released).toBe(true);
+  expect(statusOf(await runReconcileArtifacts(args('restore')))).toBe('abandoned_no_effect');
+  expect(readFileSync(path.join(f.root, documentationPolicyTransitionPath(f.work)))).toEqual(operation);
 }, 30000);
 
 test('public policy transition denies forward overlay inspection without sealed admission', async () => {
@@ -253,6 +325,19 @@ async function rejectForgedReferences({ f, input }: TransitionFixture) {
     await Promise.resolve(expect(executeDocumentationClearFromWork(input, 'verify')).rejects.toThrow());
   }
 
+  const altered = recordValue(JSON.parse(applied));
+
+  if (!Array.isArray(altered.events)) throw new Error('fixture events required');
+  const entry = recordValue(altered.events[0]);
+  const event = recordValue(JSON.parse(String(entry.bytes)));
+  const lineage = readFileSync(path.join(f.root, f.oldPolicy.changelog_path), 'utf8');
+  const replacement = JSON.stringify({ ...event, document_id: 'other-document' }) + '\n';
+  f.put(f.oldPolicy.changelog_path, lineage.replace(String(entry.bytes), replacement));
+  entry.bytes = replacement;
+  delete altered.operation_digest;
+  f.put(file, f.json({ ...altered, operation_digest: canonicalJsonDigest(altered) }));
+  await expectRejection(executeDocumentationClearFromWork(input, 'verify'), 'event binding differs');
+  f.put(f.oldPolicy.changelog_path, lineage);
   f.put(file, applied);
 }
 
@@ -303,6 +388,13 @@ test('public policy planning rejects foreign baseline identity fields before wri
   const baselineBytes = readFileSync(path.join(f.root, baseline.path));
   const baselineRecord = recordValue(JSON.parse(baselineBytes.toString('utf8')));
   const operationPath = path.join(f.root, documentationPolicyTransitionPath(f.work));
+
+  for (const alias of [baseline.path.replace('fixture.', 'fixtureX'), baseline.path.replace('0001', '0002')]) {
+    f.put(alias, baselineBytes);
+    const request = args('plan').map((arg) => (arg === baseline.path ? alias : arg));
+    await expectRejection(runReconcileArtifacts(request), /baseline/);
+    expect(existsSync(operationPath)).toBe(false);
+  }
 
   for (const [key, foreign] of [
     ['repository_id', 'foreign-repository'],

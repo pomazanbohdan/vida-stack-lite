@@ -93,7 +93,7 @@ function fixture(options: PreparedFixtureOptions = {}) {
     json({ schema: 'ActiveRuntimeSelector/v1', generation: 'fixture-parent', payload_manifest_sha256: '1'.repeat(64) }),
   );
 
-  const work = 'fixture-policy-transition',
+  const work = 'fixture.baseline-transition',
     files = [
       policyPath,
       'vida-agent/TESTING.md',
