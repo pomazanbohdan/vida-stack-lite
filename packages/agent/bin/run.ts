@@ -2393,6 +2393,33 @@ function matchesTerminalReadonlyBrief(
   return tokens.has(issueId) && tokens.has(actionId) && tokens.has(workId);
 }
 
+function parseTerminalReadonlyHistory(text: string, parent: string, dispatch: TerminalReadonlyRecord) {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+
+  if (!isRecord(value) || !isRecord(value.thread) || !Array.isArray(value.items))
+    throw Error('Frozen readonly history has no complete originating thread');
+  const historyItems: unknown[] = value.items;
+
+  const thread = value.thread;
+
+  if (
+    thread.threadId !== dispatch.childThreadId ||
+    thread.parentThreadId !== parent ||
+    thread.latestRunId !== dispatch.childRunId ||
+    thread.status !== 'completed' ||
+    thread.activeRunId !== null
+  )
+    throw Error('Frozen readonly user brief is not the complete issued thread input');
+
+  return { items: historyItems, hasMore: value.hasMore };
+}
+
 function requireTerminalReadonlyFrozenBrief(
   text: string,
   input: { readonly identity: WorkIdentity; readonly nativeSessionHandle: string; readonly attempt: number },
@@ -2400,11 +2427,9 @@ function requireTerminalReadonlyFrozenBrief(
   actionId: string,
   dispatch: Record<string, CanonicalJsonValue>,
 ): string {
-  let value: unknown;
+  const history = parseTerminalReadonlyHistory(text, input.nativeSessionHandle, dispatch);
 
-  try {
-    value = JSON.parse(text);
-  } catch {
+  if (!history) {
     if (
       !text.startsWith('# Actual issued bounded synthesis') ||
       !matchesTerminalReadonlyBrief(text, issueId, actionId, input.identity.work_id, input.attempt)
@@ -2414,30 +2439,20 @@ function requireTerminalReadonlyFrozenBrief(
     return text;
   }
 
-  if (!isRecord(value) || !isRecord(value.thread) || !Array.isArray(value.items))
-    throw Error('Frozen readonly history has no complete originating thread');
-  const historyItems: unknown[] = value.items;
-
-  const historyThread = value.thread,
-    messages = historyItems.filter(
-      (item): item is Record<string, CanonicalJsonValue> & { text: string } =>
-        isRecord(item) &&
-        item.type === 'user_message' &&
-        item.position === 0 &&
-        item.sourceThreadId === dispatch.childThreadId &&
-        item.senderThreadId === input.nativeSessionHandle &&
-        item.runId === dispatch.childRunId &&
-        item.textTruncated === false &&
-        isString(item.text),
-    );
+  const messages = history.items.filter(
+    (item): item is Record<string, CanonicalJsonValue> & { text: string } =>
+      isRecord(item) &&
+      item.type === 'user_message' &&
+      item.position === 0 &&
+      item.sourceThreadId === dispatch.childThreadId &&
+      item.senderThreadId === input.nativeSessionHandle &&
+      item.runId === dispatch.childRunId &&
+      item.textTruncated === false &&
+      isString(item.text),
+  );
 
   if (
-    historyThread.threadId !== dispatch.childThreadId ||
-    historyThread.parentThreadId !== input.nativeSessionHandle ||
-    historyThread.latestRunId !== dispatch.childRunId ||
-    historyThread.status !== 'completed' ||
-    historyThread.activeRunId !== null ||
-    value.hasMore !== false ||
+    history.hasMore !== false ||
     messages.length !== 1 ||
     !matchesTerminalReadonlyBrief(messages[0]!.text, issueId, actionId, input.identity.work_id, input.attempt)
   )
@@ -2449,8 +2464,11 @@ function requireTerminalReadonlyFrozenBrief(
 type TerminalReadonlyRecord = Record<string, CanonicalJsonValue>;
 
 function matchesTerminalReadonlyDispatch(launch: TerminalReadonlyRecord, status: TerminalReadonlyRecord) {
-  return ['taskId', 'childThreadId', 'childRunId', 'childNodeId', 'providerInstanceId'].every(
-    (key) => isString(launch[key]) && launch[key].trim().length > 0 && status[key] === launch[key],
+  return (
+    status.latestTerminalRunId === launch.childRunId &&
+    ['taskId', 'childThreadId', 'childRunId', 'childNodeId', 'providerInstanceId'].every(
+      (key) => isString(launch[key]) && launch[key].trim().length > 0 && status[key] === launch[key],
+    )
   );
 }
 
@@ -2508,56 +2526,65 @@ function hasTerminalReadonlyContent(threadRead: CanonicalJsonValue, status: Term
   );
 }
 
-function requireTerminalReadonlyProvenance(
-  issued: CanonicalJsonValue,
-  dispatch: CanonicalJsonValue,
-  task: CanonicalJsonValue,
-  threadRead: CanonicalJsonValue,
-  brief: string,
-  input: {
-    readonly identity: WorkIdentity;
-    readonly attempt: number;
-    readonly nativeSessionHandle: string;
-    readonly originalConfigDigest: string;
-    readonly originalConfig: import('../src/config/runtime-config.js').AgentRuntimeConfig;
-    readonly items: readonly import('../src/orchestration/persistent-session-handoff.js').MastraLedgerItem[];
-    readonly configuredReadonlyAssignment: typeof import('../src/orchestration/final-assurance.js').configuredReadonlyAssignment;
-    readonly parseRequest: (
-      value: unknown,
-    ) => import('../src/orchestration/persistent-session-handoff.js').MastraLedgerItem['request'];
-    readonly digestJson: (value: unknown) => string;
-  },
-) {
+type TerminalReadonlyInput = {
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly nativeSessionHandle: string;
+  readonly originalConfigDigest: string;
+  readonly originalConfig: import('../src/config/runtime-config.js').AgentRuntimeConfig;
+  readonly items: readonly import('../src/orchestration/persistent-session-handoff.js').MastraLedgerItem[];
+  readonly configuredReadonlyAssignment: typeof import('../src/orchestration/final-assurance.js').configuredReadonlyAssignment;
+  readonly parseRequest: (
+    value: unknown,
+  ) => import('../src/orchestration/persistent-session-handoff.js').MastraLedgerItem['request'];
+  readonly digestJson: (value: unknown) => string;
+};
+
+type TerminalReadonlyItem = TerminalReadonlyInput['items'][number];
+
+type TerminalReadonlyRequest = TerminalReadonlyItem['request'];
+
+function requireTerminalReadonlyRights(profile: CanonicalJsonValue | undefined, configDigest: string) {
+  if (
+    !isRecord(profile) ||
+    profile.config_digest !== configDigest ||
+    profile.mutation_scope !== 'none' ||
+    !isRecord(profile.tools_policy) ||
+    profile.tools_policy.source_write !== false ||
+    !isRecord(profile.egress_policy) ||
+    !Array.isArray(profile.egress_policy.allowed_hosts)
+  )
+    throw Error('Original readonly issue binding or configured rights differ');
+
+  return profile.egress_policy;
+}
+
+function requireTerminalReadonlyIssue(issued: CanonicalJsonValue, input: TerminalReadonlyInput) {
   const issue = isRecord(issued) ? issued : {},
-    action = issue.action,
-    launch = isRecord(dispatch) ? dispatch : {},
-    status = isRecord(task) ? task : {},
-    thread = isRecord(threadRead) && isRecord(threadRead.thread) ? threadRead.thread : {};
+    action = issue.action;
 
   if (
     !isString(issue.issue_id) ||
     !isRecord(issue.request) ||
     !isRecord(action) ||
-    !isString(action.action_id) ||
-    !isString(action.role) ||
-    !isString(action.stage_id) ||
-    !isString(action.scope_digest) ||
-    !isString(action.work_id) ||
+    !['action_id', 'role', 'stage_id', 'scope_digest', 'work_id'].every((key) => isString(action[key])) ||
     !Number.isSafeInteger(action.attempt) ||
     action.work_id !== input.identity.work_id ||
     action.attempt !== input.attempt ||
-    action.mutation_scope !== 'none' ||
-    !isRecord(action.resolved_profile) ||
-    action.resolved_profile.config_digest !== input.originalConfigDigest ||
-    action.resolved_profile.mutation_scope !== 'none' ||
-    !isRecord(action.resolved_profile.tools_policy) ||
-    action.resolved_profile.tools_policy.source_write !== false ||
-    !isRecord(action.resolved_profile.egress_policy) ||
-    !Array.isArray(action.resolved_profile.egress_policy.allowed_hosts)
+    action.mutation_scope !== 'none'
   )
     throw Error('Original readonly issue binding or configured rights differ');
-  const request = input.parseRequest(issue.request);
 
+  const egress = requireTerminalReadonlyRights(action.resolved_profile, input.originalConfigDigest);
+
+  return { issueId: issue.issue_id, action, egress, request: input.parseRequest(issue.request) };
+}
+
+function requireTerminalReadonlyRequest(
+  action: TerminalReadonlyRecord,
+  request: TerminalReadonlyRequest,
+  input: TerminalReadonlyInput,
+) {
   if (
     action.action_id !== request.action_id ||
     action.stage_id !== request.stage_id ||
@@ -2567,19 +2594,32 @@ function requireTerminalReadonlyProvenance(
     !input.configuredReadonlyAssignment(input.originalConfig, request)
   )
     throw Error('Original readonly action differs from its native request');
+}
 
-  const originalItem = input.items.filter(
-    (item) => item.issue_id === issue.issue_id && item.request.action_id === request.action_id,
-  );
+function requireTerminalReadonlyPending(
+  issueId: string,
+  request: TerminalReadonlyRequest,
+  input: TerminalReadonlyInput,
+) {
+  const mismatch = 'Original readonly issue is not the exact persisted pending journal action';
+  let pending: TerminalReadonlyItem | undefined;
 
-  if (
-    originalItem.length !== 1 ||
-    input.digestJson(originalItem[0]!.request) !== input.digestJson(request) ||
-    originalItem[0]!.observation !== null ||
-    originalItem[0]!.issue_id !== issue.issue_id
-  )
-    throw Error('Original readonly issue is not the exact persisted pending journal action');
+  for (const item of input.items) {
+    if (item.issue_id !== issueId || item.request.action_id !== request.action_id) continue;
 
+    if (pending) throw Error(mismatch);
+    pending = item;
+  }
+
+  if (!pending || input.digestJson(pending.request) !== input.digestJson(request) || pending.observation !== null)
+    throw Error(mismatch);
+}
+
+function requireTerminalReadonlyEgress(
+  egress: TerminalReadonlyRecord,
+  request: TerminalReadonlyRequest,
+  input: TerminalReadonlyInput,
+) {
   const profile =
       input.originalConfig.agents.profiles[
         input.originalConfig.workflows[request.workflow_id]?.stages.find((stage) => stage.id === request.stage_id)
@@ -2590,27 +2630,52 @@ function requireTerminalReadonlyProvenance(
   if (
     !profile ||
     !policy ||
-    action.resolved_profile.egress_policy.id !== profile.egress_policy ||
-    input.digestJson(action.resolved_profile.egress_policy.allowed_hosts) !== input.digestJson(policy.allowed_hosts)
+    egress.id !== profile.egress_policy ||
+    input.digestJson(egress.allowed_hosts) !== input.digestJson(policy.allowed_hosts)
   )
     throw Error('Original readonly egress policy differs');
+}
+
+function requireTerminalReadonlyObservation(
+  launch: TerminalReadonlyRecord,
+  status: TerminalReadonlyRecord,
+  threadRead: CanonicalJsonValue,
+  model: CanonicalJsonValue | undefined,
+  input: TerminalReadonlyInput,
+) {
+  const thread = isRecord(threadRead) && isRecord(threadRead.thread) ? threadRead.thread : {};
 
   if (
     !matchesTerminalReadonlyDispatch(launch, status) ||
-    !isString(action.model) ||
-    !action.model.trim() ||
-    status.model !== action.model ||
-    status.latestTerminalRunId !== launch.childRunId ||
+    !isString(model) ||
+    !model.trim() ||
+    status.model !== model ||
     !isTerminalReadonlyResult(status) ||
     !matchesTerminalReadonlyThread(thread, launch, status, input.nativeSessionHandle) ||
     !hasTerminalReadonlyContent(threadRead, status)
   )
     throw Error('Current builtin terminal task/thread provenance differs or lacks final content');
+}
 
-  const resolvedIssueId = issue.issue_id;
-  const resolvedActionId = action.action_id;
-  const resolvedRequestActionId = request.action_id;
-  const frozenUserBrief = requireTerminalReadonlyFrozenBrief(brief, input, resolvedIssueId, resolvedActionId, launch);
+function requireTerminalReadonlyProvenance(
+  issued: CanonicalJsonValue,
+  dispatch: CanonicalJsonValue,
+  task: CanonicalJsonValue,
+  threadRead: CanonicalJsonValue,
+  brief: string,
+  input: TerminalReadonlyInput,
+) {
+  const { issueId, action, request, egress } = requireTerminalReadonlyIssue(issued, input);
+  requireTerminalReadonlyRequest(action, request, input);
+  requireTerminalReadonlyPending(issueId, request, input);
+  requireTerminalReadonlyEgress(egress, request, input);
+
+  const launch = isRecord(dispatch) ? dispatch : {},
+    status = isRecord(task) ? task : {};
+
+  requireTerminalReadonlyObservation(launch, status, threadRead, action.model, input);
+
+  const frozenUserBrief = requireTerminalReadonlyFrozenBrief(brief, input, issueId, request.action_id, launch);
 
   const binding = input.digestJson({
     issued,
@@ -2621,7 +2686,7 @@ function requireTerminalReadonlyProvenance(
     frozenUserBriefDigest: digest(Buffer.from(frozenUserBrief, 'utf8')),
   });
 
-  return { actionId: resolvedRequestActionId, issueId: resolvedIssueId, binding };
+  return { actionId: request.action_id, issueId, binding };
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- public entrypoint contract: tests/run-entrypoint.test.ts imports readonlyReleaseThreadId from this module; the boundary derivation validates before the field read.

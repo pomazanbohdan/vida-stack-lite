@@ -139,12 +139,52 @@ for (const [name, historyInput, pattern, replacement] of [
   });
 }
 
+function readonlyEvidence(subject: ReturnType<typeof readonlyFixture>, key: keyof typeof subject.base.evidence) {
+  const bytes = readFileSync(path.join(subject.f.root, subject.base.evidence[key].path), 'utf8');
+
+  return record<unknown>(JSON.parse(bytes));
+}
+
+test('readonly terminal refuses substituted rights, native action, pending issue and egress', async () => {
+  const subject = readonlyFixture(),
+    before = subject.snapshot(),
+    issue = readonlyEvidence(subject, 'originalIssue'),
+    action = record(issue.action),
+    profile = record(action.resolved_profile),
+    writable = { ...profile, tools_policy: { ...record(profile.tools_policy), source_write: true } },
+    egress = { ...record(profile.egress_policy), allowed_hosts: ['foreign.invalid'] },
+    foreign = { ...profile, egress_policy: egress };
+
+  for (const [patch, reason] of [
+    [{ action: { ...action, resolved_profile: writable } }, /configured rights/],
+    [{ action: { ...action, stage_id: 'foreign' } }, /native request/],
+    [{ issue_id: 'foreign' }, /pending journal action/],
+    [{ action: { ...action, resolved_profile: foreign } }, /egress policy/],
+  ] as const) {
+    subject.rewrite('originalIssue', json({ ...issue, ...patch }));
+    await assert.rejects(run(subject.args('inspect')), reason);
+    expect(subject.snapshot()).toEqual(before);
+  }
+});
+
+test('readonly terminal refuses duplicate originating messages before choosing a brief', async () => {
+  const subject = readonlyFixture('completed', true),
+    before = subject.snapshot(),
+    history = readonlyEvidence(subject, 'frozenBrief');
+
+  if (!Array.isArray(history.items)) throw Error('Expected frozen history');
+
+  const items: unknown[] = history.items;
+
+  subject.rewrite('frozenBrief', json({ ...history, items: [...items, { ...record(items[0]), text: 'foreign' }] }));
+  await assert.rejects(run(subject.args('inspect')), /complete issued thread input/);
+  expect(subject.snapshot()).toEqual(before);
+});
+
 test('readonly terminal refuses matching empty dispatch identifiers', async () => {
   const subject = readonlyFixture(),
     before = subject.snapshot(),
-    dispatch = record<unknown>(
-      JSON.parse(readFileSync(path.join(subject.f.root, subject.base.evidence.originalDispatch.path), 'utf8')),
-    );
+    dispatch = readonlyEvidence(subject, 'originalDispatch');
 
   subject.rewrite('originalDispatch', json({ ...dispatch, taskId: '' }));
   subject.rewrite('currentTask', json({ ...subject.task, taskId: '' }));
@@ -155,9 +195,7 @@ test('readonly terminal refuses matching empty dispatch identifiers', async () =
 test('readonly terminal refuses missing models even when all observations agree', async () => {
   const subject = readonlyFixture(),
     before = subject.snapshot(),
-    issue = record<unknown>(
-      JSON.parse(readFileSync(path.join(subject.f.root, subject.base.evidence.originalIssue.path), 'utf8')),
-    );
+    issue = readonlyEvidence(subject, 'originalIssue');
 
   subject.rewrite('originalIssue', json({ ...issue, action: { ...record(issue.action), model: undefined } }));
   subject.rewrite('currentTask', json({ ...subject.task, model: undefined }));
