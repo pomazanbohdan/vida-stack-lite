@@ -3415,7 +3415,13 @@ the same rule. Contender checks, generation, FIFO sequence and Host/Journal CAS
 stay on the active state.
 
 `acquireLedgerRolloverFence` binds the recorded token to the rollover purpose,
-workspace, revision, generation and complete binding. General maintenance
+workspace, revision, generation, complete binding and the quiescent Ledger
+revision and digest at acquisition (explicit null when absent). Each phase
+before publication authenticates against its own live Ledger read. A held
+retry or release uses the operation's archived head if present, otherwise
+the live head. These projections only authenticate the token. Replay uses
+the verified receipt's archived head. Ordinary tokens issued before this
+binding are invalid on disposable stores. General maintenance
 credentials and rollover credentials cannot authorize each other's mutations.
 The private release check accepts either purpose and verifies it again after
 closure authorization. The operator keeps the original held receipt and token
@@ -3484,7 +3490,10 @@ Exclude the exact newly published segment on readback. The closing Ledger
 must follow the preceding segment in revision, FIFO sequence and generation,
 accounting for all tickets and frozen contours. An immediate successor must
 match the exact empty rollover result. This check can only reject a gap.
-Release lookup still requires its exact locator.
+Release lookup still requires its exact locator. Loss of even the first
+ordinary archive with the successor still active invalidates the held token.
+Deleting all publication evidence and restoring the exact starting Ledger
+is indistinguishable locally from an unprepared operation.
 The first profile archive requires a committed receipt.
 A failed publication leaves the intent and none of those effects.
 Recovery requires the original recorded token, matching held fence and starting
