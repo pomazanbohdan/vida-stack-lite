@@ -1,6 +1,7 @@
+import { onTestFinished } from 'bun:test';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { WorkState } from '../../src/host-state.ts';
 import type { MastraSessionLedgerState } from '../../src/orchestration/persistent-session-handoff.ts';
@@ -17,7 +18,6 @@ import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { compileDevelopmentWorkflow } from '../../src/orchestration/workflow-plan.ts';
 import { sessionActionsForWave } from '../../src/orchestration/session-handoff.ts';
 import {
-  ownedResearchPaths,
   digest,
   controlledPacketSnapshot,
   requiredValue,
@@ -264,7 +264,7 @@ export function addObservedSynthesis(input: ReturnType<typeof controlledPacketSn
     const recordName = `${artifactRecordId(fixtureArtifact.record)}${fixtureArtifact.suffix}`;
     const fullPath = path.join(recordsRoot, recordName);
     writeFileSync(fullPath, bytes, { flag: 'wx' });
-    ownedResearchPaths.add(fullPath);
+    onTestFinished(() => rmSync(fullPath, { force: true }));
     const recordPath = path.relative(root, fullPath).replaceAll('\\', '/');
     const changelogPath = `${recordPath}.jsonl`;
     const recordSha = digest(bytes);

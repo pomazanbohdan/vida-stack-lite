@@ -1,4 +1,4 @@
-import { afterAll } from 'bun:test';
+import { onTestFinished } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -31,26 +31,20 @@ const scratchRoot = path.join(root, '.planning', 'agent-flow');
 
 mkdirSync(scratchRoot, { recursive: true });
 
-const fixture = mkdtempSync(path.join(scratchRoot, 'packet-adapter-'));
-export const ownedResearchPaths = new Set<string>();
-
-afterAll(() => {
-  for (const file of ownedResearchPaths) rmSync(file, { force: true });
-
-  if (!fixture.startsWith(scratchRoot + path.sep)) throw new Error('unsafe packet fixture cleanup');
-  rmSync(fixture, { recursive: true, force: true });
-});
-
 export const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
-let fixtureNumber = 0;
 
 export function controlledPacketSnapshot(
   intent: WorkItemSelection['intent'] = 'task_execution',
   lifecycleRisk: WorkState['lifecycle']['risk'] = 'medium',
   configDigest: string = runtimeConfigDigest(config),
 ) {
-  const directory = path.join(fixture, String(++fixtureNumber));
-  mkdirSync(directory);
+  const directory = mkdtempSync(path.join(scratchRoot, 'packet-adapter-'));
+
+  onTestFinished(() => {
+    if (path.dirname(directory) !== scratchRoot) throw new Error('unsafe packet fixture cleanup');
+    rmSync(directory, { recursive: true, force: true });
+  });
+
   const relative = (name: string): string => path.relative(root, path.join(directory, name)).replaceAll('\\', '/');
   const selectedKind: WorkItemSelection['kind'] = intent === 'task_execution' ? 'task' : 'story';
 

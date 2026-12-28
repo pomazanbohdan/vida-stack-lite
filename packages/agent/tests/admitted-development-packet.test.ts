@@ -7,7 +7,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { buildAdmittedDevelopmentPacket } from '../src/orchestration/admitted-development-packet.ts';
@@ -227,33 +227,29 @@ describe('admitted development packet', () => {
       true,
     );
 
-    try {
-      const { current: unbound, sourceStore, source, state } = continuePacket(input, 'export const continued = true;');
-      const current = { ...unbound, sourceStore };
+    const { current: unbound, sourceStore, source, state } = continuePacket(input, 'export const continued = true;');
+    const current = { ...unbound, sourceStore };
 
-      const packet = buildAdmittedDevelopmentPacket(current);
-      expect(packet.source_revision).toBe(source.digest);
-      expect(packet.research_artifact_refs.length).toBe(4);
-      expect(packet.implementation_constraints.some((value) => value.includes('Unique synthesis requirement'))).toBe(
-        true,
-      );
-      const damaged = withObservationSummary(state, 'changed protected research');
-      const appended = { ...state, completed: [...state.completed, ...damaged.completed] };
-      expect(() =>
-        buildAdmittedDevelopmentPacket({
-          ...current,
-          ledger: packetLedgerSnapshot(current.ledger, appended, 2),
-        }),
-      ).toThrow(/prior research or synthesis has an unobserved, failed or mismatched action/);
-      expect(() =>
-        buildAdmittedDevelopmentPacket({
-          ...current,
-          ledger: packetLedgerSnapshot(current.ledger, damaged, 2),
-        }),
-      ).toThrow(/completed prefix/);
-    } finally {
-      for (const artifactPath of input.artifactPaths) rmSync(artifactPath, { force: true });
-    }
+    const packet = buildAdmittedDevelopmentPacket(current);
+    expect(packet.source_revision).toBe(source.digest);
+    expect(packet.research_artifact_refs.length).toBe(4);
+    expect(packet.implementation_constraints.some((value) => value.includes('Unique synthesis requirement'))).toBe(
+      true,
+    );
+    const damaged = withObservationSummary(state, 'changed protected research');
+    const appended = { ...state, completed: [...state.completed, ...damaged.completed] };
+    expect(() =>
+      buildAdmittedDevelopmentPacket({
+        ...current,
+        ledger: packetLedgerSnapshot(current.ledger, appended, 2),
+      }),
+    ).toThrow(/prior research or synthesis has an unobserved, failed or mismatched action/);
+    expect(() =>
+      buildAdmittedDevelopmentPacket({
+        ...current,
+        ledger: packetLedgerSnapshot(current.ledger, damaged, 2),
+      }),
+    ).toThrow(/completed prefix/);
   });
 
   test('keeps high lifecycle risk separate from raw WorkItem and packet risk flags', () => {
@@ -356,59 +352,49 @@ describe('admitted development packet', () => {
   test('refuses changed research bytes before parsing an untrusted record', () => {
     const input = addObservedSynthesis(controlledPacketSnapshot('implementation_change'));
 
-    try {
-      expect(buildAdmittedDevelopmentPacket(input).research_artifact_refs.length).toBeGreaterThan(0);
+    expect(buildAdmittedDevelopmentPacket(input).research_artifact_refs.length).toBeGreaterThan(0);
 
-      const researchPath = requiredValue(
-        input.artifactPaths.find((entry) => entry.endsWith('.research.json')),
-        'research artifact path',
-      );
+    const researchPath = requiredValue(
+      input.artifactPaths.find((entry) => entry.endsWith('.research.json')),
+      'research artifact path',
+    );
 
-      writeFileSync(researchPath, '{');
-      expect(() => buildAdmittedDevelopmentPacket(input)).toThrow(
-        /research artifact bytes differ from observed digest/,
-      );
-    } finally {
-      for (const artifactPath of input.artifactPaths) rmSync(artifactPath, { force: true });
-    }
+    writeFileSync(researchPath, '{');
+    expect(() => buildAdmittedDevelopmentPacket(input)).toThrow(/research artifact bytes differ from observed digest/);
   });
 
   test('consumes a current validated synthesis artifact and rejects changed artifact bytes', () => {
     const input = addObservedSynthesis(controlledPacketSnapshot('implementation_change'));
 
-    try {
-      const packet = buildAdmittedDevelopmentPacket(input);
+    const packet = buildAdmittedDevelopmentPacket(input);
 
-      const synthesisRef = requiredValue(
-        input.host.work.artifacts.find((entry) => entry.schema === 'ResearchSynthesis/v1'),
-        'synthesis artifact reference',
-      );
+    const synthesisRef = requiredValue(
+      input.host.work.artifacts.find((entry) => entry.schema === 'ResearchSynthesis/v1'),
+      'synthesis artifact reference',
+    );
 
-      expect(packet.research_artifact_refs).toContain(
-        `artifact://research/${synthesisRef.artifact_id}/${synthesisRef.sha256}`,
-      );
-      expect(
-        packet.implementation_constraints.some((entry) =>
-          entry.includes('Unique synthesis requirement: preserve the canonical file format.'),
-        ),
-      ).toBe(true);
-      expect(
-        packet.implementation_constraints.some((entry) =>
-          entry.includes('Synthesis recommendation option-preserve: The source confirms this requirement.'),
-        ),
-      ).toBe(true);
-      expect(packet.implementation_constraints).toContain(
-        'Synthesis completeness gap: Synthesis leaves one acceptance question open.',
-      );
+    expect(packet.research_artifact_refs).toContain(
+      `artifact://research/${synthesisRef.artifact_id}/${synthesisRef.sha256}`,
+    );
+    expect(
+      packet.implementation_constraints.some((entry) =>
+        entry.includes('Unique synthesis requirement: preserve the canonical file format.'),
+      ),
+    ).toBe(true);
+    expect(
+      packet.implementation_constraints.some((entry) =>
+        entry.includes('Synthesis recommendation option-preserve: The source confirms this requirement.'),
+      ),
+    ).toBe(true);
+    expect(packet.implementation_constraints).toContain(
+      'Synthesis completeness gap: Synthesis leaves one acceptance question open.',
+    );
 
-      const { synthesisPath, originalSynthesisBytes, foreignInput } = replaceSynthesisScope(input);
-      expect(() => buildAdmittedDevelopmentPacket(foreignInput)).toThrow(/synthesis differs from admitted work/);
+    const { synthesisPath, originalSynthesisBytes, foreignInput } = replaceSynthesisScope(input);
+    expect(() => buildAdmittedDevelopmentPacket(foreignInput)).toThrow(/synthesis differs from admitted work/);
 
-      writeFileSync(synthesisPath, Buffer.concat([originalSynthesisBytes, Buffer.from(' ')]));
-      expect(() => buildAdmittedDevelopmentPacket(input)).toThrow(/synthesis artifact bytes changed/);
-    } finally {
-      for (const artifactPath of input.artifactPaths) rmSync(artifactPath, { force: true });
-    }
+    writeFileSync(synthesisPath, Buffer.concat([originalSynthesisBytes, Buffer.from(' ')]));
+    expect(() => buildAdmittedDevelopmentPacket(input)).toThrow(/synthesis artifact bytes changed/);
   });
 
   test('rejects changed accepted bytes and missing substantive research artifact', () => {
