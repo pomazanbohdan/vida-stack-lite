@@ -160,6 +160,22 @@ test('scratch budget counts current files and trees without changing them or fol
     expect(() => assertTemporaryArtifactBudget(root, { totalByteLimit: 9, activeSince: later })).toThrow(
       /all scratch directories total 10 bytes/u,
     );
+    // Historical bytes change the overall leader without changing the recent one.
+    const archive = path.join(scratch, 'archive');
+    writeFileSync(archive, 'a'.repeat(11));
+    utimesSync(archive, 0, 0);
+    const limits = { activeSince: later, recentTotalByteLimit: 5, totalByteLimit: 21 };
+    expect(() => assertTemporaryArtifactBudget(root, limits)).not.toThrow();
+    expect(() =>
+      assertTemporaryArtifactBudget(root, { ...limits, recentTotalByteLimit: 4, totalByteLimit: 20 }),
+    ).toThrow(/recent scratch files total 5 bytes .*over by 1 byte.*\.agent\/work\/lane.*5 bytes/u);
+    expect(() => assertTemporaryArtifactBudget(root, { ...limits, totalByteLimit: 18 })).toThrow(
+      /all scratch directories total 21 bytes .*over by 3 bytes.*\.lane-scratch\/archive.*11 bytes/u,
+    );
+    const tied = path.join(scratch, 'recent');
+    writeFileSync(tied, '12345');
+    utimesSync(tied, later / 1000, later / 1000 + 2);
+    expect(() => assertTemporaryArtifactBudget(root, limits)).toThrow(/largest.*\.agent\/work\/lane.*5 bytes/u);
     expect(readFileSync(second, 'utf8')).toBe('123');
     expect(readFileSync(path.join(outside, 'asset'), 'utf8')).toBe('foreign large bytes');
   });

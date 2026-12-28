@@ -303,6 +303,9 @@ committing. Agent build cleanup uses `bun run clean:dist`. Keep generated
 artifacts outside the Git index. Retain rollback state and failed or uncertain evidence.
 Scratch limits count file bytes: 256 MiB written within seven days per entry,
 512 MiB written within seven days in total, and 4 GiB of all scratch files.
+When an aggregate limit is exceeded, the check reports the excess in bytes
+and the largest entry for that period. Confirm with the owner that the run
+has finished before archiving its evidence.
 
 ## Process, timeout and fixture safety
 

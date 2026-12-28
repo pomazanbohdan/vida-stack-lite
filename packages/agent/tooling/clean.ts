@@ -102,12 +102,38 @@ function measureScratch(entry: string, activeSince: number) {
   return { recent, total };
 }
 
+function scratchUsage() {
+  let total = 0;
+  let largest = 0;
+  let entry = '';
+
+  return {
+    add(name: string, bytes: number) {
+      total += bytes;
+
+      if (bytes > largest || (bytes === largest && name < entry)) {
+        largest = bytes;
+        entry = name;
+      }
+    },
+    check(label: string, limit: number) {
+      if (!(total > limit)) return;
+      const excess = total - limit;
+      throw new Error(
+        `Temporary artifact budget exceeded: ${label} ${total} bytes (limit ${limit}). ` +
+          `Budget over by ${excess} ${excess === 1 ? 'byte' : 'bytes'}, largest entry ${JSON.stringify(entry)} (${largest} bytes). ` +
+          'Archive or retire closed runs through their owner.',
+      );
+    },
+  };
+}
+
 function assertScratchBudget(
   root: string,
   limits: { byteLimit: number; recentTotalByteLimit: number; totalByteLimit: number; activeSince: number },
 ): void {
-  let recentTotal = 0;
-  let total = 0;
+  const recent = scratchUsage();
+  const all = scratchUsage();
 
   for (const relative of scratchDirectories) {
     const directory = scratchDirectory(root, relative);
@@ -122,20 +148,14 @@ function assertScratchBudget(
           `Temporary artifact budget exceeded: ${relative}/${name} gained more than ${limits.byteLimit} bytes of recent files. Retire regenerable scratch through its owner before committing.`,
         );
 
-      recentTotal += size.recent;
-      total += size.total;
+      const entry = relative + '/' + name;
+      recent.add(entry, size.recent);
+      all.add(entry, size.total);
     }
   }
 
-  if (recentTotal > limits.recentTotalByteLimit)
-    throw new Error(
-      `Temporary artifact budget exceeded: recent scratch files total ${recentTotal} bytes (limit ${limits.recentTotalByteLimit}).`,
-    );
-
-  if (total > limits.totalByteLimit)
-    throw new Error(
-      `Temporary artifact budget exceeded: all scratch directories total ${total} bytes (limit ${limits.totalByteLimit}). Archive or retire closed runs.`,
-    );
+  recent.check('recent scratch files total', limits.recentTotalByteLimit);
+  all.check('all scratch directories total', limits.totalByteLimit);
 }
 
 export function assertTemporaryArtifactBudget(
