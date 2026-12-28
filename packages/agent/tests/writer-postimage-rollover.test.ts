@@ -231,6 +231,18 @@ test('writer postimage rollover verifies the admitted snapshot and keeps the rel
     const rejected = database.serialize();
     expect(() => suspendLocalWork(input)).toThrow(/writer postimage locator differs/);
     expect(database.serialize()).toEqual(rejected);
+
+    for (const replacement of [
+      { ticket_id: 'foreign-ticket' },
+      { claim_id: 'foreign-claim' },
+      { release_operation_id: 'session-release-' + '0'.repeat(40) },
+    ]) {
+      setLocator(canonicalJson({ ...locator, ...replacement }));
+      const forged = database.serialize();
+      expect(() => suspendLocalWork(input)).toThrow(/writer postimage release differs/);
+      expect(database.serialize()).toEqual(forged);
+    }
+
     setLocator(restored);
     const stable = database.serialize();
     expect(suspendLocalWork(input)).toEqual(final);

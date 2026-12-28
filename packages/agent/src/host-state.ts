@@ -481,6 +481,16 @@ import {
 } from './contracts/predicate-primitives.js';
 import { sha256Hex, SHA256_HEX, hasPositiveStateVersionFields } from './contracts/check-primitives.js';
 
+type ArchivedReleaseIdentity = ReturnType<ReturnType<typeof rolloverReleaseSelector>>;
+
+function matchesArchivedRelease(release: ArchivedReleaseIdentity, locator: ArchivedReleaseIdentity): boolean {
+  return (
+    release.ticket_id === locator.ticket_id &&
+    release.claim_id === locator.claim_id &&
+    release.release_operation_id === locator.release_operation_id
+  );
+}
+
 function stoppedReleaseSegment(ledger: CoordinationLedger, record: StoppedSourceCaptureReceiptRecord) {
   const original = validateCoordinationLedgerV1(record.original_ledger);
   requireState(original.ok, 'stopped-source capture original release scope is invalid');
@@ -1498,6 +1508,36 @@ function isThenCarrier(value: unknown): value is { readonly then?: unknown } {
   return value !== null && (isObjectValue(value) || isFunctionValue(value));
 }
 
+function requirePreparedEngineWave(engine: SessionBridgeSnapshot | null, next: MastraSessionLedgerState) {
+  requireState(
+    engine?.status === 'suspended' &&
+      engine.step_id === next.step_id &&
+      engine.observations.length === 0 &&
+      sameJson(
+        engine.requests,
+        next.items.map((item) => item.request),
+      ),
+    'prepared session producer requires the persisted first engine wave',
+  );
+}
+
+function requireGovernanceRevision(
+  revision: number,
+  record: OperationReservation | WorkflowApprovalConsumptionRecord,
+  operation: OperationReservation | null,
+) {
+  const expectedRevision = record.status === 'reserved' ? 1 : record.status === 'applied' ? 3 : 2;
+
+  requireState(revision === expectedRevision, 'governance state revision mismatch');
+
+  if (operation !== null) {
+    requireState(
+      operation.revision === 1 && (operation.status === 'reserved' || operation.terminal_revision === revision),
+      'governance operation revision mismatch',
+    );
+  }
+}
+
 function isHostGovernanceCapability(value: unknown): value is HostGovernanceCapability {
   // Shape check only; requireHostGovernanceCapability validates the opaque binding.
   return value !== null && isObjectValue(value);
@@ -1824,9 +1864,28 @@ function correctionPaths(
     return selected;
   }
 
-  return input.implementationPaths
-    ? selectCorrectiveImplementationPaths(work, input.implementationPaths)
-    : work.lifecycle.scope.allowed_paths;
+  return correctiveScopePaths(work, input.implementationPaths);
+}
+
+function requireCorrectiveJournalIdentity(
+  journal: MastraSessionLedgerState,
+  workspaceId: string,
+  identity: WorkIdentity,
+  attempt: number,
+  execution: CorrectiveExecution,
+) {
+  requireState(
+    journal.schema === 'MastraSessionLedger/v1' &&
+      journal.workspace_id === workspaceId &&
+      journal.work_id === identity.work_id &&
+      journal.attempt === attempt &&
+      journal.run_id === execution.engine_run_id,
+    'current corrective journal identity differs',
+  );
+}
+
+function correctiveScopePaths(work: WorkState, paths: readonly string[] | undefined) {
+  return paths ? selectCorrectiveImplementationPaths(work, paths) : work.lifecycle.scope.allowed_paths;
 }
 
 type LeaseOperation = 'lease renewal' | 'expired lease recovery';
@@ -9138,18 +9197,7 @@ export class HostStateStore {
 
     if (approvalRecord !== null)
       requireState(approvalRecord.store_generation === generation, 'workflow approval store generation mismatch');
-    const expectedRevision = record.status === 'reserved' ? 1 : record.status === 'applied' ? 3 : 2;
-
-    requireState(row.revision === expectedRevision, 'governance state revision mismatch');
-
-    if (operationRecord !== null) {
-      const operation = operationRecord;
-
-      requireState(
-        operation.revision === 1 && (operation.status === 'reserved' || operation.terminal_revision === row.revision),
-        'governance operation revision mismatch',
-      );
-    }
+    requireGovernanceRevision(row.revision, record, operationRecord);
 
     return { revision: row.revision, digest: row.digest, record: snapshot(record) };
   }
@@ -9795,16 +9843,7 @@ export class HostStateStore {
       host,
     );
 
-    requireState(
-      engine?.status === 'suspended' &&
-        engine.step_id === next.step_id &&
-        engine.observations.length === 0 &&
-        sameJson(
-          engine.requests,
-          next.items.map((item) => item.request),
-        ),
-      'prepared session producer requires the persisted first engine wave',
-    );
+    requirePreparedEngineWave(engine, next);
   }
 
   #isPreparedSessionJournal(journal: { readonly state: MastraSessionLedgerState } | null, work: WorkState): boolean {
@@ -12323,6 +12362,32 @@ export class HostStateStore {
   }
 
   /** Read-only attribution for an already suspended writer. Never return archived rights. */
+  #readSuspendedWriter(point: PausedReleasePoint, ledgerVersion: StateVersion, generation: number) {
+    const host = this.#read(point.identity);
+    const work = host.work;
+
+    requireState(
+      work !== null &&
+        work.lease === null &&
+        work.execution.status === 'suspended' &&
+        sameJson(host.workVersion, point.work_version) &&
+        sameJson(host.ledgerVersion, ledgerVersion) &&
+        host.maintenanceGeneration === generation,
+      'writer suspension state changed',
+    );
+
+    const journal = this.#readWorkSessionJournal(point.identity, work);
+    requireState(
+      journal !== null &&
+        journal.attempt === point.attempt &&
+        journal.state.run_id === point.run_id &&
+        sameJson(journal.version, point.journal_version),
+      'writer suspension journal changed',
+    );
+
+    return { work, journal };
+  }
+
   matchesWriterSuspension(
     point: PausedReleasePoint,
     ledgerVersion: StateVersion,
@@ -12333,28 +12398,7 @@ export class HostStateStore {
 
     return this.#database
       .transaction(() => {
-        const host = this.#read(point.identity);
-        const work = host.work;
-
-        requireState(
-          work !== null &&
-            work.lease === null &&
-            work.execution.status === 'suspended' &&
-            sameJson(host.workVersion, point.work_version) &&
-            sameJson(host.ledgerVersion, ledgerVersion) &&
-            host.maintenanceGeneration === generation,
-          'writer suspension state changed',
-        );
-
-        const journal = this.#readWorkSessionJournal(point.identity, work);
-        requireState(
-          journal !== null &&
-            journal.attempt === point.attempt &&
-            journal.state.run_id === point.run_id &&
-            sameJson(journal.version, point.journal_version),
-          'writer suspension journal changed',
-        );
-
+        const { work, journal } = this.#readSuspendedWriter(point, ledgerVersion, generation);
         const archive = readWriterPostimageArchive(this.#database, this.#workspaceId, point);
 
         if (!archive) return undefined;
@@ -12380,12 +12424,7 @@ export class HostStateStore {
           { journalDigest: journal.version.digest, writer, work },
         );
 
-        requireState(
-          release.ticket_id === locator.ticket_id &&
-            release.claim_id === locator.claim_id &&
-            release.release_operation_id === locator.release_operation_id,
-          'writer postimage release differs',
-        );
+        requireState(matchesArchivedRelease(release, locator), 'writer postimage release differs');
 
         return (
           request.operationId === release.release_operation_id &&
@@ -12429,12 +12468,7 @@ export class HostStateStore {
       { terminal: locator.terminal, attempt: point.attempt, journalDigest: point.journal_version.digest },
     );
 
-    requireState(
-      release.ticket_id === locator.ticket_id &&
-        release.claim_id === locator.claim_id &&
-        release.release_operation_id === locator.release_operation_id,
-      'terminal owner archive release differs',
-    );
+    requireState(matchesArchivedRelease(release, locator), 'terminal owner archive release differs');
 
     return archive;
   }
@@ -12885,10 +12919,7 @@ export class HostStateStore {
           );
 
           requireState(
-            archived.receipt.operation_id === locator.operation_id &&
-              release.ticket_id === locator.ticket_id &&
-              release.claim_id === locator.claim_id &&
-              release.release_operation_id === locator.release_operation_id,
+            archived.receipt.operation_id === locator.operation_id && matchesArchivedRelease(release, locator),
             'paused release locator differs from its archived release',
           );
         }
@@ -20072,14 +20103,7 @@ export class HostStateStore {
     // The bounded SQL row decoder checked the canonical payload digest before parsing.
 
     if (!this.#repositoryRoot) throw new HostStateError('current corrective journal repository binding unavailable');
-    requireState(
-      journal.schema === 'MastraSessionLedger/v1' &&
-        journal.workspace_id === this.#workspaceId &&
-        journal.work_id === input.identity.work_id &&
-        journal.attempt === input.attempt &&
-        journal.run_id === execution.engine_run_id,
-      'current corrective journal identity differs',
-    );
+    requireCorrectiveJournalIdentity(journal, this.#workspaceId, input.identity, input.attempt, execution);
 
     if (!sameJson(authority.journal_version, input.journal)) return null;
     requireState(sameJson(authority.stage_ids, input.stageIds), 'corrective authorization stages differ');
@@ -20088,20 +20112,15 @@ export class HostStateStore {
       this.#stoppedSourceCaptureRowExists(input.identity.work_id, input.attempt, actionId),
     );
 
-    let paths: readonly string[];
+    const requestedPaths = input.implementationPaths;
 
-    if (writerFamily) {
+    if (writerFamily)
       requireState(
-        input.implementationPaths !== undefined && input.implementationPaths.length > 0,
+        requestedPaths !== undefined && requestedPaths.length > 0,
         'corrective writer retrieval requires explicit implementation paths',
       );
-      paths = selectCorrectiveImplementationPaths(work, input.implementationPaths!);
-    } else {
-      paths = input.implementationPaths
-        ? selectCorrectiveImplementationPaths(work, input.implementationPaths)
-        : work.lifecycle.scope.allowed_paths;
-    }
 
+    const paths = correctiveScopePaths(work, requestedPaths);
     requireState(sameJson(authority.allowed_paths, paths), 'corrective authorization implementation paths differ');
     requireState(
       authority.user_instruction_ref === input.userInstructionRef,

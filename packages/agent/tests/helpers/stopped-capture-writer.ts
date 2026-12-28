@@ -346,6 +346,32 @@ function retryWriterAuthorization(
   });
 }
 
+function verifyWriterRetry(
+  f: A2bFixture,
+  journalBeforeAuthorize: ReturnType<typeof journalBeforeAuthorizeVersion>,
+  expectedRunId: string,
+) {
+  const retried = retryWriterAuthorization(f, journalBeforeAuthorize, ['AGENT.sidecar.md']);
+
+  expect(retried?.engine_run_id).toBe(expectedRunId);
+  expect(() => retryWriterAuthorization(f, journalBeforeAuthorize)).toThrow('explicit implementation paths');
+
+  let reads = 0;
+  expect(() =>
+    f.store.retrieveCorrectiveAuthorization({
+      identity: f.identity,
+      attempt: 1,
+      journal: journalBeforeAuthorize,
+      stageIds: writerStageIds,
+      get implementationPaths() {
+        return ++reads === 1 ? ['outside-admission.ts'] : ['AGENT.sidecar.md'];
+      },
+      userInstructionRef: 'fixture:writer-correction-owner',
+    }),
+  ).toThrow('corrective implementation paths exceed admitted Source scope');
+  expect(reads).toBe(1);
+}
+
 function acquireCorrectionTicket(f: A2bFixture, journalAfterAuthorize: ReturnType<typeof currentJournal>) {
   const beforeTicket = completeHost(f.store.readHostStateSnapshot(f.identity));
   acquireLocalSourceWriterLease({
@@ -391,10 +417,7 @@ const zeroChange = writerCase(async (f) => {
   const journalAfterAuthorize = currentJournal(f.ledger, 'stopped', 1),
     journalBeforeAuthorize = journalBeforeAuthorizeVersion(f);
 
-  const retried = retryWriterAuthorization(f, journalBeforeAuthorize, ['AGENT.sidecar.md']);
-
-  expect(retried?.engine_run_id).toBe(execution.engine_run_id);
-  expect(() => retryWriterAuthorization(f, journalBeforeAuthorize)).toThrow('explicit implementation paths');
+  verifyWriterRetry(f, journalBeforeAuthorize, execution.engine_run_id);
 
   // First packet read under the execution-only lease, before any file ticket.
   const first = a2bBuildPacket(f);
