@@ -162,6 +162,16 @@ test('first archive consumes one grant and authenticated retries return the orig
   db.exec('CREATE TABLE main.pragma_schema_version(schema_version INTEGER)');
   const restored = sha256Hex(db.serialize());
 
+  const temporary = host(undefined, () => {
+    db.exec('CREATE TEMP TABLE verifier_side_effect(id INTEGER)');
+  });
+
+  expect(() => temporary.acquireLedgerRolloverFence(unused, randomUUID(), prior, second)).toThrow(
+    /verifier changed storage/,
+  );
+  expect(db.query("SELECT 1 FROM temp.sqlite_schema WHERE name='verifier_side_effect'").get()).toBeNull();
+  expect(sha256Hex(db.serialize())).toBe(restored);
+
   const drift = host(undefined, () => {
     db.exec("DELETE FROM main.agent_host_ledger_archive WHERE operation_id='second-archive'");
   });
@@ -213,10 +223,39 @@ test('first archive refuses a general token, missing authority, verifier drift a
 
   expect(() => drift.commitFirstProfileRollover(released, binding, token, head)).toThrow(/empty archive/);
   expect(sha256Hex(db.serialize())).toBe(before);
+  let approvals = 0;
+
+  const crossWorkspace = host(
+    (_, held) => {
+      approvals++;
+
+      return canonicalJsonDigest(held);
+    },
+    () => insertUnrelatedLocator('another-workspace'),
+  );
+
+  expect(() => crossWorkspace.commitFirstProfileRollover(released, binding, token, head)).toThrow(
+    /verifier changed storage/,
+  );
+  expect(approvals).toBe(0);
+  expect(sha256Hex(db.serialize())).toBe(before);
+
+  const changedProfile = host((_, held) => {
+    insertUnrelatedLocator('another-workspace');
+
+    return canonicalJsonDigest(held);
+  });
+
+  expect(() => changedProfile.commitFirstProfileRollover(released, binding, token, head)).toThrow(
+    /verifier changed storage/,
+  );
+  expect(sha256Hex(db.serialize())).toBe(before);
   insertUnrelatedLocator();
   const orphan = sha256Hex(db.serialize());
   expect(() => host().commitFirstProfileRollover(released, binding, token, head)).toThrow(/empty archive/);
   expect(sha256Hex(db.serialize())).toBe(orphan);
+  db.query('DELETE FROM main.agent_host_ledger_archive_locator WHERE workspace_id=?').run(workspace);
+  expect(store.commitFirstProfileRollover(released, binding, token, head).rollover.archived_head).toEqual(head);
 });
 
 test('an interrupted first archive resumes only the held operation without consuming a second grant', async () => {

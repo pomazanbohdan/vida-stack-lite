@@ -2924,9 +2924,17 @@ function planLedgerRollover(fence: MaintenanceFence, ledger: CoordinationLedger,
 function rolloverStorageVersion(database: Database) {
   const writes = database.query('SELECT total_changes() AS writes').get();
   const schema = database.query('PRAGMA main.schema_version').get();
-  requireState(writes !== null && schema !== null, 'Ledger rollover storage version unavailable');
+  const temporary = database.query('PRAGMA temp.schema_version').get();
+  requireState(writes !== null && schema !== null && temporary !== null, 'Ledger rollover storage version unavailable');
 
-  return { writes, schema };
+  return { writes, schema, temporary };
+}
+
+function assertRolloverStorageUnchanged(database: Database, before: ReturnType<typeof rolloverStorageVersion>) {
+  requireState(
+    sameJson(before, rolloverStorageVersion(database)),
+    'Ledger rollover acquisition verifier changed storage',
+  );
 }
 
 function assertCommittedRollover(receipt: MaintenanceFenceReceipt, committed: LedgerRolloverReceipt): void {
@@ -11110,6 +11118,16 @@ export class HostStateStore {
     return { receipt: snapshot(receipt), rollover: this.#commitRollover(receipt, head, terminals, released) };
   }
 
+  #verifyRolloverAcquisition(binding: MaintenanceFenceBinding, prior: MaintenanceFence | null) {
+    // The immediate transaction excludes other writers. Reject writes by the verifier on this connection.
+    const before = rolloverStorageVersion(this.#database);
+    this.#assertMaintenanceAcquisition(binding, prior);
+    assertLedgerRolloverSchema(this.#database);
+    assertRolloverStorageUnchanged(this.#database, before);
+
+    return before;
+  }
+
   #acquireFirstProfileRollover(
     released: MaintenanceFence,
     receipt: MaintenanceFenceReceipt,
@@ -11132,12 +11150,13 @@ export class HostStateStore {
       verify !== undefined && this.#verifyMaintenanceAcquisition !== undefined,
       'first rollover verifier required',
     );
-    this.#assertMaintenanceAcquisition(input, prior);
+    const before = this.#verifyRolloverAcquisition(input, prior);
     const approved = this.#withMaintenanceSnapshotReadScope(() => verify(released, snapshot(receipt.fence)));
     requireState(approved === canonicalJsonDigest(receipt.fence), 'first rollover grant differs');
     const current = openRolloverReader(this.#database, this.#workspaceId);
     current.assertNoPending();
     requireState(!current.hasHistory(), 'first rollover requires an empty archive');
+    assertRolloverStorageUnchanged(this.#database, before);
     this.#writeMaintenanceFence(receipt.fence, released);
 
     return 'prepare';
@@ -11200,17 +11219,8 @@ export class HostStateStore {
         'Ledger rollover preflight maintenance fence changed',
       );
 
-      // The immediate transaction excludes other writers. Reject writes by the verifier on this connection.
-      const before = rollover && rolloverStorageVersion(this.#database);
-      this.#assertMaintenanceAcquisition(input, prior);
-
-      if (before) {
-        assertLedgerRolloverSchema(this.#database);
-        requireState(
-          sameJson(before, rolloverStorageVersion(this.#database)),
-          'Ledger rollover acquisition verifier changed storage',
-        );
-      }
+      if (rollover) this.#verifyRolloverAcquisition(input, prior);
+      else this.#assertMaintenanceAcquisition(input, prior);
 
       if (prior?.status === 'held') {
         const receipt = { fence: prior, token };
