@@ -1,3 +1,4 @@
+import { documentationEventFor } from './helpers/documentation-event.ts';
 import { fixtureSha256 as sha } from './helpers/fixture-sha256.ts';
 import { withRetainedRoot } from './helpers/retained-root.ts';
 import { expect, test } from 'bun:test';
@@ -9,7 +10,7 @@ import { z } from 'zod';
 import { isUnknownSynchronousChild } from './helpers/synchronous-child-outcome.ts';
 import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
-import { expectAsyncReturned, expectRejection, expectReturned } from './helpers/expect-rejection.ts';
+import { expectAsyncReturned, expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
 import { runDocumentationClear } from '../bin/documentation-clear.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
 
@@ -24,11 +25,11 @@ if (!path.isAbsolute(bundle)) throw new Error('VIDA_CLEAR_BUNDLE must name an ab
 
 const unknownFixtureRoots = new Set<string>();
 
-function withFixture(root: string, check: (root: string) => void, retainFailed = false) {
+async function withFixture(root: string, check: (root: string) => void | Promise<void>, retainFailed = false) {
   let passed = false;
 
   try {
-    check(root);
+    await check(root);
     passed = true;
   } finally {
     if (unknownFixtureRoots.has(root)) console.error(`Preserved UNKNOWN CLEAR fixture at ${root}`);
@@ -85,8 +86,7 @@ const baselineCheckpointSchema = z.object({
   documents: z.array(z.object({ path: z.string() })),
 });
 
-const successful = (operation: () => ReturnType<typeof run>) => {
-  const result = expectReturned(operation);
+const successful = (result: ReturnType<typeof run>) => {
   expect(result.status, result.stderr).toBe(0);
 
   return clearResultSchema.parse(JSON.parse(result.stdout));
@@ -188,44 +188,36 @@ function writeDocument(root: string, id: string, body = 'Current document\n', wo
   scope(root, current, work);
 }
 
-function change(
-  id: string,
-  operation: 'init' | 'delete' | 'finalize',
-  file: string,
-  before: string | null,
-  after: string | null,
-  timestamp = new Date().toISOString(),
-) {
-  return jsonLine({
-    schema: 'DocumentationChangeEvent/v1',
-    event_id: id,
-    logical_edit_id: id,
-    work_id: 'doc-clear-test',
-    source_revision: 'revision-one',
-    operation,
-    document_id: file,
-    path_before: before === null ? null : file,
-    path_after: after === null ? null : file,
-    before_sha256: before === null ? '0'.repeat(64) : sha(before),
-    after_sha256: after === null ? '0'.repeat(64) : sha(after),
-    actor: 'test',
-    pointer: 'test:' + id,
-    timestamp,
-  });
+const event = documentationEventFor({ work_id: 'doc-clear-test', source_revision: 'revision-one' }, 'test');
+
+async function denied(root: string, mode: Mode, reason?: string, external = false) {
+  if (external || process.env.VIDA_CLEAR_BUNDLE) {
+    const result = run(root, mode);
+    expect(result.status).toBe(1);
+
+    if (reason) expect(result.stderr).toContain(reason);
+
+    return result.stderr.trim();
+  }
+
+  const error = await rejectionReason(runDocumentationClear(cliArgs(root, mode)));
+
+  if (!(error instanceof Error)) throw error;
+
+  if (reason) expect(error.message).toContain(reason);
+
+  return error.message;
 }
 
-function denied(root: string, mode: Mode, reason?: string) {
-  const result = run(root, mode);
-  expect(result.status).toBe(1);
+async function command(root: string, mode: Mode) {
+  if (process.env.VIDA_CLEAR_BUNDLE) return successful(run(root, mode));
 
-  if (reason) expect(result.stderr).toContain(reason);
-
-  return result.stderr.trim();
+  return clearResultSchema.parse(await runDocumentationClear(cliArgs(root, mode)));
 }
 
-function persisted(root: string, mode: 'baseline' | 'closeout') {
-  const child = run(root, mode);
-  const result = successful(() => child);
+async function persisted(root: string, mode: 'baseline' | 'closeout', external = false) {
+  const child = external ? run(root, mode) : undefined;
+  const result = child ? successful(child) : await command(root, mode);
   expect(result.path).toBe(mode === 'baseline' ? baselinePath : closeoutPath);
   const absolute = path.join(root, result.path);
   const bytes = readFileSync(absolute);
@@ -233,10 +225,10 @@ function persisted(root: string, mode: 'baseline' | 'closeout') {
   const record = readCheckpoint(bytes.toString('utf8'));
   expect(record.digest).toBe(result.checkpoint_digest);
 
-  return { absolute, bytes, record, result, stderr: child.stderr };
+  return { absolute, bytes, record, result, stderr: child?.stderr };
 }
 
-test('public CLEAR baseline and invalid mode preserve CLI output', () => {
+test('public CLEAR baseline and invalid mode preserve CLI output', async () => {
   const runId = process.env.VIDA_BUN_COVERAGE_RUN_ID;
 
   if (runId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(runId))
@@ -248,11 +240,11 @@ test('public CLEAR baseline and invalid mode preserve CLI output', () => {
 
   if (runId) mkdirSync(root, { mode: 0o700 });
 
-  withFixture(
+  await withFixture(
     root,
-    () => {
+    async () => {
       writeDocument(root, 'clear-native');
-      const { result, stderr } = persisted(root, 'baseline');
+      const { result, stderr } = await persisted(root, 'baseline', true);
       expect(stderr).toBe('');
       expect(result.status).toBe('pass');
 
@@ -269,8 +261,8 @@ test('public CLEAR baseline and invalid mode preserve CLI output', () => {
   );
 }, 60_000);
 
-test('public CLEAR uses package policy schema without local assets and rejects consumer schema overrides', () => {
-  withFixture(mkdtempSync(path.join(tmpdir(), 'vida-clear-package-schema-')), (root) => {
+test('public CLEAR uses package policy schema without local assets and rejects consumer schema overrides', async () => {
+  await withFixture(mkdtempSync(path.join(tmpdir(), 'vida-clear-package-schema-')), async (root) => {
     initializeFixture(root, { localSchemas: false });
     expect(existsSync(path.join(root, 'vida-agent'))).toBe(false);
 
@@ -283,9 +275,9 @@ test('public CLEAR uses package policy schema without local assets and rejects c
     expect(existsSync(path.join(root, 'vida-agent'))).toBe(false);
     const invalidPolicy = { ...policy, unexpected_contract_override: true };
     write(root, policy.source_path, jsonLine(invalidPolicy));
-    denied(root, 'baseline', 'documentation policy schema invalid');
+    await denied(root, 'baseline', 'documentation policy schema invalid', true);
     write(root, 'vida-agent/schemas/documentation-policy.v1.schema.json', '{}\n');
-    denied(root, 'baseline', 'documentation policy schema invalid');
+    await denied(root, 'baseline', 'documentation policy schema invalid', true);
     write(root, policy.source_path, jsonLine(policy));
     write(root, 'vida-agent/schemas/documentation-policy.v1.schema.json', 'false\n');
     const denialShadow = run(root, 'baseline');
@@ -293,8 +285,8 @@ test('public CLEAR uses package policy schema without local assets and rejects c
   });
 }, 60_000);
 
-test('authorized new document passes baseline but closeout requires existence and typed init lineage', () => {
-  withFixture(mkdtempSync(path.join(tmpdir(), 'vida-clear-create-')), (root) => {
+test('authorized new document passes baseline but closeout requires existence and typed init lineage', async () => {
+  await withFixture(mkdtempSync(path.join(tmpdir(), 'vida-clear-create-')), async (root) => {
     initializeFixture(root);
     const governed = 'docs/agent-instructions/new.md';
 
@@ -302,39 +294,44 @@ test('authorized new document passes baseline but closeout requires existence an
     write(root, mapPath, 'Current documentation map\n');
     write(root, logPath, '');
     scope(root, governed);
-    const baselineCheckpoint = baselineCheckpointSchema.parse(persisted(root, 'baseline').record);
+    const baselineCheckpoint = baselineCheckpointSchema.parse((await persisted(root, 'baseline')).record);
 
     expect(baselineCheckpoint.status).toBe('pass');
     expect(baselineCheckpoint.documents.some((document) => document.path === governed)).toBe(false);
-    denied(root, 'closeout', 'GAP-DOCUMENTATION-SCOPE-001');
+    await denied(root, 'closeout', 'GAP-DOCUMENTATION-SCOPE-001');
     const body = 'Authorized new document\n';
     write(root, governed, body);
-    denied(root, 'closeout', 'GAP-DOCUMENTATION-CHANGELOG-001');
-    write(root, logPath, change('init-1', 'init', governed, null, body));
-    successful(() => run(root, 'closeout'));
-    expect(successful(() => run(root, 'verify')).status).toBe('verified');
+    await denied(root, 'closeout', 'GAP-DOCUMENTATION-CHANGELOG-001');
+    write(root, logPath, jsonLine(event('init-1', 'init', governed, '', body)));
+    await command(root, 'closeout');
+    expect((await command(root, 'verify')).status).toBe('verified');
   });
 }, 60_000);
 
-test('public documentation CLEAR command binds baseline and closeout to current project files', () => {
-  withFixture(
+test('public documentation CLEAR command binds baseline and closeout to current project files', async () => {
+  await withFixture(
     mkdtempSync(path.join(tmpdir(), 'vida-clear-public-')),
-    (root) => {
+    async (root) => {
       initializeFixture(root);
       write(root, 'docs/creatio/map.md', 'map\n');
       write(root, 'docs/agent-instructions/index.md', '[Change lineage](agent-instructions.changelog.jsonl)\n');
       write(root, 'docs/agent-instructions/current.md', 'current\n');
 
       const policy = policyFor(root, 'clear-fixture', 'excluded');
-      denied(root, 'baseline');
+      await denied(root, 'baseline');
       write(root, logPath, '');
       scope(root);
-      expect(run(root, 'verify').status).toBe(1);
-      expect(run(root, 'closeout').status).toBe(1);
+      await denied(root, 'verify');
+      await denied(root, 'closeout');
       write(root, policy.source_path, jsonLine({ ...policy, project_id: 'foreign-project' }));
-      expect(run(root, 'baseline').status).toBe(1);
+      await denied(root, 'baseline');
       write(root, policy.source_path, jsonLine(policy));
-      const { absolute: baselineFile, bytes: baselineBytes, record: baselineRecord } = persisted(root, 'baseline');
+
+      const {
+        absolute: baselineFile,
+        bytes: baselineBytes,
+        record: baselineRecord,
+      } = await persisted(root, 'baseline');
 
       for (const [key, foreign] of [
         ['repository_id', 'foreign-repository'],
@@ -347,13 +344,13 @@ test('public documentation CLEAR command binds baseline and closeout to current 
           baselineFile,
           JSON.stringify({ ...forgedBody, digest: canonicalJsonDigest(forgedBody) }, null, 2) + '\n',
         );
-        denied(root, 'closeout', 'GAP-DOCUMENTATION-BASELINE-STALE-001');
+        await denied(root, 'closeout', 'GAP-DOCUMENTATION-BASELINE-STALE-001');
         expect(existsSync(path.join(root, closeoutPath))).toBe(false);
         writeFileSync(baselineFile, baselineBytes);
       }
 
-      const { result: closeout, bytes: closeoutBytes } = persisted(root, 'closeout');
-      const verified = successful(() => run(root, 'verify'));
+      const { result: closeout, bytes: closeoutBytes } = await persisted(root, 'closeout', true);
+      const verified = successful(run(root, 'verify'));
       expect(verified.status).toBe('verified');
       expect(verified.path).toBe(closeout.path);
       expect(verified.sha256).toBe(closeout.sha256);
@@ -366,24 +363,24 @@ test('public documentation CLEAR command binds baseline and closeout to current 
           'documentation_policy_path: docs/agent-instructions/missing-policy.v1.json',
         ),
       );
-      expect(run(root, 'verify').status).toBe(1);
+      await denied(root, 'verify');
       writeFileSync(configPath, originalConfig);
       write(root, 'docs/agent-instructions/current.md', 'changed\n');
-      expect(denied(root, 'verify')).toBe('documentation CLEAR inventory_digest is stale');
+      expect(await denied(root, 'verify')).toBe('documentation CLEAR inventory_digest is stale');
       expect(readFileSync(path.join(root, closeoutPath))).toEqual(closeoutBytes);
       write(root, 'docs/agent-instructions/current.md', 'current\n');
       const persistedCloseoutPath = path.join(root, closeout.path);
       const tampered = readCheckpoint(readFileSync(persistedCloseoutPath, 'utf8'));
       tampered.status = 'blocked';
       writeFileSync(persistedCloseoutPath, JSON.stringify(tampered) + '\n');
-      expect(denied(root, 'verify')).toBe('documentation CLEAR checkpoint digest invalid');
+      expect(await denied(root, 'verify')).toBe('documentation CLEAR checkpoint digest invalid');
     },
     true,
   );
 }, 60_000);
 
-test('deletion requires a typed event and removal of stale map links, then a new cycle verifies', () => {
-  withFixture(mkdtempSync(path.join(tmpdir(), 'vida-clear-delete-')), (root) => {
+test('deletion requires a typed event and removal of stale map links, then a new cycle verifies', async () => {
+  await withFixture(mkdtempSync(path.join(tmpdir(), 'vida-clear-delete-')), async (root) => {
     initializeFixture(root);
     const governed = 'docs/agent-instructions/nested/current.md';
     const beforeBody = 'current\n';
@@ -395,35 +392,35 @@ test('deletion requires a typed event and removal of stale map links, then a new
     policyFor(root, 'clear-deletion', 'required');
     write(root, logPath, '');
     scope(root, mapPath);
-    expect(run(root, 'baseline').status).toBe(0);
-    const first = successful(() => run(root, 'closeout'));
-    expect(run(root, 'baseline').status).toBe(0);
+    expect((await command(root, 'baseline')).status).toBe('pass');
+    const first = await command(root, 'closeout');
+    expect((await command(root, 'baseline')).status).toBe('pass');
     rmSync(path.join(root, governed));
-    expect(run(root, 'closeout').status).toBe(1);
+    await denied(root, 'closeout');
     const timestamp = new Date().toISOString();
-    const deletion = change('delete-1', 'delete', governed, beforeBody, null, timestamp);
+    const deletion = jsonLine(event('delete-1', 'delete', governed, beforeBody, '', timestamp));
     write(root, logPath, deletion);
-    expect(run(root, 'closeout').status).toBe(1);
+    await denied(root, 'closeout');
     const afterMap = 'Current document removed.\n';
     write(root, mapPath, afterMap);
 
-    const mapEvent = change('map-1', 'finalize', mapPath, beforeMap, afterMap, timestamp);
+    const mapEvent = jsonLine(event('map-1', 'finalize', mapPath, beforeMap, afterMap, timestamp));
     write(root, logPath, deletion + mapEvent);
-    const second = successful(() => run(root, 'closeout'));
+    const second = await command(root, 'closeout');
     expect(second.path).toContain('documentation-closeout-0002.v1.json');
-    expect(run(root, 'verify').status).toBe(0);
+    expect((await command(root, 'verify')).status).toBe('verified');
     expect(readFileSync(path.join(root, first.path), 'utf8')).toContain(
       'documentation-clear-doc-clear-test-closeout-0001',
     );
   });
 }, 60_000);
 
-test('closeout rejects an otherwise current baseline whose status is blocked', () => {
-  withFixture(
+test('closeout rejects an otherwise current baseline whose status is blocked', async () => {
+  await withFixture(
     mkdtempSync(path.join(tmpdir(), 'vida-clear-blocked-baseline-')),
-    (root) => {
+    async (root) => {
       writeDocument(root, 'clear-blocked-baseline', 'Current governed document\n');
-      const { absolute: baselineFile, bytes: baselineBytes, record } = persisted(root, 'baseline');
+      const { absolute: baselineFile, bytes: baselineBytes, record } = await persisted(root, 'baseline');
       const { digest: _oldDigest, ...baselineBody } = record;
       const blockedBody = { ...baselineBody, status: 'blocked' };
       const blockedBaseline = { ...blockedBody, digest: canonicalJsonDigest(blockedBody) };
@@ -439,7 +436,7 @@ test('closeout rejects an otherwise current baseline whose status is blocked', (
       writeFileSync(baselineFile, JSON.stringify(blockedBaseline, null, 2) + '\n');
       const blockedBytes = readFileSync(baselineFile);
 
-      expect(denied(root, 'closeout')).toBe('documentation CLEAR blocked: GAP-DOCUMENTATION-BASELINE-STALE-001');
+      expect(await denied(root, 'closeout')).toBe('documentation CLEAR blocked: GAP-DOCUMENTATION-BASELINE-STALE-001');
       expect(readFileSync(baselineFile)).toEqual(blockedBytes);
       expect(existsSync(path.join(root, '.agent/work/doc-clear-test/documentation-closeout-0001.v1.json'))).toBe(false);
       expect(readFileSync(baselineFile)).not.toEqual(baselineBytes);

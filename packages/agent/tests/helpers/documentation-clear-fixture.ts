@@ -1,6 +1,7 @@
 import { configuredTestContext } from '../configured-context.ts';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { documentationEventFor } from './documentation-event.ts';
+import { fixtureSha256 as digest } from './fixture-sha256.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as runtime from '../../src/index.ts';
@@ -17,7 +18,8 @@ export const scopePath = work + 'scope.json';
 export const baselinePath = work + 'documentation-baseline-0001.v1.json';
 export const closeoutPath = work + 'documentation-closeout-0001.v1.json';
 export const after = 'current, revised\n';
-export const digest = (body: string | Uint8Array) => createHash('sha256').update(body).digest('hex');
+
+export { digest };
 
 export const documentRow = (path: string, body: string) => ({
   path,
@@ -182,31 +184,6 @@ function fixture(root: string, options: Options) {
     };
   }
 
-  function event(
-    event_id: string,
-    operation: 'init' | 'delete' | 'finalize',
-    document_id: string,
-    before: string | Buffer,
-    after: string,
-  ) {
-    return {
-      schema: 'DocumentationChangeEvent/v1',
-      event_id,
-      logical_edit_id: event_id,
-      work_id: input.work_id,
-      source_revision: input.source_revision,
-      operation,
-      document_id,
-      path_before: operation === 'init' ? null : document_id,
-      path_after: operation === 'delete' ? null : document_id,
-      before_sha256: operation === 'init' ? '0'.repeat(64) : digest(before),
-      after_sha256: operation === 'delete' ? '0'.repeat(64) : digest(after),
-      actor: 'test:documentation-owner',
-      pointer: 'test:' + event_id,
-      timestamp: new Date().toISOString(),
-    };
-  }
-
   return {
     input,
     workInput,
@@ -224,7 +201,7 @@ function fixture(root: string, options: Options) {
     closed,
     baseline,
     obstruction,
-    event,
+    event: documentationEventFor(input, 'test:documentation-owner'),
     reference,
   };
 }
