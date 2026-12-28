@@ -20113,6 +20113,27 @@ export class HostStateStore {
       .deferred();
   }
 
+  #assertStoppedCaptureOrigin(
+    record: StoppedSourceCaptureReceiptRecord,
+    identity: WorkIdentity,
+    attempt: number,
+  ): void {
+    const work = record.original_work;
+    const journal = record.original_journal.state;
+    requireState(
+      work.workspace_id === this.#workspaceId &&
+        isPlainRecord(work.binding) &&
+        isStringArray(work.binding.project_ids) &&
+        sameJson(workIdentity(work), identity) &&
+        isPlainRecord(journal) &&
+        journal.work_id === identity.work_id &&
+        journal.attempt === attempt &&
+        isStringValue(journal.run_id) &&
+        journal.run_id === work.execution?.run_id,
+      'stopped-source capture receipt binding differs; history remains retained and fenced',
+    );
+  }
+
   #readStoppedSourceCaptureRecord(
     identity: WorkIdentity,
     attempt: number,
@@ -20130,6 +20151,17 @@ export class HostStateStore {
     if (!row) return null;
 
     const decoded = decodeStoppedSourceCaptureStoredRow(row.payload, row.digest);
+
+    const { request } = decoded.record;
+    requireState(
+      isPlainRecord(request.identity) &&
+        sameJson(request.identity, identity) &&
+        request.attempt === attempt &&
+        request.observation.action_id === actionId,
+      'stopped-source capture receipt binding differs; history remains retained and fenced',
+    );
+
+    this.#assertStoppedCaptureOrigin(decoded.record, identity, attempt);
 
     return snapshot(decoded);
   }

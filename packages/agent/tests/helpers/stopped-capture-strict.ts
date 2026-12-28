@@ -1,3 +1,4 @@
+import { sourceCaptureRecord } from '../../src/config/receipt-payload-boundary.ts';
 import { expectRejection } from './expect-rejection.ts';
 import { expect } from 'bun:test';
 import { linkSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -494,6 +495,62 @@ const bindSnapshot = async () => {
       if (!isRecord(receipt) || !isRecord(receipt.request)) throw new Error('Capture receipt request is not a record.');
       expect(receipt.request.candidateSnapshot).toEqual(ownedCandidate);
       expect(receipt.candidate_snapshot).toEqual(ownedCandidate);
+
+      const { identity, attempt } = c.operation;
+      const actionId = observation.action_id;
+      const read = f.store.readStoppedSourceCaptureReceipt.bind(f.store);
+      expect(receipt).toEqual(required(read(identity, attempt, actionId), 'Stored stopped capture'));
+      const active = f.ledger.sessionProducerBinding().database;
+      active.exec('SAVEPOINT misplaced_capture');
+
+      try {
+        for (const [workId, number, action] of [
+          [identity.work_id, attempt + 1, actionId],
+          [identity.work_id, attempt, 'other-action'],
+          ['other-work', attempt, actionId],
+        ] as const) {
+          const copy = active
+            .query(
+              'INSERT INTO agent_host_stopped_source_capture SELECT workspace_id,?,?,?,payload,digest FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
+            )
+            .run(workId, number, action, f.workspace, identity.work_id, attempt, actionId);
+
+          expect(copy.changes).toBe(1);
+          expect(() => read({ ...identity, work_id: workId }, number, action)).toThrow(
+            'stopped-source capture receipt binding differs',
+          );
+        }
+
+        const work = receipt.original_work;
+        const journal = receipt.original_journal;
+
+        if (!isRecord(work) || !isRecord(work.binding) || !isRecord(journal) || !isRecord(journal.state))
+          throw new Error('Missing captured work or journal');
+
+        const update = active.query(
+          'UPDATE agent_host_stopped_source_capture SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
+        );
+
+        for (const change of [
+          { original_work: { ...work, workspace_id: 'foreign' } },
+          { original_work: { ...work, binding: { ...work.binding, repository_id: 'foreign' } } },
+          { original_journal: { ...journal, state: { ...journal.state, attempt: attempt + 1 } } },
+          { original_journal: { ...journal, state: { ...journal.state, run_id: 'foreign' } } },
+        ]) {
+          const foreign = sourceCaptureRecord({ ...receipt, ...change });
+          expect(
+            update.run(foreign.payload, foreign.digest, f.workspace, identity.work_id, attempt, actionId).changes,
+          ).toBe(1);
+          expect(() => read(identity, attempt, actionId)).toThrow('stopped-source capture receipt binding differs');
+        }
+      } finally {
+        active.exec('ROLLBACK TO misplaced_capture; RELEASE misplaced_capture');
+      }
+
+      expect(read(identity, attempt + 1, actionId)).toBeNull();
+      expect(() => read({ ...identity, repository_id: 'foreign' }, attempt, actionId)).toThrow(
+        'stopped-source capture receipt binding differs',
+      );
 
       const repeated = f.store.captureStoppedSourceObservation({
         ...c.operation,
