@@ -3608,7 +3608,10 @@ completed profile change. In the acquisition transaction, the trusted
 verifier must check the applied profile, its released maintenance receipt,
 the resulting files and the exact live bindings. Refuse a changed revision,
 an existing archive, a pending rollover, other conflicting work, missing
-proof or an ambiguous state. `commitFirstProfileRollover` acquires the
+proof or an ambiguous state. Before and after authorization and during
+recovery and publication, require an empty archive and no archive locators
+for this workspace, regardless of operation ID. This check applies only
+until the first archive commits. `commitFirstProfileRollover` acquires the
 fence and prepares the pending record in one transaction. A preparation
 failure leaves the profile release and grant intact. A successful
 acquisition consumes the grant once.
