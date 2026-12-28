@@ -3318,7 +3318,27 @@ async function captureStoppedSource(args: string[]) {
   }
 }
 
-/** @param {string[]} args */
+function hasRetainedOwner(value: {
+  readonly originalWork?: unknown;
+  readonly originalTicket?: unknown;
+  readonly originalClaims?: unknown;
+}) {
+  return isRecord(value.originalWork) && isRecord(value.originalTicket) && Array.isArray(value.originalClaims);
+}
+
+function isRetainedRecoveryRequest(value: unknown): value is UnpreparedWorkRecoveryRequest {
+  if (!isRecord(value) || !isWorkIdentity(value.identity) || !isNumberValue(value.attempt)) return false;
+
+  return (
+    isStringValue(value.operatorHandle) &&
+    isStringValue(value.decisionPointer) &&
+    isStateVersion(value.expectedWork) &&
+    isStateVersion(value.expectedLedger) &&
+    isNumberValue(value.expectedMaintenanceGeneration) &&
+    hasRetainedOwner(value)
+  );
+}
+
 async function recoverUnpreparedWork(args: string[]) {
   if (
     args.length !== 8 ||
@@ -3432,20 +3452,7 @@ async function recoverUnpreparedWork(args: string[]) {
 
     const suppliedValue: unknown = input.request;
 
-    const isRetainedRequest = (value: unknown): value is UnpreparedWorkRecoveryRequest =>
-      isRecord(value) &&
-      isWorkIdentity(value.identity) &&
-      isNumberValue(value.attempt) &&
-      isStringValue(value.operatorHandle) &&
-      isStringValue(value.decisionPointer) &&
-      isStateVersion(value.expectedWork) &&
-      isStateVersion(value.expectedLedger) &&
-      isNumberValue(value.expectedMaintenanceGeneration) &&
-      isRecord(value.originalWork) &&
-      isRecord(value.originalTicket) &&
-      Array.isArray(value.originalClaims);
-
-    if (!isRetainedRequest(suppliedValue)) throw Error('Unprepared recovery retained request shape differs');
+    if (!isRetainedRecoveryRequest(suppliedValue)) throw Error('Unprepared recovery retained request shape differs');
     const supplied = suppliedValue;
     const result = store.releaseUnpreparedWork(context, supplied);
 

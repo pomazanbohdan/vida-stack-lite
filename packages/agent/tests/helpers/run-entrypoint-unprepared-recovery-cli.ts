@@ -320,9 +320,15 @@ export async function release(f: Recovery, phase: Phase) {
   expect(inspectedRequest).toEqual(expectedRequest);
   expect(f.observed()).toEqual(before);
   phase('inspect-complete');
-  writeFileSync(path.join(f.root, 'apply.json'), JSON.stringify(inspectedEnvelope));
-
   const apply = applyArgs(args);
+  const applyFile = path.join(f.root, 'apply.json');
+  writeFileSync(
+    applyFile,
+    JSON.stringify({ ...inspectedEnvelope, request: { ...inspectedRequest, originalClaims: {} } }),
+  );
+  await Promise.resolve(expect(run(apply)).rejects.toThrow('Unprepared recovery retained request shape differs'));
+  expect(f.observed()).toEqual(before);
+  writeFileSync(applyFile, JSON.stringify(inspectedEnvelope));
   const releasedResult = await runSuccessfully(apply);
   phase('public-apply-returned');
   const released = recoveryResult(releasedResult);

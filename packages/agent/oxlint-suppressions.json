@@ -391,11 +391,6 @@
       "count": 6
     }
   },
-  "src/config/intake-payload-boundary.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    }
-  },
   "src/config/local-release-artifacts-boundary.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 6

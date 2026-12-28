@@ -10,7 +10,7 @@ import { requireSafeRepositoryAccess } from './safe-repository-access.js';
 import { selectWorkflow, type AgentRuntimeConfig, type WorkItemSelection } from './runtime-config.js';
 import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
 import { isDeepStrictEqual } from 'node:util';
-import { isStringValue } from '../contracts/predicate-primitives.js';
+import { isStringArrayValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { isNonEmptyString } from '../contracts/run-stage-predicates.js';
 import { sha256Hex } from '../contracts/check-primitives.js';
 
@@ -305,22 +305,8 @@ export function deriveConfiguredFrontierRepairOriginalIntake(bytes: Buffer) {
   return { intake, itemValue };
 }
 
-/**
- * B-E18ab verbatim migration of site D of the B-E18x intake inventory: the
- * configured-frontier repair original intake item type gate of host-state
- * #configuredFrontierRepairBinding. The assertIntakeItem assertion helper
- * moved verbatim: its requireState check - the record-shape gate plus the
- * seven field type checks (the schema, id, canonical_kind, intent and
- * project_id string fields, and the risk_flags and labels arrays of
- * strings) - stays in legacy order under the legacy message
- * 'configured-frontier repair original task or attribution differs', thrown
- * as the same HostStateError, with the same assertion type predicate the
- * legacy helper carried. The caller keeps the parsed-intake silent-null
- * derivation inline per the assignment; the twelve-conjunction main gate
- * migrated to this module in B-E18ac and the selection construction to
- * buildConfiguredFrontierRepairSelection in B-E18ad.
- * Consumer count: one call site.
- */
+const configuredTaskMismatch = 'configured-frontier repair original task or attribution differs';
+
 export function assertConfiguredFrontierRepairOriginalIntakeItem(value: unknown): asserts value is {
   schema: string;
   id: string;
@@ -337,36 +323,12 @@ export function assertConfiguredFrontierRepairOriginalIntakeItem(value: unknown)
       isStringValue(value.canonical_kind) &&
       isStringValue(value.intent) &&
       isStringValue(value.project_id) &&
-      Array.isArray(value.risk_flags) &&
-      value.risk_flags.every((flag: unknown) => isStringValue(flag)) &&
-      Array.isArray(value.labels) &&
-      value.labels.every((label: unknown) => isStringValue(label)),
-    'configured-frontier repair original task or attribution differs',
+      isStringArrayValue(value.risk_flags) &&
+      isStringArrayValue(value.labels),
+    configuredTaskMismatch,
   );
 }
 
-/**
- * B-E18ac verbatim migration of site D main gate of the B-E18x intake
- * inventory: the configured-frontier repair original intake twelve-
- * conjunction requireState of host-state #configuredFrontierRepairBinding -
- * the intake non-null check, the work item plain-record shape and the
- * intake/item schema rechecks, the native session handle equality against
- * the receipt request, the lifecycle risk equality against the original
- * prior work, the work item id equality, the project_id string type and
- * project_ids membership, the canonical work item digest against the
- * original binding digest and the risk_flags/labels array shapes - moved
- * verbatim in legacy order under the legacy message 'configured-frontier
- * repair original task or attribution differs', thrown as the same
- * HostStateError. The caller keeps the artifact reference filter, the
- * reference selection, the readBytes call and the parsed-intake silent-null
- * derivation at their original positions; the selection construction
- * downstream migrated to buildConfiguredFrontierRepairSelection in B-E18ad;
- * the derived intake and work item values and the compared receipt/binding
- * scalars are passed in as explicit parameters because the intake value is
- * not consumed after the gate (rg-verified) and the work item value is
- * consumed downstream by the migrated item type gate and the selection
- * construction, which stay caller-side. Consumer count: one call site.
- */
 export function assertConfiguredFrontierRepairOriginalTaskOrAttribution(
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the caller's silent-null derived intake is the unknown-valued record shape the legacy conjunctions read field by field (B-E18ac byte-exact scope).
   intake: Readonly<Record<string, unknown>> | null,
@@ -384,36 +346,22 @@ export function assertConfiguredFrontierRepairOriginalTaskOrAttribution(
       intake.schema === 'VidaLocalSessionIntake/v1' &&
       itemValue.schema === 'WorkItem/v1' &&
       intake.native_session_handle === nativeSessionHandle &&
-      intake.risk === risk &&
-      itemValue.id === workId &&
+      intake.risk === risk,
+    configuredTaskMismatch,
+  );
+  requireIntakeBoundaryState(
+    itemValue.id === workId &&
       isStringValue(itemValue.project_id) &&
       projectIds.includes(itemValue.project_id) &&
-      canonicalJsonDigest(itemValue) === workItemDigest &&
-      Array.isArray(itemValue.risk_flags) &&
-      Array.isArray(itemValue.labels),
-    'configured-frontier repair original task or attribution differs',
+      canonicalJsonDigest(itemValue) === workItemDigest,
+    configuredTaskMismatch,
+  );
+  requireIntakeBoundaryState(
+    Array.isArray(itemValue.risk_flags) && Array.isArray(itemValue.labels),
+    configuredTaskMismatch,
   );
 }
 
-/**
- * B-E18ad verbatim migration of site D of the B-E18x intake inventory:
- * the WorkItemSelection construction after the configured-frontier repair
- * original intake gates of host-state #configuredFrontierRepairBinding.
- * The six-field selection projection - team from the receipt's prior work
- * binding team id, then the kind, intent and project fields and the
- * copied risk_flags and labels arrays from the asserted intake item -
- * moved verbatim: the same object literal fields in the same order with
- * the same defensive array copies ([...item.risk_flags],
- * [...item.labels]). The construction is pure - no throw, no side effect
- * and no reads beyond its parameters - so the migration cannot change
- * evaluation order, message or error behavior. The parameters are minimal
- * structural projections of the caller's types (the prior-work binding
- * and the asserted item record), so this boundary imports no receipt or
- * work-state types; the caller keeps the gate sequence and the
- * construction call after the twelve-conjunction main gate and the item
- * type assertion at their original positions. Consumer count: one call
- * site.
- */
 export function buildConfiguredFrontierRepairSelection(
   original: { readonly binding: { readonly team_id: string } },
   item: {
@@ -636,21 +584,10 @@ export function readAdmittedSessionIntakeForWork(
   return { ...intake, source_authorization_path: sourceAuthorizationPath };
 }
 
-// Verbatim local copy of the session-engine-snapshot unknownArray guard (B-E18am):
-// the identical Array.isArray type guard the retained-unissued intake reader's
-// stringArray helper relied on. session-engine-snapshot keeps its helper for its
-// remaining callers; the canonical owner does not export the helper, so this
-// documented verbatim mirror follows the established sameJson mirror precedent
-// (B-E18z).
 function unknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
 
-// Verbatim migration of the retained-unissued intake selection helpers of
-// session-engine-snapshot (B-E18am, B-E18ai rank 3): the intents map and the
-// three derivation helpers moved with the intake reader because the reader is
-// their only consumer (rg-verified: one kind call site, one intent call site,
-// two stringArray call sites, one map read). The canonical owner keeps no copy.
 const retainedWorkItemIntents = {
   information_research: true,
   implementation_new: true,
@@ -668,62 +605,40 @@ function isRetainedWorkItemIntent(value: unknown): value is WorkItemSelection['i
   return isStringValue(value) && Object.hasOwn(retainedWorkItemIntents, value);
 }
 
-function stringArray(value: unknown): value is string[] {
-  return unknownArray(value) && value.every((entry) => isStringValue(entry));
-}
-
-/**
- * Plain-Error assert sibling of requireIntakeBoundaryState and
- * requireIntakeBoundaryExecution for the B-E18am retained-unissued intake
- * reader: the legacy site threw plain Errors via its requireEngine helper
- * with the 'Session engine: ' message prefix (not HostStateErrors), so the
- * migrated gate calls keep that plain-Error semantics and prefix byte-exact,
- * following the B-E18ak/B-E18al plain-Error precedent and deliberately not
- * routed through requireIntakeBoundaryState.
- */
 function requireSessionEngineIntakeBoundary(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('Session engine: ' + message);
 }
 
-/**
- * B-E18am verbatim migration of the retained-unissued snapshot original
- * intake reader portion of orchestration/session-engine-snapshot
- * #readRetainedUnissuedSessionEngineSnapshot (B-E18ai rank 3): the whole
- * intake sequence moved as one cohesive unit, in legacy order - the artifact
- * reference filter (artifact_id 'local-session-intake' + schema
- * 'VidaLocalSessionIntake/v1'), the length===1 uniqueness gate ('retained
- * unissued original intake is missing or ambiguous'), the readBytes call
- * with the 'retained unissued original intake' label, the size/sha256
- * conjunction ('retained unissued original intake changed'), the raw
- * JSON.parse decode and the four-helper derivation (retainedWorkItemKind,
- * isRetainedWorkItemIntent over the retainedWorkItemIntents map and
- * stringArray over the unknownArray guard - all four helpers moved with the
- * reader as its exclusive consumers), the thirteen-conjunction
- * selection-source gate ('retained unissued original selection source
- * differs'), the WorkItemSelection construction and the isDeepStrictEqual
- * selection-match gate ('retained unissued original selection differs').
- * The legacy site threw plain Errors via its requireEngine helper with the
- * 'Session engine: ' prefix; the migrated gates keep that plain-Error
- * semantics and prefix byte-exact through requireSessionEngineIntakeBoundary
- * above. The caller keeps the requireSafeRepositoryAccess creation (the
- * access is reused by its later fileExists gate), the earlier binding
- * identity and source-scope gates and the later wave/frontier validation at
- * their original positions; the returned selection is consumed by the
- * caller's journal validation (isDeepStrictEqual(state.selection,
- * oldSelection)). The binding.selection value is read by the caller at call
- * time and passed in as an explicit parameter because the gate is its only
- * consumer at this point. The access and work parameters are minimal
- * structural projections of the consumed fields (the repository access
- * readBytes edge, the intake artifact reference identity, the binding work
- * identity/digest/team and the lifecycle risk), so this boundary imports no
- * session-engine-snapshot or host-state types; the WorkflowLifecycleRisk
- * type comes from the workflow-plan leaf (cycle-free: workflow-plan imports
- * runtime-config only, verified against the type-aware import graph). The
- * record-shape guard is the forward-controller-values isRecord predicate the
- * legacy derivation used (NOT this module's isPlainRecord, whose prototype
- * check has different semantics). Consumer count: one call site
- * (readRetainedUnissuedSessionEngineSnapshot).
- */
+function readRetainedSelectionItem(bytes: Buffer, risk: WorkflowLifecycleRisk) {
+  const intake: unknown = JSON.parse(bytes.toString('utf8'));
+  const refusal = 'retained unissued original selection source differs';
+  requireSessionEngineIntakeBoundary(
+    unknownRecord(intake) && intake.schema === 'VidaLocalSessionIntake/v1' && intake.risk === risk,
+    refusal,
+  );
+  const item = intake.work_item;
+  requireSessionEngineIntakeBoundary(unknownRecord(item) && item.schema === 'WorkItem/v1', refusal);
+
+  const kind = retainedWorkItemKind(item.canonical_kind);
+  requireSessionEngineIntakeBoundary(
+    kind !== undefined &&
+      isRetainedWorkItemIntent(item.intent) &&
+      isStringValue(item.project_id) &&
+      isStringArrayValue(item.risk_flags) &&
+      isStringArrayValue(item.labels),
+    refusal,
+  );
+
+  return {
+    item,
+    kind,
+    intent: item.intent,
+    project: item.project_id,
+    risk_flags: item.risk_flags,
+    labels: item.labels,
+  };
+}
+
 export function readRetainedUnissuedOriginalIntakeSelection(
   access: { readonly readBytes: (target: string, label: string) => Buffer },
   work: {
@@ -757,39 +672,15 @@ export function readRetainedUnissuedOriginalIntakeSelection(
     'retained unissued original intake changed',
   );
 
-  const intake: unknown = JSON.parse(intakeBytes.toString('utf8')),
-    item = unknownRecord(intake) ? intake.work_item : undefined,
-    itemRecord = unknownRecord(item) ? item : undefined,
-    kind = itemRecord ? retainedWorkItemKind(itemRecord.canonical_kind) : undefined,
-    intent = itemRecord && isRetainedWorkItemIntent(itemRecord.intent) ? itemRecord.intent : undefined,
-    riskFlags = itemRecord && stringArray(itemRecord.risk_flags) ? itemRecord.risk_flags : undefined,
-    labels = itemRecord && stringArray(itemRecord.labels) ? itemRecord.labels : undefined;
-
+  const { item, ...fields } = readRetainedSelectionItem(intakeBytes, work.lifecycle.risk);
   requireSessionEngineIntakeBoundary(
-    unknownRecord(intake) &&
-      intake.schema === 'VidaLocalSessionIntake/v1' &&
-      intake.risk === work.lifecycle.risk &&
-      itemRecord !== undefined &&
-      itemRecord.schema === 'WorkItem/v1' &&
-      itemRecord.id === work.binding.lifecycle_work_id &&
-      kind !== undefined &&
-      intent !== undefined &&
-      isStringValue(itemRecord.project_id) &&
-      riskFlags !== undefined &&
-      labels !== undefined &&
-      work.binding.project_ids.includes(itemRecord.project_id) &&
+    item.id === work.binding.lifecycle_work_id &&
+      work.binding.project_ids.includes(fields.project) &&
       canonicalJsonDigest(item) === work.binding.work_item_digest,
     'retained unissued original selection source differs',
   );
 
-  const oldSelection: WorkItemSelection = {
-    team: work.binding.team_id,
-    kind,
-    intent,
-    project: itemRecord.project_id,
-    risk_flags: riskFlags,
-    labels,
-  };
+  const oldSelection: WorkItemSelection = { team: work.binding.team_id, ...fields };
 
   requireSessionEngineIntakeBoundary(
     isDeepStrictEqual(selection, oldSelection),
