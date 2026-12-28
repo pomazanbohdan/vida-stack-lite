@@ -556,12 +556,13 @@ export async function loadSimulationCases(
     isStringValue(reportHeader.glibcVersionRuntime);
 
   const nativeLibc = glibcVersionRuntime ? 'gnu' : 'musl';
+  const providerEntry = realRequire.resolve('@openclaw/fs-safe');
+  const providerRequire = realNodeModule.createRequire(providerEntry);
 
-  const selectedNativeEntry = realFs.realpathSync(
-    realRequire.resolve('@openclaw/fs-safe-linux-' + process.arch + '-' + nativeLibc),
-  );
+  const nativeName = '@openclaw/fs-safe-linux-' + process.arch + '-' + nativeLibc;
+  const selectedNativeEntry = realFs.realpathSync(providerRequire.resolve(nativeName));
 
-  const selectedNativeLoader = path.join(path.dirname(realRequire.resolve('@openclaw/fs-safe')), 'native.js');
+  const selectedNativeLoader = path.join(path.dirname(providerEntry), 'native.js');
 
   function fakeRequire(specifier: string) {
     if (specifier === selectedNativeLoader) return { getNativeBinding: () => candidateNativeBinding };
@@ -573,7 +574,8 @@ export async function loadSimulationCases(
     return loaded;
   }
 
-  fakeRequire.resolve = realRequire.resolve.bind(realRequire);
+  fakeRequire.resolve = (name: string) =>
+    name === nativeName ? providerRequire.resolve(name) : realRequire.resolve(name);
 
   await mock.module('node:fs', () => fakeFs);
   await mock.module('node:module', () => ({ ...realNodeModule, createRequire: () => fakeRequire }));

@@ -4269,6 +4269,14 @@ type OwnedFileHandle = { fd?: number };
 
 type OwnedParentHandles = { readonly rootFd: number; readonly parentFd: number };
 
+function closeDescriptorOnce(fd: number, failures: unknown[]): void {
+  try {
+    closeSync(fd);
+  } catch (error) {
+    failures.push(error);
+  }
+}
+
 function withOwnedFileDescriptors<T>(
   label: string,
   parent: OwnedParentHandles | undefined,
@@ -4287,19 +4295,11 @@ function withOwnedFileDescriptors<T>(
   // A detached or partially closed descriptor must never be retried.
   const primaryFailed = failures.length !== 0;
 
-  const close = (fd: number) => {
-    try {
-      closeSync(fd);
-    } catch (error) {
-      failures.push(error);
-    }
-  };
-
-  if (handles.fd !== undefined) close(handles.fd);
+  if (handles.fd !== undefined) closeDescriptorOnce(handles.fd, failures);
 
   if (parent) {
-    if (parent.parentFd !== parent.rootFd) close(parent.parentFd);
-    close(parent.rootFd);
+    if (parent.parentFd !== parent.rootFd) closeDescriptorOnce(parent.parentFd, failures);
+    closeDescriptorOnce(parent.rootFd, failures);
   }
 
   if (failures.length === 1) throw failures[0];
@@ -4972,6 +4972,32 @@ function verifyLinuxTargetPath(
   }
 }
 
+function finishLinuxReplacement(
+  parentFd: number,
+  lockFd: number,
+  label: string,
+  operationFailure: { error: unknown } | undefined,
+  recoveryFailures: unknown[],
+): void {
+  if (lockFd >= 0) closeDescriptorOnce(lockFd, recoveryFailures);
+  closeDescriptorOnce(parentFd, recoveryFailures);
+
+  if (!recoveryFailures.length) {
+    if (operationFailure) throw operationFailure.error;
+
+    return;
+  }
+
+  if (!operationFailure && recoveryFailures.length === 1) throw recoveryFailures[0];
+
+  const first = recoveryFailures[0];
+  throw new AggregateError(
+    operationFailure ? [operationFailure.error, ...recoveryFailures] : recoveryFailures,
+    first instanceof Error ? first.message : label + ' recovery failed',
+    { cause: operationFailure ? operationFailure.error : first },
+  );
+}
+
 function replaceAtomicLinux(root: string, target: string, expectedHash: string, contents: string, label: string): void {
   const native = linuxNativeBinding();
 
@@ -4988,18 +5014,68 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
   let tempIdentity: BigIntStats | undefined;
   let backupIdentity: BigIntStats | undefined;
   let lockFd = -1;
-  let operationFailed = false;
-  let operationError: unknown;
-  let recoveryError: unknown;
+  let operationFailure: { error: unknown } | undefined;
+  const recoveryFailures: unknown[] = [];
+
+  const closeStaged = () => {
+    // close may release the number even when it reports an error.
+    const retired = tempFd;
+    tempFd = -1;
+    closeSync(retired);
+  };
+
+  const recoverStaged = () => {
+    try {
+      if (existsSync(childPath(parent.fd, tempName))) {
+        reject(
+          !tempIdentity ||
+            !moveAndRemovePinnedLock(
+              parent.fd,
+              tempName,
+              label + ' staged replacement recovery cleanup',
+              tempIdentity,
+              (stats) => all(stats.isFile(), stats.nlink === 1n),
+              false,
+            ),
+          label + ' staged replacement identity is unknown or changed during recovery',
+        );
+      }
+    } catch (error) {
+      recoveryFailures.push(error);
+    } finally {
+      closeStaged();
+    }
+  };
+
+  const recover = () => {
+    if (tempFd >= 0) recoverStaged();
+
+    if (linuxOrphanBackupNames(parent.fd, name).length > 0) {
+      try {
+        recoverLinuxOrphanBackup(native, parent.fd, name, expectedHash, desiredHash, label);
+      } catch (error) {
+        recoveryFailures.push(error);
+      }
+    }
+
+    const recoveryComplete =
+      recoveryFailures.length === 0 &&
+      linuxOrphanBackupNames(parent.fd, name).length === 0 &&
+      !existsSync(childPath(parent.fd, tempName));
+
+    if (recoveryComplete) releaseExclusiveLock(parent.fd, lockName, lockFd);
+  };
 
   try {
     lockFd = openExclusiveLockAt(parent.fd, lockName, label).fd;
     recoverLinuxOrphanBackup(native, parent.fd, name, expectedHash, desiredHash, label);
     const currentFd = openSync(childPath(parent.fd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
-    const initialStats = fstatSync(currentFd, { bigint: true });
+    let initialStats: BigIntStats;
 
     try {
-      const stats = initialStats;
+      const stats = fstatSync(currentFd, { bigint: true });
+      initialStats = stats;
+
       regularFile(stats, label);
       const initialSize = boundedStatSize(stats, maxRepositoryReadBytes, label);
       reject(
@@ -5037,8 +5113,8 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
     verifyLinuxTargetPath(parent.fd, name, label, [expectedHash], initialStats);
     verifyLinuxTargetPath(parent.fd, tempName, label + ' staged replacement', [desiredHash], tempIdentity);
     native.renameReplace(parent.fd, tempName, parent.fd, name);
-    closeSync(tempFd);
-    tempFd = -1;
+    closeStaged();
+
     fsyncSync(parent.fd);
     const afterFd = openSync(childPath(parent.fd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
 
@@ -5068,79 +5144,16 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
     );
     fsyncSync(parent.fd);
   } catch (error) {
-    operationFailed = true;
-    operationError = error;
+    operationFailure = { error };
   } finally {
-    let recoveryComplete = lockFd < 0;
-
-    if (lockFd >= 0) {
-      try {
-        if (tempFd >= 0) {
-          try {
-            if (existsSync(childPath(parent.fd, tempName))) {
-              reject(
-                !tempIdentity ||
-                  !moveAndRemovePinnedLock(
-                    parent.fd,
-                    tempName,
-                    label + ' staged replacement recovery cleanup',
-                    tempIdentity,
-                    (stats) => all(stats.isFile(), stats.nlink === 1n),
-                    false,
-                  ),
-                label + ' staged replacement identity is unknown or changed during recovery',
-              );
-            }
-          } catch (error) {
-            recoveryError = error;
-          } finally {
-            closeSync(tempFd);
-            tempFd = -1;
-          }
-        }
-
-        if (linuxOrphanBackupNames(parent.fd, name).length > 0) {
-          try {
-            recoverLinuxOrphanBackup(native, parent.fd, name, expectedHash, desiredHash, label);
-          } catch (error) {
-            recoveryError ??= error;
-          }
-        }
-
-        recoveryComplete =
-          recoveryError === undefined &&
-          linuxOrphanBackupNames(parent.fd, name).length === 0 &&
-          !existsSync(childPath(parent.fd, tempName));
-      } catch (error) {
-        recoveryError ??= error;
-      } finally {
-        try {
-          if (recoveryComplete) releaseExclusiveLock(parent.fd, lockName, lockFd);
-        } catch (error) {
-          recoveryError ??= error;
-        } finally {
-          try {
-            closeSync(lockFd);
-          } finally {
-            closeSync(parent.fd);
-          }
-        }
-      }
-    } else {
-      closeSync(parent.fd);
+    try {
+      if (lockFd >= 0) recover();
+    } catch (error) {
+      recoveryFailures.push(error);
     }
+
+    finishLinuxReplacement(parent.fd, lockFd, label, operationFailure, recoveryFailures);
   }
-
-  if (operationFailed && recoveryError !== undefined)
-    throw new AggregateError(
-      [operationError, recoveryError],
-      recoveryError instanceof Error ? recoveryError.message : label + ' recovery failed',
-      { cause: operationError },
-    );
-
-  if (operationFailed) throw operationError;
-
-  if (recoveryError !== undefined) throw recoveryError;
 }
 
 /** Async mirror of verifyLinuxTargetPath: same no-follow re-open, identity/hash re-checks and close discipline; only the bounded read awaits. */
@@ -5335,9 +5348,57 @@ async function replaceAtomicLinuxAsync(
     let tempIdentity: BigIntStats | undefined;
     let backupIdentity: BigIntStats | undefined;
     let lockFd = -1;
-    let operationFailed = false;
-    let operationError: unknown;
-    let recoveryError: unknown;
+    let operationFailure: { error: unknown } | undefined;
+    const recoveryFailures: unknown[] = [];
+
+    const closeStaged = () => {
+      // close may release the number even when it reports an error.
+      const retired = tempFd;
+      tempFd = -1;
+      closeSync(retired);
+    };
+
+    const recoverStaged = async () => {
+      try {
+        if (existsSync(childPath(parent.fd, tempName))) {
+          reject(
+            !tempIdentity ||
+              !(await moveAndRemovePinnedLockAsync(
+                parent.fd,
+                tempName,
+                label + ' staged replacement recovery cleanup',
+                tempIdentity,
+                (stats) => all(stats.isFile(), stats.nlink === 1n),
+                false,
+              )),
+            label + ' staged replacement identity is unknown or changed during recovery',
+          );
+        }
+      } catch (error) {
+        recoveryFailures.push(error);
+      } finally {
+        closeStaged();
+      }
+    };
+
+    const recover = async () => {
+      if (tempFd >= 0) await recoverStaged();
+
+      if ((await linuxOrphanBackupNamesAsync(parent.fd, name)).length > 0) {
+        try {
+          await recoverLinuxOrphanBackupAsync(native, parent.fd, name, expectedHash, desiredHash, label);
+        } catch (error) {
+          recoveryFailures.push(error);
+        }
+      }
+
+      const recoveryComplete =
+        recoveryFailures.length === 0 &&
+        (await linuxOrphanBackupNamesAsync(parent.fd, name)).length === 0 &&
+        !existsSync(childPath(parent.fd, tempName));
+
+      if (recoveryComplete) await releaseExclusiveLockAsync(parent.fd, lockName, lockFd);
+    };
 
     try {
       lockFd = (await openExclusiveLockAtAsync(parent.fd, lockName, label)).fd;
@@ -5348,10 +5409,12 @@ async function replaceAtomicLinuxAsync(
         fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
       );
 
-      const initialStats = fstatSync(currentFd, { bigint: true });
+      let initialStats: BigIntStats;
 
       try {
-        const stats = initialStats;
+        const stats = fstatSync(currentFd, { bigint: true });
+        initialStats = stats;
+
         regularFile(stats, label);
         const initialSize = boundedStatSize(stats, maxRepositoryReadBytes, label);
         reject(
@@ -5390,8 +5453,8 @@ async function replaceAtomicLinuxAsync(
       await verifyLinuxTargetPathAsync(parent.fd, name, label, [expectedHash], initialStats);
       await verifyLinuxTargetPathAsync(parent.fd, tempName, label + ' staged replacement', [desiredHash], tempIdentity);
       native.renameReplace(parent.fd, tempName, parent.fd, name);
-      closeSync(tempFd);
-      tempFd = -1;
+      closeStaged();
+
       await fsyncAsync(parent.fd);
 
       const afterFd = await openDescriptorAsync(
@@ -5428,79 +5491,16 @@ async function replaceAtomicLinuxAsync(
       );
       await fsyncAsync(parent.fd);
     } catch (error) {
-      operationFailed = true;
-      operationError = error;
+      operationFailure = { error };
     } finally {
-      let recoveryComplete = lockFd < 0;
-
-      if (lockFd >= 0) {
-        try {
-          if (tempFd >= 0) {
-            try {
-              if (existsSync(childPath(parent.fd, tempName))) {
-                reject(
-                  !tempIdentity ||
-                    !(await moveAndRemovePinnedLockAsync(
-                      parent.fd,
-                      tempName,
-                      label + ' staged replacement recovery cleanup',
-                      tempIdentity,
-                      (stats) => all(stats.isFile(), stats.nlink === 1n),
-                      false,
-                    )),
-                  label + ' staged replacement identity is unknown or changed during recovery',
-                );
-              }
-            } catch (error) {
-              recoveryError = error;
-            } finally {
-              closeSync(tempFd);
-              tempFd = -1;
-            }
-          }
-
-          if ((await linuxOrphanBackupNamesAsync(parent.fd, name)).length > 0) {
-            try {
-              await recoverLinuxOrphanBackupAsync(native, parent.fd, name, expectedHash, desiredHash, label);
-            } catch (error) {
-              recoveryError ??= error;
-            }
-          }
-
-          recoveryComplete =
-            recoveryError === undefined &&
-            (await linuxOrphanBackupNamesAsync(parent.fd, name)).length === 0 &&
-            !existsSync(childPath(parent.fd, tempName));
-        } catch (error) {
-          recoveryError ??= error;
-        } finally {
-          try {
-            if (recoveryComplete) await releaseExclusiveLockAsync(parent.fd, lockName, lockFd);
-          } catch (error) {
-            recoveryError ??= error;
-          } finally {
-            try {
-              closeSync(lockFd);
-            } finally {
-              closeSync(parent.fd);
-            }
-          }
-        }
-      } else {
-        closeSync(parent.fd);
+      try {
+        if (lockFd >= 0) await recover();
+      } catch (error) {
+        recoveryFailures.push(error);
       }
+
+      finishLinuxReplacement(parent.fd, lockFd, label, operationFailure, recoveryFailures);
     }
-
-    if (operationFailed && recoveryError !== undefined)
-      throw new AggregateError(
-        [operationError, recoveryError],
-        recoveryError instanceof Error ? recoveryError.message : label + ' recovery failed',
-        { cause: operationError },
-      );
-
-    if (operationFailed) throw operationError;
-
-    if (recoveryError !== undefined) throw recoveryError;
   });
 }
 

@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test } from 'bun:test';
+import * as fs from 'node:fs';
+import { rejectionReason } from './helpers/expect-rejection.ts';
+import { expect, spyOn, test } from 'bun:test';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 
 function sha256(text: string): string {
@@ -72,4 +74,99 @@ test('concurrent writeExclusiveBytesAsync on one target publishes exactly one wr
     expect(outcomes.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
     const winner = outcomes[0].status === 'fulfilled' ? 1 : 2;
     expect([...readFileSync(path.join(root, 'race.bin'))]).toEqual([winner]);
+  }));
+
+type Replace = () => Promise<void>;
+
+async function failFirstObservation(file: string, replace: Replace) {
+  const initial = statSync(file, { bigint: true });
+  const read = fs.fstatSync;
+  const fault = new Error('initial observation failed');
+  let failed: number | undefined;
+
+  const probe = new Proxy(read, {
+    apply(stat, _receiver, args: Parameters<typeof fs.fstatSync>) {
+      const current = read(args[0], { bigint: true });
+
+      if (failed === undefined && current.dev === initial.dev && current.ino === initial.ino) {
+        failed = args[0];
+        throw fault;
+      }
+
+      return stat(...args);
+    },
+  });
+
+  const spy = spyOn(fs, 'fstatSync').mockImplementation(probe);
+
+  try {
+    expect(await rejectionReason(replace())).toBe(fault);
+  } finally {
+    spy.mockRestore();
+  }
+
+  if (failed === undefined) throw new Error('target was never observed');
+
+  const retired = failed;
+
+  expect(() => read(retired)).toThrow(/EBADF/);
+  expect(readFileSync(file, 'utf8')).toBe('initial');
+}
+
+async function failAfterRename(file: string, replace: Replace) {
+  const initial = statSync(file, { bigint: true });
+  const close = fs.closeSync;
+  const fault = new Error('staged descriptor close failed');
+  let retired: number | undefined;
+  let reused: number | undefined;
+
+  const spy = spyOn(fs, 'closeSync').mockImplementation((fd) => {
+    const target =
+      fs.readlinkSync('/proc/self/fd/' + fd) === file && fs.fstatSync(fd, { bigint: true }).ino !== initial.ino;
+
+    close(fd);
+
+    if (target && retired === undefined) {
+      retired = fd;
+      reused = fs.openSync('/dev/null', 'r');
+      throw fault;
+    }
+  });
+
+  try {
+    expect(await rejectionReason(replace())).toBe(fault);
+    expect(reused).toBe(retired);
+
+    if (reused === undefined) throw new Error('close after rename was not observed');
+    expect(fs.fstatSync(reused).isCharacterDevice()).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('replaced');
+  } finally {
+    spy.mockRestore();
+
+    if (reused !== undefined && fs.existsSync('/proc/self/fd/' + reused)) close(reused);
+  }
+}
+
+test('atomic replacement closes failed observations and never retries a retired descriptor', () =>
+  withRepository(async (access, root) => {
+    const file = path.join(root, 'state.json');
+    const args = ['state.json', sha256('initial'), 'replaced', 'replace'] as const;
+    const replace = () => access.replaceAtomicAsync(...args);
+
+    fs.writeFileSync(file, 'initial');
+    await failFirstObservation(file, replace);
+
+    if (process.platform === 'linux') {
+      const sync = async () => access.replaceAtomic(...args);
+
+      await failFirstObservation(file, sync);
+      await failAfterRename(file, sync);
+      fs.writeFileSync(file, 'initial');
+      await failAfterRename(file, replace);
+      fs.writeFileSync(file, 'initial');
+    }
+
+    await replace();
+    expect(readFileSync(file, 'utf8')).toBe('replaced');
+    expect(fs.readdirSync(root)).toEqual(['state.json']);
   }));
