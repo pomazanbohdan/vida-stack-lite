@@ -115,6 +115,13 @@ async function scenario(move: boolean): Promise<void> {
               ...parsed,
               relocation: { ...parsed.relocation, policy: { ...parsed.relocation.policy, state: 'not-started' } },
             },
+            {
+              ...parsed,
+              relocation: {
+                ...parsed.relocation,
+                inventory: parsed.relocation.inventory.map((item) => ({ ...item, targetDirectories: [] })),
+              },
+            },
           ]
         : []),
     ];

@@ -5,7 +5,10 @@ import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../s
 import { canonicalRepositoryRoot, deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { withExclusiveInitConfigAdmission } from '../src/config/storage-read-admission.ts';
 import { captureConsumerConfiguration, captureConsumerConfigurationForRecovery } from './init-configuration.ts';
-import type { VersionedConsumerConfigurationRequest as ConsumerConfigurationRequest } from './init-configuration.ts';
+import type {
+  ConfigurationRecovery,
+  VersionedConsumerConfigurationRequest as ConsumerConfigurationRequest,
+} from './init-configuration.ts';
 import { RUNTIME_INITIALIZATION_PATH, assertConsumerCleanInitializationInactive } from '../src/config/project-paths.ts';
 import { derivePendingConfigurationReceipt } from './init-core.ts';
 import {
@@ -125,6 +128,26 @@ function rootIdentity(root: string): string {
   return requireSafeRepositoryAccess(root).directoryIdentity('.', 'configuration root');
 }
 
+type Capture = ReturnType<typeof captureConsumerConfiguration>;
+
+type Access = ReturnType<typeof requireSafeRepositoryAccess>;
+
+type Admission = { readonly assertActive: () => void };
+
+type MoveItem = FrozenRelocation['inventory'][number];
+
+function sameModel(left: ConsumerConfigurationRequest, right: ConsumerConfigurationRequest) {
+  if (left.schema !== right.schema) return false;
+
+  if (left.schema !== 'ConsumerConfigurationRequest/v2' || right.schema !== 'ConsumerConfigurationRequest/v2')
+    return true;
+
+  return (
+    JSON.stringify(left.productModel) === JSON.stringify(right.productModel) &&
+    JSON.stringify(left.legacyProjectIdMap ?? {}) === JSON.stringify(right.legacyProjectIdMap ?? {})
+  );
+}
+
 function sameRequest(left: ConsumerConfigurationRequest, right: ConsumerConfigurationRequest): boolean {
   return (
     left.projectRoot === right.projectRoot &&
@@ -133,12 +156,31 @@ function sameRequest(left: ConsumerConfigurationRequest, right: ConsumerConfigur
       JSON.stringify(consumerConfigurationProjectMappings(right)) &&
     JSON.stringify(left.teamProjectGrants ?? []) === JSON.stringify(right.teamProjectGrants ?? []) &&
     JSON.stringify(left.projectMoves ?? []) === JSON.stringify(right.projectMoves ?? []) &&
-    left.schema === right.schema &&
-    (left.schema === 'ConsumerConfigurationRequest/v2' && right.schema === 'ConsumerConfigurationRequest/v2'
-      ? JSON.stringify(left.productModel) === JSON.stringify(right.productModel) &&
-        JSON.stringify(left.legacyProjectIdMap ?? {}) === JSON.stringify(right.legacyProjectIdMap ?? {})
-      : true)
+    sameModel(left, right)
   );
+}
+
+function matchesPlan(capture: Capture, record: ConsumerConfigurationOperation) {
+  return (
+    capture.plan.binding === record.binding &&
+    capture.plan.operation_id === record.operation_id &&
+    Buffer.from(capture.targetConfig).equals(decoded(record.target))
+  );
+}
+
+function checkBeforeIntent(fresh: Capture, record: ConsumerConfigurationOperation) {
+  if (
+    (fresh.receipt === null) !== (record.receipt === null) ||
+    (fresh.receipt && record.receipt && !fresh.receipt.equals(decoded(record.receipt.before))) ||
+    !matchesPlan(fresh, record)
+  )
+    throw new Error('Configuration binding changed before intent');
+}
+
+function assertRoot(proof: Admission, root: string, identity: string) {
+  proof.assertActive();
+
+  if (rootIdentity(root) !== identity) throw new Error('Root identity changed');
 }
 
 /** Start one configuration operation from a freshly bound plan. */
@@ -157,9 +199,7 @@ export async function applyConsumerConfiguration(
   const workspace = deriveWorkspaceId(frozenRequest.repository, root);
 
   return withExclusiveInitConfigAdmission(root, workspace, async (proof) => {
-    proof.assertActive();
-
-    if (rootIdentity(root) !== initialIdentity) throw new Error('Root identity changed');
+    assertRoot(proof, root, initialIdentity);
     const access = requireSafeRepositoryAccess(root);
     assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
 
@@ -200,32 +240,39 @@ export async function applyConsumerConfiguration(
 
     const record = validateConsumerConfigurationOperation(operationInput);
 
-    proof.assertActive();
-
-    if (rootIdentity(root) !== initialIdentity) throw new Error('Root identity changed');
+    assertRoot(proof, root, initialIdentity);
     await access.ensureDirectoryAsync('.agent', 'configuration namespace');
-    proof.assertActive();
-
-    if (rootIdentity(root) !== initialIdentity) throw new Error('Root identity changed');
+    assertRoot(proof, root, initialIdentity);
     access.assertDirectory('.agent', 'configuration namespace');
 
     if (access.fileExists(configurationArchivePath(operationId), 'configuration archive'))
       throw new Error('Configuration archive already exists');
     const fresh = captureConsumerConfiguration(frozenRequest, executorModel);
 
-    if (
-      (fresh.receipt === null) !== (record.receipt === null) ||
-      (fresh.receipt && record.receipt && !fresh.receipt.equals(decoded(record.receipt.before))) ||
-      fresh.plan.binding !== record.binding ||
-      fresh.plan.operation_id !== record.operation_id ||
-      !Buffer.from(fresh.targetConfig).equals(decoded(record.target))
-    )
-      throw new Error('Configuration binding changed before intent');
+    checkBeforeIntent(fresh, record);
     const intent = serialize(record);
     await access.writeExclusiveAtomicAsync(pending, intent, 'configuration intent');
 
     return finishOperation(record, Buffer.from(intent), proof, executorModel);
   });
+}
+
+function readOperation(view: ReturnType<typeof repositoryReadOnlyObservation>, operationId: string) {
+  const hasPending = view.fileExists(pending, 'configuration intent');
+  const archive = configurationArchivePath(operationId);
+  const hasArchive = view.fileExists(archive, 'configuration archive');
+
+  if (hasPending && hasArchive) throw new Error('Configuration pending and archive conflict');
+
+  if (hasPending) return { bytes: view.readBytes(pending, 'configuration intent'), archived: false };
+
+  if (hasArchive) return { bytes: view.readBytes(archive, 'configuration archive'), archived: true };
+
+  throw new Error(
+    view.fileExists(retiredConfigurationArchivePath(operationId), 'configuration archive')
+      ? retiredConfigurationJournalRefusal
+      : 'Configuration operation not found',
+  );
 }
 
 /** Resume only the exact owned journal and its observed old or target state. */
@@ -246,21 +293,7 @@ export async function resumeConsumerConfiguration(
     const access = requireSafeRepositoryAccess(root);
     const view = repositoryReadOnlyObservation(access);
     assertConsumerCleanInitializationInactive(view);
-    const hasPending = view.fileExists(pending, 'configuration intent');
-    const archive = configurationArchivePath(operationId);
-    const hasArchive = view.fileExists(archive, 'configuration archive');
-
-    if (hasPending && hasArchive) throw new Error('Configuration pending and archive conflict');
-    const pendingBytes = hasPending ? view.readBytes(pending, 'configuration intent') : null;
-    const archiveBytes = hasArchive ? view.readBytes(archive, 'configuration archive') : null;
-
-    if (!pendingBytes && !archiveBytes)
-      throw new Error(
-        view.fileExists(retiredConfigurationArchivePath(operationId), 'configuration archive')
-          ? retiredConfigurationJournalRefusal
-          : 'Configuration operation not found',
-      );
-    const bytes = pendingBytes ?? archiveBytes!;
+    const { bytes, archived } = readOperation(view, operationId);
     const record = validateConsumerConfigurationOperation(JSON.parse(decoder.decode(bytes)));
 
     if (
@@ -272,7 +305,7 @@ export async function resumeConsumerConfiguration(
     )
       throw new Error('Configuration operation identity differs');
 
-    if (archiveBytes) return observeArchivedCompletion(record, archiveBytes, proof, executorModel);
+    if (archived) return observeArchivedCompletion(record, bytes, proof, executorModel);
 
     return finishOperation(record, bytes, proof, executorModel);
   });
@@ -296,76 +329,102 @@ function completedResult(record: ConsumerConfigurationOperation): Completion {
 }
 
 /** Observe a complete owned archive without replaying effects. */
+
+function incompleteDirectories(item: MoveItem) {
+  if (item.pendingDirectory) return true;
+  const targets = new Set(item.targetDirectories?.map((dir) => dir.path));
+
+  return item.directories.some(
+    (dir) =>
+      dir.path !== item.move.oldRoot && !targets.has(item.move.newRoot + dir.path.slice(item.move.oldRoot.length)),
+  );
+}
+
+function incompleteRelocation(relocation: FrozenRelocation) {
+  return (
+    relocation.policy.state !== 'completed' ||
+    relocation.inventory.some(
+      (item) => item.files.some((file) => file.state !== 'completed') || incompleteDirectories(item),
+    )
+  );
+}
+
+function recoveryBytes(record: ConsumerConfigurationOperation) {
+  return {
+    before: record.before.map(decoded),
+    target: decoded(record.target),
+    beforeReceipt: record.receipt ? decoded(record.receipt.before) : null,
+    targetReceipt: record.receipt ? decoded(record.receipt.target) : null,
+  };
+}
+
+function captureRecovery(
+  record: ConsumerConfigurationOperation,
+  recovery: ConfigurationRecovery,
+  executorModel?: string,
+) {
+  const capture = captureConsumerConfigurationForRecovery(record.request, recovery, executorModel);
+
+  if ((!recovery.archived && (capture.receipt === null) !== (record.receipt === null)) || !matchesPlan(capture, record))
+    throw new Error('Frozen configuration binding changed');
+
+  return capture;
+}
+
+async function verifyReceipt(
+  record: ConsumerConfigurationOperation,
+  capture: Capture,
+  proof: Admission,
+  recovery: ConfigurationRecovery,
+  executorModel?: string,
+) {
+  if (!record.receipt) throw new Error('Frozen receipt binding changed');
+
+  const derived = await derivePendingConfigurationReceipt(
+    record.request,
+    capture,
+    proof.assertActive,
+    recovery,
+    executorModel,
+  );
+
+  if (
+    !derived.beforeReceipt.equals(decoded(record.receipt.before)) ||
+    !Buffer.from(derived.targetReceipt).equals(decoded(record.receipt.target))
+  )
+    throw new Error('Frozen receipt binding changed');
+}
+
 async function observeArchivedCompletion(
   record: ConsumerConfigurationOperation,
   archive: Buffer,
-  proof: { readonly assertActive: () => void },
+  proof: Admission,
   executorModel?: string,
 ): Promise<Completion> {
   if (
     record.operation_id !== `config-${record.binding}` ||
     record.progress !== 'complete' ||
-    (record.relocation &&
-      (record.relocation.policy.state !== 'completed' ||
-        record.relocation.inventory.some(
-          (item) =>
-            item.pendingDirectory ||
-            item.files.some((file) => file.state !== 'completed') ||
-            item.directories.some(
-              (dir) =>
-                dir.path !== item.move.oldRoot &&
-                !item.targetDirectories?.some(
-                  (target) => target.path === item.move.newRoot + dir.path.slice(item.move.oldRoot.length),
-                ),
-            ),
-        )))
+    (record.relocation && incompleteRelocation(record.relocation))
   )
     throw new Error('Configuration archive is not complete');
 
   const recovery = {
     archived: true as const,
     archive,
-    before: record.before.map(decoded),
-    target: decoded(record.target),
-    beforeReceipt: record.receipt ? decoded(record.receipt.before) : null,
-    targetReceipt: record.receipt ? decoded(record.receipt.target) : null,
+    ...recoveryBytes(record),
   };
 
   const check = () => {
-    proof.assertActive();
+    assertRoot(proof, record.root, record.root_identity);
 
-    if (rootIdentity(record.root) !== record.root_identity) throw new Error('Root identity changed');
-    const capture = captureConsumerConfigurationForRecovery(record.request, recovery, executorModel);
-
-    if (
-      capture.plan.binding !== record.binding ||
-      capture.plan.operation_id !== record.operation_id ||
-      !Buffer.from(capture.targetConfig).equals(decoded(record.target))
-    )
-      throw new Error('Frozen configuration binding changed');
-
-    return capture;
+    return captureRecovery(record, recovery, executorModel);
   };
 
   const capture = check();
 
   if (!record.receipt && !record.relocation) return completedResult(record);
 
-  if (record.receipt) {
-    const derived = await derivePendingConfigurationReceipt(
-      record.request,
-      capture,
-      proof.assertActive,
-      recovery,
-      executorModel,
-    );
-
-    if (
-      !derived.beforeReceipt.equals(decoded(record.receipt.before)) ||
-      !Buffer.from(derived.targetReceipt).equals(decoded(record.receipt.target))
-    )
-      throw new Error('Frozen receipt binding changed');
-  }
+  if (record.receipt) await verifyReceipt(record, capture, proof, recovery, executorModel);
 
   const result = completedResult(record);
   check();
@@ -373,10 +432,28 @@ async function observeArchivedCompletion(
   return result;
 }
 
+function readOutputState(access: Access, record: ConsumerConfigurationOperation) {
+  const current = access.readBytes(configPath, 'configuration output');
+  const old = current.equals(decoded(record.before[2]!));
+  const target = current.equals(decoded(record.target));
+
+  if ((!old && !target) || (record.progress !== 'intent' && !target))
+    throw new Error('Configuration output does not match journal progress');
+
+  if (!record.receipt) return { old, target, receiptOld: false, receiptTarget: false };
+  const receipt = access.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt');
+  const receiptOld = receipt.equals(decoded(record.receipt.before));
+  const receiptTarget = receipt.equals(decoded(record.receipt.target));
+
+  if (!receiptOld && !receiptTarget) throw new Error('Receipt state differs');
+
+  return { old, target, receiptOld, receiptTarget };
+}
+
 async function finishOperation(
   initial: ConsumerConfigurationOperation,
   initialBytes: Buffer,
-  proof: { readonly assertActive: () => void },
+  proof: Admission,
   executorModel?: string,
 ): Promise<Completion> {
   let record = initial;
@@ -384,61 +461,13 @@ async function finishOperation(
   const access = requireSafeRepositoryAccess(record.root);
 
   const revalidate = async () => {
-    proof.assertActive();
+    assertRoot(proof, record.root, record.root_identity);
+    const recovery = { pending: bytes, ...recoveryBytes(record) };
+    const capture = captureRecovery(record, recovery, executorModel);
 
-    if (rootIdentity(record.root) !== record.root_identity) throw new Error('Root identity changed');
+    if (record.receipt) await verifyReceipt(record, capture, proof, recovery, executorModel);
 
-    const recovery = {
-      pending: bytes,
-      before: record.before.map(decoded),
-      target: decoded(record.target),
-      beforeReceipt: record.receipt ? decoded(record.receipt.before) : null,
-      targetReceipt: record.receipt ? decoded(record.receipt.target) : null,
-    };
-
-    const capture = captureConsumerConfigurationForRecovery(record.request, recovery, executorModel);
-
-    if (
-      (capture.receipt === null) !== (record.receipt === null) ||
-      capture.plan.binding !== record.binding ||
-      capture.plan.operation_id !== record.operation_id ||
-      !Buffer.from(capture.targetConfig).equals(decoded(record.target))
-    )
-      throw new Error('Frozen configuration binding changed');
-
-    if (record.receipt) {
-      const derived = await derivePendingConfigurationReceipt(
-        record.request,
-        capture,
-        proof.assertActive,
-        recovery,
-        executorModel,
-      );
-
-      if (
-        !derived.beforeReceipt.equals(decoded(record.receipt.before)) ||
-        !Buffer.from(derived.targetReceipt).equals(decoded(record.receipt.target))
-      )
-        throw new Error('Frozen receipt binding changed');
-    }
-
-    const current = access.readBytes(configPath, 'configuration output');
-    const old = current.equals(decoded(record.before[2]!));
-    const target = current.equals(decoded(record.target));
-
-    if ((!old && !target) || (record.progress !== 'intent' && !target))
-      throw new Error('Configuration output does not match journal progress');
-
-    const receiptCurrent = record.receipt
-      ? access.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt')
-      : null;
-
-    const receiptOld = !!record.receipt && !!receiptCurrent && receiptCurrent.equals(decoded(record.receipt.before));
-    const receiptTarget = !!record.receipt && !!receiptCurrent && receiptCurrent.equals(decoded(record.receipt.target));
-
-    if (record.receipt && !receiptOld && !receiptTarget) throw new Error('Receipt state differs');
-
-    return { old, target, receiptOld, receiptTarget };
+    return readOutputState(access, record);
   };
 
   const advance = async (progress: ConsumerConfigurationOperation['progress']) => {
@@ -478,125 +507,93 @@ async function finishOperation(
       throw new Error('Relocation intent ownership changed');
   };
 
-  if (record.relocation) {
-    if (
-      record.progress !== 'intent' &&
-      (record.relocation.policy.state !== 'completed' ||
-        record.relocation.inventory.some(
-          (item) =>
-            item.pendingDirectory ||
-            item.files.some((file) => file.state !== 'completed') ||
-            item.directories.some(
-              (dir) =>
-                dir.path !== item.move.oldRoot &&
-                !item.targetDirectories?.some(
-                  (target) => target.path === item.move.newRoot + dir.path.slice(item.move.oldRoot.length),
-                ),
-            ),
-        ))
-    )
-      throw new Error('Relocation progress precedes effects');
+  const finishMove = async (i: number) => {
+    const setItem = async (item: MoveItem) => {
+      const relocation = record.relocation!;
+      await updateRelocation({
+        ...relocation,
+        inventory: relocation.inventory.map((entry, index) => (index === i ? item : entry)),
+      });
+    };
 
-    for (let i = 0; i < record.relocation.inventory.length; i++) {
-      const setItem = async (item: FrozenRelocation['inventory'][number]) => {
-        const relocation = record.relocation!;
-        await updateRelocation({
-          ...relocation,
-          inventory: relocation.inventory.map((entry, index) => (index === i ? item : entry)),
-        });
-      };
+    const getItem = () => record.relocation!.inventory[i]!;
 
-      let item = record.relocation.inventory[i]!;
+    const rememberDirectory = async (target: string) => {
+      const item = getItem();
+      const directory = { path: target, identity: access.directoryIdentity(target, 'relocation target directory') };
+      const { pendingDirectory: _pendingDirectory, ...rest } = item;
+      await setItem({ ...rest, targetDirectories: [...(item.targetDirectories ?? []), directory] });
+    };
 
-      if (item.pendingDirectory) {
-        const directory = {
-          path: item.pendingDirectory,
-          identity: access.directoryIdentity(item.pendingDirectory, 'relocation target directory'),
-        };
+    const item = getItem();
 
-        const { pendingDirectory: _pendingDirectory, ...rest } = item;
-        await setItem({ ...rest, targetDirectories: [...(item.targetDirectories ?? []), directory] });
-      }
+    if (item.pendingDirectory) await rememberDirectory(item.pendingDirectory);
 
-      item = record.relocation!.inventory[i]!;
+    const paths = item.directories
+      .map((dir) => item.move.newRoot + dir.path.slice(item.move.oldRoot.length))
+      .filter((dir) => dir !== item.move.newRoot)
+      .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
 
-      const paths = item.directories
-        .map((dir) => item.move.newRoot + dir.path.slice(item.move.oldRoot.length))
-        .filter((dir) => dir !== item.move.newRoot)
-        .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+    const targets = new Set(getItem().targetDirectories?.map((dir) => dir.path));
 
-      for (const target of paths) {
-        item = record.relocation!.inventory[i]!;
-
-        if (item.targetDirectories?.some((dir) => dir.path === target)) continue;
-        await setItem({ ...item, pendingDirectory: target });
-        currentIntent();
-        await access.ensureDirectoryAsync(target, 'relocation target directory');
-        item = record.relocation!.inventory[i]!;
-        const directory = { path: target, identity: access.directoryIdentity(target, 'relocation target directory') };
-        const { pendingDirectory: _pendingDirectory, ...rest } = item;
-        await setItem({ ...rest, targetDirectories: [...(item.targetDirectories ?? []), directory] });
-      }
-
-      item = record.relocation!.inventory[i]!;
-
-      for (let j = 0; j < item.files.length; j++) {
-        item = record.relocation!.inventory[i]!;
-        const file = item.files[j]!;
-
-        if (file.state === 'completed') continue;
-
-        if (file.state === 'not-started') {
-          await setItem({
-            ...item,
-            files: item.files.map((entry, index) => (index === j ? { ...entry, state: 'issued' as const } : entry)),
-          });
-          currentIntent();
-          await access.moveNoReplaceAsync(file.source, file.destination, file.sha256, 'relocation file');
-        }
-
-        item = record.relocation!.inventory[i]!;
-        await setItem({
-          ...item,
-          files: item.files.map((entry, index) => (index === j ? { ...entry, state: 'completed' as const } : entry)),
-        });
-      }
+    for (const target of paths) {
+      if (targets.has(target)) continue;
+      await setItem({ ...getItem(), pendingDirectory: target });
+      currentIntent();
+      await access.ensureDirectoryAsync(target, 'relocation target directory');
+      await rememberDirectory(target);
+      targets.add(target);
     }
 
+    await finishFiles(getItem, setItem);
+  };
+
+  const finishFiles = async (getItem: () => MoveItem, setItem: (item: MoveItem) => Promise<void>) => {
+    const count = getItem().files.length;
+
+    for (let j = 0; j < count; j++) {
+      let item = getItem();
+      const file = item.files[j]!;
+
+      if (file.state === 'completed') continue;
+
+      if (file.state === 'not-started') {
+        await setItem({
+          ...item,
+          files: item.files.map((entry, index) => (index === j ? { ...entry, state: 'issued' as const } : entry)),
+        });
+        currentIntent();
+        await access.moveNoReplaceAsync(file.source, file.destination, file.sha256, 'relocation file');
+      }
+
+      item = getItem();
+      await setItem({
+        ...item,
+        files: item.files.map((entry, index) => (index === j ? { ...entry, state: 'completed' as const } : entry)),
+      });
+    }
+  };
+
+  const finishPolicy = async () => {
     let relocation = record.relocation!;
 
     if (relocation.inventory.some((item) => item.files.some((file) => file.state !== 'completed')))
       throw new Error('Relocation files are incomplete');
 
-    if (
-      relocation.policy.state === 'not-started' &&
-      decoded(relocation.policy.before).equals(decoded(relocation.policy.target)) &&
-      relocation.inventory.some(
-        (item) =>
-          item.pendingDirectory ||
-          item.directories.some(
-            (dir) =>
-              dir.path !== item.move.oldRoot &&
-              !item.targetDirectories?.some(
-                (target) => target.path === item.move.newRoot + dir.path.slice(item.move.oldRoot.length),
-              ),
-          ),
-      )
-    )
-      throw new Error('Relocation target directories are incomplete');
-
-    if (
-      relocation.policy.state === 'not-started' &&
-      !decoded(relocation.policy.before).equals(decoded(relocation.policy.target))
-    ) {
-      await updateRelocation({ ...relocation, policy: { ...relocation.policy, state: 'issued' } });
-      currentIntent();
-      await access.replaceAtomicAsync(
-        policyPath,
-        relocation.policy.before.sha256,
-        decoder.decode(decoded(relocation.policy.target)),
-        'relocation policy',
-      );
+    if (relocation.policy.state === 'not-started') {
+      if (decoded(relocation.policy.before).equals(decoded(relocation.policy.target))) {
+        if (relocation.inventory.some(incompleteDirectories))
+          throw new Error('Relocation target directories are incomplete');
+      } else {
+        await updateRelocation({ ...relocation, policy: { ...relocation.policy, state: 'issued' } });
+        currentIntent();
+        await access.replaceAtomicAsync(
+          policyPath,
+          relocation.policy.before.sha256,
+          decoder.decode(decoded(relocation.policy.target)),
+          'relocation policy',
+        );
+      }
     }
 
     relocation = record.relocation!;
@@ -607,39 +604,51 @@ async function finishOperation(
 
     if (relocation.policy.state !== 'completed')
       await updateRelocation({ ...relocation, policy: { ...relocation.policy, state: 'completed' } });
+  };
+
+  if (record.relocation) {
+    if (record.progress !== 'intent' && incompleteRelocation(record.relocation))
+      throw new Error('Relocation progress precedes effects');
+
+    for (let i = 0; i < record.relocation.inventory.length; i++) await finishMove(i);
+    await finishPolicy();
   }
 
-  const state = await revalidate();
+  const finishOutputs = async () => {
+    const state = await revalidate();
 
-  if (record.progress === 'intent' && state.old && !state.target) {
-    proof.assertActive();
-    await access.replaceAtomicAsync(
-      configPath,
-      record.before[2]!.sha256,
-      decoder.decode(decoded(record.target)),
-      'configuration output',
-    );
-  }
-
-  if (record.progress === 'intent') await advance('config_applied');
-
-  if (record.progress === 'config_applied') {
-    const receiptState = await revalidate();
-
-    if (record.receipt && receiptState.receiptOld && !receiptState.receiptTarget) {
+    if (record.progress === 'intent' && state.old && !state.target) {
       proof.assertActive();
       await access.replaceAtomicAsync(
-        RUNTIME_INITIALIZATION_PATH,
-        record.receipt.before.sha256,
-        decoder.decode(decoded(record.receipt.target)),
-        'initialization receipt',
+        configPath,
+        record.before[2]!.sha256,
+        decoder.decode(decoded(record.target)),
+        'configuration output',
       );
     }
 
-    await advance('receipt_applied');
-  }
+    if (record.progress === 'intent') await advance('config_applied');
 
-  if (record.progress === 'receipt_applied') await advance('complete');
+    if (record.progress === 'config_applied') {
+      const receiptState = await revalidate();
+
+      if (record.receipt && receiptState.receiptOld && !receiptState.receiptTarget) {
+        proof.assertActive();
+        await access.replaceAtomicAsync(
+          RUNTIME_INITIALIZATION_PATH,
+          record.receipt.before.sha256,
+          decoder.decode(decoded(record.receipt.target)),
+          'initialization receipt',
+        );
+      }
+
+      await advance('receipt_applied');
+    }
+
+    if (record.progress === 'receipt_applied') await advance('complete');
+  };
+
+  await finishOutputs();
   await revalidate();
   const result = completedResult(record);
 
