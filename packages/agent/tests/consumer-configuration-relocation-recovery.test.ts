@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -70,6 +71,40 @@ async function prepareRecovery(root: string) {
 
   return { original, access, relocation, record, observe };
 }
+
+test('recovery rejects simultaneous changes to journal bytes and the caller buffer', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-journal-drift-')));
+
+  try {
+    const { original, record } = await prepareRecovery(root);
+    const pendingPath = path.join(root, '.agent/runtime-initialization.pending.v1.json');
+    const pending = Buffer.from(JSON.stringify(record) + '\n');
+    await writeFile(pendingPath, pending);
+    const target = Buffer.from(original.targetConfig);
+
+    const captureDuringDrift = () =>
+      captureConsumerConfigurationForRecovery(record.request, {
+        pending,
+        before: original.before,
+        get target() {
+          if (pending.at(-1) === 10) {
+            pending[pending.length - 1] = 32;
+            writeFileSync(pendingPath, pending);
+          }
+
+          return target;
+        },
+        beforeReceipt: null,
+        targetReceipt: null,
+      });
+
+    expect(captureDuringDrift).toThrow('Recovery journal changed during planning');
+    expect(pending.at(-1)).toBe(32);
+    expect(await readFile(pendingPath)).toEqual(pending);
+  } finally {
+    console.info('Retained consumer fixture: ' + root);
+  }
+}, 30000);
 
 test('read-only recovery admits only the original object and qualified directory snapshots', async () => {
   const deadline = performance.now() + 30000;

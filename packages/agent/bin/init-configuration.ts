@@ -124,6 +124,231 @@ export function captureConsumerConfigurationForRecovery(
   return capture(request, recovery, executorModel);
 }
 
+type ConfigurationObservation = ReturnType<typeof initializationObservationContext>;
+
+type RecoveryJournal = ReturnType<typeof validateConsumerConfigurationOperation>;
+
+const pendingPath = '.agent/runtime-initialization.pending.v1.json';
+
+function requireRecoveryArchive(ctx: ConfigurationObservation, journal: RecoveryJournal, journalBytes: Buffer) {
+  const physical = ctx.observation;
+  const archivePath = configurationArchivePath(journal.operation_id);
+
+  if (
+    journal.operation_id !== `config-${journal.binding}` ||
+    journal.progress !== 'complete' ||
+    journal.root !== ctx.canonicalRoot ||
+    requireSafeRepositoryAccess(ctx.canonicalRoot).directoryIdentity('.', 'configuration root') !==
+      journal.root_identity ||
+    physical.fileExists(pendingPath, 'pending initialization') ||
+    !physical.fileExists(archivePath, 'configuration archive') ||
+    !physical.readBytes(archivePath, 'configuration archive').equals(journalBytes)
+  )
+    throw new Error('Recovery archive ownership changed');
+}
+
+function requireRecoveryOverlay(
+  request: VersionedConsumerConfigurationRequest,
+  recovery: ConfigurationRecovery,
+  frozen: RecoveryJournal,
+) {
+  if (
+    JSON.stringify(frozen.request) !== JSON.stringify(request) ||
+    frozen.before.length !== 4 ||
+    frozen.before.some((entry, i) => entry.base64 !== recovery.before[i]?.toString('base64')) ||
+    frozen.target?.base64 !== recovery.target.toString('base64') ||
+    (recovery.beforeReceipt === null
+      ? frozen.receipt !== null
+      : frozen.receipt?.before?.base64 !== recovery.beforeReceipt.toString('base64') ||
+        frozen.receipt?.target?.base64 !== recovery.targetReceipt?.toString('base64'))
+  )
+    throw new Error('Recovery overlay differs from journal');
+}
+
+function requireRecoveryPolicy(journal: RecoveryJournal, atPolicyTarget: boolean, atBefore: boolean) {
+  const policy = journal.relocation?.policy;
+
+  if (
+    policy &&
+    ((policy.state === 'not-started' && !atBefore) ||
+      ((policy.state === 'completed' || journal.progress !== 'intent') && !atPolicyTarget))
+  )
+    throw new Error('Recovery policy progress differs');
+}
+
+function readRecoveryOutputs(
+  physical: ConfigurationObservation['observation'],
+  recovery: ConfigurationRecovery,
+  journal: RecoveryJournal,
+) {
+  const policy = journal.relocation?.policy;
+  const targetPolicy = policy ? Buffer.from(policy.target.base64, 'base64') : null;
+  let configAtTarget = false;
+  let policyAtTarget = false;
+
+  for (const [i, [, output]] of outputs.entries()) {
+    const actual = physical.readBytes(output, 'existing integration output');
+    const atBefore = actual.equals(recovery.before[i]!);
+    const config = i === 2;
+    const policyOutput = i === 3;
+
+    const atTarget = config
+      ? actual.equals(recovery.target)
+      : policyOutput && targetPolicy !== null && actual.equals(targetPolicy);
+
+    if (!atBefore && !atTarget) throw new Error('Recovery outputs differ');
+
+    if (config) configAtTarget = atTarget;
+
+    if (policyOutput) {
+      requireRecoveryPolicy(journal, atTarget, atBefore);
+      policyAtTarget = atTarget;
+    }
+  }
+
+  return { configAtTarget, policyAtTarget };
+}
+
+function requireRecoveryRelocation(
+  journal: RecoveryJournal,
+  recovery: ConfigurationRecovery,
+  { configAtTarget, policyAtTarget }: ReturnType<typeof readRecoveryOutputs>,
+) {
+  if (journal.relocation && !recovery.before[2]!.equals(recovery.target) && configAtTarget && !policyAtTarget)
+    throw new Error('Recovery configuration precedes policy');
+
+  if (
+    journal.relocation &&
+    (journal.progress !== 'intent' || configAtTarget) &&
+    journal.relocation.inventory.some((item) => item.files.some((file) => file.state === 'not-started'))
+  )
+    throw new Error('Recovery configuration precedes relocation');
+}
+
+function readRecoveryReceipt(physical: ConfigurationObservation['observation'], recovery: ConfigurationRecovery) {
+  const receiptExists = physical.fileExists(RUNTIME_INITIALIZATION_PATH, 'initialization receipt');
+  const { beforeReceipt, targetReceipt } = recovery;
+
+  if (receiptExists !== (beforeReceipt !== null) || (receiptExists && targetReceipt === null))
+    throw new Error('Recovery receipt differs');
+
+  const actualReceipt = receiptExists
+    ? physical.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt')
+    : null;
+
+  const receiptAtBefore = beforeReceipt !== null && actualReceipt?.equals(beforeReceipt) === true;
+  const receiptAtTarget = targetReceipt !== null && actualReceipt?.equals(targetReceipt) === true;
+
+  if (receiptExists && !receiptAtBefore && !receiptAtTarget) throw new Error('Recovery receipt differs');
+
+  return { beforeReceipt, targetReceipt, receiptAtBefore, receiptAtTarget };
+}
+
+function recoveryReceiptAdvanced(receipt: ReturnType<typeof readRecoveryReceipt>) {
+  const { beforeReceipt, targetReceipt, receiptAtTarget } = receipt;
+
+  return receiptAtTarget && beforeReceipt !== null && targetReceipt !== null && !beforeReceipt.equals(targetReceipt);
+}
+
+function requireRecoveryProgress(
+  journal: RecoveryJournal,
+  configAtTarget: boolean,
+  receipt: ReturnType<typeof readRecoveryReceipt>,
+) {
+  const { beforeReceipt, targetReceipt, receiptAtBefore, receiptAtTarget } = receipt;
+
+  if (recoveryReceiptAdvanced(receipt) && !configAtTarget) throw new Error('Recovery receipt precedes configuration');
+
+  if (journal.progress === 'intent') {
+    if (beforeReceipt && !receiptAtBefore) throw new Error('Recovery receipt progress differs');
+
+    return;
+  }
+
+  if (!configAtTarget) throw new Error('Recovery configuration progress differs');
+
+  if (journal.progress !== 'config_applied' && targetReceipt && !receiptAtTarget)
+    throw new Error('Recovery receipt progress differs');
+}
+
+function requireRecoveryOwnership(
+  ctx: ConfigurationObservation,
+  archived: boolean,
+  journal: RecoveryJournal,
+  journalBytes: Buffer,
+) {
+  const physical = ctx.observation;
+
+  if (archived) return requireRecoveryArchive(ctx, journal, journalBytes);
+
+  if (
+    !physical.fileExists(pendingPath, 'pending initialization') ||
+    physical.fileExists(configurationArchivePath(journal.operation_id), 'configuration archive') ||
+    !physical.readBytes(pendingPath, 'pending initialization').equals(journalBytes)
+  )
+    throw new Error('Recovery pending ownership changed');
+}
+
+function recoverySource(recovery: ConfigurationRecovery) {
+  return recovery.archived ? { archived: true, bytes: recovery.archive } : { archived: false, bytes: recovery.pending };
+}
+
+function captureRecovery(
+  ctx: ConfigurationObservation,
+  request: VersionedConsumerConfigurationRequest,
+  recovery: ConfigurationRecovery,
+) {
+  const { archived, bytes } = recoverySource(recovery);
+  const journalBytes = Buffer.from(bytes);
+  const journal = validateConsumerConfigurationOperation(JSON.parse(text(journalBytes)));
+
+  const check = () => {
+    if (recovery.before.length !== 4) throw new Error('Recovery before images differ');
+
+    const current = recoverySource(recovery);
+
+    if (archived !== current.archived || !journalBytes.equals(current.bytes))
+      throw new Error('Recovery journal changed during planning');
+
+    requireRecoveryOwnership(ctx, archived, journal, journalBytes);
+    requireRecoveryOverlay(request, recovery, journal);
+    const state = readRecoveryOutputs(ctx.observation, recovery, journal);
+    requireRecoveryRelocation(journal, recovery, state);
+    requireRecoveryProgress(journal, state.configAtTarget, readRecoveryReceipt(ctx.observation, recovery));
+  };
+
+  check();
+
+  const physical = ctx.observation;
+
+  const view = {
+    ...physical,
+    fileExists: (target: string, label: string) =>
+      target === pendingPath ? false : physical.fileExists(target, label),
+    readBytes: (target: string, label: string) => {
+      if (target === RUNTIME_INITIALIZATION_PATH && recovery.beforeReceipt) return Buffer.from(recovery.beforeReceipt);
+      const index = outputs.findIndex(([, output]) => output === target);
+
+      return index < 0 ? physical.readBytes(target, label) : Buffer.from(recovery.before[index] ?? Buffer.alloc(0));
+    },
+  };
+
+  const verifyPlan = (plan: ConsumerConfigurationPlan, target: string, targetPolicy: string) => {
+    check();
+
+    if (
+      !Buffer.from(target).equals(recovery.target) ||
+      plan.binding !== journal.binding ||
+      plan.operation_id !== journal.operation_id ||
+      (journal.relocation &&
+        !Buffer.from(targetPolicy).equals(Buffer.from(journal.relocation.policy.target.base64, 'base64')))
+    )
+      throw new Error('Recovery target or receipt differs');
+  };
+
+  return { journal, view, verifyPlan };
+}
+
 function capture(
   request: ConsumerConfigurationRequestV1 | ConsumerConfigurationRequestV2,
   recovery?: ConfigurationRecovery,
@@ -136,138 +361,12 @@ function capture(
 
   const ctx = initializationObservationContext({ ...request, projectMappings });
   const physical = ctx.observation;
-  const pendingPath = '.agent/runtime-initialization.pending.v1.json';
+  const capturedRecovery = recovery ? captureRecovery(ctx, request, recovery) : undefined;
+  const recoveryJournal = capturedRecovery?.journal;
 
-  const assertRecovery = () => {
-    if (!recovery) return;
-    const journalBytes = recovery.archived ? recovery.archive : recovery.pending;
-    const journal = validateConsumerConfigurationOperation(JSON.parse(text(journalBytes)));
+  const view = capturedRecovery?.view ?? physical;
 
-    if (recovery.before.length !== 4) throw new Error('Recovery before images differ');
-
-    if (recovery.archived) {
-      const archivePath = configurationArchivePath(journal.operation_id);
-
-      if (
-        journal.operation_id !== `config-${journal.binding}` ||
-        journal.progress !== 'complete' ||
-        journal.root !== ctx.canonicalRoot ||
-        requireSafeRepositoryAccess(ctx.canonicalRoot).directoryIdentity('.', 'configuration root') !==
-          journal.root_identity ||
-        physical.fileExists(pendingPath, 'pending initialization') ||
-        !physical.fileExists(archivePath, 'configuration archive') ||
-        !physical.readBytes(archivePath, 'configuration archive').equals(journalBytes)
-      )
-        throw new Error('Recovery archive ownership changed');
-    } else if (
-      !physical.fileExists(pendingPath, 'pending initialization') ||
-      physical.fileExists(configurationArchivePath(journal.operation_id), 'configuration archive') ||
-      !physical.readBytes(pendingPath, 'pending initialization').equals(journalBytes)
-    )
-      throw new Error('Recovery pending ownership changed');
-    const frozen = journal;
-
-    if (
-      JSON.stringify(frozen.request) !== JSON.stringify(request) ||
-      frozen.before.length !== 4 ||
-      frozen.before.some((entry, i) => entry.base64 !== recovery.before[i]?.toString('base64')) ||
-      frozen.target?.base64 !== recovery.target.toString('base64') ||
-      (recovery.beforeReceipt === null
-        ? frozen.receipt !== null
-        : frozen.receipt?.before?.base64 !== recovery.beforeReceipt.toString('base64') ||
-          frozen.receipt?.target?.base64 !== recovery.targetReceipt?.toString('base64'))
-    )
-      throw new Error('Recovery overlay differs from journal');
-    const policy = journal.relocation?.policy;
-    const targetPolicy = policy ? Buffer.from(policy.target.base64, 'base64') : null;
-    let configAtTarget = false;
-    let policyAtTarget = false;
-
-    for (const [i, [, output]] of outputs.entries()) {
-      const actual = physical.readBytes(output, 'existing integration output');
-      const atConfigTarget = i === 2 && actual.equals(recovery.target);
-      const atPolicyTarget = i === 3 && targetPolicy !== null && actual.equals(targetPolicy);
-
-      if (!actual.equals(recovery.before[i] ?? Buffer.alloc(0)) && !atConfigTarget && !atPolicyTarget)
-        throw new Error('Recovery outputs differ');
-
-      if (
-        i === 3 &&
-        policy &&
-        ((policy.state === 'not-started' && !actual.equals(recovery.before[3]!)) ||
-          ((policy.state === 'completed' || journal.progress !== 'intent') && !atPolicyTarget))
-      )
-        throw new Error('Recovery policy progress differs');
-      configAtTarget ||= atConfigTarget;
-      policyAtTarget ||= atPolicyTarget;
-    }
-
-    if (journal.relocation && !recovery.before[2]!.equals(recovery.target) && configAtTarget && !policyAtTarget)
-      throw new Error('Recovery configuration precedes policy');
-
-    if (
-      journal.relocation &&
-      (journal.progress !== 'intent' || configAtTarget) &&
-      journal.relocation.inventory.some((item) => item.files.some((file) => file.state === 'not-started'))
-    )
-      throw new Error('Recovery configuration precedes relocation');
-    const receiptExists = physical.fileExists(RUNTIME_INITIALIZATION_PATH, 'initialization receipt');
-    const { beforeReceipt, targetReceipt } = recovery;
-
-    if (receiptExists !== (beforeReceipt !== null) || (receiptExists && targetReceipt === null))
-      throw new Error('Recovery receipt differs');
-
-    const actualReceipt = receiptExists
-      ? physical.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt')
-      : null;
-
-    const receiptAtBefore = beforeReceipt !== null && actualReceipt?.equals(beforeReceipt) === true;
-    const receiptAtTarget = targetReceipt !== null && actualReceipt?.equals(targetReceipt) === true;
-
-    if (receiptExists && !receiptAtBefore && !receiptAtTarget) throw new Error('Recovery receipt differs');
-
-    if (
-      receiptAtTarget &&
-      beforeReceipt !== null &&
-      targetReceipt !== null &&
-      !beforeReceipt.equals(targetReceipt) &&
-      !configAtTarget
-    )
-      throw new Error('Recovery receipt precedes configuration');
-
-    if (journal.progress !== 'intent' && !configAtTarget) throw new Error('Recovery configuration progress differs');
-
-    if (journal.progress === 'intent' && beforeReceipt !== null && !receiptAtBefore)
-      throw new Error('Recovery receipt progress differs');
-
-    if (
-      (journal.progress === 'receipt_applied' || journal.progress === 'complete') &&
-      targetReceipt !== null &&
-      !receiptAtTarget
-    )
-      throw new Error('Recovery receipt progress differs');
-
-    return journal;
-  };
-
-  const recoveryJournal = assertRecovery();
-
-  const view = recovery
-    ? {
-        ...physical,
-        fileExists: (target: string, label: string) =>
-          target === pendingPath ? false : physical.fileExists(target, label),
-        readBytes: (target: string, label: string) => {
-          if (target === RUNTIME_INITIALIZATION_PATH && recovery.beforeReceipt)
-            return Buffer.from(recovery.beforeReceipt);
-          const index = outputs.findIndex(([, output]) => output === target);
-
-          return index < 0 ? physical.readBytes(target, label) : Buffer.from(recovery.before[index] ?? Buffer.alloc(0));
-        },
-      }
-    : physical;
-
-  if (view.fileExists('.agent/runtime-initialization.pending.v1.json', 'pending initialization'))
+  if (view.fileExists(pendingPath, 'pending initialization'))
     throw new Error('Pending initialization or configuration requires recovery');
   const before = outputs.map(([, output]) => view.readBytes(output, 'existing integration output'));
 
@@ -728,18 +827,7 @@ function capture(
       }
     : { ...details, schema: 'ConsumerConfigurationPlan/v1', request: canonicalRequest };
 
-  assertRecovery();
-
-  if (
-    recovery &&
-    (!recoveryJournal ||
-      !Buffer.from(target).equals(recovery.target) ||
-      plan.binding !== recoveryJournal.binding ||
-      plan.operation_id !== recoveryJournal.operation_id ||
-      (recoveryJournal.relocation &&
-        !Buffer.from(targetPolicy).equals(Buffer.from(recoveryJournal.relocation.policy.target.base64, 'base64'))))
-  )
-    throw new Error('Recovery target or receipt differs');
+  capturedRecovery?.verifyPlan(plan, target, targetPolicy);
 
   return { plan, targetConfig: target, targetPolicy, relocationInventory: inventory, before, receipt: receiptBytes };
 }
