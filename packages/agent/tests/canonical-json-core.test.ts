@@ -455,8 +455,8 @@ describe('canonical JSON core contract', () => {
     expect(canonicalJson({})).toBe('{}');
     expectCanonicalFailure(() => canonicalJsonComponents(Object.create({ inherited: true }), 0, () => '1'));
     expect(canonicalJsonComponents([], 0, () => '')).toBe('[]');
-    expect(canonicalJsonComponents({ x: 1 }, 0, () => '1', 7)).toBe('{"x":1}');
-    expectCanonicalFailure(() => canonicalJsonComponents({ x: 1 }, 0, () => '1', 6));
+    expect(canonicalJsonComponents({ ї: 1 }, 0, () => '1', 8)).toBe('{"ї":1}');
+    expectCanonicalFailure(() => canonicalJsonComponents({ ї: 1 }, 0, () => '1', 7));
     expectCanonicalFailure(() => canonicalJsonComponents([1, 2], 0, () => '1', 1));
     expectCanonicalFailure(() => canonicalJsonComponents('x', 0, () => 'x'));
     expectCanonicalFailure(() => canonicalJsonComponents({ [Symbol('s')]: 1 }, 0, () => '1'));

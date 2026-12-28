@@ -319,7 +319,7 @@ export function canonicalJsonComponents(
   } else {
     const ownKeys = Reflect.ownKeys(value);
 
-    if (!ownKeys.every((key) => isStringValue(key))) throw new Error('symbol property at component envelope');
+    if (!ownKeys.every(isStringValue)) throw new Error('symbol property at component envelope');
     keys = ownKeys.sort();
 
     for (const key of keys) canonicalDescriptor(value, key, '$.' + key);
@@ -336,5 +336,7 @@ export function canonicalJsonComponents(
     parts.push(part);
   }
 
-  return (array ? '[' : '{') + parts.join(',') + (array ? ']' : '}');
+  const body = parts.join(',');
+
+  return array ? '[' + body + ']' : '{' + body + '}';
 }
