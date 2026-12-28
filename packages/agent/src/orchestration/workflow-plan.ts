@@ -54,46 +54,52 @@ function indexStage(index: Map<string, WorkflowStage[]>, key: string, stage: Wor
   else index.set(key, [stage]);
 }
 
-function workflowDependencies(workflow: WorkflowDefinition) {
-  const dependents = new Map<string, WorkflowStage[]>();
-  const remaining = new Map<string, number>();
-  const ready: WorkflowStage[] = [];
-
-  for (const stage of workflow.stages) {
-    remaining.set(stage.id, stage.required_after.length);
-
-    if (!stage.required_after.length) ready.push(stage);
-
-    for (const id of stage.required_after) indexStage(dependents, id, stage);
-  }
-
-  return { dependents, remaining, ready };
+interface ScheduledStage {
+  stage: WorkflowStage;
+  remaining: number;
+  depth: number;
+  dependents: ScheduledStage[];
 }
 
-function workflowWaves(workflow: WorkflowDefinition): WorkflowStage[][] {
-  const { dependents, remaining, ready } = workflowDependencies(workflow);
-  const depth = new Map<string, number>();
+function workflowDependencies(workflow: WorkflowDefinition) {
+  const nodes = new Map<string, ScheduledStage>();
+  const ready: ScheduledStage[] = [];
 
-  // FIFO processes each depth together, so the last prerequisite sets the next wave.
-  for (const stage of ready) {
-    const next = (depth.get(stage.id) ?? 0) + 1;
+  for (const stage of workflow.stages) {
+    const node: ScheduledStage = { stage, remaining: stage.required_after.length, depth: 0, dependents: [] };
+    nodes.set(stage.id, node);
 
-    for (const child of dependents.get(stage.id) ?? []) {
-      const count = remaining.get(child.id)! - 1;
-      remaining.set(child.id, count);
+    if (node.remaining === 0) ready.push(node);
+  }
 
-      if (count === 0) {
-        depth.set(child.id, next);
+  assert(nodes.size === workflow.stages.length, 'workflow has duplicate stage identifiers');
+
+  for (const node of nodes.values()) {
+    for (const id of node.stage.required_after) nodes.get(id)?.dependents.push(node);
+  }
+
+  // FIFO visits depths in order, so the last prerequisite determines the next wave.
+  for (const node of ready) {
+    for (const child of node.dependents) {
+      child.remaining -= 1;
+
+      if (child.remaining === 0) {
+        child.depth = node.depth + 1;
         ready.push(child);
       }
     }
   }
 
   assert(ready.length === workflow.stages.length, 'workflow has unresolved prerequisites');
+
+  return nodes.values();
+}
+
+function workflowWaves(workflow: WorkflowDefinition): WorkflowStage[][] {
   const waves: WorkflowStage[][] = [];
 
-  // Declaration order, independent of which parent released a stage first.
-  for (const stage of workflow.stages) (waves[depth.get(stage.id) ?? 0] ??= []).push(stage);
+  // Map insertion order preserves declaration order even when parents finish out of order.
+  for (const { stage, depth } of workflowDependencies(workflow)) (waves[depth] ??= []).push(stage);
 
   return waves;
 }
