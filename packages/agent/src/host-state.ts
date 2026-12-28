@@ -1,3 +1,10 @@
+import {
+  validStoppedInventory,
+  validStoppedDriftEvidence,
+  type StoppedSourceCandidatePresence,
+  type StoppedSourceCandidatePresenceEntry,
+  type StoppedSourceDriftCandidate,
+} from './orchestration/stopped-source-inventory.js';
 import { sameCoordinationStrings, type CoordinationClaim } from './contracts/envelopes.js';
 import { coordinationLedgerDigest, coordinationLedgerJson, coordinationComponentJson } from './contracts/envelopes.js';
 import {
@@ -921,38 +928,11 @@ export interface RetiredSourceCaptureResult {
   readonly request_digest: string;
 }
 
-export type StoppedSourceCandidatePresenceEntry =
-  | Readonly<{ path: string; presence: 'present'; sha256: string; size: number }>
-  | Readonly<{ path: string; presence: 'absent'; sha256: null; size: null }>;
-
-export interface StoppedSourceCandidatePresence {
-  readonly schema: 'StoppedSourceCandidatePresence/v1';
-  readonly entries: readonly StoppedSourceCandidatePresenceEntry[];
-}
-
-export interface StoppedSourceDriftCandidate {
-  readonly schema: 'StoppedSourceDriftCandidate/v1';
-  readonly entries: readonly StoppedSourceCandidatePresenceEntry[];
-  readonly source_io_ended_at: string;
-  readonly terminal_inventory: Readonly<{
-    schema: 'StoppedSourceTerminalActorInventory/v1';
-    entries: readonly StoppedSourceCandidatePresenceEntry[];
-    actors: readonly Readonly<{
-      actor_id: string;
-      in_scope_paths: readonly string[];
-      changed_paths: readonly string[];
-    }>[];
-  }>;
-  readonly external_changes: readonly Readonly<{
-    path: string;
-    actor_id: string;
-    event_ref: string;
-    observed_at: string;
-    before: StoppedSourceCandidatePresenceEntry;
-    terminal: StoppedSourceCandidatePresenceEntry;
-    current: StoppedSourceCandidatePresenceEntry;
-  }>[];
-}
+export type {
+  StoppedSourceCandidatePresence,
+  StoppedSourceCandidatePresenceEntry,
+  StoppedSourceDriftCandidate,
+} from './orchestration/stopped-source-inventory.js';
 
 function historicalTerminalSynthesisBodyBytes(bodyBytes: Uint8Array, errorMessage: string): Buffer {
   requireState(
@@ -1665,37 +1645,6 @@ function requireState(condition: boolean, message: string): asserts condition {
   if (!condition) throw new HostStateError(message);
 }
 
-// Producer: callers pass isPlainRecord-gated members of parsed candidate snapshots (StoppedSourceCandidate*
-// inventories); the gate cannot narrow to canonical, and the generic constraint keeps the input contract
-// opaque because callers type arguments through isPlainRecord predicates (Record<string, unknown>). The key
-// list is typed as keyof R so the parameter proves it only probes keys of the passed record.
-function hasExactSourceCandidateKeys<R extends Record<string, unknown>>(
-  value: R,
-  keys: readonly (keyof R & string)[],
-): boolean {
-  return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
-}
-
-function validPresentMetadata(entry: StoppedSourceCandidatePresenceEntry): boolean {
-  return (
-    isStringValue(entry.sha256) &&
-    hashPattern.test(entry.sha256) &&
-    Number.isSafeInteger(entry.size) &&
-    isNumberValue(entry.size) &&
-    entry.size >= 0
-  );
-}
-
-function validSourcePresenceEntry(entry: StoppedSourceCandidatePresenceEntry): boolean {
-  return (
-    isPlainRecord(entry) &&
-    hasExactSourceCandidateKeys(entry, ['path', 'presence', 'sha256', 'size']) &&
-    isStringValue(entry.path) &&
-    ((entry.presence === 'present' && validPresentMetadata(entry)) ||
-      (entry.presence === 'absent' && entry.sha256 === null && entry.size === null))
-  );
-}
-
 type StoppedCaptureInput = Omit<
   Parameters<HostStateStore['captureStoppedSourceObservation']>[0],
   'verifyCurrent' | 'fault'
@@ -1704,65 +1653,6 @@ type StoppedCaptureInput = Omit<
 type StoppedObservation = NonNullable<StoppedCaptureInput['observation']>;
 
 type StoppedReservation = NonNullable<MastraLedgerItem['host_reservation']>;
-
-type StoppedTerminalInventory = StoppedSourceDriftCandidate['terminal_inventory'];
-
-function validStoppedActor(actor: StoppedTerminalInventory['actors'][number]): boolean {
-  return (
-    isPlainRecord(actor) &&
-    hasExactSourceCandidateKeys(actor, ['actor_id', 'changed_paths', 'in_scope_paths']) &&
-    isStringValue(actor.actor_id) &&
-    isStringArray(actor.changed_paths) &&
-    isStringArray(actor.in_scope_paths)
-  );
-}
-
-function validStoppedTerminal(inventory: StoppedTerminalInventory): boolean {
-  return (
-    isPlainRecord(inventory) &&
-    hasExactSourceCandidateKeys(inventory, ['actors', 'entries', 'schema']) &&
-    inventory.schema === 'StoppedSourceTerminalActorInventory/v1' &&
-    Array.isArray(inventory.entries) &&
-    inventory.entries.every((entry: StoppedSourceCandidatePresenceEntry) => validSourcePresenceEntry(entry)) &&
-    Array.isArray(inventory.actors) &&
-    inventory.actors.length > 0 &&
-    inventory.actors.every(validStoppedActor) &&
-    new Set(inventory.actors.map((actor: { readonly actor_id: string }) => actor.actor_id)).size ===
-      inventory.actors.length
-  );
-}
-
-function validStoppedExternalChange(change: StoppedSourceDriftCandidate['external_changes'][number]): boolean {
-  return (
-    isPlainRecord(change) &&
-    hasExactSourceCandidateKeys(change, [
-      'actor_id',
-      'before',
-      'current',
-      'event_ref',
-      'observed_at',
-      'path',
-      'terminal',
-    ]) &&
-    isStringValue(change.path) &&
-    isStringValue(change.actor_id) &&
-    isStringValue(change.event_ref) &&
-    isStringValue(change.observed_at) &&
-    Number.isFinite(Date.parse(change.observed_at)) &&
-    [change.before, change.terminal, change.current].every((entry) => validSourcePresenceEntry(entry))
-  );
-}
-
-function validateStoppedDriftEvidence(drift: StoppedSourceDriftCandidate): void {
-  requireState(
-    isStringValue(drift.source_io_ended_at) &&
-      Number.isFinite(Date.parse(drift.source_io_ended_at)) &&
-      validStoppedTerminal(drift.terminal_inventory) &&
-      Array.isArray(drift.external_changes) &&
-      drift.external_changes.every(validStoppedExternalChange),
-    'stopped-source drift evidence invalid',
-  );
-}
 
 function validateStoppedCandidate(candidate: StoppedCaptureInput['candidateSnapshot']): void {
   requireState(
@@ -1774,20 +1664,11 @@ function validateStoppedCandidate(candidate: StoppedCaptureInput['candidateSnaps
   );
 
   if (candidate.schema === 'UnverifiedSourceSnapshot/v1') return;
-  requireState(
-    isPlainRecord(candidate) &&
-      hasExactSourceCandidateKeys(candidate, [
-        'entries',
-        'schema',
-        ...(candidate.schema === 'StoppedSourceDriftCandidate/v1'
-          ? ['external_changes', 'source_io_ended_at', 'terminal_inventory']
-          : []),
-      ]) &&
-      candidate.entries.every(validSourcePresenceEntry),
-    'presence candidate inventory invalid',
-  );
+  const drift = candidate.schema === 'StoppedSourceDriftCandidate/v1';
 
-  if (candidate.schema === 'StoppedSourceDriftCandidate/v1') validateStoppedDriftEvidence(candidate);
+  if (drift && validStoppedDriftEvidence(candidate)) return;
+  requireState(validStoppedInventory(candidate), 'presence candidate inventory invalid');
+  requireState(!drift, 'stopped-source drift evidence invalid');
 }
 
 function stoppedCaptureObservation(input: StoppedCaptureInput, verifyCurrent: () => void) {

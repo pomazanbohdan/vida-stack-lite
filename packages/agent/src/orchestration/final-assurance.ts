@@ -1,3 +1,8 @@
+import {
+  validStoppedDriftEvidence,
+  type StoppedSourceCandidatePresenceEntry,
+  type StoppedSourceDriftCandidate,
+} from './stopped-source-inventory.js';
 import z from 'zod';
 import { randomUUID } from 'node:crypto';
 import type { AgentRuntimeConfig } from '../config/runtime-config.js';
@@ -267,14 +272,6 @@ export type WriterCaptureReceiptResolver = (
   actionId: string,
 ) => StoppedSourceCaptureReceiptRecord | null;
 
-type PresenceEntryLike =
-  | Readonly<{ path: string; presence: 'present'; sha256: string; size: number }>
-  | Readonly<{ path: string; presence: 'absent'; sha256: null; size: null }>;
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => isStringValue(entry));
-}
-
 function parseClearIdReference(bytes: Buffer): string {
   const parsed: unknown = JSON.parse(bytes.toString('utf8'));
   const clearId: unknown = isPlainRecord(parsed) ? parsed.clear_id : undefined;
@@ -284,43 +281,221 @@ function parseClearIdReference(bytes: Buffer): string {
   return clearId;
 }
 
-function presenceEntry(value: unknown): PresenceEntryLike | null {
-  if (!isPlainRecord(value) || !isStringValue(value.path)) return null;
-
-  if (value.presence === 'present') {
-    const entrySha256: unknown = value.sha256;
-    const size: unknown = value.size;
-
-    return isStringValue(entrySha256) &&
-      SHA256_HEX.test(entrySha256) &&
-      isNumberValue(size) &&
-      Number.isSafeInteger(size) &&
-      size >= 0
-      ? { path: value.path, presence: 'present', sha256: entrySha256, size }
-      : null;
-  }
-
-  return value.presence === 'absent' && value.sha256 === null && value.size === null
-    ? { path: value.path, presence: 'absent', sha256: null, size: null }
-    : null;
-}
-
 function scopedEntry(entry: PresenceEntryLike): ScopedSourceEntry {
   return entry.presence === 'present'
     ? { path: entry.path, exists: true, bytes: entry.size, sha256: entry.sha256 }
     : { path: entry.path, exists: false, bytes: null, sha256: null };
 }
 
-function samePresence(left: PresenceEntryLike, right: PresenceEntryLike): boolean {
-  return canonicalJson(left) === canonicalJson(right);
+type PresenceEntryLike = StoppedSourceCandidatePresenceEntry;
+
+type WriterObservation = SessionBridgeObservation & { changed_paths: string[] };
+
+type WriterEnvelope = {
+  request: { observation?: unknown };
+  terminal_receipt: { attempt: { result_digest?: unknown } };
+  original_journal: { state?: unknown };
+  captured_journal_version: VerifiedWriterCorrectionCapture['capturedJournalVersion'];
+};
+
+function validWriterVersion(version: unknown): version is WriterEnvelope['captured_journal_version'] {
+  return (
+    isPlainRecord(version) &&
+    isNumberValue(version.revision) &&
+    Number.isSafeInteger(version.revision) &&
+    isStringValue(version.digest) &&
+    SHA256_HEX.test(version.digest)
+  );
 }
 
-/**
- * Re-derive the writer-correction binding from a v3 drift receipt: classification
- * (zero vs partial), the affected set, and the two-baseline beforeimage (owned
- * paths from the terminal inventory, readonly paths from the verified
- * capture-time candidate entries). Returns null on any inconsistency; callers deny.
- */
+function hasWriterEnvelope(value: unknown): value is WriterEnvelope {
+  return (
+    isPlainRecord(value) &&
+    isPlainRecord(value.request) &&
+    isPlainRecord(value.terminal_receipt) &&
+    isPlainRecord(value.terminal_receipt.attempt) &&
+    isPlainRecord(value.original_journal) &&
+    validWriterVersion(value.captured_journal_version)
+  );
+}
+
+function readWriterBinding(record: WriterEnvelope) {
+  try {
+    const parsed = parseSessionBridgeObservation(record.request.observation);
+
+    if (
+      parsed.status !== 'reported_failed' ||
+      !parsed.changed_paths ||
+      record.terminal_receipt.attempt.result_digest !== canonicalJsonDigest(parsed)
+    )
+      return null;
+    const observation = { ...parsed, changed_paths: parsed.changed_paths };
+    const state = parseMastraSessionLedgerState(record.original_journal.state);
+    const { revision, digest } = record.captured_journal_version;
+
+    return { captured: Object.freeze({ revision, digest }), observation, state };
+  } catch {
+    return null;
+  }
+}
+
+function writerCorrectionKind(state: MastraSessionLedgerState, observation: WriterObservation, externalCount: number) {
+  const matches = [...state.items, ...state.completed.flatMap((wave) => wave.items)].filter(
+    (item) => item.request.action_id === observation.action_id,
+  );
+
+  const item = matches[0];
+
+  if (
+    !item ||
+    matches.length !== 1 ||
+    item.issue_id !== observation.issue_id ||
+    item.host_reservation?.receipt.attempt.attempt_id !== observation.host_attempt_id
+  )
+    return null;
+
+  if (item.observation === null) return observation.changed_paths.length ? 'capture_created_partial' : null;
+
+  if (
+    observation.changed_paths.length ||
+    externalCount ||
+    canonicalJsonDigest(item.observation) !== canonicalJsonDigest(observation)
+  )
+    return null;
+
+  return 'recorded_zero_change';
+}
+
+function samePresence(left: PresenceEntryLike, right: PresenceEntryLike): boolean {
+  return (
+    left.path === right.path &&
+    left.presence === right.presence &&
+    left.size === right.size &&
+    left.sha256 === right.sha256
+  );
+}
+
+function matchesOriginal(entry: PresenceEntryLike, original: ScopedSourceEntry): boolean {
+  return (
+    entry.path === original.path &&
+    (entry.presence === 'present') === original.exists &&
+    entry.size === original.bytes &&
+    entry.sha256 === original.sha256
+  );
+}
+
+function exactPaths(paths: readonly string[], expected: ReadonlySet<string>): boolean {
+  return (
+    paths.length === expected.size && new Set(paths).size === paths.length && paths.every((path) => expected.has(path))
+  );
+}
+
+function writerActors(
+  candidate: StoppedSourceDriftCandidate,
+  observation: WriterObservation,
+  owned: ReadonlySet<string>,
+) {
+  const ids = new Set<string>();
+  const changed = new Set<string>();
+
+  for (const actor of candidate.terminal_inventory.actors) {
+    if (!exactPaths(actor.in_scope_paths, owned) || new Set(actor.changed_paths).size !== actor.changed_paths.length)
+      return null;
+    ids.add(actor.actor_id);
+
+    for (const path of actor.changed_paths) changed.add(path);
+  }
+
+  if (!ids.has(observation.agent_id) || !exactPaths(observation.changed_paths, changed)) return null;
+
+  if (!observation.changed_paths.every((path) => owned.has(path))) return null;
+
+  return { ids, changed };
+}
+
+function externalChangeMatches(
+  change: StoppedSourceDriftCandidate['external_changes'][number],
+  original: ScopedSourceEntry,
+  current: PresenceEntryLike,
+  actors: ReadonlySet<string>,
+  endedAt: number,
+): boolean {
+  return (
+    !actors.has(change.actor_id) &&
+    Date.parse(change.observed_at) > endedAt &&
+    matchesOriginal(change.before, original) &&
+    matchesOriginal(change.terminal, original) &&
+    samePresence(change.current, current)
+  );
+}
+
+function writerInventory(candidate: StoppedSourceDriftCandidate, count: number, owned: ReadonlySet<string>) {
+  if (candidate.entries.length !== count || candidate.terminal_inventory.entries.length !== count) return null;
+  const terminal = new Map(candidate.terminal_inventory.entries.map((entry) => [entry.path, entry]));
+  const current = new Map(candidate.entries.map((entry) => [entry.path, entry]));
+  const events = new Map(candidate.external_changes.map((event) => [event.path, event]));
+
+  if (terminal.size !== count || current.size !== count || events.size !== candidate.external_changes.length)
+    return null;
+
+  for (const path of owned) if (!terminal.has(path)) return null;
+
+  return { terminal, current, events };
+}
+
+function validReadonlyEntry(
+  original: ScopedSourceEntry,
+  end: PresenceEntryLike,
+  now: PresenceEntryLike,
+  events: Map<string, StoppedSourceDriftCandidate['external_changes'][number]>,
+  actors: ReadonlySet<string>,
+  endedAt: number,
+): boolean {
+  if (!matchesOriginal(end, original)) return false;
+
+  if (matchesOriginal(now, original)) return true;
+  const event = events.get(original.path);
+
+  return !!event && externalChangeMatches(event, original, now, actors, endedAt) && events.delete(original.path);
+}
+
+function writerBeforeimage(
+  candidate: StoppedSourceDriftCandidate,
+  originals: readonly ScopedSourceEntry[],
+  owned: ReadonlySet<string>,
+  actors: { ids: ReadonlySet<string>; changed: ReadonlySet<string> },
+) {
+  const inventory = writerInventory(candidate, originals.length, owned);
+
+  if (!inventory) return null;
+
+  const { terminal, current, events } = inventory;
+  const endedAt = Date.parse(candidate.source_io_ended_at);
+  const beforeimage: ScopedSourceEntry[] = [];
+
+  for (const original of originals) {
+    const path = original.path;
+    const end = terminal.get(path);
+    const now = current.get(path);
+
+    if (!end || !now) return null;
+
+    if (owned.has(path)) {
+      const reported = actors.changed.has(path);
+      const modified = !matchesOriginal(end, original);
+
+      if (!samePresence(end, now) || reported !== modified) return null;
+    } else if (!validReadonlyEntry(original, end, now, events, actors.ids, endedAt)) return null;
+
+    beforeimage.push(scopedEntry(now));
+  }
+
+  if (events.size) return null;
+
+  return beforeimage;
+}
+
+/** Rebuild the correction from the original journal, terminal inventory and capture-time readonly changes. */
 export function verifyWriterCaptureReceipt(
   record: unknown,
   implementationPaths: readonly string[],
@@ -328,249 +503,33 @@ export function verifyWriterCaptureReceipt(
   if (!isPlainRecord(record) || record.schema !== 'StoppedSourceCaptureReceipt/v3') return null;
   const candidate = record.candidate_snapshot;
 
-  if (!isPlainRecord(candidate) || candidate.schema !== 'StoppedSourceDriftCandidate/v1') return null;
+  if (!validStoppedDriftEvidence(candidate)) return null;
+  const binding = hasWriterEnvelope(record) ? readWriterBinding(record) : null;
 
-  if (!Array.isArray(candidate.entries) || !Array.isArray(candidate.external_changes)) return null;
+  if (!binding?.state.source_scope) return null;
+  const scope = binding.state.source_scope;
+  const { observation, state, captured } = binding;
+  const owned = new Set(implementationPaths);
+  const actors = writerActors(candidate, observation, owned);
 
-  if (!isStringValue(candidate.source_io_ended_at) || !Number.isFinite(Date.parse(candidate.source_io_ended_at)))
-    return null;
-  const terminal = candidate.terminal_inventory;
+  if (!actors || owned.size !== implementationPaths.length) return null;
+  const correctionKind = writerCorrectionKind(state, observation, candidate.external_changes.length);
 
-  if (!isPlainRecord(terminal) || terminal.schema !== 'StoppedSourceTerminalActorInventory/v1') return null;
+  if (!correctionKind) return null;
+  const entries = writerBeforeimage(candidate, scope.entries, owned, actors);
 
-  if (!Array.isArray(terminal.entries) || !Array.isArray(terminal.actors)) return null;
-  const candidateEntries = candidate.entries.map(presenceEntry);
-  const terminalEntries = terminal.entries.map(presenceEntry);
-
-  if (candidateEntries.some((entry) => entry === null) || terminalEntries.some((entry) => entry === null)) return null;
-  const request = record.request;
-
-  if (!isPlainRecord(request)) return null;
-  const observation = request.observation;
-
-  if (
-    !isPlainRecord(observation) ||
-    observation.schema !== 'VidaSessionObservation/v1' ||
-    observation.status !== 'reported_failed' ||
-    !isStringValue(observation.action_id) ||
-    !isStringValue(observation.agent_id) ||
-    !isStringArray(observation.changed_paths)
-  )
-    return null;
-
-  let parsedObservation: SessionBridgeObservation;
-
-  try {
-    parsedObservation = parseSessionBridgeObservation(observation);
-  } catch {
-    return null;
-  }
-
-  const terminalReceipt = record.terminal_receipt;
-
-  if (
-    !isPlainRecord(terminalReceipt) ||
-    !isPlainRecord(terminalReceipt.attempt) ||
-    terminalReceipt.attempt.result_digest !== canonicalJsonDigest(observation)
-  )
-    return null;
-  const captured = record.captured_journal_version;
-
-  if (!isPlainRecord(captured)) return null;
-  const capturedRevision: unknown = captured.revision;
-  const capturedDigest: unknown = captured.digest;
-
-  if (
-    !isNumberValue(capturedRevision) ||
-    !Number.isSafeInteger(capturedRevision) ||
-    !isStringValue(capturedDigest) ||
-    !SHA256_HEX.test(capturedDigest)
-  )
-    return null;
-  let originalState: MastraSessionLedgerState;
-
-  try {
-    if (!isPlainRecord(record.original_journal)) return null;
-    originalState = parseMastraSessionLedgerState(record.original_journal.state);
-  } catch {
-    return null;
-  }
-
-  const originalScope = originalState.source_scope;
-
-  if (!originalScope) return null;
-  const originalByPath = new Map(originalScope.entries.map((entry) => [entry.path, entry]));
-  const allPaths = [...originalByPath.keys()].sort();
-
-  const diffFromOriginal = (entry: PresenceEntryLike): boolean => {
-    const old = originalByPath.get(entry.path);
-
-    if (!old) return true;
-
-    return entry.presence === 'present'
-      ? !old.exists || old.bytes !== entry.size || old.sha256 !== entry.sha256
-      : old.exists;
-  };
-
-  const terminalChanged = terminalEntries
-    .filter((entry) => entry !== null && diffFromOriginal(entry))
-    .map((entry) => entry!.path)
-    .sort();
-
-  const candidateChanged = candidateEntries
-    .filter((entry) => entry !== null && diffFromOriginal(entry))
-    .map((entry) => entry!.path)
-    .sort();
-
-  const writable = terminalChanged.filter((value) => implementationPaths.includes(value)).sort();
-  const external = candidateChanged.filter((value) => !implementationPaths.includes(value)).sort();
-  const actors = terminal.actors;
-
-  if (
-    !actors.every(
-      (actor) =>
-        isPlainRecord(actor) &&
-        isStringValue(actor.actor_id) &&
-        Array.isArray(actor.in_scope_paths) &&
-        actor.in_scope_paths.every((value) => isStringValue(value)) &&
-        Array.isArray(actor.changed_paths) &&
-        actor.changed_paths.every((value) => isStringValue(value)) &&
-        canonicalJson(actor.in_scope_paths.slice().sort()) === canonicalJson([...implementationPaths].sort()) &&
-        new Set(actor.changed_paths).size === actor.changed_paths.length &&
-        actor.changed_paths.every((value) => implementationPaths.includes(value)),
-    )
-  )
-    return null;
-
-  const actorChanged = [
-    ...new Set(
-      actors.flatMap((actor) =>
-        isPlainRecord(actor) && isStringArray(actor.changed_paths) ? actor.changed_paths : [],
-      ),
-    ),
-  ].sort();
-
-  const affected = [...observation.changed_paths].sort();
-
-  if (
-    !actors.some((actor) => isPlainRecord(actor) && actor.actor_id === observation.agent_id) ||
-    canonicalJson(actorChanged) !== canonicalJson(writable) ||
-    canonicalJson(affected) !== canonicalJson(writable) ||
-    !terminalChanged.every((value) => implementationPaths.includes(value))
-  )
-    return null;
-  // Original issued binding: exactly one issued journal item for the exact
-  // action, bound by issue id and Host attempt to the receipt observation.
-
-  const originalMatches = [...originalState.items, ...originalState.completed.flatMap((wave) => wave.items)].filter(
-    (item) => item.request.action_id === observation.action_id,
-  );
-
-  const originalItem = originalMatches[0];
-
-  if (
-    !originalItem ||
-    originalMatches.length !== 1 ||
-    originalItem.issue_id !== observation.issue_id ||
-    originalItem.host_reservation?.receipt.attempt.attempt_id !== observation.host_attempt_id
-  )
-    return null;
-  // Exact correction shapes: a recorded failure is admitted only with both
-  // change sets empty; a capture-created failure only with a nonempty owned
-  // affected set. Zero writer changes with readonly drift created by the
-  // capture itself matches neither shape and verifies to null.
-  const correctionKind = originalItem.observation !== null ? 'recorded_zero_change' : 'capture_created_partial';
-
-  if (originalItem.observation !== null) {
-    if (
-      canonicalJsonDigest(originalItem.observation) !== canonicalJsonDigest(observation) ||
-      affected.length > 0 ||
-      external.length > 0
-    )
-      return null;
-  } else if (affected.length === 0) return null;
-  const terminalByPath = new Map(terminalEntries.map((entry) => [entry!.path, entry!]));
-  const candidateByPath = new Map(candidateEntries.map((entry) => [entry!.path, entry!]));
-
-  if (
-    canonicalJson([...terminalByPath.keys()].sort()) !== canonicalJson(allPaths) ||
-    canonicalJson([...candidateByPath.keys()].sort()) !== canonicalJson(allPaths)
-  )
-    return null;
-
-  for (const entryPath of allPaths) {
-    const old = originalByPath.get(entryPath)!,
-      terminalEntry = terminalByPath.get(entryPath)!,
-      candidateEntry = candidateByPath.get(entryPath)!;
-
-    if (implementationPaths.includes(entryPath)) {
-      if (!samePresence(terminalEntry, candidateEntry)) return null;
-    } else {
-      if (!samePresence(terminalEntry, presenceFromScoped(old))) return null;
-    }
-  }
-
-  const externalChanges = candidate.external_changes;
-
-  const externalChangePaths = externalChanges.map((change) =>
-    isPlainRecord(change) && isStringValue(change.path) ? change.path : '',
-  );
-
-  if (
-    canonicalJson([...externalChangePaths].sort()) !== canonicalJson(external) ||
-    new Set(externalChangePaths).size !== externalChanges.length
-  )
-    return null;
-
-  for (const change of externalChanges) {
-    if (!isPlainRecord(change) || !isStringValue(change.path)) return null;
-
-    const old = originalByPath.get(change.path),
-      before = presenceEntry(change.before),
-      terminalEntry = presenceEntry(change.terminal),
-      current = presenceEntry(change.current);
-
-    if (
-      !old ||
-      !before ||
-      !terminalEntry ||
-      !current ||
-      implementationPaths.includes(change.path) ||
-      actors.some((actor) => isPlainRecord(actor) && actor.actor_id === change.actor_id) ||
-      !isStringValue(change.observed_at) ||
-      !(Date.parse(change.observed_at) > Date.parse(candidate.source_io_ended_at)) ||
-      !samePresence(before, presenceFromScoped(old)) ||
-      !samePresence(terminalEntry, presenceFromScoped(old)) ||
-      !candidateByPath.has(change.path) ||
-      !samePresence(current, candidateByPath.get(change.path)!)
-    )
-      return null;
-  }
-
-  const beforeimageEntries = allPaths.map((entryPath) => {
-    const source = implementationPaths.includes(entryPath)
-      ? terminalByPath.get(entryPath)!
-      : candidateByPath.get(entryPath)!;
-
-    return scopedEntry(source);
-  });
+  if (!entries) return null;
 
   return Object.freeze({
-    actionId: parsedObservation.action_id,
+    actionId: observation.action_id,
     correctionKind,
-    observation: parsedObservation,
-    affectedPaths: Object.freeze(affected),
-    beforeimageDigest: canonicalJsonDigest({ schema: 'ScopedSourceSnapshot/v1', entries: beforeimageEntries }),
-    beforeimageEntries: Object.freeze(beforeimageEntries),
-    originalScopeDigest: originalScope.digest,
-    capturedJournalVersion: Object.freeze({ revision: capturedRevision, digest: capturedDigest }),
+    observation,
+    affectedPaths: Object.freeze([...observation.changed_paths].sort()),
+    beforeimageDigest: canonicalJsonDigest({ schema: 'ScopedSourceSnapshot/v1', entries }),
+    beforeimageEntries: Object.freeze(entries),
+    originalScopeDigest: scope.digest,
+    capturedJournalVersion: captured,
   });
-}
-
-function presenceFromScoped(entry: ScopedSourceEntry): PresenceEntryLike {
-  return entry.exists && entry.bytes !== null && entry.sha256 !== null
-    ? { path: entry.path, presence: 'present', sha256: entry.sha256, size: entry.bytes }
-    : { path: entry.path, presence: 'absent', sha256: null, size: null };
 }
 
 export function selectCorrectiveEvidence(
