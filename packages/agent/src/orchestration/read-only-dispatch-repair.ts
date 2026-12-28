@@ -82,7 +82,7 @@ export const requireRepair: (condition: unknown, message: string) => asserts con
 const identifier = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const workIdentifier = /^[a-z0-9][a-z0-9-]{0,127}$/;
 
-function isBoundedDispatchIdentity(value: unknown): value is string {
+function isBoundedDispatchIdentity(value: string): boolean {
   return isStringValue(value) && value.length > 0 && value.length <= 256;
 }
 
@@ -126,6 +126,58 @@ export function isActivationEvidence(value: unknown): value is ActivationEvidenc
   }
 }
 
+function matchesActivationIssue(
+  bind: ObservedActivationUseWritePlan['binding'],
+  state: MastraSessionLedgerState,
+  attempt: number,
+  item: MastraLedgerItem,
+) {
+  return (
+    bind.work_id === state.work_id &&
+    bind.attempt === attempt &&
+    bind.run_id === state.run_id &&
+    bind.action_id === item.request.action_id &&
+    bind.issue_id === item.issue_id
+  );
+}
+
+function matchesActivationScope(
+  bind: ObservedActivationUseWritePlan['binding'],
+  work: WorkState,
+  item: MastraLedgerItem,
+  state: MastraSessionLedgerState,
+) {
+  return (
+    bind.scope_id === work.binding.scope_id &&
+    bind.scope_digest === item.request.scope_digest &&
+    bind.source_revision === work.binding.work_source_revision &&
+    bind.source_scope_digest === state.source_scope?.digest &&
+    bind.config_digest === item.request.config_digest
+  );
+}
+
+function matchesReleasedTicket(
+  bind: ObservedActivationUseWritePlan['binding'],
+  ticket: CoordinationLedger['tickets'][number] | undefined,
+) {
+  return (
+    ticket !== undefined &&
+    bind.lease_thread_id === ticket.thread_id &&
+    bind.lease_generation === ticket.generation &&
+    ticket.status === 'released'
+  );
+}
+
+function matchesActivationUse(
+  use: ActivationUse,
+  bind: ObservedActivationUseWritePlan['binding'],
+  state: MastraSessionLedgerState,
+) {
+  return (
+    use.work_item_id === state.work_id && use.source_revision === bind.source_revision && use.scope_id === bind.scope_id
+  );
+}
+
 function committedActivation(
   root: string,
   config: AgentRuntimeConfig,
@@ -152,22 +204,10 @@ function committedActivation(
     if (
       plan.history_path !== expectedPath ||
       plan.use_digest !== use.digest ||
-      bind.work_id !== state.work_id ||
-      bind.attempt !== attempt ||
-      bind.run_id !== state.run_id ||
-      bind.action_id !== item.request.action_id ||
-      bind.issue_id !== item.issue_id ||
-      bind.scope_id !== work.binding.scope_id ||
-      bind.scope_digest !== item.request.scope_digest ||
-      bind.source_revision !== work.binding.work_source_revision ||
-      bind.source_scope_digest !== state.source_scope?.digest ||
-      bind.config_digest !== item.request.config_digest ||
-      bind.lease_thread_id !== ticket?.thread_id ||
-      bind.lease_generation !== ticket?.generation ||
-      ticket?.status !== 'released' ||
-      use.work_item_id !== state.work_id ||
-      use.source_revision !== bind.source_revision ||
-      use.scope_id !== bind.scope_id
+      !matchesActivationIssue(bind, state, attempt, item) ||
+      !matchesActivationScope(bind, work, item, state) ||
+      !matchesReleasedTicket(bind, ticket) ||
+      !matchesActivationUse(use, bind, state)
     )
       return false;
     readHistoricalObservedActivationUse({ root, feature: config.research_decision, plan, use });
@@ -178,7 +218,7 @@ function committedActivation(
   }
 }
 
-function deterministicIssueId(binding: unknown) {
+function deterministicIssueId(binding: { repair_id: string; issue_id: string; generation: 1 }) {
   const hex = canonicalJsonDigest(binding).slice(0, 32);
   const variant = ((parseInt(hex.charAt(16), 16) & 3) | 8).toString(16);
 
@@ -195,6 +235,146 @@ function isReusableReadOnlyReport(
     (entry.observation?.status === 'reported_complete' &&
       entry.request.scope_digest === request.scope_digest &&
       entry.request.config_digest === request.config_digest)
+  );
+}
+
+function requireRepairRequest({
+  repairId,
+  workId,
+  attempt,
+  actionId,
+  issueId,
+  nativeHandle,
+  actor,
+  timestamp,
+}: Pick<
+  ReadOnlyDispatchRepairInput,
+  'repairId' | 'workId' | 'attempt' | 'actionId' | 'issueId' | 'nativeHandle' | 'actor' | 'timestamp'
+>) {
+  requireRepair(
+    isStringValue(repairId) &&
+      identifier.test(repairId) &&
+      isStringValue(workId) &&
+      workIdentifier.test(workId) &&
+      Number.isSafeInteger(attempt) &&
+      attempt > 0 &&
+      validDispatchIds(actionId, issueId, nativeHandle) &&
+      validRepairAttribution(actor, timestamp),
+    'repair request invalid',
+  );
+}
+
+function validDispatchIds(actionId: string, issueId: string, nativeHandle: string) {
+  return (
+    isStringValue(actionId) &&
+    SHA256_HEX.test(actionId) &&
+    isBoundedDispatchIdentity(issueId) &&
+    isBoundedDispatchIdentity(nativeHandle)
+  );
+}
+
+function validRepairAttribution(actor: string, timestamp: string): boolean {
+  return (
+    isStringValue(actor) &&
+    actor.trim() === actor &&
+    actor.length > 0 &&
+    isStringValue(timestamp) &&
+    !Number.isNaN(Date.parse(timestamp))
+  );
+}
+
+function requirePausedHost(
+  workValue: WorkState,
+  ledgerValue: CoordinationLedger,
+  workId: string,
+  projectIds: readonly string[],
+  project: ProjectContext,
+  configDigest: string,
+  workspaceId: string,
+) {
+  requireRepair(
+    workValue.lease === null && workValue.execution.status === 'suspended',
+    'rightful owner must be cooperatively paused before dispatch repair',
+  );
+  requireRepair(
+    workValue.schema === 'WorkState/v1' &&
+      workValue.binding.lifecycle_work_id === workId &&
+      canonicalJsonDigest(workValue.binding.project_ids) === canonicalJsonDigest(projectIds) &&
+      workValue.binding.integrations_digest === project.integrations_digest &&
+      workValue.binding.config_digest === configDigest,
+    'work authority differs',
+  );
+  requireRepair(
+    ledgerValue.schema === 'CoordinationLedger/v1' && ledgerValue.workspace_id === workspaceId,
+    'shared ledger authority differs',
+  );
+}
+
+function requireRepairAttempt(
+  state: MastraSessionLedgerState,
+  workspaceId: string,
+  workId: string,
+  attempt: number,
+  workValue: WorkState,
+): asserts state is MastraSessionLedgerState & { source_scope: NonNullable<MastraSessionLedgerState['source_scope']> } {
+  requireRepair(
+    state.schema === 'MastraSessionLedger/v1' &&
+      state.workspace_id === workspaceId &&
+      state.work_id === workId &&
+      state.attempt === attempt &&
+      state.step_id &&
+      state.run_id === workValue.execution.run_id,
+    'Mastra attempt differs',
+  );
+  requireRepair(state.source_scope, 'Mastra source scope is unavailable');
+}
+
+function requireStablePause(workValue: WorkState) {
+  requireRepair(
+    workValue.request_transition?.successor_work_id == null &&
+      workValue.lifecycle.phase !== 'COMPLETE' &&
+      !workValue.execution.assignment_attempts.some(
+        (entry) => entry.status === 'started' || entry.status === 'uncertain',
+      ),
+    'paused work authority or scoped source changed',
+  );
+}
+
+function requirePendingIssue(
+  state: MastraSessionLedgerState,
+  actionId: string,
+  issueId: string,
+  repositoryRoot: string,
+  config: AgentRuntimeConfig,
+  workValue: WorkState,
+  ledgerValue: CoordinationLedger,
+  attempt: number,
+) {
+  const pending = state.items.filter((item) => item.issue_id !== null && item.observation === null);
+  const item = pending.find((entry) => entry.request?.action_id === actionId);
+  requireRepair(
+    pending.length === 1 &&
+      item?.issue_id === issueId &&
+      !item.host_reservation &&
+      !item.research_normalization &&
+      committedActivation(repositoryRoot, config, item, state, workValue, ledgerValue, attempt),
+    'one exact unobserved read-only issue is required',
+  );
+
+  return item;
+}
+
+function requireReadOnlyAssignment(config: AgentRuntimeConfig, request: SessionBridgeRequest) {
+  const stage = config.workflows[request.workflow_id]?.stages.find((entry) => entry.id === request.stage_id);
+  const assignment = stage?.assignments[request.assignment_index];
+  const profile = configuredValue(config.agents.profiles, assignment?.profile);
+  const toolPolicy = configuredValue(config.agents.tool_policies, profile?.tools_policy);
+  requireRepair(
+    assignment?.role === request.role &&
+      profile?.mutation_scope === 'none' &&
+      toolPolicy?.source_write === false &&
+      profile?.egress_policy === 'none',
+    'issued assignment is not configured cooperative read-only work',
   );
 }
 
@@ -220,21 +400,7 @@ export function buildReadOnlyDispatchRepairPlan({
   /** Without it only the active Ledger can prove the pause. */
   readPausedReleaseArchive?: PausedReleaseArchiveReader;
 }): ReadOnlyDispatchRepairPlan {
-  requireRepair(
-    identifier.test(repairId) &&
-      workIdentifier.test(workId) &&
-      Number.isSafeInteger(attempt) &&
-      attempt > 0 &&
-      SHA256_HEX.test(actionId) &&
-      isBoundedDispatchIdentity(issueId) &&
-      isBoundedDispatchIdentity(nativeHandle) &&
-      isStringValue(actor) &&
-      actor.trim() === actor &&
-      actor.length > 0 &&
-      isStringValue(timestamp) &&
-      !Number.isNaN(Date.parse(timestamp)),
-    'repair request invalid',
-  );
+  requireRepairRequest({ repairId, workId, attempt, actionId, issueId, nativeHandle, actor, timestamp });
   requireRepair(isSortedUniqueProjectIds(projectIds), 'project set must be exact sorted unique IDs');
   const configDigest = runtimeConfigDigest(config);
 
@@ -255,45 +421,12 @@ export function buildReadOnlyDispatchRepairPlan({
   const ledgerValue = host.ledger;
   const workVersion = host.workVersion;
   const ledgerVersion = host.ledgerVersion;
-  const work = { value: workValue, version: workVersion };
-  const ledger = { value: ledgerValue, version: ledgerVersion };
   const journal = snapshot.journal;
   requireRepair(journal !== null && journal.attempt === attempt, 'Mastra attempt is unavailable');
   const state = journal.state;
-  requireRepair(
-    workValue.lease === null && workValue.execution.status === 'suspended',
-    'rightful owner must be cooperatively paused before dispatch repair',
-  );
-  requireRepair(
-    work.value.schema === 'WorkState/v1' &&
-      work.value.binding.lifecycle_work_id === workId &&
-      canonicalJsonDigest(work.value.binding.project_ids) === canonicalJsonDigest(projectIds) &&
-      work.value.binding.integrations_digest === project.integrations_digest &&
-      work.value.binding.config_digest === configDigest,
-    'work authority differs',
-  );
-  requireRepair(
-    ledger.value.schema === 'CoordinationLedger/v1' && ledger.value.workspace_id === workspaceId,
-    'shared ledger authority differs',
-  );
-  requireRepair(
-    state.schema === 'MastraSessionLedger/v1' &&
-      state.workspace_id === workspaceId &&
-      state.work_id === workId &&
-      state.attempt === attempt &&
-      state.step_id &&
-      state.run_id === work.value.execution.run_id,
-    'Mastra attempt differs',
-  );
-  requireRepair(state.source_scope, 'Mastra source scope is unavailable');
-  requireRepair(
-    workValue.request_transition?.successor_work_id == null &&
-      workValue.lifecycle.phase !== 'COMPLETE' &&
-      !workValue.execution.assignment_attempts.some(
-        (entry) => entry.status === 'started' || entry.status === 'uncertain',
-      ),
-    'paused work authority or scoped source changed',
-  );
+  requirePausedHost(workValue, ledgerValue, workId, projectIds, project, configDigest, workspaceId);
+  requireRepairAttempt(state, workspaceId, workId, attempt, workValue);
+  requireStablePause(workValue);
 
   const identity = {
     repository_id: project.repository_id,
@@ -310,38 +443,19 @@ export function buildReadOnlyDispatchRepairPlan({
       identity,
       attempt,
       run_id: state.run_id,
-      work_version: work.version,
+      work_version: workVersion,
       journal_version: journal.version,
     }),
     state,
   );
 
-  const pending = state.items.filter((item) => item.issue_id !== null && item.observation === null);
-  const item = pending.find((entry) => entry.request?.action_id === actionId);
-  requireRepair(
-    pending.length === 1 &&
-      item?.issue_id === issueId &&
-      !item.host_reservation &&
-      !item.research_normalization &&
-      committedActivation(repositoryRoot, config, item, state, work.value, ledger.value, attempt),
-    'one exact unobserved read-only issue is required',
-  );
+  const item = requirePendingIssue(state, actionId, issueId, repositoryRoot, config, workValue, ledgerValue, attempt);
   const request = item.request;
-  const stage = config.workflows[request.workflow_id]?.stages.find((entry) => entry.id === request.stage_id);
-  const assignment = stage?.assignments[request.assignment_index];
-  const profile = configuredValue(config.agents.profiles, assignment?.profile);
-  const toolPolicy = configuredValue(config.agents.tool_policies, profile?.tools_policy);
-  requireRepair(
-    assignment?.role === request.role &&
-      profile?.mutation_scope === 'none' &&
-      toolPolicy?.source_write === false &&
-      profile?.egress_policy === 'none',
-    'issued assignment is not configured cooperative read-only work',
-  );
+  requireReadOnlyAssignment(config, request);
   requireRepair(
     request.config_digest === configDigest &&
       request.scope_digest === state.source_scope?.digest &&
-      work.value.binding.work_source_revision === state.source_scope.digest,
+      workValue.binding.work_source_revision === state.source_scope.digest,
     'issued source or configuration binding differs',
   );
   const access = requireSafeRepositoryAccess(repositoryRoot);
@@ -383,8 +497,8 @@ export function buildReadOnlyDispatchRepairPlan({
     scope_digest: request.scope_digest,
     config_digest: request.config_digest,
     source_digest: freshSource.digest,
-    work_version: work.version,
-    ledger_version: ledger.version,
+    work_version: workVersion,
+    ledger_version: ledgerVersion,
     mastra_version: journal.version,
     maintenance_generation: host.maintenanceGeneration,
     status: 'prepared',

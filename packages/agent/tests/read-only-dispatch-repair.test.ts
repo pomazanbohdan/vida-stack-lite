@@ -43,6 +43,20 @@ const syntaxRequest = {
 };
 
 test('read-only repair rejects invalid opaque dispatch identities before the project-set guard', () => {
+  const unexpectedCoercion = {
+    toString() {
+      throw new Error('unexpected ID coercion');
+    },
+  };
+
+  for (const field of ['repairId', 'workId', 'actionId'] as const) {
+    for (const value of [undefined, null, [syntaxRequest[field]], unexpectedCoercion]) {
+      expect(() => {
+        callWithUntrustedArguments(buildReadOnlyDispatchRepairPlan, [{ ...syntaxRequest, [field]: value }]);
+      }).toThrow('vida read-only dispatch repair: repair request invalid');
+    }
+  }
+
   for (const field of ['issueId', 'nativeHandle']) {
     for (const value of [undefined, null, false, 1, {}, [], '', 'x'.repeat(257), '😀'.repeat(128) + 'x']) {
       expect(() => {

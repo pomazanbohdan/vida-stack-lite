@@ -810,11 +810,6 @@
       "count": 1
     }
   },
-  "src/orchestration/read-only-dispatch-repair.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "src/orchestration/resume-paused-local-work.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
