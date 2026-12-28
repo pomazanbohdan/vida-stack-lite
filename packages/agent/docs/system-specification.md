@@ -3588,6 +3588,9 @@ fence and prepares the pending record in one transaction. A preparation
 failure leaves the profile release and grant intact. A successful
 acquisition consumes the grant once.
 Only the same operation can recover its held fence or pending publication.
+Until publication commits, both rollover entrypoints must find the exact
+pending record created with the first-profile fence. A missing or changed
+record blocks recovery without writes. Only fresh acquisition can create it.
 Check the authorized Ledger head and request identity in both prepare and
 publish. Keep the ordinary rollover publication and release checks.
 
