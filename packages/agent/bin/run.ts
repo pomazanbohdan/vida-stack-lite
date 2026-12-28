@@ -207,13 +207,13 @@ const {
   requireStoppedSourceCaptureManifestAuthorization,
   requireStoppedSourceCaptureReviewReferences,
   requireStoppedSourceCaptureReviewReceipt,
-  requireStoppedSourceTerminalRecord,
+  pinStoppedEvidence,
   requireStoppedSourceCaptureAuthorization,
   requireStoppedSourceCaptureRequest,
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
   readStoppedSourceCaptureBoundedFile,
-  readStoppedSourceCaptureObservation,
+
   writeStoppedSourceCapturePlan,
   buildCompletedReadonlyReleasePlan,
   writeCompletedReadonlyReleasePlan,
@@ -3188,7 +3188,8 @@ function readBoundedReport(file: string): CanonicalJsonValue {
 
 /** @param {string[]} args */
 async function captureStoppedSource(args: string[]) {
-  const { readFileSync, realpathSync } = await import('node:fs');
+  const { realpathSync } = await import('node:fs');
+
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
@@ -3210,28 +3211,22 @@ async function captureStoppedSource(args: string[]) {
   const databasePath = fixture ? path.join(root, 'fixture.sqlite') : sessionHandoffDatabasePath(root, config);
   const expectedWorkspace = deriveWorkspaceId(config.repository.repository_id, root);
 
-  const file = path.resolve(root, requestPath),
-    requestRelative = path.relative(root, file);
+  const { file, parsed } = readStoppedSourceCaptureBoundedFile(
+    root,
+    requestPath,
+    'Bounded capture request path differs',
+    'Capture request exceeds bound',
+    1048576,
+  );
 
-  if (requestRelative.startsWith('..') || path.isAbsolute(requestRelative) || realpathSync(file) !== file)
-    throw Error('Bounded capture request path differs');
-  const requestStat = lstatSync(file);
-
-  if (requestStat.isFile() && requestStat.size > 1048576) throw Error('Capture request exceeds bound');
-  const bytes = readFileSync(file);
-
-  if (bytes.length > 1048576) throw Error('Capture request exceeds bound');
-  /** @type {unknown} */
-  const decodedInput: unknown = JSON.parse(bytes.toString('utf8'));
-  const input = requireStoppedSourceCaptureRequest(decodedInput, expectedWorkspace);
-  /** @type {[string, Buffer][]} */
-  let approvedFiles: [string, Buffer][] = [];
+  const input = requireStoppedSourceCaptureRequest(parsed, expectedWorkspace);
+  const approvedFiles = new Map<string, Buffer>();
 
   function verifyCurrent() {
     verifyStoppedSourceCaptureCurrent(root, input, fixture, approvedFiles);
   }
 
-  verifyCurrent();
+  const checkedCurrentTerminal = verifyStoppedSourceCaptureCurrent(root, input, fixture, approvedFiles);
   const workspace = inspectCliHostWorkspaceDatabase(root, databasePath, input.workspace_id);
   const requestedIdentity = canonicalJson(input.identity);
   const selected = workspace.work.find((row) => canonicalJson(row.identity) === requestedIdentity);
@@ -3246,28 +3241,16 @@ async function captureStoppedSource(args: string[]) {
   async function verifyAuthorization() {
     if (fixture) return;
 
-    const {
-      file: authorizationPath,
-      bytes,
-      parsed: decodedAuthorization,
-    } = readStoppedSourceCaptureBoundedFile(
+    const authorizationFile = readStoppedSourceCaptureBoundedFile(
       root,
       operation.terminalEvidence.owner_decision_ref,
       'Capture authorization path differs',
       'Capture authorization exceeds bound',
     );
 
-    const authorization = requireStoppedSourceCaptureAuthorization(decodedAuthorization);
+    const authorization = requireStoppedSourceCaptureAuthorization(authorizationFile.parsed);
     const { developmentControllerBinding } = await import('./development-controller.ts');
     const candidateBinding = developmentControllerBinding(bundleRoot);
-    /** @type {unknown} */
-
-    const currentTerminal: unknown = readStoppedSourceCaptureObservation(
-      root,
-      operation.terminalEvidence.observation_ref,
-    );
-
-    const checkedCurrentTerminal = requireStoppedSourceTerminalRecord(currentTerminal);
 
     requireStoppedSourceCaptureManifestAuthorization(
       authorization,
@@ -3279,22 +3262,23 @@ async function captureStoppedSource(args: string[]) {
     const reviews = authorization.reviews;
 
     requireStoppedSourceCaptureReviewReferences(reviews, candidateBinding, operation.terminalEvidence.native_actor);
-    approvedFiles = [[authorizationPath, bytes]];
+    pinStoppedEvidence(approvedFiles, authorizationFile);
 
     for (const review of reviews) {
-      const {
-        file: receiptPath,
-        bytes: receiptBytes,
-        parsed: receipt,
-      } = readStoppedSourceCaptureBoundedFile(
+      const reviewFile = readStoppedSourceCaptureBoundedFile(
         root,
         review.receipt_ref,
         'Capture review receipt path differs',
         'Capture review receipt exceeds bound',
       );
 
-      requireStoppedSourceCaptureReviewReceipt(receipt, review, candidateBinding, authorization.request_digest);
-      approvedFiles.push([receiptPath, receiptBytes]);
+      requireStoppedSourceCaptureReviewReceipt(
+        reviewFile.parsed,
+        review,
+        candidateBinding,
+        authorization.request_digest,
+      );
+      pinStoppedEvidence(approvedFiles, reviewFile);
     }
 
     verifyCurrent();
