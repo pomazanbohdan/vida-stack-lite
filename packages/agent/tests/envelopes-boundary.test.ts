@@ -50,6 +50,30 @@ describe('runtime envelope canonicalization boundary', () => {
       [later, earlier, owner],
     ])
       assertLedgerRejection(check(tickets), 'FIFO_VIOLATION', '$.tickets.2.active_resources');
+
+    const malformed = { ...earlier, blocked_resources: ['file:../unsafe'] };
+    const invalidPath = '$.tickets.1.resources.0';
+    assertLedgerRejection(check([owner, { ...malformed, status: 'blocked' }]), 'RESOURCE_PATH_UNSAFE', invalidPath);
+    assertLedgerRejection(check([owner, { ...malformed, sequence: 3 }]), 'RESOURCE_PATH_UNSAFE', invalidPath);
+
+    const resources = ['file:src/a.ts', 'file:src/b.ts'];
+    const active = { ...owner, sequence: 3, exclusive_resources: resources, active_resources: resources };
+
+    for (const index of [0, 1]) {
+      const blocked = [resources[index]!];
+      const first = { ...earlier, exclusive_resources: blocked, blocked_resources: blocked };
+      const last = { ...malformed, sequence: 2, ticket_id: 'malformed' };
+
+      const result = validateCoordinationLedgerV1({
+        ...ledger,
+        next_sequence: 4,
+        tickets: [first, active, last],
+        claims: [{ ...ledger.claims[0]!, resources }],
+      });
+
+      if (index === 0) assertLedgerRejection(result, 'FIFO_VIOLATION', '$.tickets.1.active_resources');
+      else assertLedgerRejection(result, 'RESOURCE_PATH_UNSAFE', '$.tickets');
+    }
   });
 
   test.each([

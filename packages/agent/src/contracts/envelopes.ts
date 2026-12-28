@@ -372,18 +372,24 @@ function compareClaimLeaseExpiry(left: ClaimLeaseOrderingValue, right: ClaimLeas
   );
 }
 
-function ledgerResourceKey(resource: string, path: string): string {
-  ledgerRequire(
-    resource.trim() === resource && !/\p{Cc}/u.test(resource),
-    'RESOURCE_KEY_INVALID',
-    path,
-    'resource key is invalid',
-  );
+function resourceKeyOrIssue(resource: string, path: string): string | CoordinationLedgerValidationIssue {
+  if (resource.trim() !== resource || /\p{Cc}/u.test(resource))
+    return { code: 'RESOURCE_KEY_INVALID', path, message: 'resource key is invalid' };
 
   if (!resource.startsWith('file:')) return resource;
-  ledgerRequire(safeWorkflowOwnedPath(resource.slice(5)), 'RESOURCE_PATH_UNSAFE', path, 'resource file path is unsafe');
+
+  if (!safeWorkflowOwnedPath(resource.slice(5)))
+    return { code: 'RESOURCE_PATH_UNSAFE', path, message: 'resource file path is unsafe' };
 
   return resource.toLowerCase();
+}
+
+function ledgerResourceKey(resource: string, path: string): string {
+  const key = resourceKeyOrIssue(resource, path);
+
+  if (!isStringValue(key)) throw new CoordinationValidationFailure(key);
+
+  return key;
 }
 
 function ledgerHistoricalResourceKey(resource: string, path: string): string {
@@ -428,52 +434,61 @@ function failFifo(index: number): never {
   );
 }
 
-// A lower sequence can appear later in the wire image. The first active key
-// takes precedence over a malformed resource encountered after its match.
-function checkLaterTickets(tickets: readonly CoordinationTicket[], index: number, active: readonly string[]): void {
-  const requested = new Set(active);
-  const sequence = tickets[index]!.sequence;
-  let conflict = false;
+// Keep the valid prefix so a match before a malformed key still wins in wire order.
+function ticketResourceRow(ticket: CoordinationTicket, index: number) {
+  const keys: string[] = [];
 
-  for (let i = index + 1; i < tickets.length; i++) {
-    const candidate = tickets[i]!;
+  for (const resource of [...ticket.active_resources, ...ticket.blocked_resources]) {
+    const key = resourceKeyOrIssue(resource, `$.tickets.${index}.resources.${keys.length}`);
 
-    if (candidate.sequence >= sequence || !participatesInFifo(candidate)) continue;
-
-    for (const resource of [...candidate.active_resources, ...candidate.blocked_resources]) {
-      const key = ledgerResourceKey(resource, '$.tickets');
-
-      if (key === active[0]) failFifo(index);
-
-      if (requested.has(key)) conflict = true;
-    }
+    if (!isStringValue(key)) return { ticket, keys, issue: key };
+    keys.push(key);
   }
 
-  if (conflict) failFifo(index);
+  return { ticket, keys, issue: undefined };
 }
 
-function ticketFifoCheck(tickets: readonly CoordinationTicket[]) {
+type TicketResourceRow = ReturnType<typeof ticketResourceRow>;
+
+// Only reached when a lower sequence has a malformed key. Either the first
+// active key conflicts before that error, or the FIFO scan reports the error.
+function rejectMalformedQueue(rows: readonly TicketResourceRow[], index: number): never {
+  const current = rows[index]!;
+
+  for (const { ticket, keys, issue } of rows) {
+    if (ticket.sequence >= current.ticket.sequence || !participatesInFifo(ticket)) continue;
+
+    if (keys.includes(current.keys[0]!)) failFifo(index);
+
+    if (issue) ledgerFail(issue.code, '$.tickets', issue.message);
+  }
+
+  throw new Error('Missing malformed FIFO ticket');
+}
+
+function indexTicketResources(tickets: readonly CoordinationTicket[]) {
+  const rows = tickets.map(ticketResourceRow);
   const earliest = new Map<string, number>();
-  const suffixMinimum = new Array<number>(tickets.length + 1);
-  suffixMinimum[tickets.length] = Infinity;
+  let firstInvalid = Infinity;
 
-  for (let i = tickets.length - 1; i >= 0; i--)
-    suffixMinimum[i] = Math.min(tickets[i]!.sequence, suffixMinimum[i + 1]!);
+  for (const { ticket, keys, issue } of rows) {
+    if (!participatesInFifo(ticket)) continue;
 
-  return (index: number, active: readonly string[], resources: readonly string[]) => {
-    const ticket = tickets[index]!;
-    const conflicts = (key: string) => (earliest.get(key) ?? Infinity) < ticket.sequence;
+    if (issue) firstInvalid = Math.min(firstInvalid, ticket.sequence);
 
-    if (active.length && suffixMinimum[index + 1]! < ticket.sequence) {
-      if (conflicts(active[0]!)) failFifo(index);
-      checkLaterTickets(tickets, index, active);
-    }
+    for (const key of keys) earliest.set(key, Math.min(earliest.get(key) ?? Infinity, ticket.sequence));
+  }
 
-    if (active.some(conflicts)) failFifo(index);
+  function checkFifo(index: number): void {
+    const { ticket, keys } = rows[index]!;
+    const count = ticket.active_resources.length;
 
-    if (participatesInFifo(ticket))
-      for (const key of resources) earliest.set(key, Math.min(earliest.get(key) ?? Infinity, ticket.sequence));
-  };
+    if (count && firstInvalid < ticket.sequence) rejectMalformedQueue(rows, index);
+
+    for (let i = 0; i < count; i++) if ((earliest.get(keys[i]!) ?? Infinity) < ticket.sequence) failFifo(index);
+  }
+
+  return { rows, checkFifo };
 }
 
 function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, currentTimeMs: number | null): void {
@@ -628,7 +643,7 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
     }
   });
 
-  const checkFifo = ticketFifoCheck(ledger.tickets);
+  const resources = indexTicketResources(ledger.tickets);
 
   ledger.tickets.forEach((ticket, index) => {
     ledgerTimestamp(ticket.created_at, `$.tickets.${index}.created_at`);
@@ -649,15 +664,9 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
       'ticket exclusive resources',
     );
 
-    const activeResourceKeys = ticket.active_resources.map((resource, resourceIndex) =>
-      ledgerResourceKey(resource, `$.tickets.${index}.resources.${resourceIndex}`),
-    );
+    const { keys: ticketResourceKeys, issue } = resources.rows[index]!;
 
-    const blockedResourceKeys = ticket.blocked_resources.map((resource, resourceIndex) =>
-      ledgerResourceKey(resource, `$.tickets.${index}.resources.${ticket.active_resources.length + resourceIndex}`),
-    );
-
-    const ticketResourceKeys = [...activeResourceKeys, ...blockedResourceKeys];
+    if (issue) throw new CoordinationValidationFailure(issue);
 
     uniqueLedgerValues(
       ticketResourceKeys,
@@ -741,7 +750,7 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
         );
     }
 
-    checkFifo(index, activeResourceKeys, ticketResourceKeys);
+    resources.checkFifo(index);
   });
 
   const notices = new Map(ledger.notices.map((entry) => [String(entry.notice_id), entry]));
