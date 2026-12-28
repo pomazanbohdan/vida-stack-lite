@@ -40,18 +40,10 @@ const validPlan = () => ({
 test('catalog-t01-bind-testplan-digest-and-packet-ref-without-cycle', () => {
   const plan = validateTestPlan(validPlan(), binding);
 
-  expect({
-    work_id: plan.work_id,
-    attempt: plan.attempt,
-    packet_id: plan.packet_id,
-    task_contract_digest: plan.task_contract_digest,
-  }).toEqual({
-    work_id: binding.work_id,
-    attempt: binding.attempt,
-    packet_id: binding.packet_id,
-    task_contract_digest: binding.task_contract_digest,
-  });
-  expect(plan.task_contract_digest).toBe('a'.repeat(64));
+  expect(plan.work_id).toBe(binding.work_id);
+  expect(plan.attempt).toBe(binding.attempt);
+  expect(plan.packet_id).toBe(binding.packet_id);
+  expect(plan.task_contract_digest).toBe(binding.task_contract_digest);
   expect(Object.isFrozen(plan)).toBe(true);
 
   for (const field of ['work_id', 'attempt', 'packet_id', 'task_contract_digest'] as const) {
@@ -62,6 +54,9 @@ test('catalog-t01-bind-testplan-digest-and-packet-ref-without-cycle', () => {
     expect(() => validateTestPlan(changed, binding)).toThrow(/binding/);
   }
 
+  expect(() => validateTestPlan(validPlan(), { ...binding, admitted_scenarios: [] })).toThrow(/unbound/u);
+  const extra = { ...binding, source_fingerprint: 'f'.repeat(64) };
+  expect(() => validateTestPlan(validPlan(), extra)).toThrow(/binding is malformed/u);
   const unknown = validPlan();
   unknown.scenarios.push({ id: 'not-admitted', description: 'Not in the admitted set.' });
   expect(() => validateTestPlan(unknown, binding)).toThrow(/scenario/);
@@ -69,7 +64,9 @@ test('catalog-t01-bind-testplan-digest-and-packet-ref-without-cycle', () => {
   duplicate.scenarios.push({ id: binding.admitted_scenarios[0], description: 'Duplicate admitted scenario.' });
   expect(() => validateTestPlan(duplicate, binding)).toThrow(/scenario/);
   const cycle = { ...validPlan(), implementation_fingerprint: 'f'.repeat(64) };
-  expect(() => validateTestPlan(cycle, binding)).toThrow();
+  expect(() => validateTestPlan(cycle, binding)).toThrow(/strict schema/u);
+  const hidden = Object.defineProperty(validPlan(), 'implementation_digest', { value: 'f'.repeat(64) });
+  expect(() => validateTestPlan(hidden, binding)).toThrow(/pre-code implementation fingerprint/u);
 });
 
 test('catalog-t01-refuse-high-risk-security', () => {

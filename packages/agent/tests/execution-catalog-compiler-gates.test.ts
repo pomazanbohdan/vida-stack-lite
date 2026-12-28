@@ -55,10 +55,14 @@ test('artifact flow follows sibling branches and rejects a disconnected producer
     obligationStage('fork', 'research', [], [], [], ['start']),
     obligationStage('left', 'research', [], [], ['shared'], ['fork']),
     right,
-    obligationStage('leaf', 'research', [], [], ['shared'], ['left']),
+    obligationStage('leaf', 'research', [], [], ['shared'], ['left', 'right']),
     obligationStage('other', 'research', [], ['distinct'], []),
   );
   expect(() => validateObligations(graph)).not.toThrow();
+  const other = stageById(graph, 'other');
+  other.consumes.push('shared');
+  expect(() => validateObligations(graph)).toThrow(/other consumes shared without an upstream producer/u);
+  other.consumes.pop();
   right.consumes.push('distinct');
   expect(() => validateObligations(graph)).toThrow(/right consumes distinct without an upstream producer/u);
   right.consumes.pop();
