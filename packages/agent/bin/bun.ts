@@ -471,16 +471,7 @@ export function executionBudget(timeoutMs = Infinity, reserveMs = 1_000, parentD
   };
 }
 
-export function boundedSpawnSync(
-  spawn: PinnedSpawn,
-  command: string,
-  args: readonly string[],
-  options: BoundedSpawnOptions,
-  label: string,
-  cleanup: TimeoutCleanup = defaultTimeoutCleanup,
-): TrackedCommandResult {
-  const { budget, diagnostics = false, timeout = Infinity, coverageReviewPolicy, ...spawnOptions } = options;
-
+function childAllowance(options: BoundedSpawnOptions, timeout: number, budget: ExecutionBudget | undefined) {
   if (!(Number.isSafeInteger(timeout) || timeout === Infinity) || timeout <= 0)
     throw new Error('Child allowance must be a positive integer duration.');
   const environment = options.env ?? process.env;
@@ -497,6 +488,65 @@ export function boundedSpawnSync(
   const timeoutMs = budget ? budget.remaining(Math.floor(allowance)) : Math.floor(allowance);
   const issuedAt = Date.now();
   const childDeadline = Math.min(ceiling.expiry, inherited.expiry, issuedAt + timeoutMs);
+
+  return { environment, timeoutMs, issuedAt, childDeadline };
+}
+
+function recordTimeoutCleanup(
+  result: TrackedCommandResult,
+  timeoutMs: number,
+  budget: ExecutionBudget | undefined,
+  inheritProcessGroup: boolean,
+  cleanup: TimeoutCleanup,
+  label: string,
+) {
+  result.timedOut = true;
+  result.timeoutMs = timeoutMs;
+  result.cleanupTimeoutMs = budget ? Math.min(30_000, budget.cleanupTimeout()) : 30_000;
+  const cleanupStarted = performance.now();
+
+  const observation =
+    result.cleanupTimeoutMs > 0 && !inheritProcessGroup
+      ? cleanupTimedOutProcessTree(result, cleanup)
+      : { attempted: false, outcome: 'unknown', status: undefined, error_code: undefined };
+
+  result.cleanupAttempted = observation.attempted;
+  result.cleanupOutcome = observation.outcome;
+  result.cleanupStatus = observation.status;
+  result.cleanupErrorCode = observation.error_code;
+  result.cleanupElapsedMs = performance.now() - cleanupStarted;
+  result.diagnosticLabel = label;
+}
+
+function childDiagnostic(result: TrackedCommandResult, label: string, started: number, timeoutMs: number) {
+  return JSON.stringify({
+    stage: label,
+    elapsed_ms: performance.now() - started,
+    child_elapsed_ms: result.childElapsedMs,
+    cleanup_elapsed_ms: result.cleanupElapsedMs ?? null,
+    cleanup_allowance_ms: result.cleanupTimeoutMs ?? null,
+    timeout_ms: Number.isFinite(timeoutMs) ? timeoutMs : null,
+    status: result.status,
+    signal: result.signal,
+    timed_out: result.timedOut ?? false,
+    cleanup_outcome: result.cleanupOutcome ?? null,
+    cleanup_status: result.cleanupStatus ?? null,
+    cleanup_error_code: result.cleanupErrorCode ?? null,
+    error_code: result.error?.code ?? null,
+  });
+}
+
+export function boundedSpawnSync(
+  spawn: PinnedSpawn,
+  command: string,
+  args: readonly string[],
+  options: BoundedSpawnOptions,
+  label: string,
+  cleanup: TimeoutCleanup = defaultTimeoutCleanup,
+): TrackedCommandResult {
+  const { budget, diagnostics = false, timeout = Infinity, coverageReviewPolicy, ...spawnOptions } = options;
+
+  const { environment, timeoutMs, issuedAt, childDeadline } = childAllowance(options, timeout, budget);
   const started = performance.now();
   const childEnvironment: NodeJS.ProcessEnv = { ...environment, VIDA_COVERAGE_REVIEW_CLOCK_POLICY: undefined };
   // A finite launch needs a separate group for its own timeout cleanup.
@@ -527,45 +577,14 @@ export function boundedSpawnSync(
   result.childElapsedMs = performance.now() - started;
 
   if (result?.error?.code === 'ETIMEDOUT') {
-    result.timedOut = true;
-    result.timeoutMs = timeoutMs;
-    result.cleanupTimeoutMs = budget ? Math.min(30_000, budget.cleanupTimeout()) : 30_000;
-    const cleanupStarted = performance.now();
-
-    const observation =
-      result.cleanupTimeoutMs > 0 && !inheritProcessGroup
-        ? cleanupTimedOutProcessTree(result, cleanup)
-        : { attempted: false, outcome: 'unknown', status: undefined, error_code: undefined };
-
-    result.cleanupAttempted = observation.attempted;
-    result.cleanupOutcome = observation.outcome;
-    result.cleanupStatus = observation.status;
-    result.cleanupErrorCode = observation.error_code;
-    result.cleanupElapsedMs = performance.now() - cleanupStarted;
-    result.diagnosticLabel = label;
+    recordTimeoutCleanup(result, timeoutMs, budget, inheritProcessGroup, cleanup, label);
   }
 
   result.elapsedMs = performance.now() - started;
 
   if (diagnostics) {
     try {
-      writeDiagnosticSync(
-        JSON.stringify({
-          stage: label,
-          elapsed_ms: performance.now() - started,
-          child_elapsed_ms: result.childElapsedMs,
-          cleanup_elapsed_ms: result.cleanupElapsedMs ?? null,
-          cleanup_allowance_ms: result.cleanupTimeoutMs ?? null,
-          timeout_ms: Number.isFinite(timeoutMs) ? timeoutMs : null,
-          status: result.status,
-          signal: result.signal,
-          timed_out: result.timedOut ?? false,
-          cleanup_outcome: result.cleanupOutcome ?? null,
-          cleanup_status: result.cleanupStatus ?? null,
-          cleanup_error_code: result.cleanupErrorCode ?? null,
-          error_code: result.error?.code ?? null,
-        }) + '\n',
-      );
+      writeDiagnosticSync(childDiagnostic(result, label, started, timeoutMs) + '\n');
     } catch (outputError) {
       const error = result.error
         ? new AggregateError([result.error, outputError], 'Child observation and diagnostic output failed.')

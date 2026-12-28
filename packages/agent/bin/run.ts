@@ -130,10 +130,13 @@ export {
   isResearchSourceReference,
 } from '../src/contracts/run-stage-predicates.ts';
 
-const isRunMain = Boolean(process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url);
+function isRunEntrypoint(): boolean {
+  return Boolean(process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url);
+}
+
 // Informational help must complete before loading operation-only runtime modules.
 
-if (isRunMain && process.argv[2] === '--help') {
+if (isRunEntrypoint() && process.argv[2] === '--help') {
   await printRunHelp(process.argv.slice(2));
   process.exit(0);
 }
@@ -10293,9 +10296,33 @@ function applyIntegerExitResult(exit: Partial<Pick<NodeJS.Process, 'exitCode'>>,
   return true;
 }
 
+async function restartPinnedRun(args: string[], exit: Partial<Pick<NodeJS.Process, 'exitCode'>>): Promise<boolean> {
+  const { pinnedEnvironment, runPinnedBun } = await import('./bun.ts');
+  const environment = pinnedEnvironment(process.execPath, process.env, bundleRoot);
+
+  if (environment.BUN_RUNTIME_TRANSPILER_CACHE_PATH !== process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH) {
+    exit.exitCode = runPinnedBun([fileURLToPath(import.meta.url), ...args], {
+      root: bundleRoot,
+      cwd: process.cwd(),
+      executable: process.execPath,
+      env: environment,
+    });
+
+    return true;
+  }
+
+  return false;
+}
+
+function writeRunResult(io: Pick<Console, 'log' | 'error'> | undefined, stream: 'stdout' | 'stderr', text: string) {
+  if (io === undefined && isBunRuntime) return writeBunRunOutput(stream, text + '\n');
+
+  (io ?? console)[stream === 'stdout' ? 'log' : 'error'](text);
+}
+
 /** @param {{isMain?: boolean, args?: string[], io?: Pick<Console, 'log' | 'error'>, exit?: Partial<Pick<NodeJS.Process, 'exitCode'>>, execute?: (args: string[]) => unknown}} [options] */
 export async function main({
-  isMain = Boolean(process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url),
+  isMain = isRunEntrypoint(),
   args = process.argv.slice(2),
   io,
   exit = process,
@@ -10311,37 +10338,21 @@ export async function main({
   // Set the supported cache namespace before TypeScript modules are imported.
   // A library import/call never enters this actual-entrypoint-only route.
 
-  if (isBunRuntime && process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
-    const { pinnedEnvironment, runPinnedBun } = await import('./bun.ts');
-    const environment = pinnedEnvironment(process.execPath, process.env, bundleRoot);
-
-    if (environment.BUN_RUNTIME_TRANSPILER_CACHE_PATH !== process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH) {
-      exit.exitCode = runPinnedBun([fileURLToPath(import.meta.url), ...args], {
-        root: bundleRoot,
-        cwd: process.cwd(),
-        executable: process.execPath,
-        env: environment,
-      });
-
-      return;
-    }
+  if (isBunRuntime && isRunEntrypoint()) {
+    if (await restartPinnedRun(args, exit)) return;
   }
 
   try {
     const result = await execute(args);
 
-    if (!applyIntegerExitResult(exit, result)) {
-      const text = JSON.stringify(result);
+    if (applyIntegerExitResult(exit, result)) return;
+    const output = writeRunResult(io, 'stdout', JSON.stringify(result));
 
-      if (io === undefined && isBunRuntime) await writeBunRunOutput('stdout', text + '\n');
-      else (io ?? console).log(text);
-    }
+    if (output) await output;
   } catch (error) {
     exit.exitCode = 1;
-    const text = JSON.stringify(publicFailure(error));
 
-    if (io === undefined && isBunRuntime) await writeBunRunOutput('stderr', text + '\n');
-    else (io ?? console).error(text);
+    return writeRunResult(io, 'stderr', JSON.stringify(publicFailure(error)));
   }
 }
 

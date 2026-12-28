@@ -759,23 +759,25 @@ export function configuredHostPreOpenValidator(repositoryRoot: string, config: A
   };
 }
 
+function checkSessionDatabasePath(databasePath: string, message: string) {
+  try {
+    const stats = lstatSync(databasePath);
+    requireState(stats.isFile() && !stats.isSymbolicLink() && stats.nlink === 1, message);
+  } catch (error) {
+    if (!hasNodeErrorCode(error)) throw error;
+  }
+}
+
 /** Opens the same configured host SQLite file; no provider or session tool is invoked. */
 export function openConfiguredSessionHandoffStore(repositoryRoot: string): PersistentSessionHandoffStore {
   const config = loadRuntimeConfig(repositoryRoot);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot);
   const access = requireSafeRepositoryAccess(repositoryRoot);
   const validate = configuredHostPreOpenValidator(repositoryRoot, config);
-  const databasePath = sessionHandoffDatabasePath(repositoryRoot, config);
-
-  try {
-    const stats = lstatSync(databasePath);
-    requireState(
-      stats.isFile() && !stats.isSymbolicLink() && stats.nlink === 1,
-      'session handoff database path is unsafe',
-    );
-  } catch (error) {
-    if (!hasNodeErrorCode(error)) throw error;
-  }
+  checkSessionDatabasePath(
+    sessionHandoffDatabasePath(repositoryRoot, config),
+    'session handoff database path is unsafe',
+  );
 
   const database = openHostStateDatabase(
     repositoryRoot,
@@ -1167,6 +1169,35 @@ export class PersistentSessionHandoffStore {
   }
 }
 
+function openSessionLedgerDatabase(
+  repositoryRoot: string,
+  config: AgentRuntimeConfig,
+  workspaceId: string,
+  inspection: boolean,
+) {
+  const access = requireSafeRepositoryAccess(repositoryRoot);
+  const validate = configuredHostPreOpenValidator(repositoryRoot, config);
+  const relative = sessionHandoffDatabaseRelativePath(config);
+
+  if (inspection) {
+    if (observeMissingWorkspaceDatabase(repositoryRoot, relative, workspaceId, validate)) return null;
+
+    return openAdmittedWorkspaceDatabase(repositoryRoot, relative, workspaceId, true, false, validate, 'existing');
+  }
+
+  checkSessionDatabasePath(
+    sessionHandoffDatabasePath(repositoryRoot, config),
+    'Mastra session ledger database path is unsafe',
+  );
+
+  return openHostStateDatabase(repositoryRoot, relative, workspaceId, () => {
+    validate();
+    access.ensureDirectory(config.control.work_root, 'Mastra session ledger root');
+
+    return undefined;
+  });
+}
+
 export function openConfiguredMastraSessionLedger(
   repositoryRoot: string,
   inspection: { readonly config: AgentRuntimeConfig },
@@ -1178,34 +1209,9 @@ export function openConfiguredMastraSessionLedger(
 ): MastraSessionLedger | null {
   const config = inspection?.config ?? loadRuntimeConfig(repositoryRoot);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot);
-  const access = requireSafeRepositoryAccess(repositoryRoot);
-  const validate = configuredHostPreOpenValidator(repositoryRoot, config);
-  const relative = sessionHandoffDatabaseRelativePath(config);
+  const database = openSessionLedgerDatabase(repositoryRoot, config, workspaceId, Boolean(inspection));
 
-  if (inspection) {
-    if (observeMissingWorkspaceDatabase(repositoryRoot, relative, workspaceId, validate)) return null;
-  } else {
-    const databasePath = sessionHandoffDatabasePath(repositoryRoot, config);
-
-    try {
-      const stats = lstatSync(databasePath);
-      requireState(
-        stats.isFile() && !stats.isSymbolicLink() && stats.nlink === 1,
-        'Mastra session ledger database path is unsafe',
-      );
-    } catch (error) {
-      if (!hasNodeErrorCode(error)) throw error;
-    }
-  }
-
-  const database = inspection
-    ? openAdmittedWorkspaceDatabase(repositoryRoot, relative, workspaceId, true, false, validate, 'existing')
-    : openHostStateDatabase(repositoryRoot, relative, workspaceId, () => {
-        validate();
-        access.ensureDirectory(config.control.work_root, 'Mastra session ledger root');
-
-        return undefined;
-      });
+  if (database === null) return null;
 
   try {
     if (inspection) {
