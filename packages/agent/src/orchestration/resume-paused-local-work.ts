@@ -33,6 +33,7 @@ function assertOwnerRelease(ticket: ReleasedTicket, release: ReleaseOperation): 
   requireResume(
     release.work_id === ticket.work_id &&
       release.thread_id === ticket.thread_id &&
+      release.decided_by === ticket.thread_id &&
       release.source_revision === ticket.source_revision &&
       Array.isArray(release.resources) &&
       sameCoordinationStrings(release.resources, ticket.exclusive_resources),

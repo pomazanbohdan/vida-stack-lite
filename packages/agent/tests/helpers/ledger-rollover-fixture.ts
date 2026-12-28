@@ -15,6 +15,73 @@ export function readRolloverRows(database: Database) {
   };
 }
 
+export function assertReacquiredRights(
+  ledger: CoordinationLedger,
+  successor: CoordinationLedger,
+  ticket: CoordinationLedger['tickets'][number],
+) {
+  expect(ledger.revision).toBe(successor.revision + 1);
+  expect(ledger.next_sequence).toBe(successor.next_sequence + 1);
+  expect(ledger.tickets).toEqual([
+    expect.objectContaining({
+      status: 'active',
+      sequence: successor.next_sequence,
+      exclusive_resources: ticket.exclusive_resources,
+    }),
+  ]);
+  expect(ledger.claims.map((claim) => claim.status)).toEqual(['active']);
+}
+
+export function pendingRolloverRows(database: Database) {
+  return database.query('SELECT * FROM agent_host_ledger_rollover_pending').all();
+}
+
+/** Fail publication at each write boundary and leave the original intent for recovery. */
+export async function interruptRolloverPublication(
+  database: Database,
+  maintenance: HostStateStore,
+  receipt: MaintenanceFenceReceipt,
+  head: Version,
+) {
+  const before = readRolloverRows(database);
+  const racingRelease = maintenance.releaseMaintenanceFence(receipt);
+
+  for (const [name, event] of [
+    ['fault_locator', 'BEFORE INSERT ON agent_host_ledger_archive_locator'],
+    ['fault_ledger', 'BEFORE UPDATE ON agent_host_state'],
+    ['fault_pending', 'BEFORE DELETE ON agent_host_ledger_rollover_pending'],
+  ] as const) {
+    database.exec(`CREATE TEMP TRIGGER ${name} ${event} BEGIN SELECT RAISE(ABORT, '${name}'); END`);
+
+    expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(name);
+    expect(readRolloverRows(database)).toEqual(before);
+    database.exec(`DROP TRIGGER temp.${name}`);
+    expect(pendingRolloverRows(database)).toHaveLength(1);
+  }
+
+  const intent = pendingRolloverRows(database);
+  await expect(racingRelease).rejects.toThrow(/rollover pending/i);
+  expect(JSON.stringify(intent)).not.toContain(receipt.token);
+  await expect(maintenance.releaseMaintenanceFence(receipt)).rejects.toThrow(/rollover pending/i);
+  expect(() => maintenance.consumerMigrationState(receipt, 'baseline', () => {})).toThrow(/rollover pending/i);
+  expect(() => maintenance.commitLedgerRollover({ ...receipt, token: crypto.randomUUID() }, head)).toThrow(/forged/);
+  const row = database.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_rollover_pending').get()!;
+  const changed = row.payload.replace(receipt.fence.binding.operation_id, 'different');
+  expect(changed).not.toBe(row.payload);
+  const replace = database.query('UPDATE agent_host_ledger_rollover_pending SET payload=?, digest=?');
+  replace.run(changed, sha256Hex(changed));
+  const mismatched = pendingRolloverRows(database);
+  expect(() => maintenance.preflightLedgerRolloverFence(receipt.fence.binding)).toThrow(/rollover pending record/i);
+  expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(/rollover pending record/i);
+  expect(pendingRolloverRows(database)).toEqual(mismatched);
+  expect(readRolloverRows(database)).toEqual(before);
+  replace.run(row.payload, sha256Hex(row.payload));
+  expect(pendingRolloverRows(database)).toEqual(intent);
+  expect(readRolloverRows(database)).toEqual(before);
+
+  return row.payload;
+}
+
 /** Replay an old intent against released, unrelated held and absent maintenance fences. */
 export function assertStaleIntentRefusals(
   database: Database,

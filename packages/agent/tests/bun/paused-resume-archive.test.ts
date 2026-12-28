@@ -31,6 +31,9 @@ import {
   assertPendingArtifactDenied,
   assertStaleIntentRefusals,
   readRolloverRows,
+  assertReacquiredRights,
+  pendingRolloverRows,
+  interruptRolloverPublication,
   rolloverStore,
   withRolloverReadBudget,
   withWriterHandoffs,
@@ -169,23 +172,32 @@ function writeLocator(payload: string, digest = sha256Hex(payload)) {
   expect(write.run(payload, digest).changes).toBe(1);
 }
 
-test('paused resume reacquires rights from the exact archived release under active CAS', async () => {
+test('paused resume denies a foreign release decision before reacquiring rights', async () => {
   const paused = await pausedWork();
-  const { successor, ticket } = await rolledOver(paused);
+  const ledger = paused.paused.ledger;
 
+  const operations = ledger.operations.map((op) =>
+    op.kind === 'release' ? { ...op, decided_by: 'foreign-thread' } : op,
+  );
+
+  writeActiveLedger({ ...ledger, operations });
+  expectRefusalWithoutEffects(paused, /released owner provenance differs/u);
+  writeActiveLedger(ledger);
+  expect(resume(paused)).toMatchObject({ status: 'resumed' });
+});
+
+function assertResumedOwner(paused: Paused, successor: CoordinationLedger) {
   expect(resume(paused)).toMatchObject({ status: 'resumed' });
   const host = readPresentSnapshot(store, identity);
 
-  expect(host.ledger.revision).toBe(successor.revision + 1);
-  expect(host.ledger.next_sequence).toBe(successor.next_sequence + 1);
-  expect(host.ledger.tickets).toEqual([
-    expect.objectContaining({
-      status: 'active',
-      sequence: successor.next_sequence,
-      exclusive_resources: ticket.exclusive_resources,
-    }),
-  ]);
-  expect(host.ledger.claims.map((claim) => claim.status)).toEqual(['active']);
+  assertReacquiredRights(host.ledger, successor, firstOf(paused.paused.ledger.tickets, 'paused ticket'));
+}
+
+test('paused resume reacquires rights from the exact archived release under active CAS', async () => {
+  const paused = await pausedWork();
+  const { successor } = await rolledOver(paused);
+
+  assertResumedOwner(paused, successor);
 });
 
 test('paused resume refuses a missing locator for an archived release without effects', async () => {
@@ -282,47 +294,38 @@ test('rollover commits archive, locator and empty successor, and repeats without
   expect(rolloverRows()).toEqual(committed);
 });
 
+test('paused resume reacquires one owner after interrupted publication and connection loss', async () => {
+  const paused = await pausedWork();
+  const { maintenance, receipt } = beginRollover('resume-after-reopen');
+  const head = paused.paused.ledgerVersion;
+  const interrupted = openHostStateDatabase(root, 'authority.db', workspace);
+
+  try {
+    const writer = rolloverStore(interrupted, identity.project_ids);
+
+    await interruptRolloverPublication(interrupted, writer, receipt, head);
+  } finally {
+    closeWorkspaceDatabaseWithAdmission(interrupted);
+  }
+
+  expect(pendingRolloverRows(database)).toHaveLength(1);
+  expect(rolloverRows().archive).toHaveLength(0);
+  expectRefusalWithoutEffects(paused, /maintenance|rollover pending/i);
+  const recovered = maintenance.commitLedgerRollover(receipt, head);
+  await maintenance.releaseMaintenanceFence(receipt);
+  expect(maintenance.commitLedgerRollover(receipt, head)).toEqual(recovered);
+  expect(pendingRolloverRows(database)).toEqual([]);
+  const rows = rolloverRows();
+  expect(rows.archive).toHaveLength(1);
+  expect(rows.locator).toHaveLength(1);
+  assertResumedOwner(paused, readPresentSnapshot(store, identity).ledger);
+});
+
 test('rollover rolls every row back when a write inside the commit fails', async () => {
   const paused = await pausedWork();
   const { maintenance, receipt } = beginRollover('interrupted');
   const head = paused.paused.ledgerVersion;
-  const pending = () => database.query('SELECT * FROM agent_host_ledger_rollover_pending').all();
-  const before = rolloverRows();
-  const racingRelease = maintenance.releaseMaintenanceFence(receipt);
-
-  for (const [name, event] of [
-    ['fault_locator', 'BEFORE INSERT ON agent_host_ledger_archive_locator'],
-    ['fault_ledger', 'BEFORE UPDATE ON agent_host_state'],
-    ['fault_pending', 'BEFORE DELETE ON agent_host_ledger_rollover_pending'],
-  ] as const) {
-    database.exec(`CREATE TEMP TRIGGER ${name} ${event} BEGIN SELECT RAISE(ABORT, '${name}'); END`);
-
-    expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(name);
-    expect(rolloverRows()).toEqual(before);
-    database.exec(`DROP TRIGGER temp.${name}`);
-    expect(pending()).toHaveLength(1);
-  }
-
-  const intent = pending();
-  await expect(racingRelease).rejects.toThrow(/rollover pending/i);
-  expect(JSON.stringify(intent)).not.toContain(receipt.token);
-  await expect(maintenance.releaseMaintenanceFence(receipt)).rejects.toThrow(/rollover pending/i);
-  expect(() => maintenance.consumerMigrationState(receipt, 'baseline', () => {})).toThrow(/rollover pending/i);
-  expect(() => maintenance.commitLedgerRollover({ ...receipt, token: crypto.randomUUID() }, head)).toThrow(/forged/);
-  const row = database.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_rollover_pending').get()!;
-  const changed = row.payload.replace('interrupted', 'different');
-  expect(changed).not.toBe(row.payload);
-  const replace = database.query('UPDATE agent_host_ledger_rollover_pending SET payload=?, digest=?');
-  replace.run(changed, sha256Hex(changed));
-  const mismatched = pending();
-  expect(() => maintenance.preflightLedgerRolloverFence(receipt.fence.binding)).toThrow(/rollover pending record/i);
-  expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(/rollover pending record/i);
-  expect(pending()).toEqual(mismatched);
-  expect(rolloverRows()).toEqual(before);
-  replace.run(row.payload, sha256Hex(row.payload));
-  expect(pending()).toEqual(intent);
-  expect(rolloverRows()).toEqual(before);
-
+  const payload = await interruptRolloverPublication(database, maintenance, receipt, head);
   const reopened = openHostStateDatabase(root, 'authority.db', workspace);
 
   try {
@@ -331,7 +334,7 @@ test('rollover rolls every row back when a write inside the commit fails', async
     const prior = recovery.preflightLedgerRolloverFence(binding);
     const resumed = recovery.acquireLedgerRolloverFence(binding, receipt.token, prior);
     const result = recovery.commitLedgerRollover(resumed, head);
-    expect(pending()).toEqual([]);
+    expect(pendingRolloverRows(database)).toEqual([]);
     const recovered = rolloverRows();
     expect(recovered.archive).toHaveLength(1);
     expect(recovered.locator).toHaveLength(1);
@@ -340,7 +343,7 @@ test('rollover rolls every row back when a write inside the commit fails', async
 
     const gate = reconciliationBinding(paused.paused);
     const denied = () => expectRefusalWithoutEffects(paused, /rollover pending/i);
-    assertStaleIntentRefusals(database, maintenance, receipt, gate, head, row.payload, denied);
+    assertStaleIntentRefusals(database, maintenance, receipt, gate, head, payload, denied);
     await assertPendingArtifactDenied(database, root, identity);
   } finally {
     closeWorkspaceDatabaseWithAdmission(reopened);

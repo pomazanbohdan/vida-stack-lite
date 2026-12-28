@@ -324,6 +324,8 @@ test('archive release provenance validates independently from active contender e
 
     const provenance = validate(archived);
     expect(provenance).toEqual({ prior, oldClaim });
+    const foreign = { ...archived, operations: [{ ...release, decided_by: 'foreign-thread' }] };
+    expect(() => validate(foreign)).toThrow(/released owner provenance differs/u);
     const stopped = { ...archived, operations: [{ ...release, operation_id: 'stopped-source-release-failed' }] };
     expect(() => validate(stopped)).toThrow(/requires writer correction/u);
     expect(() => validate(archived, 'foreign-ticket')).toThrow(
