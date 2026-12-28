@@ -2379,10 +2379,14 @@ function matchesTerminalReadonlyBrief(
   workId: string,
   attempt: number,
 ) {
-  const attempts = /\battempt(?:\s*[:=])?\s*(\d+)(?=[.,;]?(?:\s|$))/gi;
-  const match = attempts.exec(text);
+  const fields = text.split(/[;\r\n]+/).map((field) => field.trim());
+  const attempts = fields.filter((field) => /^attempt(?:\d|\s|[:=])/i.test(field));
 
-  if (match?.[1] !== String(attempt) || attempts.test(text)) return false;
+  if (attempts.length !== 1) return false;
+
+  const match = /^attempt(?:\s*[:=])?\s*(\d+)(?=[.,]?(?:\s|$))/i.exec(attempts[0]!);
+
+  if (match?.[1] !== String(attempt)) return false;
 
   const tokens = new Set(text.match(/[\w.-]+/g));
 
