@@ -45,6 +45,18 @@ export function parseMastraLedgerItem(value: unknown): MastraLedgerItem {
   return parseLedgerItem(value);
 }
 
+function assertPreEnginePreparation(enabled: boolean, state: MastraSessionLedgerState): void {
+  if (
+    !enabled ||
+    state.step_id !== null ||
+    state.items.length !== 0 ||
+    state.completed.length !== 0 ||
+    state.corrective_execution !== undefined ||
+    state.research_wave_exposure !== undefined
+  )
+    throw new Error('Mastra pre-engine preparation journal is invalid');
+}
+
 function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerState {
   if (value.schema !== 'MastraSessionLedger/v1') throw new Error('Mastra session ledger schema is invalid');
 
@@ -69,16 +81,7 @@ function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerSt
     Object.assign(result, { research_wave_exposure: parseExposure(value.research_wave_exposure) });
 
   if (Object.hasOwn(value, 'pre_engine_preparation')) {
-    if (
-      value.pre_engine_preparation !== true ||
-      result.step_id !== null ||
-      result.items.length !== 0 ||
-      result.completed.length !== 0 ||
-      result.corrective_execution !== undefined ||
-      result.research_wave_exposure !== undefined
-    )
-      throw new Error('Mastra pre-engine preparation journal is invalid');
-
+    assertPreEnginePreparation(value.pre_engine_preparation === true, result);
     Object.assign(result, { pre_engine_preparation: true });
   }
 

@@ -1,9 +1,7 @@
 /**
  * Leaf owner for the maintenance-fence contract cluster: the fence binding,
  * fence, receipt and release-authorization/verifier contracts, and their
- * checked parsers. All definitions moved
- * verbatim from mastra-session-ledger.ts (B-E20bz4 SCC-segment leaf
- * extraction) so host-state, the payload boundaries and the continuation
+ * checked parsers. Host-state, the payload boundaries and the continuation
  * cluster can import them without the ledger value edge; the ledger keeps
  * its own fence call sites by importing checkedMaintenanceFence from this
  * module. The maintenance id pattern moved verbatim to the host-state-error
@@ -15,6 +13,7 @@
 import { HostStateError, hashPattern, maintenanceIdPattern } from './host-state-error.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import {
+  hasExactKeys,
   isNumberValue,
   isStringArrayValue as isStringArray,
   isStringValue,
@@ -71,14 +70,34 @@ export interface MaintenanceReleaseVerifier {
   readonly verifyAcquisition?: (binding: MaintenanceFenceBinding, prior: MaintenanceFence | null) => void;
 }
 
+const bindingKeys = [
+  'schema',
+  'project_ids',
+  'operation_id',
+  'manifest_digest',
+  'request_digest',
+  'bindings_digest',
+  'closure_digest',
+  'bundle_digest',
+] as const;
+
+const fenceKeys = ['schema', 'workspace_id', 'revision', 'generation', 'status', 'binding', 'token_digest'] as const;
+
+function isFenceDigest(value: unknown): value is string {
+  return isStringValue(value) && hashPattern.test(value);
+}
+
+function isFenceCounter(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
 function assertMaintenanceBinding(value: unknown): asserts value is MaintenanceFenceBinding {
-  requireFence(isRecord(value), 'maintenance binding invalid');
+  requireFence(hasExactKeys(value, bindingKeys), 'maintenance binding invalid');
   const candidate = value;
   const projectIds: unknown = candidate.project_ids;
 
   requireFence(
-    Object.keys(candidate).length === 8 &&
-      candidate.schema === 'MaintenanceFenceBinding/v1' &&
+    candidate.schema === 'MaintenanceFenceBinding/v1' &&
       isStringArray(projectIds) &&
       projectIds.length > 0 &&
       projectIds.every((id) => maintenanceIdPattern.test(id)) &&
@@ -91,7 +110,7 @@ function assertMaintenanceBinding(value: unknown): asserts value is MaintenanceF
         candidate.bindings_digest,
         candidate.closure_digest,
         candidate.bundle_digest,
-      ].every((digest) => isStringValue(digest) && hashPattern.test(digest)),
+      ].every(isFenceDigest),
     'maintenance binding invalid',
   );
 }
@@ -108,19 +127,15 @@ function assertMaintenanceFence(value: unknown): asserts value is MaintenanceFen
 
   checkedMaintenanceBinding(fence.binding);
   requireFence(
-    Object.keys(fence).length === 7 &&
+    hasExactKeys(fence, fenceKeys) &&
       fence.schema === 'MaintenanceFence/v1' &&
-      isStringValue(fence.workspace_id) &&
-      hashPattern.test(fence.workspace_id) &&
+      isFenceDigest(fence.workspace_id) &&
       isNumberValue(fence.revision) &&
-      Number.isSafeInteger(fence.revision) &&
-      fence.revision > 0 &&
+      isFenceCounter(fence.revision) &&
       isNumberValue(fence.generation) &&
-      Number.isSafeInteger(fence.generation) &&
-      fence.generation > 0 &&
+      isFenceCounter(fence.generation) &&
       (fence.status === 'held' || fence.status === 'released') &&
-      isStringValue(fence.token_digest) &&
-      hashPattern.test(fence.token_digest),
+      isFenceDigest(fence.token_digest),
     'maintenance fence invalid',
   );
 }

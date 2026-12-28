@@ -11,6 +11,7 @@ import {
 } from '../src/config/host-ledger-rollover-schema.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import {
+  checkedMaintenanceFence,
   HostStateStore,
   initializeHostDatabaseSchema,
   type MaintenanceFenceBinding,
@@ -406,6 +407,23 @@ test('rollover fence preflight is null and acquisition creates the first fence w
       binding,
     });
     expect(store.readMaintenanceFence()).toEqual(receipt.fence);
+    const { token_digest, ...fields } = receipt.fence;
+    const { operation_id, ...bindingFields } = binding;
+    const inheritedToken = { ...fields, extra: true };
+    const inheritedOperation = { ...bindingFields, extra: true };
+    Object.setPrototypeOf(inheritedToken, { token_digest });
+    Object.setPrototypeOf(inheritedOperation, { operation_id });
+    expect(() => checkedMaintenanceFence(inheritedToken)).toThrow('maintenance fence invalid');
+    expect(() => checkedMaintenanceFence({ ...receipt.fence, binding: inheritedOperation })).toThrow(
+      'maintenance binding invalid',
+    );
+
+    for (const key of ['revision', 'generation'])
+      for (const counter of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1'])
+        expect(() => checkedMaintenanceFence({ ...receipt.fence, [key]: counter })).toThrow(
+          'maintenance fence invalid',
+        );
+
     expect(protectedRows(database).state).toEqual(before.state);
     expect(database.inTransaction).toBe(false);
   });
