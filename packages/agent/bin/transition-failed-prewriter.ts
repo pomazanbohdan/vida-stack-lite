@@ -15,7 +15,7 @@ import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
 import { validateFailedPrewriterRecoveryBasis } from '../src/orchestration/failed-prewriter-recovery.ts';
 import { validateFailedPrewriterTransitionRequest } from '../src/orchestration/failed-prewriter-transition.ts';
 import { verifyFailedPrewriterCurrent } from './recover-failed-prewriter-owner.ts';
-import { isRecoveryWorkIdentity } from './recovery-request-fields.ts';
+import { isRecoveryText, isRecoveryWorkIdentity } from './recovery-request-fields.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 /** @type {(condition: unknown, message: string) => asserts condition} */
@@ -127,9 +127,7 @@ function transitionInput(value: unknown, inspecting: boolean): TransitionInput {
     Object.keys(value).sort().join(',') === fields &&
       value.schema === 'FailedPrewriterTransitionInput/v1' &&
       isRecoveryWorkIdentity(value.identity) &&
-      isStringValue(value.nativeSessionHandle) &&
-      value.nativeSessionHandle.length > 0 &&
-      value.nativeSessionHandle.length <= 256 &&
+      isRecoveryText(value.nativeSessionHandle, 256) &&
       isStringValue(value.recovery_id) &&
       isNumberValue(value.attempt) &&
       Number.isSafeInteger(value.attempt) &&

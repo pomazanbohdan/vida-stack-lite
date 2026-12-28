@@ -4,11 +4,12 @@ import {
   openCliWorkspaceDatabase,
   assertCliWorkspaceDatabaseFile,
 } from './workspace-database-cli.ts';
-import path from 'node:path';
 import {
   hasExpectedRecoveryEnvelopeKeys,
   hasRecoveryApplyVersions,
-  isRecoveryWorkIdentity,
+  hasRecoveryOwner,
+  isRecoveryText,
+  parseRecoveryArguments,
 } from './recovery-request-fields.ts';
 import { cliErrorResult } from './cli-metadata.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
@@ -26,7 +27,6 @@ import type {
   ExpiredIssuedSourceReportRecoveryState,
 } from '../src/orchestration/expired-issued-source-report-recovery.ts';
 import type { WorkIdentity } from '../src/host-state.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type RecoveryBase = {
   readonly schema: 'IssuedSourceReportRecoveryRequest/v1';
@@ -64,40 +64,28 @@ function same(left: unknown, right: unknown): boolean {
   return canonicalJsonDigest(left) === canonicalJsonDigest(right);
 }
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+function isRecoveryReportPath(reportPath: CanonicalJsonObject[string] | undefined): boolean {
+  return (
+    isRecoveryText(reportPath, 512) &&
+    !reportPath.includes('\\') &&
+    !reportPath.startsWith('/') &&
+    !/^[A-Za-z]:/.test(reportPath) &&
+    reportPath.split('/').every((part: string) => part.length > 0 && part !== '.' && part !== '..')
+  );
 }
 
 function hasRecoveryBaseFields(value: CanonicalJsonObject): value is CanonicalJsonObject & RecoveryBase {
   return (
     value.schema === 'IssuedSourceReportRecoveryRequest/v1' &&
-    Number.isSafeInteger(value.attempt) &&
-    Number(value.attempt) > 0 &&
-    isRecoveryWorkIdentity(value.identity) &&
-    isStringValue(value.actionId) &&
-    value.actionId.length > 0 &&
-    value.actionId.length <= 256 &&
-    isStringValue(value.issueId) &&
-    value.issueId.length > 0 &&
-    value.issueId.length <= 256 &&
-    isStringValue(value.hostAttemptId) &&
-    value.hostAttemptId.length > 0 &&
-    value.hostAttemptId.length <= 256 &&
-    isStringValue(value.nativeSessionHandle) &&
-    value.nativeSessionHandle.length > 0 &&
-    value.nativeSessionHandle.length <= 256 &&
+    hasRecoveryOwner(value) &&
+    isRecoveryText(value.actionId, 256) &&
+    isRecoveryText(value.issueId, 256) &&
+    isRecoveryText(value.hostAttemptId, 256) &&
+    isRecoveryText(value.nativeSessionHandle, 256) &&
     Number.isSafeInteger(value.leaseGeneration) &&
     Number(value.leaseGeneration) >= 0 &&
-    isStringValue(value.reportPath) &&
-    value.reportPath.length > 0 &&
-    value.reportPath.length <= 512 &&
-    !value.reportPath.includes('\\') &&
-    !value.reportPath.startsWith('/') &&
-    !/^[A-Za-z]:/.test(value.reportPath) &&
-    value.reportPath.split('/').every((part: string) => part.length > 0 && part !== '.' && part !== '..') &&
-    isStringValue(value.decisionPointer) &&
-    value.decisionPointer.length > 0 &&
-    value.decisionPointer.length <= 2048
+    isRecoveryReportPath(value.reportPath) &&
+    isRecoveryText(value.decisionPointer, 2048)
   );
 }
 
@@ -112,18 +100,7 @@ function parseRecoveryRequest(value: unknown, mode: 'inspect' | 'apply'): Recove
     'request shape or owner invalid',
   );
 
-  const base: RecoveryBase = {
-    schema: value.schema,
-    identity: value.identity,
-    attempt: value.attempt,
-    actionId: value.actionId,
-    issueId: value.issueId,
-    hostAttemptId: value.hostAttemptId,
-    nativeSessionHandle: value.nativeSessionHandle,
-    leaseGeneration: value.leaseGeneration,
-    reportPath: value.reportPath,
-    decisionPointer: value.decisionPointer,
-  };
+  const base = recoveryRequestEnvelope(value);
 
   if (mode === 'inspect') return base;
   requireRecovery(hasRecoveryApplyVersions(value), 'expected Host and Journal versions invalid');
@@ -137,7 +114,7 @@ function parseRecoveryRequest(value: unknown, mode: 'inspect' | 'apply'): Recove
   };
 }
 
-function recoveryRequestEnvelope(request: RecoveryRequest): RecoveryBase {
+function recoveryRequestEnvelope(request: RecoveryBase): RecoveryBase {
   return {
     schema: request.schema,
     identity: request.identity,
@@ -152,30 +129,24 @@ function recoveryRequestEnvelope(request: RecoveryRequest): RecoveryBase {
   };
 }
 
-export function recoverIssuedSourceReport(args: readonly string[]) {
-  requireRecovery(args.length === 6, 'mode, root and request are required');
-  const values = new Map<string, string>();
-
-  for (let index = 0; index < args.length; index += 2) {
-    const key = args[index];
-    const value = args[index + 1];
-    requireRecovery(
-      isStringValue(key) && isStringValue(value) && value.length > 0 && !values.has(key),
-      'arguments invalid',
-    );
-    values.set(key, value);
-  }
-
+function recoverySnapshot(store: ReturnType<typeof createCliHostStateStore>, request: RecoveryBase) {
+  const captured = store.readWorkSessionSnapshot(request.identity, request.attempt);
+  const host = captured.host;
+  const journal = captured.journal;
   requireRecovery(
-    [...values.keys()].sort(compareText).join(',') === '--mode,--project-root,--request',
-    'argument set invalid',
+    host.work !== null &&
+      host.work.lease !== null &&
+      host.ledger !== null &&
+      journal !== null &&
+      journal.state.source_scope != null,
+    'original work or journal Source scope unavailable',
   );
-  const mode = values.get('--mode');
-  const root = values.get('--project-root');
-  const requestPath = values.get('--request');
-  requireRecovery(mode === 'inspect' || mode === 'apply', 'mode invalid');
-  requireRecovery(root !== undefined && path.isAbsolute(root), 'project root invalid');
-  requireRecovery(requestPath !== undefined, 'request path invalid');
+
+  return { host, journal };
+}
+
+export function recoverIssuedSourceReport(args: readonly string[]) {
+  const { mode, root, requestPath } = parseRecoveryArguments(args, requireRecovery);
   const access = requireSafeRepositoryAccess(root);
   const bytes = access.readBytes(requestPath, 'issued Source report recovery request');
   requireRecovery(bytes.length > 0 && bytes.length <= 32768, 'request exceeds bound');
@@ -206,17 +177,7 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
 
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
-    const captured = store.readWorkSessionSnapshot(request.identity, request.attempt);
-    const host = captured.host;
-    const journal = captured.journal;
-    requireRecovery(
-      host.work !== null &&
-        host.work.lease !== null &&
-        host.ledger !== null &&
-        journal !== null &&
-        journal.state.source_scope != null,
-      'original work or journal Source scope unavailable',
-    );
+    const { host, journal } = recoverySnapshot(store, request);
 
     const sourceRoot = resolveCurrentTaskSourceFileRoot({
       store,
@@ -239,19 +200,22 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
     ) => {
       const work = state.host.work;
       requireRecovery(work !== null, 'recovery Work unavailable');
+      const mismatch = 'current configuration, Source scope, or report artifact differs';
+      requireRecovery(runtimeConfigDigest(loadRuntimeConfig(root)) === work.binding.config_digest, mismatch);
+      const scope = state.journal.state.source_scope;
+      requireRecovery(scope != null, mismatch);
+      const currentScope = parseScopedSourceSnapshot(scope);
       requireRecovery(
-        runtimeConfigDigest(loadRuntimeConfig(root)) === work.binding.config_digest &&
-          state.journal.state.source_scope != null &&
-          same(parseScopedSourceSnapshot(state.journal.state.source_scope).digest, priorScope.digest) &&
+        same(currentScope.digest, priorScope.digest) &&
           same(
             snapshotDeclaredSources(
               sourceAccess,
-              parseScopedSourceSnapshot(state.journal.state.source_scope).entries.map((entry) => entry.path),
+              currentScope.entries.map((entry) => entry.path),
             ).digest,
             sourceScope.digest,
           ) &&
           same(JSON.parse(access.readBytes(request.reportPath, 'report stability').toString('utf8')), report),
-        'current configuration, Source scope, or report artifact differs',
+        mismatch,
       );
 
       return {
@@ -299,10 +263,10 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
         throw Error('issued Source report recovery: expected Host and Journal versions invalid');
       const applyRequest = request;
       requireRecovery(
-        same(applyRequest.expectedWork, captured.host.workVersion) &&
-          same(applyRequest.expectedLedger, captured.host.ledgerVersion) &&
+        same(applyRequest.expectedWork, host.workVersion) &&
+          same(applyRequest.expectedLedger, host.ledgerVersion) &&
           same(applyRequest.expectedJournal, journal.version) &&
-          applyRequest.expectedMaintenanceGeneration === captured.host.maintenanceGeneration,
+          applyRequest.expectedMaintenanceGeneration === host.maintenanceGeneration,
         'expected Host or Journal versions differ',
       );
       // The retained Host attempt must already hold the unmarked native outcome;

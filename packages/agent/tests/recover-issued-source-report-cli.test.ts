@@ -123,6 +123,8 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
 
 const refused = [
   { extra: 1 },
+  { attempt: 0 },
+  { nativeSessionHandle: 's'.repeat(257) },
   { identity: { ...identity, extra: 1 } },
   { identity: { repository_id: 'repo', project_ids: ['agent'], work_id: 'work' } },
   { identity: { ...identity, project_ids: [1] } },
@@ -139,6 +141,16 @@ test('both recovery commands refuse the same malformed identity and version fiel
 
   try {
     for (const { recover, base } of commands) {
+      const prefix =
+        recover === recoverIssuedSourceReport ? 'issued Source report recovery' : 'failed prewriter owner recovery';
+
+      expect(() => recover(['--mode', 'apply', '--mode', 'inspect', '--request', 'request.json'])).toThrow(
+        prefix + ': arguments invalid',
+      );
+      expect(() => recover(['--mode', 'status', '--project-root', root, '--request', 'request.json'])).toThrow(
+        prefix + ': mode invalid',
+      );
+
       for (const change of refused) {
         const bytes = JSON.stringify({ ...base, ...applyVersions, ...change });
         const file = path.join(root, 'request.json');

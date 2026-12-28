@@ -4,11 +4,12 @@ import {
   openCliWorkspaceDatabase,
   assertCliWorkspaceDatabaseFile,
 } from './workspace-database-cli.ts';
-import path from 'node:path';
 import {
   hasExpectedRecoveryEnvelopeKeys,
   hasRecoveryApplyVersions,
-  isRecoveryWorkIdentity,
+  hasRecoveryOwner,
+  isRecoveryText,
+  parseRecoveryArguments,
 } from './recovery-request-fields.ts';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
 import type { CanonicalJsonObject } from '../src/contracts/canonical-json-core.ts';
@@ -34,7 +35,6 @@ import { buildSessionBridgeRequest, sessionBridgeRunId } from '../src/orchestrat
 import { configuredContextForStage } from '../src/orchestration/configured-context.ts';
 import { createSessionActionProjector } from '../src/orchestration/session-handoff.ts';
 import { parseWorkItemSelection } from './continue-initial-source.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type RecoveryBase = {
   readonly schema: 'FailedPrewriterOwnerRecoveryRequest/v1';
@@ -63,19 +63,11 @@ function same(left: unknown, right: unknown): boolean {
   return canonicalJsonDigest(left) === canonicalJsonDigest(right);
 }
 
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 function hasRecoveryBaseFields(value: CanonicalJsonObject): value is CanonicalJsonObject & RecoveryBase {
   return (
     value.schema === 'FailedPrewriterOwnerRecoveryRequest/v1' &&
-    Number.isSafeInteger(value.attempt) &&
-    Number(value.attempt) > 0 &&
-    isRecoveryWorkIdentity(value.identity) &&
-    isStringValue(value.nativeSessionHandle) &&
-    value.nativeSessionHandle.length > 0 &&
-    value.nativeSessionHandle.length <= 256
+    hasRecoveryOwner(value) &&
+    isRecoveryText(value.nativeSessionHandle, 256)
   );
 }
 
@@ -266,29 +258,7 @@ export function verifyFailedPrewriterCurrent(
 }
 
 export function recoverFailedPrewriterOwner(args: readonly string[]) {
-  requireRecovery(args.length === 6, 'mode, root and request are required');
-  const values = new Map<string, string>();
-
-  for (let index = 0; index < args.length; index += 2) {
-    const key = args[index];
-    const value = args[index + 1];
-    requireRecovery(
-      isStringValue(key) && isStringValue(value) && value.length > 0 && !values.has(key),
-      'arguments invalid',
-    );
-    values.set(key, value);
-  }
-
-  requireRecovery(
-    [...values.keys()].sort(compareText).join(',') === '--mode,--project-root,--request',
-    'argument set invalid',
-  );
-  const mode = values.get('--mode');
-  const root = values.get('--project-root');
-  const requestPath = values.get('--request');
-  requireRecovery(mode === 'inspect' || mode === 'apply', 'mode invalid');
-  requireRecovery(root !== undefined && path.isAbsolute(root), 'project root invalid');
-  requireRecovery(requestPath !== undefined, 'request path invalid');
+  const { mode, root, requestPath } = parseRecoveryArguments(args, requireRecovery);
   const access = requireSafeRepositoryAccess(root);
   const bytes = access.readBytes(requestPath, 'failed prewriter owner recovery request');
   requireRecovery(bytes.length > 0 && bytes.length <= 32768, 'request exceeds bound');
