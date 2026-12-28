@@ -115,6 +115,13 @@ Keep both lockfiles unchanged. SDK declarations require the package's
 
 From `packages/agent`, use `bun run test` or `bun run test:targeted ./tests/...`.
 
+`bun run test:targeted tests/automatic-work-correction.test.ts` uses up to
+three workers for this single file. Each case must pass exactly once across
+the shard reports. Failed runs print the directory containing the reports.
+Set `VIDA_TEST_JOBS=1` for a single process and live output. Filters, Bun
+options, multi-file selections and evidence collection keep their existing
+execution paths.
+
 For a slow suite, run `bun run test:parallel ./tests/run-entrypoint-recovery.test.ts`.
 Supply one or more distinct files from the full gate. Filters, flags, excluded
 files and partial canary pairs are rejected. The runner uses the full gate's

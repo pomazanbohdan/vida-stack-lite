@@ -1,6 +1,6 @@
-import { skipCopiedBundleRecovery } from './gate-isolation.js';
-import { readFileSync } from 'node:fs';
-import { availableParallelism, freemem } from 'node:os';
+import { correctionSuite, skipCopiedBundleRecovery } from './gate-isolation.js';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { availableParallelism, freemem, tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   type GateUnit,
@@ -21,7 +21,7 @@ const stagedSuites = [
   retargetSuite,
   rebindSuite,
   'tests/stopped-source-capture.test.ts',
-  'tests/automatic-work-correction.test.ts',
+  correctionSuite,
   'tests/bun/historical-corrective-rebind.test.ts',
   'tests/bun/persistent-session-handoff.test.ts',
   'tests/run-entrypoint-mutation.test.ts',
@@ -139,6 +139,42 @@ export async function runTaskQueue<T>(
   for (const result of results) if (result.status === 'rejected') throw result.reason;
 }
 
+async function runTaskUnits(root: string, file: string, directory: string, capacity: number, targeted = false) {
+  const units = taskUnits(root, file, capacity);
+  const jobs = Math.min(units.length, capacity);
+
+  await runTaskQueue(units, jobs, async (unit, index) => {
+    const report = path.join(directory, index + '.xml');
+    const { code } = await runUnit(unit, report, directory, 5000);
+
+    if (targeted) process.stdout.write(readFileSync(report + '.out.log'));
+    console.error(readFileSync(report + '.log', 'utf8'));
+
+    if (code !== 0) throw new Error((targeted ? 'Targeted' : 'Staged') + ' shard failed: ' + file + ' ' + unit.shard);
+  });
+}
+
+export async function runTargetedCorrection(root: string) {
+  const jobs = taskShardJobs('packages/agent/' + correctionSuite, process.env.VIDA_TEST_JOBS);
+
+  if (jobs === 1) return false;
+  const directory = mkdtempSync(path.join(tmpdir(), 'vida-correction-'));
+
+  try {
+    await runTaskUnits(root, correctionSuite, directory, jobs, true);
+    const reports = taskShardReports(root, directory, correctionSuite, jobs);
+    const { totals } = validateTaskShards(correctionSuite, reports);
+    console.log(`test:targeted: ${totals.passed} passed across ${reports.length} shards on ${jobs} workers`);
+  } catch (error) {
+    console.error('Correction reports retained in ' + directory);
+    throw error;
+  }
+
+  rmSync(directory, { recursive: true, force: true });
+
+  return true;
+}
+
 if (import.meta.main) {
   const [, , directory, requested] = process.argv;
 
@@ -146,14 +182,5 @@ if (import.meta.main) {
 
   const file = isolatedTaskSuite(process.env.VIDA_ISOLATED_TEST_FILE);
   const capacity = taskShardJobs('packages/agent/' + file, requested, process.env.VIDA_RETAINED_PAIR_FIXTURE);
-  const units = taskUnits(process.cwd(), file, capacity);
-  const jobs = Math.min(units.length, capacity);
-
-  await runTaskQueue(units, jobs, async (unit, index) => {
-    const report = path.join(directory, index + '.xml');
-    const { code } = await runUnit(unit, report, directory, 5000);
-    console.error(readFileSync(report + '.log', 'utf8'));
-
-    if (code !== 0) throw new Error('Staged shard failed: ' + file + ' ' + unit.shard);
-  });
+  await runTaskUnits(process.cwd(), file, directory, capacity);
 }

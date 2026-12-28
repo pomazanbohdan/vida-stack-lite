@@ -36,6 +36,26 @@ export const interferenceCanaryPair = [
   'tests/runtime-config-rebind-delivery.test.ts',
 ];
 
+export const correctionSuite = 'tests/automatic-work-correction.test.ts';
+
+export function targetedCorrection(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  selected = selectedGateFiles(args),
+) {
+  if (args.length !== 1 || selected?.[0] !== correctionSuite) return false;
+
+  return (
+    !env.VIDA_ISOLATED_TEST_FILE &&
+    !env.VIDA_RETAINED_PAIR_FIXTURE &&
+    !env.AGENT_RUNTIME_MUTATION_PART &&
+    !env.AGENT_RUNTIME_V8_COVERAGE &&
+    !env.AGENT_RUNTIME_NATIVE_COVERAGE_MAIN &&
+    !env.VIDA_BUN_COVERAGE_RUN_ID &&
+    !env.VIDA_BUN_COVERAGE_CLI_LAUNCH
+  );
+}
+
 export type IsolationGroupKind = 'canary-pair' | 'isolated-file' | 'shared-pool';
 
 export type IsolationGroup = {
@@ -198,6 +218,12 @@ async function main(): Promise<void> {
 
   if (gate === 'targeted' && !plan) {
     if (files[0] !== '--help' && files[0] !== '-h') await prepareGateInputs(selected);
+
+    if (targetedCorrection(files, process.env, selected)) {
+      const { runTargetedCorrection } = await import('./task-shards.js');
+
+      if (await runTargetedCorrection(packageRoot)) return;
+    }
 
     const child = Bun.spawn([process.execPath, 'test', ...files], {
       cwd: packageRoot,

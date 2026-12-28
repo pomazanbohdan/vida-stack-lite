@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { interferenceCanaryPair, selectedGateFiles, targetedIsolationPlan } from '../tooling/gate-isolation.js';
+import {
+  interferenceCanaryPair,
+  selectedGateFiles,
+  targetedIsolationPlan,
+  targetedCorrection,
+} from '../tooling/gate-isolation.js';
 import { focusedGateFiles } from '../tooling/gate-focused.js';
 import { requireReusedCases } from '../tooling/task-proof.js';
 import {
@@ -303,6 +308,31 @@ test('staged rebind splits profile cases from the complement without splitting t
   expect(parallelPlan(interferenceCanaryPair, readShardPlan())).toMatchObject([
     { files: interferenceCanaryPair, ordered: true },
   ]);
+});
+
+test('targeted correction shares shards only for one whole file outside evidence collection', () => {
+  const file = './tests/automatic-work-correction.test.ts';
+  expect(targetedCorrection([file], {})).toBe(true);
+
+  for (const extra of [
+    ['-t', 'test'],
+    ['--reporter=junit', '--reporter-outfile=out.xml'],
+    ['tests/gate-parallel.test.ts'],
+    ['--randomize'],
+  ])
+    expect(targetedCorrection([file, ...extra], {})).toBe(false);
+
+  for (const key of [
+    'VIDA_ISOLATED_TEST_FILE',
+    'VIDA_RETAINED_PAIR_FIXTURE',
+    'AGENT_RUNTIME_MUTATION_PART',
+    'AGENT_RUNTIME_V8_COVERAGE',
+    'AGENT_RUNTIME_NATIVE_COVERAGE_MAIN',
+    'VIDA_BUN_COVERAGE_RUN_ID',
+    'VIDA_BUN_COVERAGE_CLI_LAUNCH',
+  ])
+    expect(targetedCorrection([file], { [key]: '1' })).toBe(false);
+  expect(targetedCorrection(['tests/gate-parallel.test.ts'], {})).toBe(false);
 });
 
 test('staged capture counts each passed case once and requires the reused case across reports', () => {
