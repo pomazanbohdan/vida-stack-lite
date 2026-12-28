@@ -1,4 +1,4 @@
-import { expect } from 'bun:test';
+import { expect, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -83,6 +83,35 @@ const checkPolicyProposal = async () => {
       );
 
       expect(prepared.status).toBe('prepared');
+
+      const policy = await import('../../src/orchestration/source-preflight-operations.ts');
+      const evaluate = policy.evaluateTaskSourceMutationPolicy;
+      const readRows = nativeDatabaseSnapshotReader(initialSourceHostDatabase(fixture));
+      const beforeDrift = readRows();
+
+      const boundary = spyOn(policy, 'evaluateTaskSourceMutationPolicy').mockImplementationOnce(async (input) => {
+        const bytes = input.context.preparations[0]?.bytes;
+
+        if (!bytes?.length) throw new Error('Missing TaskSource preparation bytes');
+        const check = input.context.assertCurrent;
+
+        const assertCurrent = async () => {
+          bytes[0] = bytes[0]! ^ 1;
+          await check();
+        };
+
+        return evaluate({ ...input, context: { ...input.context, assertCurrent } });
+      });
+
+      try {
+        await expect(host.issueTaskSourceBindingOperation({ request, identity: fixture.identity })).rejects.toThrow(
+          'task-source policy inputs changed during asynchronous evaluation',
+        );
+        expect(boundary).toHaveBeenCalledTimes(1);
+        expect(readRows()).toEqual(beforeDrift);
+      } finally {
+        boundary.mockRestore();
+      }
 
       const issued = await expectAsyncReturned(() =>
         host.issueTaskSourceBindingOperation({ request, identity: fixture.identity }),

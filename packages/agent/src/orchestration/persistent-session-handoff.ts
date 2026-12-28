@@ -267,6 +267,46 @@ function capturePolicyEvidence(
   return { taskPacket, planningJournal, scopeBytes, acceptanceBytes, preparations };
 }
 
+type PolicyEvidence = ReturnType<typeof capturePolicyEvidence> &
+  Pick<SourceWritePreflightContext, 'hostSnapshot' | 'journal' | 'config' | 'projectContext' | 'successorReceipt'> & {
+    continuation: ReturnType<typeof sourcePreflightContinuation>;
+  };
+
+function policyJournalDigests({ journal, planningJournal }: PolicyEvidence): string {
+  return canonicalJsonDigest(journal) + ':' + canonicalJsonDigest(planningJournal);
+}
+
+function samePolicyState(current: PolicyEvidence, initial: PolicyEvidence): boolean {
+  return (
+    canonicalJsonDigest(current.hostSnapshot) === canonicalJsonDigest(initial.hostSnapshot) &&
+    policyJournalDigests(current) === policyJournalDigests(initial) &&
+    runtimeConfigDigest(current.config) === runtimeConfigDigest(initial.config) &&
+    canonicalJsonDigest(current.projectContext) === canonicalJsonDigest(initial.projectContext) &&
+    canonicalJsonDigest(current.taskPacket) === canonicalJsonDigest(initial.taskPacket) &&
+    sourcePreflightContinuationDigest(current.continuation) === sourcePreflightContinuationDigest(initial.continuation)
+  );
+}
+
+function sameSuccessorReceipt(current: PolicyEvidence, initial: PolicyEvidence): boolean {
+  return (
+    canonicalJsonDigest(current.successorReceipt ?? null) === canonicalJsonDigest(initial.successorReceipt ?? null)
+  );
+}
+
+function preparationDigest(evidence: PolicyEvidence, key: 'sha256' | 'digest'): string {
+  return canonicalJsonDigest(
+    evidence.preparations.map(({ reference, bytes }) => ({ reference, [key]: sha256Hex(bytes) })),
+  );
+}
+
+function samePolicyArtifacts(current: PolicyEvidence, initial: PolicyEvidence, key: 'sha256' | 'digest'): boolean {
+  return (
+    current.scopeBytes.equals(initial.scopeBytes) &&
+    current.acceptanceBytes.equals(initial.acceptanceBytes) &&
+    preparationDigest(current, key) === preparationDigest(initial, key)
+  );
+}
+
 function sourceWritePreflightResolver(
   repositoryRoot: string,
   getStore: () => HostStateStore,
@@ -414,34 +454,13 @@ function sourceWritePreflightResolver(
     const assertCurrent = async (): Promise<void> => {
       const current = readEvidence(request);
 
-      if (
-        canonicalJsonDigest(current.hostSnapshot) !== canonicalJsonDigest(initial.hostSnapshot) ||
-        [canonicalJsonDigest(current.journal), canonicalJsonDigest(current.planningJournal)].join(':') !==
-          [canonicalJsonDigest(initial.journal), canonicalJsonDigest(initial.planningJournal)].join(':') ||
-        runtimeConfigDigest(current.config) !== runtimeConfigDigest(initial.config) ||
-        canonicalJsonDigest(current.projectContext) !== canonicalJsonDigest(initial.projectContext) ||
-        canonicalJsonDigest(current.taskPacket) !== canonicalJsonDigest(initial.taskPacket) ||
-        sourcePreflightContinuationDigest(current.continuation) !==
-          sourcePreflightContinuationDigest(initial.continuation) ||
-        canonicalJsonDigest(current.successorReceipt ?? null) !==
-          canonicalJsonDigest(initial.successorReceipt ?? null) ||
-        !current.scopeBytes.equals(initial.scopeBytes) ||
-        !current.acceptanceBytes.equals(initial.acceptanceBytes) ||
-        canonicalJsonDigest(
-          current.preparations.map(({ reference, bytes }) => ({
-            reference,
-            sha256: sha256Hex(bytes),
-          })),
-        ) !==
-          canonicalJsonDigest(
-            initial.preparations.map(({ reference, bytes }) => ({
-              reference,
-              sha256: sha256Hex(bytes),
-            })),
-          ) ||
-        current.localAuthorizationSha256 !== initial.localAuthorizationSha256
-      )
-        throw new Error('Source preflight inputs changed during configured policy evaluation');
+      requireState(
+        samePolicyState(current, initial) &&
+          sameSuccessorReceipt(current, initial) &&
+          samePolicyArtifacts(current, initial, 'sha256') &&
+          current.localAuthorizationSha256 === initial.localAuthorizationSha256,
+        'Source preflight inputs changed during configured policy evaluation',
+      );
     };
 
     return {
@@ -653,30 +672,9 @@ function taskSourceMutationPolicyResolver(
     const assertCurrent = async (): Promise<void> => {
       const current = readEvidence(request, identity, attempt);
       requireState(
-        canonicalJsonDigest(current.hostSnapshot) === canonicalJsonDigest(initial.hostSnapshot) &&
-          [canonicalJsonDigest(current.journal), canonicalJsonDigest(current.planningJournal)].join(':') ===
-            [canonicalJsonDigest(initial.journal), canonicalJsonDigest(initial.planningJournal)].join(':') &&
-          runtimeConfigDigest(current.config) === runtimeConfigDigest(initial.config) &&
-          canonicalJsonDigest(current.projectContext) === canonicalJsonDigest(initial.projectContext) &&
-          canonicalJsonDigest(current.taskPacket) === canonicalJsonDigest(initial.taskPacket) &&
-          sourcePreflightContinuationDigest(current.continuation) ===
-            sourcePreflightContinuationDigest(initial.continuation) &&
-          current.scopeBytes.equals(initial.scopeBytes) &&
-          current.acceptanceBytes.equals(initial.acceptanceBytes) &&
-          canonicalJsonDigest(
-            current.preparations.map(({ reference, bytes }) => ({
-              reference,
-              digest: sha256Hex(bytes),
-            })),
-          ) ===
-            canonicalJsonDigest(
-              initial.preparations.map(({ reference, bytes }) => ({
-                reference,
-                digest: sha256Hex(bytes),
-              })),
-            ) &&
-          canonicalJsonDigest(current.successorReceipt ?? null) ===
-            canonicalJsonDigest(initial.successorReceipt ?? null) &&
+        samePolicyState(current, initial) &&
+          samePolicyArtifacts(current, initial, 'digest') &&
+          sameSuccessorReceipt(current, initial) &&
           current.sourceAuthorizationSha256 === initial.sourceAuthorizationSha256,
         'task-source policy inputs changed during asynchronous evaluation',
       );
