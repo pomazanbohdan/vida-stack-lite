@@ -65,8 +65,15 @@ for (const [status, history] of [
     await archiveTerminalOwner(subject.f.root, subject.request.identity, 'terminal-release.json');
     const archived = subject.snapshot();
     await replay(subject, archived);
-    const changed = { ...record(inspected.request), userRequestPointer: 'fixture:substituted-request' };
-    subject.f.put('terminal-release.json', json(changed));
+
+    const request = record(inspected.request),
+      inspection = record(request.inspection),
+      expectedLedger = { ...record(inspection.expectedLedger), revision: 999 };
+
+    subject.f.put('terminal-release.json', json({ ...request, inspection: { ...inspection, expectedLedger } }));
+    await assert.rejects(run(subject.args('apply')), /archived request differs/);
+    expect(subject.snapshot()).toEqual(archived);
+    subject.f.put('terminal-release.json', json({ ...request, userRequestPointer: 'fixture:substituted-request' }));
     await assert.rejects(run(subject.args('apply')));
     expect(subject.snapshot()).toEqual(archived);
   });
@@ -243,18 +250,14 @@ test('readonly terminal binds evidence bytes, owner generation and fresh CAS bef
     request = record(inspected.request);
 
   const inspection = record(request.inspection);
-  subject.f.put('terminal-release.json', json({ ...request, inspection: { ...inspection, ownerGeneration: 999 } }));
-  await assert.rejects(run(subject.args('apply')));
-  expect(subject.snapshot()).toEqual(before);
-  subject.f.put(
-    'terminal-release.json',
-    json({
-      ...request,
-      inspection: { ...inspection, expectedLedger: { ...record(inspection.expectedLedger), revision: 999 } },
-    }),
-  );
-  await assert.rejects(run(subject.args('apply')));
-  expect(subject.snapshot()).toEqual(before);
+  const expectedLedger = { ...record(inspection.expectedLedger), revision: 999 };
+
+  for (const patch of [{ ownerGeneration: 999 }, { expectedLedger }]) {
+    subject.f.put('terminal-release.json', json({ ...request, inspection: { ...inspection, ...patch } }));
+    await assert.rejects(run(subject.args('apply')), /fresh CAS binding changed/);
+    expect(subject.snapshot()).toEqual(before);
+  }
+
   subject.f.put('terminal-release.json', json(request));
   subject.f.put(subject.base.evidence.currentTask.path, json({ ...subject.task, hasPendingChildRuns: true }));
   await assert.rejects(run(subject.args('apply')), /digest|bytes/);

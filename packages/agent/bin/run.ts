@@ -4346,7 +4346,7 @@ async function completedSourceOwnerEvidence(
 }
 
 /** @param {string[]} args */
-async function releaseTerminalOwner(args: string[]) {
+function terminalOwnerOptions(args: string[]) {
   if (args.length !== 10) throw Error('Terminal owner release requires its exact argument set');
   const values: Record<string, string> = {};
 
@@ -4363,6 +4363,12 @@ async function releaseTerminalOwner(args: string[]) {
 
   if (!projectRoot || !path.isAbsolute(projectRoot) || !requestPath || !boundaryIsPreparedRelativePath(requestPath))
     throw Error('Terminal owner release root or request path is invalid');
+
+  return { values, projectRoot, requestPath };
+}
+
+async function readTerminalOwnerCommand(args: string[]) {
+  const { values, projectRoot, requestPath } = terminalOwnerOptions(args);
 
   const root = realpathSync(projectRoot),
     { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts'),
@@ -4385,7 +4391,7 @@ async function releaseTerminalOwner(args: string[]) {
   const expectedArguments = ['--mode', '--project-root', '--native-session-handle', '--baseline-config', '--request'];
 
   if (
-    Object.keys(values).sort().join('|') !== expectedArguments.sort().join('|') ||
+    !exactKeys(values, expectedArguments) ||
     !isString(values['--native-session-handle']) ||
     !boundaryIsPreparedRelativePath(values['--baseline-config'])
   )
@@ -4393,20 +4399,28 @@ async function releaseTerminalOwner(args: string[]) {
 
   if (!isTerminalOwnerReleaseRequest(header, mode)) throw Error('Terminal owner release request shape is invalid');
 
-  const request = header,
-    { inspection: suppliedInspection, ...base } = request,
-    identity = base.identity,
-    nativeSessionHandle = values['--native-session-handle']!,
-    completedSource = request.kind === 'completed_source_workflow';
+  return {
+    root,
+    access,
+    requestPath,
+    requestBytes,
+    request: header,
+    mode,
+    baselinePath: values['--baseline-config']!,
+    nativeSessionHandle: values['--native-session-handle']!,
+  };
+}
+
+type TerminalOwnerCommand = Awaited<ReturnType<typeof readTerminalOwnerCommand>>;
+
+async function terminalOwnerConfiguration(command: TerminalOwnerCommand) {
+  const { access, request, root, baselinePath } = command;
+  const { identity } = request;
 
   if (identity.project_ids.length !== 1 || !identity.work_id || request.attempt <= 0)
     throw Error('Terminal owner work identity invalid');
 
-  const baselineBytes = access.readCapturedBytes(
-    values['--baseline-config']!,
-    'terminal owner original configuration',
-    1024 * 1024,
-  );
+  const baselineBytes = access.readCapturedBytes(baselinePath, 'terminal owner original configuration', 1024 * 1024);
 
   const { parseRuntimeConfigYaml, loadRuntimeConfig, runtimeConfigDigest } =
       await import('../src/config/runtime-config.ts'),
@@ -4422,6 +4436,55 @@ async function releaseTerminalOwner(args: string[]) {
     workspaceId = deriveWorkspaceId(currentConfig.repository.repository_id, root),
     digestJson = canonicalJsonDigest;
 
+  return {
+    baselineBytes,
+    originalConfig,
+    currentConfig,
+    currentConfigDigest,
+    originalConfigDigest,
+    currentAuthority,
+    workspaceId,
+    digestJson,
+    parseSessionBridgeRequest,
+    loadRuntimeConfig,
+    runtimeConfigDigest,
+    readRuntimeInitializationAuthority,
+  };
+}
+
+type TerminalOwnerConfiguration = Awaited<ReturnType<typeof terminalOwnerConfiguration>>;
+
+function requireCompletedSourceBaseline(request: TerminalOwnerCommand['request'], config: TerminalOwnerConfiguration) {
+  const { currentAuthority, workspaceId, digestJson, originalConfig, currentConfig } = config;
+
+  if (request.requestIntent !== 'next_work' || currentAuthority.format !== 'RuntimeInitialization/v1')
+    throw Error('Completed Source owner requires next_work and RuntimeInitialization/v1');
+
+  if (currentAuthority.binding.workspace_id !== workspaceId)
+    throw Error('Completed Source owner workspace identity differs from the initialization receipt');
+
+  if (
+    currentAuthority.receipt.bundle !== originalConfig.runtime.bundle ||
+    digestJson(currentAuthority.binding.project_ids) !==
+      digestJson(originalConfig.projects.map((project) => project.project_id).sort()) ||
+    currentAuthority.binding.integrations_digest !== digestJson(originalConfig.integrations)
+  )
+    throw Error(
+      'Completed Source owner baseline bundle, projects or integrations differ from the initialization receipt',
+    );
+
+  if (!completedSourceOwnerConfigMatches(originalConfig, currentConfig))
+    throw Error('Completed Source owner requires the accepted baseline and an executor-model-only configuration delta');
+}
+
+function requireTerminalOwnerConfiguration(
+  request: TerminalOwnerCommand['request'],
+  config: TerminalOwnerConfiguration,
+) {
+  const { identity } = request;
+  const { currentAuthority, currentConfig, originalConfig, originalConfigDigest, currentConfigDigest } = config;
+  const completedSource = request.kind === 'completed_source_workflow';
+
   if (
     currentAuthority.binding.repository_id !== identity.repository_id ||
     !currentConfig.projects.some((project) => project.project_id === identity.project_ids[0]) ||
@@ -4429,28 +4492,7 @@ async function releaseTerminalOwner(args: string[]) {
   )
     throw Error('Terminal owner current accepted configuration differs');
 
-  if (completedSource) {
-    if (request.requestIntent !== 'next_work' || currentAuthority.format !== 'RuntimeInitialization/v1')
-      throw Error('Completed Source owner requires next_work and RuntimeInitialization/v1');
-
-    if (currentAuthority.binding.workspace_id !== workspaceId)
-      throw Error('Completed Source owner workspace identity differs from the initialization receipt');
-
-    if (
-      currentAuthority.receipt.bundle !== originalConfig.runtime.bundle ||
-      digestJson(currentAuthority.binding.project_ids) !==
-        digestJson(originalConfig.projects.map((project) => project.project_id).sort()) ||
-      currentAuthority.binding.integrations_digest !== digestJson(originalConfig.integrations)
-    )
-      throw Error(
-        'Completed Source owner baseline bundle, projects or integrations differ from the initialization receipt',
-      );
-
-    if (!completedSourceOwnerConfigMatches(originalConfig, currentConfig))
-      throw Error(
-        'Completed Source owner requires the accepted baseline and an executor-model-only configuration delta',
-      );
-  }
+  if (completedSource) requireCompletedSourceBaseline(request, config);
 
   if (
     originalConfig.repository.repository_id !== identity.repository_id ||
@@ -4460,322 +4502,612 @@ async function releaseTerminalOwner(args: string[]) {
 
   if (request.kind === 'corrective_source_frontier' && originalConfigDigest !== currentConfigDigest)
     throw Error('Corrective terminal owner requires the current accepted configuration');
+
+  return completedSource;
+}
+
+type TerminalOwnerLedger = import('../src/host-state.ts').CoordinationLedger;
+
+function terminalOwnerEntries(
+  history: TerminalOwnerLedger,
+  ticketId: string,
+  replay: boolean,
+  supplied?: TerminalOwnerReleaseInspection,
+) {
+  const tickets = history.tickets.filter((ticket) => ticket.ticket_id === ticketId);
+
+  if (tickets.length !== 1 || !tickets[0]) throw Error('Terminal owner ticket is missing or ambiguous');
+
+  const claims = replay
+    ? history.claims.filter((entry) => entry.claim_id === supplied?.ownerClaimId)
+    : history.claims.filter((entry) => entry.ticket_id === ticketId && entry.status === 'active');
+
+  if (claims.length !== 1 || !claims[0]) throw Error('Terminal owner exact claim is missing or ambiguous');
+
+  return { ticket: tickets[0], claim: claims[0] };
+}
+
+function requireTerminalOwnerState(
+  { ticket, claim }: ReturnType<typeof terminalOwnerEntries>,
+  lease: TerminalOwnerSession['work']['lease'],
+) {
+  if (lease) {
+    if (claim.generation !== lease.generation || ticket.generation !== lease.generation)
+      throw Error('Terminal owner ticket, claim and lease generation differ');
+
+    return;
+  }
+
+  if (ticket.status !== 'released' || claim.status !== 'released')
+    throw Error('Terminal owner replay has a third-state ticket or claim');
+}
+
+function terminalOwnerComparison(inspection: TerminalOwnerReleaseInspection, replay: boolean) {
+  if (!replay) return inspection;
+
+  const { expectedWork: _work, expectedLedger: _ledger, ...bindings } = inspection;
+
+  return bindings;
+}
+
+function terminalOwnerInspection(
+  command: TerminalOwnerCommand,
+  current: TerminalOwnerReleaseInspection,
+  replay: boolean,
+  digestJson: TerminalOwnerConfiguration['digestJson'],
+) {
+  if (command.mode === 'inspect') return current;
+  const supplied = command.request.inspection;
+
+  if (!supplied) throw Error('Terminal owner apply inspection is missing');
+
+  if (digestJson(terminalOwnerComparison(supplied, replay)) !== digestJson(terminalOwnerComparison(current, replay)))
+    throw Error('Terminal owner request, evidence, owner or fresh CAS binding changed');
+
+  return supplied;
+}
+
+async function prepareTerminalOwner(args: string[]) {
+  const command = await readTerminalOwnerCommand(args);
+  const { request, access } = command;
+  const config = await terminalOwnerConfiguration(command);
+  const completedSource = requireTerminalOwnerConfiguration(request, config);
   const completedSourceBinding = completedSource ? await completedSourceOwnerEvidence(access) : null;
 
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts'),
     { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts'),
     { configuredReadonlyAssignment, validateWorkSessionBindingAndReturnCorrectiveAuthority } =
       await import('../src/orchestration/final-assurance.ts'),
-    { inspectTerminalOwnerWork, suspendTerminalOwnerWork } = await import('../src/orchestration/suspend-local-work.ts'),
-    db = openCliWorkspaceDatabase(
-      root,
-      sessionHandoffDatabasePath(root, currentConfig),
-      workspaceId,
-      mode === 'inspect',
+    { inspectTerminalOwnerWork, suspendTerminalOwnerWork } = await import('../src/orchestration/suspend-local-work.ts');
+
+  return {
+    command,
+    config,
+    completedSource,
+    completedSourceBinding,
+    sessionHandoffDatabasePath,
+    readAdmittedSessionIntake,
+    configuredReadonlyAssignment,
+    validateWorkSessionBindingAndReturnCorrectiveAuthority,
+    inspectTerminalOwnerWork,
+    suspendTerminalOwnerWork,
+  };
+}
+
+type TerminalOwnerContext = Awaited<ReturnType<typeof prepareTerminalOwner>>;
+
+function readTerminalOwnerSession(ctx: TerminalOwnerContext, store: ReturnType<typeof createCliHostStateStore>) {
+  const {
+    command: { root, request, nativeSessionHandle },
+    config: { workspaceId },
+    readAdmittedSessionIntake,
+  } = ctx;
+
+  const { identity } = request;
+
+  const current = store.readWorkSessionSnapshot(identity, request.attempt),
+    work = current.host.work,
+    ledger = current.host.ledger,
+    journal = current.journal;
+
+  if (!work || !ledger || !current.host.workVersion || !current.host.ledgerVersion || !journal)
+    throw Error('Terminal owner Host work, ledger or journal is unavailable');
+  const intake = readAdmittedSessionIntake(root, store, identity);
+
+  if (intake.native_session_handle !== nativeSessionHandle)
+    throw Error('Terminal owner original native-session handle differs');
+
+  if (journal.state.workspace_id !== workspaceId || journal.state.attempt !== request.attempt)
+    throw Error('Terminal owner journal workspace or attempt differs');
+
+  return {
+    store,
+    work,
+    ledger,
+    journal,
+    intake,
+    workVersion: current.host.workVersion,
+    ledgerVersion: current.host.ledgerVersion,
+    maintenanceGeneration: current.host.maintenanceGeneration,
+  };
+}
+
+type TerminalOwnerSession = ReturnType<typeof readTerminalOwnerSession>;
+
+function terminalOwnerJournal({ journal }: TerminalOwnerSession, completedSource: boolean) {
+  const allItems = [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items],
+    scope = allItems[0]?.request.scope_digest;
+
+  if (scope === undefined || allItems.some((item) => item.request.scope_digest !== scope))
+    throw Error('Terminal owner journal scope is missing or mixed');
+
+  const resumeStatus = allItems.some((item) => item.issue_id !== null && item.observation === null)
+    ? 'issued_outcome_uncertain'
+    : completedSource && journal.state.step_id === null && journal.state.items.length === 0
+      ? 'complete'
+      : 'ready_to_resume';
+
+  const journalSnapshot: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot = {
+    state: journal.state,
+    version: journal.version,
+    resume_status: resumeStatus,
+  };
+
+  return { scope, allItems, journalSnapshot };
+}
+
+type TerminalOwnerJournal = ReturnType<typeof terminalOwnerJournal>;
+
+type TerminalOwnerEngine = Awaited<ReturnType<typeof terminalOwnerEngine>>;
+
+type TerminalOwnerEvidence =
+  | ({ kind: 'corrective_source_frontier' } & ReturnType<typeof correctiveTerminalOwnerAuthority> & TerminalOwnerEngine)
+  | ({ kind: 'ordinary_completed_writer_failed_test' } & Awaited<ReturnType<typeof ordinaryTerminalOwnerEvidence>> &
+      TerminalOwnerEngine)
+  | { kind: 'completed_source_workflow'; authorityBinding: string }
+  | ({ kind: 'observed_terminal_readonly' } & ReturnType<typeof readonlyTerminalOwnerEvidence>);
+
+function correctiveTerminalOwnerAuthority(ctx: TerminalOwnerContext, { work, journal }: TerminalOwnerSession) {
+  const {
+    validateWorkSessionBindingAndReturnCorrectiveAuthority,
+    command: { root },
+    config: { digestJson },
+  } = ctx;
+
+  const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(
+    work,
+    {
+      attempt: journal.state.attempt,
+      run_id: journal.state.run_id,
+      corrective_execution: journal.state.corrective_execution ?? null,
+    },
+    root,
+  );
+
+  if (!authority || !journal.state.corrective_execution)
+    throw Error('Corrective terminal owner consumed authority is missing');
+
+  return { authorityBinding: digestJson({ authority, execution: journal.state.corrective_execution }) };
+}
+
+async function ordinaryTerminalOwnerEvidence(ctx: TerminalOwnerContext, session: TerminalOwnerSession) {
+  const { work, journal, intake, store } = session;
+
+  const {
+    command: { root, request, requestBytes, nativeSessionHandle },
+    config: { digestJson, originalConfigDigest },
+  } = ctx;
+
+  const { identity, inspection: suppliedInspection } = request;
+
+  const tester = journal.state.items[0],
+    historical = journal.state.source_scope;
+
+  if (
+    !historical ||
+    journal.state.items.length !== 1 ||
+    !tester?.issue_id ||
+    !tester.observation ||
+    tester.observation.status !== 'reported_failed'
+  )
+    throw Error('Ordinary terminal owner failed tester or historical Source missing');
+  const terminalIssue = { action_id: tester.request.action_id, issue_id: tester.issue_id };
+
+  const verifiedCurrentSource = store.snapshotHistoricalTaskSourceSources({
+    terminalRequestDigest: suppliedInspection ? terminalRequestDigest(requestBytes, suppliedInspection) : undefined,
+    identity,
+    threadId: nativeSessionHandle,
+    attempt: request.attempt,
+    canonicalHostRoot: root,
+    paths: work.lifecycle.scope.fingerprint_paths,
+  });
+
+  const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
+
+  const sourceEvidence = {
+    historicalSourceDigest: historical.digest,
+    currentSourceDigest: verifiedCurrentSource.digest,
+    drift: compareScopedSourceSnapshots(historical, verifiedCurrentSource),
+  };
+
+  const authorityBinding = digestJson({ intake, originalConfigDigest, ...sourceEvidence, terminalIssue });
+
+  return { authorityBinding, terminalIssue, verifiedCurrentSource, sourceEvidence };
+}
+
+async function terminalOwnerEngine(ctx: TerminalOwnerContext, session: TerminalOwnerSession, scope: string) {
+  const {
+    command: { root, request },
+    config: { currentConfig, digestJson },
+  } = ctx;
+
+  const { identity } = request;
+  const { work, journal, intake } = session;
+
+  const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts'),
+    workItem = workflowWorkItemSchema.parse(intake.work_item),
+    selection: WorkItemSelection = {
+      team: work.binding.team_id,
+      kind: workItem.canonical_kind,
+      intent: workItem.intent,
+      project: workItem.project_id,
+      risk_flags: [...workItem.risk_flags],
+      labels: [...workItem.labels],
+    },
+    context = { work_id: identity.work_id, attempt: request.attempt, scope_digest: scope },
+    readerBinding = {
+      repositoryRoot: root,
+      selection,
+      context,
+      workflowId: work.binding.workflow_id,
+      runId: journal.state.run_id,
+      lifecycleRisk: work.lifecycle.risk,
+      correctiveExecution: journal.state.corrective_execution ?? undefined,
+    },
+    reader = await import('../src/orchestration/session-engine-snapshot.ts');
+
+  const readEngine = (config: typeof currentConfig) => reader.readSessionEngineSnapshot({ ...readerBinding, config });
+  const engineSnapshot = readEngine(currentConfig);
+
+  if (!engineSnapshot) throw Error('Corrective terminal persisted engine snapshot is missing');
+
+  return { engineSnapshot, readEngine, engineBinding: digestJson(engineSnapshot) };
+}
+
+function readonlyTerminalOwnerEvidence(ctx: TerminalOwnerContext, allItems: TerminalOwnerJournal['allItems']) {
+  const {
+    command: { request, nativeSessionHandle, access },
+    config: { originalConfigDigest, originalConfig, parseSessionBridgeRequest, digestJson },
+    configuredReadonlyAssignment,
+  } = ctx;
+
+  const { identity } = request;
+  const evidenceRefs: { readonly path: string; readonly bytes: Buffer; readonly sha256: string }[] = [];
+
+  const evidence = request.evidence!;
+
+  for (const ref of [evidence.originalIssue, evidence.originalDispatch, evidence.frozenBrief])
+    if (!ref.path.startsWith(`.agent/work/${identity.work_id}/`))
+      throw Error('Readonly terminal original issue, dispatch and brief must remain in their old work record');
+
+  for (const ref of [evidence.currentTask, evidence.currentThread])
+    if (!ref.path.startsWith('.agent/work/'))
+      throw Error('Readonly terminal builtin provenance must remain in the work evidence store');
+
+  const capture = (ref: TerminalOwnerEvidenceReference, label: string) => {
+    const bytes = access.readCapturedBytes(ref.path, label, 1024 * 1024);
+
+    if (digest(bytes) !== ref.sha256) throw Error(`${label} bytes or digest differ`);
+    evidenceRefs.push({ path: ref.path, bytes, sha256: ref.sha256 });
+
+    return bytes;
+  };
+
+  const issueBytes = capture(evidence.originalIssue, 'original readonly issue binding'),
+    dispatchBytes = capture(evidence.originalDispatch, 'original readonly dispatch'),
+    briefBytes = capture(evidence.frozenBrief, 'frozen readonly worker brief'),
+    taskBytes = capture(evidence.currentTask, 'current builtin task status'),
+    threadBytes = capture(evidence.currentThread, 'current builtin thread read'),
+    issued = parseTerminalOwnerEvidenceJson(issueBytes, 'original readonly issue binding'),
+    dispatch = parseTerminalOwnerEvidenceJson(dispatchBytes, 'original readonly dispatch'),
+    task = parseTerminalOwnerEvidenceJson(taskBytes, 'current builtin task status'),
+    threadRead = parseTerminalOwnerEvidenceJson(threadBytes, 'current builtin thread read'),
+    provenance = requireTerminalReadonlyProvenance(
+      issued,
+      dispatch,
+      task,
+      threadRead,
+      decodeTerminalOwnerText(briefBytes, 'frozen readonly worker brief'),
+      {
+        identity,
+        attempt: request.attempt,
+        nativeSessionHandle,
+        originalConfigDigest,
+        originalConfig,
+        items: allItems,
+        configuredReadonlyAssignment,
+        parseRequest: parseSessionBridgeRequest,
+        digestJson,
+      },
     );
 
-  try {
-    const store = createCliHostStateStore(db, workspaceId, undefined, undefined, undefined, undefined, root),
-      current = store.readWorkSessionSnapshot(identity, request.attempt),
-      work = current.host.work,
-      ledger = current.host.ledger,
-      journal = current.journal;
+  const terminalIssue = { action_id: provenance.actionId, issue_id: provenance.issueId };
+  const evidenceBinding = digestJson(evidenceRefs.map(({ path: refPath, sha256 }) => ({ path: refPath, sha256 })));
 
-    if (!work || !ledger || !current.host.workVersion || !current.host.ledgerVersion || !journal)
-      throw Error('Terminal owner Host work, ledger or journal is unavailable');
-    const intake = readAdmittedSessionIntake(root, store, identity);
+  return { authorityBinding: provenance.binding, terminalIssue, evidenceRefs, evidenceBinding };
+}
 
-    if (intake.native_session_handle !== nativeSessionHandle)
-      throw Error('Terminal owner original native-session handle differs');
+async function terminalOwnerEvidence(
+  ctx: TerminalOwnerContext,
+  session: TerminalOwnerSession,
+  journal: TerminalOwnerJournal,
+): Promise<TerminalOwnerEvidence> {
+  const { kind } = ctx.command.request;
+  const { currentConfigDigest, originalConfigDigest, digestJson } = ctx.config;
+  const { work, intake } = session;
 
-    if (journal.state.workspace_id !== workspaceId || journal.state.attempt !== request.attempt)
-      throw Error('Terminal owner journal workspace or attempt differs');
+  switch (kind) {
+    case 'completed_source_workflow': {
+      if (work.binding.config_digest !== originalConfigDigest)
+        throw Error('Completed Source owner Work does not match its accepted baseline');
 
-    const allItems = [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items],
-      scopes = [...new Set(allItems.map((item) => item.request.scope_digest))];
+      const { completedSourceBinding } = ctx;
 
-    if (scopes.length !== 1) throw Error('Terminal owner journal scope is missing or mixed');
+      return { kind, authorityBinding: digestJson({ intake, originalConfigDigest, completedSourceBinding }) };
+    }
 
-    const resumeStatus = allItems.some((item) => item.issue_id !== null && item.observation === null)
-      ? 'issued_outcome_uncertain'
-      : completedSource && journal.state.step_id === null && journal.state.items.length === 0
-        ? 'complete'
-        : 'ready_to_resume';
+    case 'observed_terminal_readonly':
+      if (work.binding.config_digest !== originalConfigDigest)
+        throw Error('Readonly terminal owner original configuration binding differs');
 
-    const journalSnapshot: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot = {
-      state: journal.state,
-      version: journal.version,
-      resume_status: resumeStatus,
-    };
-
-    let readEngine: ((config: typeof currentConfig) => RunSessionSnapshot | null) | undefined,
-      engineSnapshot: RunSessionSnapshot | undefined,
-      verifiedCurrentSource: import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot | undefined,
-      sourceEvidence:
-        | {
-            historicalSourceDigest: string;
-            currentSourceDigest: string;
-            drift: ReturnType<
-              typeof import('../src/orchestration/scoped-source-snapshot-comparison.ts').compareScopedSourceSnapshots
-            >;
-          }
-        | undefined,
-      terminalIssue: { action_id: string; issue_id: string } | undefined,
-      evidenceBinding: string | null = null,
-      engineBinding: string | null = null,
-      authorityBinding: string;
-
-    const evidenceRefs: { readonly path: string; readonly bytes: Buffer; readonly sha256: string }[] = [];
-
-    if (request.kind === 'corrective_source_frontier' || request.kind === 'ordinary_completed_writer_failed_test') {
+      return { kind, ...readonlyTerminalOwnerEvidence(ctx, journal.allItems) };
+    case 'corrective_source_frontier':
+    case 'ordinary_completed_writer_failed_test':
       if (work.binding.config_digest !== currentConfigDigest || originalConfigDigest !== currentConfigDigest)
         throw Error('Terminal owner Work is not bound to current accepted configuration');
 
-      if (request.kind === 'corrective_source_frontier') {
-        const authority = validateWorkSessionBindingAndReturnCorrectiveAuthority(
-          work,
-          {
-            attempt: journal.state.attempt,
-            run_id: journal.state.run_id,
-            corrective_execution: journal.state.corrective_execution ?? null,
-          },
-          root,
-        );
-
-        if (!authority || !journal.state.corrective_execution)
-          throw Error('Corrective terminal owner consumed authority is missing');
-        authorityBinding = digestJson({ authority, execution: journal.state.corrective_execution });
-      } else {
-        const tester = journal.state.items[0],
-          historical = journal.state.source_scope;
-
-        if (
-          !historical ||
-          journal.state.items.length !== 1 ||
-          !tester?.issue_id ||
-          !tester.observation ||
-          tester.observation.status !== 'reported_failed'
-        )
-          throw Error('Ordinary terminal owner failed tester or historical Source missing');
-        terminalIssue = { action_id: tester.request.action_id, issue_id: tester.issue_id };
-        verifiedCurrentSource = store.snapshotHistoricalTaskSourceSources({
-          terminalRequestDigest: suppliedInspection
-            ? terminalRequestDigest(requestBytes, suppliedInspection)
-            : undefined,
-          identity,
-          threadId: nativeSessionHandle,
-          attempt: request.attempt,
-          canonicalHostRoot: root,
-          paths: work.lifecycle.scope.fingerprint_paths,
-        });
-
-        const { compareScopedSourceSnapshots } =
-          await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
-
-        sourceEvidence = {
-          historicalSourceDigest: historical.digest,
-          currentSourceDigest: verifiedCurrentSource.digest,
-          drift: compareScopedSourceSnapshots(historical, verifiedCurrentSource),
+      if (kind === 'corrective_source_frontier')
+        return {
+          kind,
+          ...correctiveTerminalOwnerAuthority(ctx, session),
+          ...(await terminalOwnerEngine(ctx, session, journal.scope)),
         };
-        authorityBinding = digestJson({ intake, originalConfigDigest, ...sourceEvidence, terminalIssue });
-      }
 
-      const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts'),
-        workItem = workflowWorkItemSchema.parse(intake.work_item),
-        selection: WorkItemSelection = {
-          team: work.binding.team_id,
-          kind: workItem.canonical_kind,
-          intent: workItem.intent,
-          project: workItem.project_id,
-          risk_flags: [...workItem.risk_flags],
-          labels: [...workItem.labels],
-        },
-        context = { work_id: identity.work_id, attempt: request.attempt, scope_digest: scopes[0]! },
-        readerBinding = {
-          repositoryRoot: root,
-          selection,
-          context,
-          workflowId: work.binding.workflow_id,
-          runId: journal.state.run_id,
-          lifecycleRisk: work.lifecycle.risk,
-          correctiveExecution: journal.state.corrective_execution ?? undefined,
-        },
-        reader = await import('../src/orchestration/session-engine-snapshot.ts');
-
-      readEngine = (config) => reader.readSessionEngineSnapshot({ ...readerBinding, config });
-      engineSnapshot = readEngine(currentConfig) ?? undefined;
-
-      if (!engineSnapshot) throw Error('Corrective terminal persisted engine snapshot is missing');
-      engineBinding = digestJson(engineSnapshot);
-    } else if (completedSource) {
-      if (work.binding.config_digest !== originalConfigDigest)
-        throw Error('Completed Source owner Work does not match its accepted baseline');
-      authorityBinding = digestJson({ intake, originalConfigDigest, completedSourceBinding });
-    } else {
-      if (work.binding.config_digest !== originalConfigDigest)
-        throw Error('Readonly terminal owner original configuration binding differs');
-      const evidence = request.evidence!;
-
-      for (const ref of [evidence.originalIssue, evidence.originalDispatch, evidence.frozenBrief])
-        if (!ref.path.startsWith(`.agent/work/${identity.work_id}/`))
-          throw Error('Readonly terminal original issue, dispatch and brief must remain in their old work record');
-
-      for (const ref of [evidence.currentTask, evidence.currentThread])
-        if (!ref.path.startsWith('.agent/work/'))
-          throw Error('Readonly terminal builtin provenance must remain in the work evidence store');
-
-      const capture = (ref: TerminalOwnerEvidenceReference, label: string) => {
-        const bytes = access.readCapturedBytes(ref.path, label, 1024 * 1024);
-
-        if (digest(bytes) !== ref.sha256) throw Error(`${label} bytes or digest differ`);
-        evidenceRefs.push({ path: ref.path, bytes, sha256: ref.sha256 });
-
-        return bytes;
+      return {
+        kind,
+        ...(await ordinaryTerminalOwnerEvidence(ctx, session)),
+        ...(await terminalOwnerEngine(ctx, session, journal.scope)),
       };
+  }
+}
 
-      const issueBytes = capture(evidence.originalIssue, 'original readonly issue binding'),
-        dispatchBytes = capture(evidence.originalDispatch, 'original readonly dispatch'),
-        briefBytes = capture(evidence.frozenBrief, 'frozen readonly worker brief'),
-        taskBytes = capture(evidence.currentTask, 'current builtin task status'),
-        threadBytes = capture(evidence.currentThread, 'current builtin thread read'),
-        issued = parseTerminalOwnerEvidenceJson(issueBytes, 'original readonly issue binding'),
-        dispatch = parseTerminalOwnerEvidenceJson(dispatchBytes, 'original readonly dispatch'),
-        task = parseTerminalOwnerEvidenceJson(taskBytes, 'current builtin task status'),
-        threadRead = parseTerminalOwnerEvidenceJson(threadBytes, 'current builtin thread read'),
-        provenance = requireTerminalReadonlyProvenance(
-          issued,
-          dispatch,
-          task,
-          threadRead,
-          decodeTerminalOwnerText(briefBytes, 'frozen readonly worker brief'),
-          {
-            identity,
-            attempt: request.attempt,
-            nativeSessionHandle,
-            originalConfigDigest,
-            originalConfig,
-            items: allItems,
-            configuredReadonlyAssignment,
-            parseRequest: parseSessionBridgeRequest,
-            digestJson,
-          },
-        );
+function resolveTerminalOwner(ctx: TerminalOwnerContext, session: TerminalOwnerSession) {
+  const { request } = ctx.command;
+  const { identity, inspection: suppliedInspection } = request;
+  const { store, work, ledger, journal, workVersion } = session;
+  const leaseTicketId = work.lease?.ticket_id ?? suppliedInspection?.ownerTicketId;
 
-      terminalIssue = { action_id: provenance.actionId, issue_id: provenance.issueId };
-      evidenceBinding = digestJson(evidenceRefs.map(({ path: refPath, sha256 }) => ({ path: refPath, sha256 })));
-      authorityBinding = provenance.binding;
-    }
+  if (!leaseTicketId) throw Error('Terminal owner exact ticket is unavailable');
 
-    const leaseTicketId = work.lease?.ticket_id ?? suppliedInspection?.ownerTicketId;
+  const archive = work.lease
+    ? undefined
+    : store.readTerminalReleaseArchive({
+        identity: { ...identity, project_ids: [...identity.project_ids] },
+        attempt: request.attempt,
+        run_id: work.execution.run_id!,
+        work_version: workVersion,
+        journal_version: journal.version,
+      });
 
-    if (!leaseTicketId) throw Error('Terminal owner exact ticket is unavailable');
+  const entries = terminalOwnerEntries(archive?.ledger ?? ledger, leaseTicketId, !work.lease, suppliedInspection);
 
-    const archive = work.lease
-      ? undefined
-      : store.readTerminalReleaseArchive({
-          identity: { ...identity, project_ids: [...identity.project_ids] },
-          attempt: request.attempt,
-          run_id: work.execution.run_id!,
-          work_version: current.host.workVersion,
-          journal_version: journal.version,
-        });
+  return { entries, archive };
+}
 
-    const history = archive?.ledger ?? ledger;
-    const tickets = history.tickets.filter((ticket) => ticket.ticket_id === leaseTicketId);
+function bindTerminalOwner(ctx: TerminalOwnerContext, session: TerminalOwnerSession, evidence: TerminalOwnerEvidence) {
+  const {
+    command,
+    config: { digestJson, currentAuthority, baselineBytes, currentConfigDigest },
+  } = ctx;
 
-    if (tickets.length !== 1 || !tickets[0]) throw Error('Terminal owner ticket is missing or ambiguous');
+  const { nativeSessionHandle, requestBytes, request } = command;
+  const { inspection: suppliedInspection, ...base } = request;
+  const { work, workVersion, ledgerVersion, maintenanceGeneration, journal } = session;
+  const { archive, entries } = resolveTerminalOwner(ctx, session);
+  const { ticket, claim } = entries;
 
-    const ticket = tickets[0],
-      claim = work.lease
-        ? ledger.claims.filter((entry) => entry.ticket_id === leaseTicketId && entry.status === 'active')
-        : history.claims.filter((entry) => entry.claim_id === suppliedInspection?.ownerClaimId);
+  const authorityBinding = digestJson({
+    acceptedAuthority: currentAuthority,
+    terminalBinding: evidence.authorityBinding,
+  });
 
-    if (claim.length !== 1 || !claim[0]) throw Error('Terminal owner exact claim is missing or ambiguous');
-    authorityBinding = digestJson({ acceptedAuthority: currentAuthority, terminalBinding: authorityBinding });
+  const currentInspection: TerminalOwnerReleaseInspection = {
+    expectedWork: workVersion,
+    expectedLedger: ledgerVersion,
+    expectedJournal: journal.version,
+    expectedMaintenanceGeneration:
+      archive && suppliedInspection ? suppliedInspection.expectedMaintenanceGeneration : maintenanceGeneration,
+    currentConfigBinding: currentConfigDigest,
+    authorityBinding,
+    baselineBinding: digest(baselineBytes),
+    engineBinding: 'engineBinding' in evidence ? evidence.engineBinding : null,
+    requestBinding: digestJson(base),
+    evidenceBinding: 'evidenceBinding' in evidence ? evidence.evidenceBinding : null,
+    ownerTicketId: ticket.ticket_id,
+    ownerClaimId: claim.claim_id,
+    ownerGeneration: ticket.generation,
+    nativeSessionHandle,
+  };
 
-    const currentInspection: TerminalOwnerReleaseInspection = {
-      expectedWork: current.host.workVersion,
-      expectedLedger: current.host.ledgerVersion,
-      expectedJournal: journal.version,
-      expectedMaintenanceGeneration:
-        archive && suppliedInspection
-          ? suppliedInspection.expectedMaintenanceGeneration
-          : current.host.maintenanceGeneration,
-      currentConfigBinding: currentConfigDigest,
-      authorityBinding,
-      baselineBinding: digest(baselineBytes),
-      engineBinding,
-      requestBinding: digestJson(base),
-      evidenceBinding,
-      ownerTicketId: ticket.ticket_id,
-      ownerClaimId: claim[0].claim_id,
-      ownerGeneration: ticket.generation,
-      nativeSessionHandle,
-    };
+  requireTerminalOwnerState(entries, work.lease);
 
-    if (work.lease && (claim[0].generation !== work.lease.generation || ticket.generation !== work.lease.generation))
-      throw Error('Terminal owner ticket, claim and lease generation differ');
+  const inspection = terminalOwnerInspection(command, currentInspection, !work.lease, digestJson),
+    requestDigest = terminalRequestDigest(requestBytes, inspection);
 
-    if (!work.lease && (ticket.status !== 'released' || claim[0].status !== 'released'))
-      throw Error('Terminal owner replay has a third-state ticket or claim');
+  if (
+    archive &&
+    (archive.locator.terminal.requestDigest !== requestDigest ||
+      archive.locator.terminal.fromRevision !== inspection.expectedLedger.revision)
+  )
+    throw Error('Terminal owner archived request differs');
 
-    if (mode === 'apply') {
-      if (!suppliedInspection) throw Error('Terminal owner apply inspection is missing');
+  return { inspection, requestDigest, base, currentInspection };
+}
 
-      const comparable = (inspectionValue: TerminalOwnerReleaseInspection, replay: boolean) =>
-        replay
-          ? Object.fromEntries(
-              Object.entries(inspectionValue).filter(([key]) => !['expectedWork', 'expectedLedger'].includes(key)),
-            )
-          : inspectionValue;
+function terminalOwnerSuspension(
+  ctx: TerminalOwnerContext,
+  session: TerminalOwnerSession,
+  journalSnapshot: TerminalOwnerJournal['journalSnapshot'],
+  evidence: TerminalOwnerEvidence,
+  inspection: TerminalOwnerReleaseInspection,
+): TerminalOwnerSuspension {
+  const {
+    command: { root, request, nativeSessionHandle },
+    config: { currentConfig, originalConfig },
+  } = ctx;
 
-      if (
-        digestJson(comparable(suppliedInspection, !work.lease)) !==
-        digestJson(comparable(currentInspection, !work.lease))
-      )
-        throw Error('Terminal owner request, evidence, owner or fresh CAS binding changed');
-    }
+  const { identity } = request;
+  const { store, maintenanceGeneration } = session;
 
-    const inspection = mode === 'inspect' ? currentInspection : suppliedInspection!,
-      requestDigest = terminalRequestDigest(requestBytes, inspection);
+  const suspensionValue = {
+    store,
+    identity,
+    journal: journalSnapshot,
+    expectedWork: inspection.expectedWork,
+    expectedLedger: inspection.expectedLedger,
+    expectedMaintenanceGeneration: maintenanceGeneration,
+    nativeSessionHandle,
+    userRequestPointer: request.userRequestPointer,
+    requestIntent: request.requestIntent,
+    documentationContext: {
+      repository_root: root,
+      repository_id: identity.repository_id,
+      project_id: identity.project_ids[0]!,
+      work_id: identity.work_id,
+    },
+    config: request.kind === 'corrective_source_frontier' ? currentConfig : originalConfig,
+    kind: request.kind,
+    ownerTicketId: inspection.ownerTicketId,
+    ownerClaimId: inspection.ownerClaimId,
+    ownerGeneration: inspection.ownerGeneration,
+  };
 
+  if ('engineSnapshot' in evidence) Object.assign(suspensionValue, { engineSnapshot: evidence.engineSnapshot });
+
+  if ('terminalIssue' in evidence) Object.assign(suspensionValue, { terminalIssue: evidence.terminalIssue });
+
+  if ('verifiedCurrentSource' in evidence)
+    Object.assign(suspensionValue, { verifiedCurrentSource: evidence.verifiedCurrentSource });
+
+  return suspensionValue;
+}
+
+function requireTerminalOwnerBytes(ctx: TerminalOwnerContext, evidence: TerminalOwnerEvidence) {
+  const {
+    command: { access, requestPath, requestBytes, baselinePath },
+    config: { baselineBytes },
+  } = ctx;
+
+  if (!access.readCapturedBytes(requestPath, 'terminal owner request stability', 65536).equals(requestBytes))
+    throw Error('Terminal owner request changed before CAS');
+
+  if (!access.readCapturedBytes(baselinePath, 'terminal owner baseline stability', 1024 * 1024).equals(baselineBytes))
+    throw Error('Terminal owner baseline changed before CAS');
+
+  if (evidence.kind !== 'observed_terminal_readonly') return;
+
+  for (const captured of evidence.evidenceRefs)
     if (
-      archive &&
-      (archive.locator.terminal.requestDigest !== requestDigest ||
-        archive.locator.terminal.fromRevision !== inspection.expectedLedger.revision)
+      !access.readCapturedBytes(captured.path, 'terminal owner evidence stability', 1024 * 1024).equals(captured.bytes)
     )
-      throw Error('Terminal owner archived request differs');
+      throw Error('Terminal owner evidence changed before CAS');
+}
 
-    const suspensionValue = {
-      store,
-      identity,
-      journal: journalSnapshot,
-      expectedWork: inspection.expectedWork,
-      expectedLedger: inspection.expectedLedger,
-      expectedMaintenanceGeneration: current.host.maintenanceGeneration,
-      nativeSessionHandle,
-      userRequestPointer: base.userRequestPointer,
-      requestIntent: base.requestIntent,
-      documentationContext: {
-        repository_root: root,
-        repository_id: identity.repository_id,
-        project_id: identity.project_ids[0]!,
-        work_id: identity.work_id,
-      },
-      config: request.kind === 'corrective_source_frontier' ? currentConfig : originalConfig,
-      kind: request.kind,
-      ownerTicketId: inspection.ownerTicketId,
-      ownerClaimId: inspection.ownerClaimId,
-      ownerGeneration: inspection.ownerGeneration,
-    };
+async function applyTerminalOwner(
+  ctx: TerminalOwnerContext,
+  session: TerminalOwnerSession,
+  evidence: TerminalOwnerEvidence,
+  suspension: TerminalOwnerSuspension,
+  requestDigest: string,
+) {
+  const {
+    command: { root, access, request },
+    config: {
+      loadRuntimeConfig,
+      readRuntimeInitializationAuthority,
+      runtimeConfigDigest,
+      currentConfigDigest,
+      digestJson,
+      currentAuthority,
+    },
+    completedSource,
+    completedSourceBinding,
+    suspendTerminalOwnerWork,
+  } = ctx;
 
-    if (engineSnapshot) Object.assign(suspensionValue, { engineSnapshot });
+  const { work, journal } = session;
+  requireTerminalOwnerBytes(ctx, evidence);
 
-    if (terminalIssue) Object.assign(suspensionValue, { terminalIssue });
+  const freshConfig = loadRuntimeConfig(root),
+    freshAuthority = readRuntimeInitializationAuthority(root, freshConfig);
 
-    if (verifiedCurrentSource) Object.assign(suspensionValue, { verifiedCurrentSource });
+  if (
+    runtimeConfigDigest(freshConfig) !== currentConfigDigest ||
+    digestJson(freshAuthority) !== digestJson(currentAuthority) ||
+    (completedSource && (await completedSourceOwnerEvidence(access)) !== completedSourceBinding)
+  )
+    throw Error('Terminal owner current configuration or accepted authority changed before CAS');
 
-    const suspension: TerminalOwnerSuspension = suspensionValue;
+  if ('readEngine' in evidence) {
+    const freshEngine = evidence.readEngine(freshConfig);
+
+    if (digestJson(freshEngine) !== evidence.engineBinding)
+      throw Error('Terminal owner persisted engine changed before CAS');
+  }
+
+  const result = suspendTerminalOwnerWork(suspension, requestDigest);
+
+  return {
+    status: work.lease ? 'terminal_owner_released' : 'terminal_owner_release_replayed',
+    work_version: result.workVersion,
+    ledger_version: result.ledgerVersion,
+    journal_version: journal.version,
+    rights_granted: false,
+    caller_identity_authenticated: false,
+    runtime_acceptance: false,
+    native_outcome: {
+      corrective_source_frontier: 'terminal_source_frontier',
+      observed_terminal_readonly: 'preserved_unknown',
+      completed_source_workflow: 'completed_source_workflow',
+      ordinary_completed_writer_failed_test: 'ordinary_completed_writer_failed_test',
+    }[request.kind],
+  };
+}
+
+async function releaseTerminalOwner(args: string[]) {
+  const ctx = await prepareTerminalOwner(args);
+
+  const {
+    command: { root, mode },
+    config: { currentConfig, workspaceId },
+    sessionHandoffDatabasePath,
+    inspectTerminalOwnerWork,
+  } = ctx;
+
+  const db = openCliWorkspaceDatabase(
+    root,
+    sessionHandoffDatabasePath(root, currentConfig),
+    workspaceId,
+    mode === 'inspect',
+  );
+
+  try {
+    const store = createCliHostStateStore(db, workspaceId, undefined, undefined, undefined, undefined, root);
+    const session = readTerminalOwnerSession(ctx, store);
+    const journal = terminalOwnerJournal(session, ctx.completedSource);
+    const evidence = await terminalOwnerEvidence(ctx, session, journal);
+    const { inspection, requestDigest, base, currentInspection } = bindTerminalOwner(ctx, session, evidence);
+    const suspension = terminalOwnerSuspension(ctx, session, journal.journalSnapshot, evidence, inspection);
 
     if (mode === 'inspect') {
       inspectTerminalOwnerWork(suspension, requestDigest);
@@ -4785,7 +5117,7 @@ async function releaseTerminalOwner(args: string[]) {
         request: { ...base, inspection: currentInspection },
       };
 
-      if (sourceEvidence) Object.assign(inspectedResult, { sourceEvidence });
+      if ('sourceEvidence' in evidence) Object.assign(inspectedResult, { sourceEvidence: evidence.sourceEvidence });
 
       return Object.assign(inspectedResult, {
         rights_granted: false,
@@ -4794,57 +5126,7 @@ async function releaseTerminalOwner(args: string[]) {
       });
     }
 
-    if (!access.readCapturedBytes(requestPath, 'terminal owner request stability', 65536).equals(requestBytes))
-      throw Error('Terminal owner request changed before CAS');
-
-    if (
-      !access
-        .readCapturedBytes(values['--baseline-config']!, 'terminal owner baseline stability', 1024 * 1024)
-        .equals(baselineBytes)
-    )
-      throw Error('Terminal owner baseline changed before CAS');
-
-    for (const captured of evidenceRefs)
-      if (
-        !access
-          .readCapturedBytes(captured.path, 'terminal owner evidence stability', 1024 * 1024)
-          .equals(captured.bytes)
-      )
-        throw Error('Terminal owner evidence changed before CAS');
-
-    const freshConfig = loadRuntimeConfig(root),
-      freshAuthority = readRuntimeInitializationAuthority(root, freshConfig);
-
-    if (
-      runtimeConfigDigest(freshConfig) !== currentConfigDigest ||
-      digestJson(freshAuthority) !== digestJson(currentAuthority) ||
-      (completedSource && (await completedSourceOwnerEvidence(access)) !== completedSourceBinding)
-    )
-      throw Error('Terminal owner current configuration or accepted authority changed before CAS');
-
-    if (readEngine) {
-      const freshEngine = readEngine(freshConfig);
-
-      if (digestJson(freshEngine) !== engineBinding) throw Error('Terminal owner persisted engine changed before CAS');
-    }
-
-    const result = suspendTerminalOwnerWork(suspension, requestDigest);
-
-    return {
-      status: work.lease ? 'terminal_owner_released' : 'terminal_owner_release_replayed',
-      work_version: result.workVersion,
-      ledger_version: result.ledgerVersion,
-      journal_version: journal.version,
-      rights_granted: false,
-      caller_identity_authenticated: false,
-      runtime_acceptance: false,
-      native_outcome: {
-        corrective_source_frontier: 'terminal_source_frontier',
-        observed_terminal_readonly: 'preserved_unknown',
-        completed_source_workflow: 'completed_source_workflow',
-        ordinary_completed_writer_failed_test: 'ordinary_completed_writer_failed_test',
-      }[request.kind],
-    };
+    return await applyTerminalOwner(ctx, session, evidence, suspension, requestDigest);
   } finally {
     closeWorkspaceDatabaseWithAdmission(db);
   }
