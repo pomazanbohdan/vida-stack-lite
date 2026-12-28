@@ -1,7 +1,11 @@
 import { expect, spyOn, test } from 'bun:test';
-import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import {
+  initializedPlanningFixture,
+  inputs,
+  parseReceipt,
+  planningFixture as fixture,
+} from './helpers/consumer-configuration-fixture.ts';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument } from 'yaml';
@@ -20,13 +24,6 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-async function parseReceipt(text: string) {
-  const value: unknown = JSON.parse(text);
-  const schema = await readFile(path.join(packageRoot, 'schemas/runtime-initialization.v1.schema.json'), 'utf8');
-
-  return validateRuntimeInitializationReceipt(value, schema);
-}
-
 async function inventory(root: string, relative = ''): Promise<string[]> {
   const entries = await readdir(path.join(root, relative), { withFileTypes: true });
   const result: string[] = [];
@@ -43,26 +40,7 @@ async function inventory(root: string, relative = ''): Promise<string[]> {
 }
 
 function readManagedOutputs(root: string) {
-  const files = [
-    'AGENTS.md',
-    'AGENT.sidecar.md',
-    'agent-runtime.config.v1.yaml',
-    'docs/agent-instructions/documentation-policy.v1.json',
-  ];
-
-  return Promise.all(files.map((file) => readFile(path.join(root, file))));
-}
-
-async function fixture() {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-config-plan-')));
-
-  console.info('Retained consumer fixture: ' + root);
-
-  for (const dir of ['one', 'two', 'three']) await mkdir(path.join(root, dir));
-  const request = { projectRoot: root, repository: 'example', projectMappings: ['one=one', 'two=two'] };
-  await initializeProjectFromBundle(request, packageRoot);
-
-  return { root, request, desired: { ...request, projectMappings: [...request.projectMappings, 'three=three'] } };
+  return Promise.all(inputs.map((file) => readFile(path.join(root, file))));
 }
 
 test('plans two to three projects without writing and preserves unrelated YAML', async () => {
@@ -309,7 +287,7 @@ test('pending receipt with different template hash is refused explicitly', async
 }, 30000);
 
 test('an existing admission gate does not make the read-only plan ineligible', async () => {
-  const { root, desired } = await fixture();
+  const { root, desired } = await initializedPlanningFixture();
 
   expect(await Bun.file(path.join(root, '.vida/storage-admission.v1.sqlite')).exists()).toBe(true);
   const workspace = deriveWorkspaceId(desired.repository, root);
@@ -395,7 +373,7 @@ test('pending receipt derivation refuses byte drift after capturing the plan', a
 }, 30000);
 
 test('configuration pending blocks legacy init under the shared gate', async () => {
-  const { root, request } = await fixture();
+  const { root, request } = await initializedPlanningFixture();
 
   const pending = path.join(root, '.agent/runtime-initialization.pending.v1.json');
   const bytes = '{"schema":"ConsumerConfigurationOperation/v1"}';
@@ -411,7 +389,7 @@ test('configuration pending blocks legacy init under the shared gate', async () 
 }, 30000);
 
 test('legacy pending receipt resumes under admission with unchanged v1 bytes', async () => {
-  const { root, request } = await fixture();
+  const { root, request } = await initializedPlanningFixture();
 
   const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
   const pendingPath = path.join(root, '.agent/runtime-initialization.pending.v1.json');
@@ -427,7 +405,7 @@ test('legacy pending receipt resumes under admission with unchanged v1 bytes', a
 
 test('legacy reconciliation reads an existing receipt but requires admission to create one', async () => {
   const started = performance.now();
-  const { root, request } = await fixture();
+  const { root, request } = await initializedPlanningFixture();
   let completed = false;
 
   try {

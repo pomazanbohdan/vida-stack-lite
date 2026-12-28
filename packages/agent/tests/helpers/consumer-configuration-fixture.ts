@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { initializeProjectFromBundle } from '../../bin/init-core.ts';
 import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
+import { withExclusiveInitConfigAdmission } from '../../src/config/storage-read-admission.ts';
 import { validateRuntimeInitializationReceipt } from '../../src/config/runtime-initialization-receipt-validation.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '../..');
@@ -18,42 +19,56 @@ const config = 'agent-runtime.config.v1.yaml';
 
 const inputs = ['AGENTS.md', 'AGENT.sidecar.md', config, 'docs/agent-instructions/documentation-policy.v1.json'];
 
-async function workspaceFixture() {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-config-operation-')));
+type Scenario = 'plan' | 'operation';
+
+async function workspaceFixture(scenario: Scenario) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-config-' + scenario + '-')));
   console.info('Retained consumer fixture: ' + root);
 
-  for (const name of ['one', 'two']) await mkdir(path.join(root, name));
-  const request = { projectRoot: root, repository: 'example', projectMappings: ['one=one'] };
+  const projects = scenario === 'plan' ? ['one', 'two', 'three'] : ['one', 'two'];
 
-  return { root, request, desired: { ...request, projectMappings: ['one=one', 'two=two'] } };
+  for (const name of projects) await mkdir(path.join(root, name));
+  const projectMappings = projects.map((name) => name + '=' + name);
+  const request = { projectRoot: root, repository: 'example', projectMappings: projectMappings.slice(0, -1) };
+
+  return { root, request, desired: { ...request, projectMappings } };
 }
 
-async function initializedFixture() {
-  const { root, request, desired } = await workspaceFixture();
+async function initializeWorkspace(scenario: Scenario) {
+  const { root, request, desired } = await workspaceFixture(scenario);
   await initializeProjectFromBundle(request, packageRoot);
   const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
   const receipt = await readFile(receiptPath);
-  await rm(receiptPath);
 
   return { root, receipt, receiptPath, request, desired };
 }
 
-async function readIntegrationInputs() {
-  const { root, receipt } = await initializedFixture();
+async function initializedFixture() {
+  const initialized = await initializeWorkspace('operation');
+  await rm(initialized.receiptPath);
 
-  const files = await Promise.all(
-    inputs.map(async (name) => ({ name, text: await readFile(path.join(root, name), 'utf8') })),
-  );
-
-  return { files, template: await parseReceipt(receipt.toString('utf8')) };
+  return initialized;
 }
 
-let integrationInputs: ReturnType<typeof readIntegrationInputs> | undefined;
-const sharedInputs = () => (integrationInputs ??= readIntegrationInputs());
+async function readIntegrationInputs(scenario: Scenario) {
+  const { root, receipt } = await initializeWorkspace(scenario);
 
-async function fixture() {
-  const { files, template } = await sharedInputs();
-  const workspace = await workspaceFixture();
+  const files = await Promise.all(
+    inputs.map(async (name) => Object.freeze({ name, text: await readFile(path.join(root, name), 'utf8') })),
+  );
+
+  return Object.freeze({ files: Object.freeze(files), template: await parseReceipt(receipt.toString('utf8')) });
+}
+
+const templates: Partial<Record<Scenario, ReturnType<typeof readIntegrationInputs>>> = {};
+
+function sharedInputs(scenario: Scenario = 'operation') {
+  return (templates[scenario] ??= readIntegrationInputs(scenario));
+}
+
+async function fixture(scenario: Scenario = 'operation') {
+  const { files, template } = await sharedInputs(scenario);
+  const workspace = await workspaceFixture(scenario);
 
   await mkdir(path.join(workspace.root, '.agent'));
 
@@ -67,7 +82,21 @@ async function fixture() {
   const workspace_id = deriveWorkspaceId(workspace.request.repository, workspace.root);
   const receipt = Buffer.from(JSON.stringify({ ...template, workspace_id }, null, 2) + '\n');
 
+  if (scenario === 'plan') {
+    const archive = path.join(workspace.root, '.agent/initialization-provenance');
+    await withExclusiveInitConfigAdmission(workspace.root, workspace_id, async ({ assertActive }) => {
+      assertActive();
+      await mkdir(archive);
+      await writeFile(path.join(archive, template.created_at.replace(/[^0-9]/g, '') + '.v1.json'), receipt);
+      await writeFile(receiptPath, receipt);
+      assertActive();
+    });
+  }
+
   return { ...workspace, receiptPath, receipt };
 }
+
+export const planningFixture = () => fixture('plan');
+export const initializedPlanningFixture = () => initializeWorkspace('plan');
 
 export { config, inputs, fixture, initializedFixture, parseReceipt, sharedInputs };
