@@ -223,6 +223,12 @@ its `deltaSha256` and the committed tree before push. If the report is missing,
 stop publication and verify the exact delta. Use a separate `quality:task`
 when proof is required before commit or the hook does not run the selected suite.
 
+For a slow clean-init change, assign the recovery suite to the staged proof
+when it covers the change. Run the other independent suites with
+`bun run test:parallel` and exact file paths. Check the staged report for the
+recovery file and named case before counting the combined coverage. Keep a
+separate run for any required shared-process or platform check.
+
 A new test registration states the defect it catches. Add
 `{ "test": "<suite path>", "defect": "<failure the existing checks miss>" }` to the
 same `VIDA_TASK_REUSE` array, once per suite that gains registrations. A registration
