@@ -28,7 +28,12 @@ function filteredConfig(name: string, select: (stage: WorkflowStage, index: numb
   );
 
   expect(stages.some((stage, index) => stage !== workflow.stages[index])).toBe(true);
-  const workflows = { ...config.workflows, [name]: { ...workflow, stages } };
+
+  return loadWorkflow(name, { ...workflow, stages });
+}
+
+function loadWorkflow(name: string, workflow: (typeof config.workflows)[string]) {
+  const workflows = { ...config.workflows, [name]: workflow };
   const root = mkdtempSync(path.join(tmpdir(), 'vida-workflow-plan-'));
   scratchRoots.add(root);
   writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), JSON.stringify({ ...config, workflows }));
@@ -91,6 +96,33 @@ test('executable wave mapping preserves sparse original indexes, action order, a
   expect(executableWorkflowWaveIndices(plan, ['inactive-sibling', 'last'])).toEqual([3]);
   expect(executableWorkflowWaveIndices(plan, [])).toEqual([]);
   expect(executableWorkflowWaveIndices({ waves: [] })).toEqual([]);
+});
+
+test('waves keep declaration order and wait for the longest branch at a join', () => {
+  const name = 'information_research_light';
+  const workflow = config.workflows[name]!;
+  const start = workflow.stages[0]!;
+  const finish = workflow.stages[1]!;
+  const branch = (id: string, parent = start.id) => ({ ...start, id, required_after: [parent] });
+
+  const stages = [
+    { ...finish, required_after: ['short', 'deep', 'peer'] },
+    branch('short'),
+    branch('deep', 'long'),
+    branch('peer', 'short'),
+    start,
+    branch('long'),
+  ];
+
+  const edges = stages.flatMap((stage) => stage.required_after.map((id) => [id, stage.id] as const)).reverse();
+  const loaded = loadWorkflow(name, { ...workflow, stages, edges });
+  const plan = compileDevelopmentWorkflow(loaded, 'default-development', name);
+  expect(plan.waves.map((wave) => wave.map((stage) => stage.id))).toEqual([
+    [start.id],
+    ['short', 'long'],
+    ['deep', 'peer'],
+    [finish.id],
+  ]);
 });
 
 test('compiler retains configured topology and exact assignment associations while risk filtering', () => {

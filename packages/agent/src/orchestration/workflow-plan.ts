@@ -46,22 +46,55 @@ function assert(condition: unknown, message: string): void {
   if (!condition) throw new Error(message);
 }
 
-function workflowWaves(workflow: WorkflowDefinition): readonly (readonly WorkflowStage[])[] {
-  const completed = new Set<string>();
-  const waves: WorkflowStage[][] = [];
+function indexStage(index: Map<string, WorkflowStage[]>, key: string, stage: WorkflowStage) {
+  const group = index.get(key);
 
-  for (const _stage of workflow.stages) {
-    if (completed.size === workflow.stages.length) break;
+  if (group) group.push(stage);
+  else index.set(key, [stage]);
+}
 
-    const ready = workflow.stages.filter(
-      (stage) => !completed.has(stage.id) && stage.required_after.every((id) => completed.has(id)),
-    );
+function workflowDependencies(workflow: WorkflowDefinition) {
+  const dependents = new Map<string, WorkflowStage[]>();
+  const remaining = new Map<string, number>();
+  const ready: WorkflowStage[] = [];
 
-    waves.push(ready);
-    ready.forEach((stage) => completed.add(stage.id));
+  for (const stage of workflow.stages) {
+    remaining.set(stage.id, stage.required_after.length);
+
+    if (!stage.required_after.length) ready.push(stage);
+
+    for (const id of stage.required_after) indexStage(dependents, id, stage);
   }
 
-  return waves.map((wave) => Object.freeze([...wave]));
+  return { dependents, remaining, ready };
+}
+
+function workflowWaves(workflow: WorkflowDefinition): WorkflowStage[][] {
+  const { dependents, remaining, ready } = workflowDependencies(workflow);
+  const depth = new Map<string, number>();
+
+  // FIFO processes each depth together, so the last prerequisite sets the next wave.
+  for (const stage of ready) {
+    const next = (depth.get(stage.id) ?? 0) + 1;
+
+    for (const child of dependents.get(stage.id) ?? []) {
+      const count = remaining.get(child.id)! - 1;
+      remaining.set(child.id, count);
+
+      if (count === 0) {
+        depth.set(child.id, next);
+        ready.push(child);
+      }
+    }
+  }
+
+  assert(ready.length === workflow.stages.length, 'workflow has unresolved prerequisites');
+  const waves: WorkflowStage[][] = [];
+
+  // Declaration order, independent of which parent released a stage first.
+  for (const stage of workflow.stages) (waves[depth.get(stage.id) ?? 0] ??= []).push(stage);
+
+  return waves;
 }
 
 function configuredProfileMatches(
@@ -211,12 +244,39 @@ export function compileDevelopmentWorkflow(
     );
   }
 
+  assertEffectiveArtifacts(workflowId, workflow!, effectiveStages);
+
+  return Object.freeze({
+    schema: 'CompiledDevelopmentWorkflow/v1',
+    team_id: teamId,
+    workflow_id: workflowId,
+    assurance_profile: workflow!.assurance_profile,
+    waves: Object.freeze(
+      waves.map((wave) =>
+        Object.freeze(
+          wave.map((stage) =>
+            Object.freeze({
+              ...stage,
+              assignments: Object.freeze([...stage.assignments]),
+            }),
+          ),
+        ),
+      ),
+    ),
+    terminal_stages: Object.freeze([...workflow!.terminal_stages]),
+  });
+}
+
+function assertEffectiveArtifacts(
+  workflowId: string,
+  workflow: WorkflowDefinition,
+  effectiveStages: readonly WorkflowStage[],
+) {
   const effectiveProducers = new Map<string, WorkflowStage[]>();
   effectiveStages.forEach((stage) => {
     if (stage.assignments.length === 0) return;
-    stage.produces.forEach((artifact) =>
-      effectiveProducers.set(artifact, [...(effectiveProducers.get(artifact) ?? []), stage]),
-    );
+
+    for (const artifact of stage.produces) indexStage(effectiveProducers, artifact, stage);
   });
   effectiveStages
     .filter((stage) => stage.assignments.length > 0)
@@ -250,7 +310,7 @@ export function compileDevelopmentWorkflow(
     ['TestReceipt/v1', 'tester'],
     ['DeliveryInstruction/v1', 'delivery-agent'],
   ] as const) {
-    if (!workflow!.stages.some((stage) => stage.produces.includes(artifact) || stage.consumes.includes(artifact)))
+    if (!workflow.stages.some((stage) => stage.produces.includes(artifact) || stage.consumes.includes(artifact)))
       continue;
     const producers = effectiveStages.filter((stage) => stage.produces.includes(artifact));
     assert(
@@ -264,24 +324,4 @@ export function compileDevelopmentWorkflow(
         '; check risk filters and producer cardinality',
     );
   }
-
-  return Object.freeze({
-    schema: 'CompiledDevelopmentWorkflow/v1',
-    team_id: teamId,
-    workflow_id: workflowId,
-    assurance_profile: workflow!.assurance_profile,
-    waves: Object.freeze(
-      waves.map((wave) =>
-        Object.freeze(
-          wave.map((stage) =>
-            Object.freeze({
-              ...stage,
-              assignments: Object.freeze([...stage.assignments]),
-            }),
-          ),
-        ),
-      ),
-    ),
-    terminal_stages: Object.freeze([...workflow!.terminal_stages]),
-  });
 }
