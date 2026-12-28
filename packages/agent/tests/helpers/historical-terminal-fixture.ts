@@ -1,3 +1,4 @@
+import { expect } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -5,6 +6,7 @@ import path from 'node:path';
 import {
   HostStateStore,
   type HistoricalTerminalSynthesisCaptureRequest,
+  type HistoricalTerminalSynthesisCaptureReceipt,
   type HistoricalTerminalSynthesisProvenance,
   type CoordinationClaim,
   type CoordinationLedger,
@@ -456,4 +458,33 @@ export function queueTicket(f: Fixture, ownerKind: 'same' | 'overlap') {
     nextWork: work,
     nextLedger: ledger,
   });
+}
+
+export function expectAlteredReceiptsRefused(f: Fixture, receipt: HistoricalTerminalSynthesisCaptureReceipt) {
+  const replace = f.db.query(
+    'UPDATE agent_host_historical_terminal_synthesis_capture SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
+  );
+
+  for (const change of [
+    { rights_granted: true },
+    { accepted_result: true },
+    { runtime_acceptance: true },
+    { journal_version: { ...receipt.journal_version, revision: 0 } },
+    { body_byte_length: '0' },
+  ]) {
+    const altered = { ...receipt, ...change };
+    expect(
+      replace.run(
+        canonicalJson(altered),
+        canonicalJsonDigest(altered),
+        workspace,
+        identity.work_id,
+        1,
+        receipt.action_id,
+      ).changes,
+    ).toBe(1);
+    expect(() => f.store.readHistoricalTerminalSynthesisCapture(identity, 1, receipt.action_id)).toThrow(
+      'historical synthesis custody receipt differs',
+    );
+  }
 }

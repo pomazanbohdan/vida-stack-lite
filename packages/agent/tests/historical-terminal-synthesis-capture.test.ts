@@ -13,6 +13,7 @@ import { run } from '../bin/run.ts';
 import {
   captureInput,
   closeFixtures,
+  expectAlteredReceiptsRefused,
   fixture,
   hostSnapshot,
   identity,
@@ -196,6 +197,10 @@ test('known-terminal custody and original-owner release commit atomically and ex
       bodyBytes: Buffer.from('{"changed":true}\n'),
     }),
   ).toThrow(/exact retry differs/);
+  expect(f.store.readHostStateSnapshot(identity)).toEqual(after);
+  expect(readJournalRow(f.db)).toEqual(journalAfter);
+
+  expectAlteredReceiptsRefused(f, receipt);
   expect(f.store.readHostStateSnapshot(identity)).toEqual(after);
   expect(readJournalRow(f.db)).toEqual(journalAfter);
 });

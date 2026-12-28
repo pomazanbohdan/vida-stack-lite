@@ -9,135 +9,13 @@ import type {
 } from '../orchestration/mastra-session-ledger.js';
 import type { StateVersion } from '../host-state-types.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { sha256Hex, hasPositiveStateVersionFields } from '../contracts/check-primitives.js';
+import {
+  sha256Hex,
+  hasPositiveStateVersionFields,
+  hasUncheckedStateVersionFields,
+} from '../contracts/check-primitives.js';
 
-/**
- * Typed boundary for the persisted receipt payloads decoded by host-state.ts
- * (anti-slop campaign B-E18d, the receipts sub-family of the B-E18
- * payload-seam inventory).
- *
- * Extraction record (B-E18 inventory evidence, decoder windows read only):
- *
- * - Site 15 (delivered-work repair retained receipt): the
- *   `matchesRetainedBranch` closure inside
- *   `#validateDeliveredContinuationRepairPlan` parsed the retained row
- *   payload with parseStoredRecord and checked the nested request/action
- *   record shape with raw isPlainRecord guards before comparing
- *   `action.kind` to the plan branch. It is one conjunct of the larger plan
- *   requireState conjunction, evaluated at its source position inside the
- *   short-circuit chain; the migration keeps that position and the verbatim
- *   nested guard order.
- * - Site 16 (stopped-source capture receipt read):
- *   `#readStoppedSourceCaptureRecord` parsed the row payload, ran the
- *   owner-named assertStoppedSourceCaptureReceiptRecord shape guard, then
- *   cross-checked the record digest against the stored column digest and the
- *   request digest against the canonical request encoding. The shape guard
- *   and the digest check share the single message 'stopped-source capture
- *   receipt digest differs; history remains retained and fenced'. The
- *   snapshot() canonical-freeze wrapper stays in host-state after the
- *   boundary decode, preserving the legacy evaluation order.
- * - Site 17 verifies a stopped-source retry against the frozen request and
- *   candidate for every receipt schema. Host checks the original work and
- *   journal before invoking the caller's verifier.
- * - Site 18 (retired-source capture retry): the existing-row branch of
- *   `captureRetiredSourceObservation` parsed the stored receipt, then read
- *   the current snapshot and the journal row before a two-check
- *   requireState conjunction (stored column digest, request digest) with
- *   the single message 'retired-source capture retry differs'. The two
- *   host-state reads interleave between parse and digest check in the legacy
- *   order, so the parse and the digest conjunction are two boundary exports
- *   around the unchanged host-state reads.
- *
- * The receipt canonicalization helpers sourceCaptureRequestJson and
- * sourceCaptureRecord moved here with the decoders because their remaining
- * host-state callers (the capture-path INSERT encoding at the stopped-source
- * and retired-source writers and the two request digest computations) import
- * them from this module; those paths call the identical functions, so
- * encoding behavior is unchanged. The owner-named
- * assertStoppedSourceCaptureReceiptRecord moved here with its only caller
- * (site 16).
- *
- * Schema decision (task rule: owner schemas only where the shape genuinely
- * lacks an owner and is schema-expressible without an order change): no new
- * schema ships in this lane. The stopped-source receipt shape has its type
- * owner (StoppedSourceCaptureReceiptRecord in final-assurance.ts) and the
- * site guards are partial projections of it whose exact partiality is the
- * behavior to preserve; a strict schema would either over-enforce or
- * duplicate the shape authority field-for-field with no order-safe gain, so
- * the guards stay verbatim code mirrors (B-E18b action-row precedent). The
- * digest cross-checks are not JSON-Schema-expressible and stay code.
- *
- * B-E18h extraction record (residual raw-site inventory; this module is the
- * existing receipts-family boundary created by B-E18d, so the row extends it
- * instead of a parallel module):
- *
- * - Failed-prewriter recovery receipt shape gate: host-state
- *   `isFailedPrewriterRecoveryReceiptValue` was a pure boolean type-guard
- *   predicate (no throw, no message of its own) over the persisted
- *   `agent_host_failed_prewriter_recovery` payload: exact sorted key set,
- *   the FailedPrewriterRecoveryReceipt/v1 schema literal, and the three
- *   false flags (rights_granted, accepted_result, runtime_acceptance). Its
- *   three host-state consumers (`failedPrewriterHistoryRecords`,
- *   `#readFailedPrewriterRecoveryReceipt` and the failed-prewriter archive
- *   reader) each wrap it in their own requireState with a site-specific
- *   message; the predicate moves verbatim so those wrappers, messages and
- *   short-circuit order are unchanged. The shape has its type owner
- *   (FailedPrewriterRecoveryReceipt in failed-prewriter-transition.ts, whose
- *   private `isFailedPrewriterRecoveryReceipt` is the artifact-envelope
- *   gate over the same key set); the persisted-row decode gate stays a
- *   verbatim code mirror per the schema decision above.
- *
- * B-E18i extraction record (delivered-work continuation receipt assert
- * cluster; the ranked receipt-domain residual of the B-E18h inventory):
- *
- * - Delivered-work continuation receipt shape gate: host-state
- *   `assertDeliveredWorkContinuationReceipt` was the owner-named assert
- *   over the persisted `agent_host_delivered_work_continuation` payload:
- *   a requireState conjunction of isPlainRecord, the
- *   DeliveredWorkContinuationReceipt/v1 schema literal, a safe-integer
- *   attempt number and a plain-record request, under the single message
- *   'delivered-work continuation history receipt checksum or identity
- *   differs'. The five host-state call sites keep their positions and
- *   arguments; the conjunction moves verbatim in the same order under the
- *   same message. The legacy host-state requireState and this module's
- *   requireReceiptBoundaryState are the same check (throw HostStateError
- *   when the condition is false), so the error class, message and
- *   evaluation order are unchanged. The shape has its type owner
- *   (DeliveredWorkContinuationReceipt in mastra-session-ledger.ts); the
- *   persisted-row gate stays a verbatim code mirror per the schema decision
- *   above.
- *
- * B-E18j extraction record (historical terminal synthesis custody receipt
- * assert cluster; the ranked receipt-domain residual of the B-E18h
- * inventory):
- *
- * - Historical terminal synthesis custody receipt shape gate: host-state
- *   `assertHistoricalTerminalSynthesisCaptureReceipt` was the owner-named
- *   assert over the persisted
- *   `agent_host_historical_terminal_synthesis_capture` payload: a
- *   requireState conjunction of isPlainRecord, the
- *   HistoricalTerminalSynthesisCustodyReceipt/v1 schema literal, the
- *   request-digest, identity, attempt, action-id and issue-id field gates,
- *   the fixed known-terminal-unaccepted and unfinished status literals,
- *   the body base64/sha256/byte-length gates, the provenance record gate,
- *   three validGateVersion checks (work_version, ledger_version,
- *   journal_version) and the three false flags, under the single message
- *   'historical synthesis custody receipt differs'. The two host-state
- *   call sites (the capture retry existing-row branch and
- *   readHistoricalTerminalSynthesisCapture) keep their positions and
- *   arguments; the conjunction moves verbatim in the same order under the
- *   same message. The legacy host-state requireState and this module's
- *   requireReceiptBoundaryState are the same check (throw HostStateError
- *   when the condition is false), so the error class, message and
- *   evaluation order are unchanged. The assert pulls validGateVersion,
- *   which host-state keeps for its remaining callers and which is mirrored
- *   here verbatim together with its isKeyedObject helper; the field rule is
- *   hasPositiveStateVersionFields. The
- *   shape has its type owner (HistoricalTerminalSynthesisCaptureReceipt
- *   in mastra-session-ledger.ts); the persisted-row gate stays a verbatim
- *   code mirror per the schema decision above.
- */
-
+// These checks validate stored payloads. The caller binds each receipt to its request and storage row.
 function requireReceiptBoundaryState(condition: boolean, message: string): asserts condition {
   if (!condition) throw new HostStateError(message);
 }
@@ -170,6 +48,8 @@ export function sourceCaptureRequestJson(value: unknown, depth = 0): string {
   );
 }
 
+const stoppedReceiptMismatch = 'stopped-source capture receipt digest differs; history remains retained and fenced';
+
 function assertStoppedSourceCaptureReceiptRecord(
   value: ReturnType<typeof parseStoredRecord>,
 ): asserts value is StoppedSourceCaptureReceiptRecord {
@@ -180,13 +60,15 @@ function assertStoppedSourceCaptureReceiptRecord(
       isPlainRecord(value.request.observation) &&
       isPlainRecord(value.original_work) &&
       isPlainRecord(value.original_journal) &&
-      isPlainRecord(value.terminal_receipt) &&
-      isPlainRecord(value.terminal_receipt.attempt) &&
+      isPlainRecord(value.terminal_receipt),
+    stoppedReceiptMismatch,
+  );
+  requireReceiptBoundaryState(
+    isPlainRecord(value.terminal_receipt.attempt) &&
       isStringValue(value.terminal_receipt.attempt.result_digest) &&
       isPlainRecord(value.captured_journal_version) &&
-      isNumberValue(value.captured_journal_version.revision) &&
-      isStringValue(value.captured_journal_version.digest),
-    'stopped-source capture receipt digest differs; history remains retained and fenced',
+      hasUncheckedStateVersionFields(value.captured_journal_version),
+    stoppedReceiptMismatch,
   );
 }
 
@@ -260,7 +142,7 @@ export function decodeStoppedSourceCaptureStoredRow(payload: string, digest: str
   requireReceiptBoundaryState(
     sourceCaptureRecord(record).digest === digest &&
       record.request_digest === sha256Hex(sourceCaptureRequestJson(record.request)),
-    'stopped-source capture receipt digest differs; history remains retained and fenced',
+    stoppedReceiptMismatch,
   );
 
   return { record, digest };
@@ -325,23 +207,17 @@ export function assertRetiredSourceCaptureRetryDigest(
   );
 }
 
-/**
- * B-E18h verbatim migration of the host-state failed-prewriter recovery
- * receipt shape gate: the same pure boolean type-guard predicate with the
- * same exact sorted key set, schema literal and three false flags, moved so
- * host-state and the boundary share one owner. The predicate throws nothing
- * and carries no message of its own; each host-state consumer keeps its own
- * requireState wrapper, message and short-circuit position unchanged.
- */
+function deniesRightsAndAcceptance(value: ReturnType<typeof parseStoredRecord>) {
+  return value.rights_granted === false && value.accepted_result === false && value.runtime_acceptance === false;
+}
+
 export function isFailedPrewriterRecoveryReceiptValue(value: unknown): value is FailedPrewriterRecoveryReceipt {
   return (
     isPlainRecord(value) &&
     Object.keys(value).sort().join(',') ===
       'accepted_result,created_at,journal_version,ledger_version,prior_journal,prior_journal_version,prior_ledger,prior_ledger_version,prior_work,prior_work_version,request,request_digest,rights_granted,runtime_acceptance,schema,successor_journal,successor_ledger,successor_work,work_version' &&
     value.schema === 'FailedPrewriterRecoveryReceipt/v1' &&
-    value.rights_granted === false &&
-    value.accepted_result === false &&
-    value.runtime_acceptance === false
+    deniesRightsAndAcceptance(value)
   );
 }
 
@@ -376,44 +252,41 @@ function validGateVersion(value: unknown): value is StateVersion {
   return isKeyedObject(value) && Object.keys(value).length === 2 && hasPositiveStateVersionFields(value);
 }
 
-/**
- * B-E18j verbatim migration of the host-state historical terminal synthesis
- * custody receipt shape gate: the same conditions in the same order under
- * the same single message, thrown as the same HostStateError. The legacy
- * host-state requireState and this module's requireReceiptBoundaryState are
- * the same check (throw HostStateError when the condition is false), so the
- * error class, message and evaluation order are unchanged. The two
- * host-state call sites (the capture retry existing-row branch and
- * readHistoricalTerminalSynthesisCapture) keep their positions and
- * arguments. The validGateVersion mirror above keeps the work/ledger/
- * journal version gates byte-exact alongside host-state's remaining
- * callers.
- */
+function matchesHistoricalSynthesisIdentity(value: ReturnType<typeof parseStoredRecord>) {
+  return (
+    value.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
+    isStringValue(value.request_digest) &&
+    isPlainRecord(value.request) &&
+    isPlainRecord(value.identity) &&
+    isStringValue(value.identity.work_id) &&
+    isNumberValue(value.attempt) &&
+    isStringValue(value.action_id) &&
+    isStringValue(value.issue_id)
+  );
+}
+
+function matchesHistoricalSynthesisBody(value: ReturnType<typeof parseStoredRecord>) {
+  return (
+    value.terminal_status === 'known_terminal_unaccepted' &&
+    value.task_status === 'unfinished' &&
+    isStringValue(value.body_base64) &&
+    isStringValue(value.body_sha256) &&
+    isNumberValue(value.body_byte_length) &&
+    isPlainRecord(value.provenance)
+  );
+}
+
 export function assertHistoricalTerminalSynthesisCaptureReceipt(
   value: unknown,
 ): asserts value is HistoricalTerminalSynthesisCaptureReceipt {
   requireReceiptBoundaryState(
     isPlainRecord(value) &&
-      value.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
-      isStringValue(value.request_digest) &&
-      isPlainRecord(value.request) &&
-      isPlainRecord(value.identity) &&
-      isStringValue(value.identity.work_id) &&
-      isNumberValue(value.attempt) &&
-      isStringValue(value.action_id) &&
-      isStringValue(value.issue_id) &&
-      value.terminal_status === 'known_terminal_unaccepted' &&
-      value.task_status === 'unfinished' &&
-      isStringValue(value.body_base64) &&
-      isStringValue(value.body_sha256) &&
-      isNumberValue(value.body_byte_length) &&
-      isPlainRecord(value.provenance) &&
+      matchesHistoricalSynthesisIdentity(value) &&
+      matchesHistoricalSynthesisBody(value) &&
       validGateVersion(value.work_version) &&
       validGateVersion(value.ledger_version) &&
       validGateVersion(value.journal_version) &&
-      value.rights_granted === false &&
-      value.accepted_result === false &&
-      value.runtime_acceptance === false,
+      deniesRightsAndAcceptance(value),
     'historical synthesis custody receipt differs',
   );
 }

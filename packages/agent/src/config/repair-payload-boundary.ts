@@ -167,20 +167,25 @@ function exactRepairJsonKeys(value: unknown, keys: readonly string[]): boolean {
   );
 }
 
-/**
- * Seam B row 12 (repair stored operation): the legacy stored-operation shape
- * validation migrated verbatim from host-state #repairWorkAuthority - the
- * exact-key gate with the kind-dependent key set under 'repair operation
- * contains unexpected fields', then the integrity conjunction (schema
- * literal selection by kind, operation_id and workspace_id identity against
- * the caller inputs, then the actor string checks) under 'repair operation
- * integrity differs', in the legacy order under the legacy messages. The
- * caller keeps the stored-record parse and the status gates at their
- * original positions around this pair. The asserts return type restores
- * the actor string narrowing the legacy conjunction gave the caller via
- * the asserted-expression mechanism (the only caller-visible narrowing the
- * migrated conjunction carried).
- */
+function repairOperationKeys(
+  kind: 'request-transition' | 'correction-generation',
+  operation: ReturnType<typeof parseStoredRecord>,
+) {
+  const keys = ['schema', 'operation_id', 'workspace_id', 'actor', 'status', 'bindings'];
+
+  if (kind === 'correction-generation') {
+    keys.push('work_changes', 'journal_changes');
+
+    if (Object.hasOwn(operation, 'post_bindings')) keys.push('post_bindings');
+  } else {
+    keys.push('changes');
+
+    if (Object.hasOwn(operation, 'restored')) keys.push('restored');
+  }
+
+  return keys;
+}
+
 export function assertRepairStoredOperation(
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the parsed stored operation stays an unknown-valued record read field by field exactly as the legacy requireState conjunction did (B-E18e byte-exact scope).
   rawOperation: Record<string, unknown>,
@@ -190,17 +195,7 @@ export function assertRepairStoredOperation(
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the asserted narrowing keeps the legacy unknown-valued record shape with the actor string the legacy conjunction narrowed at the caller (B-E18e byte-exact scope).
 ): asserts rawOperation is Record<string, unknown> & { readonly actor: string } {
   requireRepairBoundaryState(
-    exactRepairJsonKeys(rawOperation, [
-      'schema',
-      'operation_id',
-      'workspace_id',
-      'actor',
-      'status',
-      'bindings',
-      ...(kind === 'correction-generation' ? ['work_changes', 'journal_changes'] : ['changes']),
-      ...(kind === 'correction-generation' && Object.hasOwn(rawOperation, 'post_bindings') ? ['post_bindings'] : []),
-      ...(kind === 'request-transition' && Object.hasOwn(rawOperation, 'restored') ? ['restored'] : []),
-    ]),
+    exactRepairJsonKeys(rawOperation, repairOperationKeys(kind, rawOperation)),
     'repair operation contains unexpected fields',
   );
   requireRepairBoundaryState(
@@ -529,37 +524,28 @@ export function assertExpiredCorrectiveArchivedWorkValidity(value: unknown): ass
   requireRepairBoundaryState(validateWorkState(value), 'expired corrective recovery archived work is invalid');
 }
 
-/**
- * B-E18o verbatim migration of the main 12-conjunct gate (G8) of the
- * host-state expired corrective recovery archive writer-result reader
- * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
- * archive schema literal, the work_id/attempt identity comparisons against
- * the caller inputs, the stored generation comparison against the row
- * generation, the archived journal workspace_id/work_id/attempt comparisons
- * against the workspace and caller inputs, the archived work run_id
- * comparison against the caller run, the protected work digest comparison,
- * the correction_count comparison against the row index, the canonical
- * archived journal digest comparison against the archived original_journal
- * version digest, and the generation/authority fallback pair - in the same
- * order under the single message 'expired corrective recovery archived work
- * or Journal differs', thrown as the same HostStateError. The legacy
- * host-state requireState and this module's requireRepairBoundaryState are
- * the same check (throw HostStateError when the condition is false), so the
- * error class, message and evaluation order are unchanged. Method-level and
- * caller-level values arrive as explicit parameters following the B-E18m
- * scalar precedent: there the two length/size reads became scalars because
- * they were pure property reads, so the short-circuit position is
- * unobservable; here version(archivedWork) - a pure host-state helper call
- * over the validated archived work - is likewise computed at the call site
- * and passed as archivedWorkVersion for the same reason. The recordField
- * (B-E18l) and sameJson (B-E18m) mirrors and the exported pure
- * runtimeCodeContinuationProtectedWorkDigest import keep the conjunction
- * verbatim; host-state keeps its own helpers for its remaining callers. The
- * caller keeps the archive record build, the original_journal field read,
- * the ledger parse, the work-session binding validation and the remaining
- * gates at their original positions around this gate. Consumer count: one
- * call site.
- */
+function matchesCorrectiveArchiveOwner(
+  journal: MastraSessionLedgerState,
+  workspaceId: string,
+  workId: string,
+  attempt: number,
+) {
+  return journal.workspace_id === workspaceId && journal.work_id === workId && journal.attempt === attempt;
+}
+
+function matchesCorrectiveArchiveWork(
+  work: WorkState,
+  runId: string | null,
+  protectedWorkDigest: string,
+  index: number,
+) {
+  return (
+    work.execution.run_id === runId &&
+    runtimeCodeContinuationProtectedWorkDigest(work) === protectedWorkDigest &&
+    work.lifecycle.assurance.correction_count === index
+  );
+}
+
 export function assertExpiredCorrectiveArchiveMainConjunction(
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the archive record stays the unknown-valued record shape the legacy conjunction read field by field (B-E18o byte-exact scope).
   archive: Readonly<Record<string, unknown>>,
@@ -584,12 +570,8 @@ export function assertExpiredCorrectiveArchiveMainConjunction(
       archive.work_id === workId &&
       archive.attempt === attempt &&
       archive.generation === generation &&
-      archivedJournal.workspace_id === workspaceId &&
-      archivedJournal.work_id === workId &&
-      archivedJournal.attempt === attempt &&
-      archivedWork.execution.run_id === runId &&
-      runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest &&
-      archivedWork.lifecycle.assurance.correction_count === index &&
+      matchesCorrectiveArchiveOwner(archivedJournal, workspaceId, workId, attempt) &&
+      matchesCorrectiveArchiveWork(archivedWork, runId, protectedWorkDigest, index) &&
       canonicalJsonDigest(archivedJournal) === recordField(originalJournalVersion, 'digest') &&
       (generation < correctionGeneration ||
         (sameJson(originalJournalVersion, journalVersion) && sameJson(archivedWorkVersion, workVersion))),
