@@ -5668,9 +5668,53 @@ function hasRunSpecialSelector(args: readonly string[], selectorIndex: number): 
   return isStringValue(selector) && args.includes(selector);
 }
 
+type RunSessionJournal = import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot;
+
+function terminalObservationsMatch(
+  journal: RunSessionJournal,
+  snapshot: RunSessionSnapshot,
+  stage: Readonly<{ id: string; kind: string }>,
+): boolean {
+  const observations: RunSessionObservation[] = [];
+  let delivered = false;
+
+  for (const wave of journal.state.completed) {
+    for (const item of wave.items) {
+      if (item.observation === null) return false;
+
+      if (stage.kind === 'deliver' && item.request.stage_id === stage.id) {
+        if (delivered) return false;
+        delivered = true;
+      }
+
+      observations.push(item.observation);
+    }
+  }
+
+  if (stage.kind === 'deliver' && !delivered) return false;
+
+  return observations.length > 0 && canonicalJson(observations) === canonicalJson(snapshot.observations);
+}
+
+function terminalSessionMatches(
+  journal: RunSessionJournal,
+  snapshot: RunSessionSnapshot,
+  expectedRunId: string,
+): boolean {
+  return (
+    snapshot.status === 'success' &&
+    snapshot.run_id === expectedRunId &&
+    snapshot.run_id === journal.state.run_id &&
+    snapshot.step_id === null &&
+    snapshot.requests.length === 0 &&
+    journal.state.step_id === null &&
+    journal.state.items.length === 0
+  );
+}
+
 export function hasCompletedTerminalStage(
-  journal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
-  snapshot: import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeSnapshot,
+  journal: RunSessionJournal,
+  snapshot: RunSessionSnapshot,
   stage: Readonly<{ id: string; kind: string; produces: readonly string[] }> | undefined,
   expectedRunId: string,
   reconciliationRequired: boolean,
@@ -5682,26 +5726,8 @@ export function hasCompletedTerminalStage(
   )
     return false;
 
-  if (
-    stage.kind === 'deliver' &&
-    journal.state.completed
-      .flatMap((wave) => wave.items)
-      .filter((item) => item.request.stage_id === stage.id && item.observation !== null).length !== 1
-  )
-    return false;
-  const observations = journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation));
-
   return (
-    snapshot.status === 'success' &&
-    snapshot.run_id === expectedRunId &&
-    snapshot.run_id === journal.state.run_id &&
-    snapshot.step_id === null &&
-    snapshot.requests.length === 0 &&
-    journal.state.step_id === null &&
-    journal.state.items.length === 0 &&
-    observations.length > 0 &&
-    observations.every((observation) => observation !== null) &&
-    canonicalJson(observations) === canonicalJson(snapshot.observations)
+    terminalSessionMatches(journal, snapshot, expectedRunId) && terminalObservationsMatch(journal, snapshot, stage)
   );
 }
 
@@ -5721,20 +5747,30 @@ function terminalSynthesisStage(
   return stages[0];
 }
 
-async function readTerminalSynthesisArtifact(
-  repositoryRoot: string,
-  journal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
+function uniqueTerminalSynthesis(journal: RunSessionJournal, workflowId: string, stageId: string) {
+  let match: import('../src/orchestration/persistent-session-handoff.ts').MastraLedgerItem | undefined;
+
+  for (const wave of journal.state.completed) {
+    for (const item of wave.items) {
+      if (item.request.stage_id !== stageId || item.request.workflow_id !== workflowId) continue;
+
+      if (match) return undefined;
+      match = item;
+    }
+  }
+
+  return match;
+}
+
+function boundTerminalArtifact(
+  journal: RunSessionJournal,
   work: import('../src/host-state.ts').WorkState | null,
   workflowId: string,
   stageId: string,
 ) {
-  const items = journal.state.completed
-    .flatMap((entry) => entry.items)
-    .filter((item) => item.request.stage_id === stageId && item.request.workflow_id === workflowId);
+  const item = uniqueTerminalSynthesis(journal, workflowId, stageId);
 
-  const item = items[0];
-
-  if (items.length !== 1 || !item?.research_normalization || !item.observation || !item.issue_id)
+  if (!item?.research_normalization || !item.observation || !item.issue_id)
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis has no unique canonical observation.');
   const plan = item.research_normalization;
 
@@ -5753,6 +5789,18 @@ async function readTerminalSynthesisArtifact(
     plan.observation_digest !== canonicalJsonDigest(item.observation)
   )
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis is not bound to its admitted artifact.');
+
+  return { artifact, plan };
+}
+
+async function readTerminalSynthesisArtifact(
+  repositoryRoot: string,
+  journal: RunSessionJournal,
+  work: import('../src/host-state.ts').WorkState | null,
+  workflowId: string,
+  stageId: string,
+) {
+  const { artifact, plan } = boundTerminalArtifact(journal, work, workflowId, stageId);
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const bytes = requireSafeRepositoryAccess(repositoryRoot).readBytes(artifact.path, 'terminal synthesis artifact');
 
