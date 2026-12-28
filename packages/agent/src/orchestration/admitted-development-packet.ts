@@ -759,6 +759,16 @@ export function acceptedContractSourceRevision(
   return original.prior_work.binding.work_source_revision;
 }
 
+function completedItemDigests(journal: MastraSessionLedgerState) {
+  const digests = new Set<string>();
+
+  for (const wave of journal.completed) {
+    for (const item of wave.items) digests.add(canonicalJsonDigest(item));
+  }
+
+  return digests;
+}
+
 function uniqueSorted(values: readonly string[]): readonly string[] {
   return [...new Set(values)].sort();
 }
@@ -1038,7 +1048,6 @@ export function buildAdmittedDevelopmentPacket(
       : null);
 
   const acceptedSourceRevision = acceptedContractSourceRevision(work, ledger, acceptedContinuation);
-  const originalObserved = original?.prior_journal.completed.flatMap((wave) => wave.items) ?? [];
 
   requirePacket(
     validScope(scopeValue) &&
@@ -1131,24 +1140,27 @@ export function buildAdmittedDevelopmentPacket(
     work,
   });
 
-  const successorPrefixDigests = correctiveJournals
-    ? new Set(
-        correctiveJournals.planning.completed.flatMap((wave) => wave.items).map((item) => canonicalJsonDigest(item)),
-      )
-    : null;
+  const successorPrefixDigests = correctiveJournals ? completedItemDigests(correctiveJournals.planning) : null;
+  let originalDigests: Set<string> | undefined;
 
-  const currentOrOriginal = (item: (typeof ledger.state.items)[number]): boolean =>
-    (item.request.scope_digest === binding.work_source_revision &&
-      item.request.config_digest === binding.config_digest) ||
+  type PlanningItem = (typeof ledger.state.items)[number];
+
+  const matchesBinding = (item: PlanningItem, candidate: WorkState['binding']) =>
+    item.request.scope_digest === candidate.work_source_revision &&
+    item.request.config_digest === candidate.config_digest;
+
+  const matchesSuccessorPrefix = (item: PlanningItem) =>
+    successorJoin !== null &&
+    successorPrefixDigests !== null &&
+    successorPrefixDigests.has(canonicalJsonDigest(item)) &&
+    matchesBinding(item, successorJoin.prior_work.binding);
+
+  const currentOrOriginal = (item: PlanningItem): boolean =>
+    matchesBinding(item, binding) ||
     (original !== null &&
-      item.request.scope_digest === original.prior_work.binding.work_source_revision &&
-      item.request.config_digest === original.prior_work.binding.config_digest &&
-      originalObserved.some((prior) => canonicalJsonDigest(prior) === canonicalJsonDigest(item))) ||
-    (successorJoin !== null &&
-      successorPrefixDigests !== null &&
-      successorPrefixDigests.has(canonicalJsonDigest(item)) &&
-      item.request.scope_digest === successorJoin.prior_work.binding.work_source_revision &&
-      item.request.config_digest === successorJoin.prior_work.binding.config_digest);
+      matchesBinding(item, original.prior_work.binding) &&
+      (originalDigests ??= completedItemDigests(original.prior_journal)).has(canonicalJsonDigest(item))) ||
+    matchesSuccessorPrefix(item);
 
   const observed = planning.completed
     .flatMap((wave) => wave.items)

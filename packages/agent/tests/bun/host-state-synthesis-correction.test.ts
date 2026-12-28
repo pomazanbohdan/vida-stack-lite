@@ -274,6 +274,11 @@ async function runSynthesisRebindDenial(stage: SynthesisStage, plan: SynthesisCo
 
   const rowsBefore = readFixtureHostRows(db);
   await expectRejection(
+    checked.rebindRuntimeCode({ ...request, issueId: request.issueId + '-foreign' }),
+    'runtime-code rebind issued read-only action changed',
+  );
+  expect(readFixtureHostRows(db)).toEqual(rowsBefore);
+  await expectRejection(
     checked.rebindRuntimeCode({
       ...request,
       synthesisCorrection: {

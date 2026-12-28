@@ -238,6 +238,13 @@ describe('admitted development packet', () => {
         true,
       );
       const damaged = withObservationSummary(state, 'changed protected research');
+      const appended = { ...state, completed: [...state.completed, ...damaged.completed] };
+      expect(() =>
+        buildAdmittedDevelopmentPacket({
+          ...current,
+          ledger: packetLedgerSnapshot(current.ledger, appended, 2),
+        }),
+      ).toThrow(/prior research or synthesis has an unobserved, failed or mismatched action/);
       expect(() =>
         buildAdmittedDevelopmentPacket({
           ...current,

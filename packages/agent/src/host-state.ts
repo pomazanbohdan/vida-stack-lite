@@ -4749,6 +4749,157 @@ function assertSourceWriterPromotion(before: HostStateSnapshot, work: WorkState,
   }
 }
 
+function liveRebindClaim(ticket: CoordinationTicket, claim: CoordinationClaim) {
+  return (
+    ticket.status === 'active' &&
+    ticket.expires_at &&
+    Date.parse(ticket.expires_at) > Date.now() &&
+    Date.parse(claim.lease_expires_at) > Date.now()
+  );
+}
+
+function runtimeRebindOwner(current: HostStateSnapshot, input: RuntimeCodeRebindRequest) {
+  const work = current.work;
+  const lease = work?.lease;
+  const ticket = current.ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
+
+  const claim = current.ledger?.claims.find(
+    (entry) =>
+      entry.ticket_id === lease?.ticket_id &&
+      entry.status === 'active' &&
+      entry.work_id === input.identity.work_id &&
+      entry.thread_id === input.nativeSessionHandle,
+  );
+
+  if (
+    !(
+      work &&
+      lease &&
+      ticket &&
+      claim &&
+      work.binding.runtime_code_digest === input.oldRuntimeCodeDigest &&
+      work.execution.status === 'active' &&
+      lease.thread_id === input.nativeSessionHandle &&
+      liveRebindClaim(ticket, claim)
+    )
+  )
+    throw new HostStateError('runtime-code rebind lease or owner changed');
+
+  return work;
+}
+
+function assertFocusedRebind(
+  work: WorkState,
+  input: RuntimeCodeRebindRequest,
+  journal: MastraSessionLedgerState,
+  focusedConfig: ReturnType<typeof import('./config/runtime-config.js').loadRuntimeConfig> | null,
+  repositoryRoot: string | undefined,
+) {
+  if (
+    !(
+      focusedConfig &&
+      work.lifecycle.phase === 'VERIFY' &&
+      work.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status))
+    )
+  )
+    throw new HostStateError('VERIFY rebind has unresolved Host effects');
+  requireState(
+    work.lifecycle.references.some(
+      (reference) =>
+        reference.kind === 'execution_approval' &&
+        reference.disposition === 'current' &&
+        reference.decision === 'approved' &&
+        reference.generation === null &&
+        reference.implementation_fingerprint === null,
+    ),
+    'VERIFY rebind requires current scope-level execution approval',
+  );
+  const findings = selectCorrectiveEvidence(journal, focusedConfig.workflows[work.binding.workflow_id]!);
+  requireState(
+    findings.failed.some((entry) => entry.request.action_id === input.actionId && entry.issue_id === input.issueId),
+    'VERIFY rebind requires exact accepted negative report',
+  );
+  validateWorkSessionBinding(work, journal, repositoryRoot);
+}
+
+function matchesCorrectionPlan(
+  correction: Readonly<Record<string, CanonicalJsonValue>>,
+  digest: string,
+  expected: NonNullable<RuntimeCodeRebindRequest['synthesisCorrection']>,
+) {
+  return (
+    correction.schema === 'VidaSynthesisObservationCorrectionPlan/v1' &&
+    correction.digest === digest &&
+    canonicalJsonDigest((({ digest: _digest, ...body }) => body)(correction)) === correction.digest &&
+    correction.correction_id === expected.correctionId &&
+    correction.digest === expected.correctionDigest &&
+    correction.owner_correction_pointer === expected.ownerCorrectionPointer
+  );
+}
+
+function matchesCorrectedAction(
+  correctionOriginal: Readonly<Record<string, CanonicalJsonValue>> | null,
+  item: MastraLedgerItem | undefined,
+  issueId: string,
+) {
+  return (
+    correctionOriginal?.issue_id === issueId &&
+    recordField(correctionOriginal?.observation, 'status') === 'reported_complete' &&
+    !correctionOriginal?.research_normalization &&
+    canonicalJsonDigest(correctionOriginal?.request) === canonicalJsonDigest(item?.request)
+  );
+}
+
+function matchesRebindIssue(item: MastraLedgerItem, input: RuntimeCodeRebindRequest, correctionValid: boolean) {
+  if (input.focusedFailureCorrection)
+    return item.issue_id === input.issueId && item.observation?.status === 'reported_failed';
+
+  const issued = input.synthesisCorrection
+    ? item.issue_id === null && correctionValid
+    : item.issue_id === input.issueId;
+
+  return (
+    issued &&
+    item.observation === null &&
+    !item.research_activation &&
+    !item.research_normalization &&
+    !item.host_reservation
+  );
+}
+
+function matchesRebindDispatch(
+  row: { dispatch: { digest: string } | null; dispatchValue: unknown; dispatchIssueId: unknown },
+  input: RuntimeCodeRebindRequest,
+) {
+  const { dispatch, dispatchValue, dispatchIssueId } = row;
+
+  return (
+    input.focusedFailureCorrection ||
+    input.synthesisCorrection ||
+    (dispatch &&
+      canonicalJsonDigest(dispatchValue) === dispatch.digest &&
+      dispatchValue &&
+      dispatchIssueId === input.issueId)
+  );
+}
+
+function matchesSynthesisRebindIdentity(
+  correction: Readonly<Record<string, CanonicalJsonValue>>,
+  input: RuntimeCodeRebindRequest,
+  workspaceId: string,
+): boolean {
+  return (
+    correction.workspace_id === workspaceId &&
+    correction.repository_id === input.identity.repository_id &&
+    canonicalJsonDigest(correction.project_ids) === canonicalJsonDigest(input.identity.project_ids) &&
+    correction.integrations_digest === input.identity.integrations_digest &&
+    correction.work_id === input.identity.work_id &&
+    correction.attempt === input.attempt &&
+    correction.action_id === input.actionId &&
+    correction.prior_issue_id === input.issueId
+  );
+}
+
 function terminalJournalItem(state: MastraSessionLedgerState, actionId: string) {
   const matches = (item: MastraLedgerItem) => item.request.action_id === actionId;
   const current = state.items.find(matches);
@@ -6271,6 +6422,126 @@ function matchesHistoryTicket(ticket: CoordinationTicket, entry: CoordinationLed
     ticket.work_id === entry.work_id &&
     ticket.thread_id === entry.thread_id &&
     ticket.source_revision === entry.source_revision
+  );
+}
+
+function assertRetirementReplay(
+  request: InterruptedSourceRetirementRequest,
+  work: WorkState,
+  target: CoordinationTicket | undefined,
+  priorRelease: CoordinationLedger['operations'][number],
+) {
+  requireState(
+    priorRelease.kind === 'release' &&
+      priorRelease.decided_by === request.operatorHandle &&
+      priorRelease.decision_pointer === request.decisionPointer,
+    'interrupted Source retirement retry differs',
+  );
+  requireState(
+    work.execution.status === 'suspended' &&
+      work.lease === null &&
+      target?.status === 'released' &&
+      work.execution.assignment_attempts.some(
+        (attempt) =>
+          attempt.attempt_id === request.authorization.receipt.attempt.attempt_id &&
+          attempt.status === 'uncertain' &&
+          attempt.result === null &&
+          attempt.result_digest === null,
+      ),
+    'interrupted Source retirement retry no longer has its retained unknown outcome',
+  );
+}
+
+function matchesRetirementReceipt(request: InterruptedSourceRetirementRequest, work: WorkState) {
+  return (
+    request.authorization.receipt.identity &&
+    identityKey(request.authorization.receipt.identity) === identityKey(request.identity) &&
+    request.authorization.receipt.maintenanceGeneration === request.expectedMaintenanceGeneration &&
+    request.authorization.receipt.attempt.status === 'started' &&
+    request.authorization.receipt.attempt.result === null &&
+    request.authorization.receipt.attempt.result_digest === null &&
+    canonicalJsonDigest(request.authorization.receipt.attempt.lease) === canonicalJsonDigest(work.lease)
+  );
+}
+
+function assertRetirementOwner(
+  request: InterruptedSourceRetirementRequest,
+  work: WorkState,
+  target: CoordinationTicket | undefined,
+  activeClaims: readonly CoordinationClaim[],
+): asserts target is CoordinationTicket {
+  if (
+    !(
+      work.lease &&
+      matchesRetirementReceipt(request, work) &&
+      target?.status === 'active' &&
+      target.thread_id === request.operatorHandle &&
+      target.generation === work.lease.generation &&
+      target.ticket_id === work.lease.ticket_id &&
+      hasRetirementSourceClaim(target, activeClaims)
+    )
+  )
+    throw new HostStateError('interrupted Source retirement owner, lease, ticket, or claim differs');
+}
+
+function matchesRetirementReservation(reservation: StoppedReservation, item: MastraLedgerItem, attemptId: string) {
+  return (
+    reservation.request.stageId === item.request.stage_id &&
+    reservation.request.assignmentIndex === item.request.assignment_index &&
+    reservation.receipt.attempt.attempt_id === attemptId &&
+    reservation.approvalAction === 'source.write'
+  );
+}
+
+function retirementApproval(item: MastraLedgerItem | undefined, request: InterruptedSourceRetirementRequest) {
+  const reservation = item?.host_reservation,
+    authorization = request.authorization,
+    approval = authorization.approval;
+
+  requireState(
+    item !== undefined &&
+      item.issue_id === request.issueId &&
+      item.observation === null &&
+      !!reservation &&
+      matchesRetirementReservation(reservation, item, authorization.receipt.attempt.attempt_id) &&
+      reservation.authorization?.approval?.status === 'commit_unknown' &&
+      approval?.status === 'commit_unknown' &&
+      approval.attempt_id === authorization.receipt.attempt.attempt_id &&
+      approval.store_id === reservation.authorization.approval.store_id &&
+      canonicalJsonDigest(reservation.authorization.approval) === canonicalJsonDigest(approval),
+    'interrupted Source retirement issue or commit-unknown approval differs',
+  );
+
+  return approval;
+}
+
+function assertRetirementAttempt(work: WorkState, expectedAttempt: AssignmentAttempt) {
+  const presentAttempt = work.execution.assignment_attempts.find(
+      (entry) => entry.attempt_id === expectedAttempt.attempt_id,
+    ),
+    uncertainAttempt = { ...expectedAttempt, status: 'uncertain' as const, result: null, result_digest: null };
+
+  if (
+    !(
+      presentAttempt &&
+      (canonicalJsonDigest(presentAttempt) === canonicalJsonDigest(expectedAttempt) ||
+        canonicalJsonDigest(presentAttempt) === canonicalJsonDigest(uncertainAttempt))
+    )
+  )
+    throw new HostStateError('interrupted Source retirement attempt changed');
+}
+
+function hasRetirementSourceClaim(target: CoordinationTicket, claims: readonly CoordinationClaim[]): boolean {
+  const claim = claims[0]!;
+
+  return (
+    target.exclusive_resources.some((resource) => resource.startsWith('file:')) &&
+    target.active_resources.some((resource) => resource.startsWith('file:')) &&
+    claims.length === 1 &&
+    target.claim_ids.includes(claim.claim_id) &&
+    claim.thread_id === target.thread_id &&
+    claim.generation === target.generation &&
+    sameCoordinationStrings(claim.resources, target.active_resources)
   );
 }
 
@@ -16222,6 +16493,62 @@ export class HostStateStore {
       return this.#read(input.identity);
     }).immediate();
   }
+  #matchesRebindCorrection(input: RuntimeCodeRebindRequest, item: MastraLedgerItem | undefined) {
+    if (!input.synthesisCorrection) return false;
+
+    const correctionRow = this.#database
+      .query<{ payload: string; digest: string }, [string, string, number, string]>(
+        'SELECT payload,digest FROM agent_host_synthesis_observation_correction WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
+      )
+      .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
+
+    if (!correctionRow) return false;
+    const correctionValue: unknown = JSON.parse(correctionRow.payload);
+
+    // SAFETY: correctionValue is the JSON.parse output of the correction row payload (canonical by
+    // construction - structural JSON values only), so its members are structural canonical values; the
+    // isPlainRecord gate cannot narrow to canonical, so assert at this single parse boundary for the member
+    // reads below.
+    const correction: Readonly<Record<string, CanonicalJsonValue>> | null = isPlainRecord(correctionValue)
+      ? (correctionValue as Record<string, CanonicalJsonValue>)
+      : null;
+
+    const correctionOriginalValue: unknown = correction ? correction.original_item : undefined;
+
+    // SAFETY: correctionOriginalValue is a member of the JSON.parse output above, so its members are
+    // structural canonical values; the isPlainRecord gate cannot narrow to canonical, so assert at this
+    // single parse boundary for the member reads below.
+    const correctionOriginal: Readonly<Record<string, CanonicalJsonValue>> | null = isPlainRecord(
+      correctionOriginalValue,
+    )
+      ? (correctionOriginalValue as Record<string, CanonicalJsonValue>)
+      : null;
+
+    if (!correction) return false;
+
+    return (
+      matchesCorrectionPlan(correction, correctionRow.digest, input.synthesisCorrection) &&
+      matchesSynthesisRebindIdentity(correction, input, this.#workspaceId) &&
+      matchesCorrectedAction(correctionOriginal, item, input.issueId)
+    );
+  }
+
+  #rebindDispatch(input: RuntimeCodeRebindRequest) {
+    const dispatch =
+      input.focusedFailureCorrection || input.synthesisCorrection
+        ? null
+        : this.#database
+            .query<{ payload: string; digest: string }, [string, string, number, string]>(
+              'SELECT payload,digest FROM agent_host_readonly_dispatch_activation WHERE workspace_id=? AND work_id=? AND attempt=? AND logical_action_id=?',
+            )
+            .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
+
+    const dispatchValue: unknown = dispatch ? JSON.parse(dispatch.payload) : null;
+    const dispatchIssueId: unknown = recordField(dispatchValue, 'issue_id');
+
+    return { dispatch, dispatchValue, dispatchIssueId };
+  }
+
   /** One forward-bound current-v1 runtime-code rebind; ordinary work CAS remains immutable. */
   async rebindRuntimeCode(request: RuntimeCodeRebindRequest): Promise<HostStateSnapshot> {
     if (!this.#verifyRuntimeCodeRebind) throw new HostStateError('trusted runtime-code rebind verifier required');
@@ -16279,34 +16606,7 @@ export class HostStateStore {
       const current = this.#read(input.identity);
       matchesExpected(current.workVersion, input.expectedWork);
       matchesExpected(current.ledgerVersion, input.expectedLedger);
-      const work = current.work;
-      const lease = work?.lease;
-      const ticket = current.ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
-
-      const claim = current.ledger?.claims.find(
-        (entry) =>
-          entry.ticket_id === lease?.ticket_id &&
-          entry.status === 'active' &&
-          entry.work_id === input.identity.work_id &&
-          entry.thread_id === input.nativeSessionHandle,
-      );
-
-      if (
-        !(
-          work &&
-          lease &&
-          ticket &&
-          claim &&
-          work.binding.runtime_code_digest === input.oldRuntimeCodeDigest &&
-          work.execution.status === 'active' &&
-          lease.thread_id === input.nativeSessionHandle &&
-          ticket.status === 'active' &&
-          ticket.expires_at &&
-          Date.parse(ticket.expires_at) > Date.now() &&
-          Date.parse(claim.lease_expires_at) > Date.now()
-        )
-      )
-        throw new HostStateError('runtime-code rebind lease or owner changed');
+      const work = runtimeRebindOwner(current, input);
 
       const journalRow = readWorkspaceMastraSqlRow(
         this.#database,
@@ -16321,126 +16621,21 @@ export class HostStateStore {
       );
       const journal = parseMastraSessionLedgerState(journalRow.value);
 
-      const item = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)].find(
-        (entry) => entry.request.action_id === input.actionId,
-      );
+      const item = terminalJournalItem(journal, input.actionId);
 
-      if (focused) {
-        if (
-          !(
-            focusedConfig &&
-            work.lifecycle.phase === 'VERIFY' &&
-            work.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status))
-          )
-        )
-          throw new HostStateError('VERIFY rebind has unresolved Host effects');
-        requireState(
-          work.lifecycle.references.some(
-            (reference) =>
-              reference.kind === 'execution_approval' &&
-              reference.disposition === 'current' &&
-              reference.decision === 'approved' &&
-              reference.generation === null &&
-              reference.implementation_fingerprint === null,
-          ),
-          'VERIFY rebind requires current scope-level execution approval',
-        );
-        const findings = selectCorrectiveEvidence(journal, focusedConfig.workflows[work.binding.workflow_id]!);
-        requireState(
-          findings.failed.some(
-            (entry) => entry.request.action_id === input.actionId && entry.issue_id === input.issueId,
-          ),
-          'VERIFY rebind requires exact accepted negative report',
-        );
-        validateWorkSessionBinding(work, journal, this.#repositoryRoot);
-      }
+      if (focused) assertFocusedRebind(work, input, journal, focusedConfig, this.#repositoryRoot);
 
-      const dispatch =
-        focused || input.synthesisCorrection
-          ? null
-          : this.#database
-              .query<{ payload: string; digest: string }, [string, string, number, string]>(
-                'SELECT payload,digest FROM agent_host_readonly_dispatch_activation WHERE workspace_id=? AND work_id=? AND attempt=? AND logical_action_id=?',
-              )
-              .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
-
-      const dispatchValue: unknown = dispatch ? JSON.parse(dispatch.payload) : null;
-      const dispatchIssueId: unknown = recordField(dispatchValue, 'issue_id');
-
-      const correctionRow =
-        input.synthesisCorrection &&
-        this.#database
-          .query<{ payload: string; digest: string }, [string, string, number, string]>(
-            'SELECT payload,digest FROM agent_host_synthesis_observation_correction WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
-          )
-          .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
-
-      const correctionValue: unknown = correctionRow ? JSON.parse(correctionRow.payload) : null;
-
-      // SAFETY: correctionValue is the JSON.parse output of the correction row payload (canonical by
-      // construction - structural JSON values only), so its members are structural canonical values; the
-      // isPlainRecord gate cannot narrow to canonical, so assert at this single parse boundary for the member
-      // reads below.
-      const correction: Readonly<Record<string, CanonicalJsonValue>> | null = isPlainRecord(correctionValue)
-        ? (correctionValue as Record<string, CanonicalJsonValue>)
-        : null;
-
-      const correctionOriginalValue: unknown = correction ? correction.original_item : undefined;
-
-      // SAFETY: correctionOriginalValue is a member of the JSON.parse output above, so its members are
-      // structural canonical values; the isPlainRecord gate cannot narrow to canonical, so assert at this
-      // single parse boundary for the member reads below.
-      const correctionOriginal: Readonly<Record<string, CanonicalJsonValue>> | null = isPlainRecord(
-        correctionOriginalValue,
-      )
-        ? (correctionOriginalValue as Record<string, CanonicalJsonValue>)
-        : null;
-
-      const correctionValid =
-        input.synthesisCorrection &&
-        correction &&
-        correctionRow &&
-        correction.schema === 'VidaSynthesisObservationCorrectionPlan/v1' &&
-        correction.digest === correctionRow.digest &&
-        canonicalJsonDigest((({ digest: _digest, ...body }) => body)(correction)) === correction.digest &&
-        correction.correction_id === input.synthesisCorrection.correctionId &&
-        correction.digest === input.synthesisCorrection.correctionDigest &&
-        correction.owner_correction_pointer === input.synthesisCorrection.ownerCorrectionPointer &&
-        correction.workspace_id === this.#workspaceId &&
-        correction.repository_id === input.identity.repository_id &&
-        canonicalJsonDigest(correction.project_ids) === canonicalJsonDigest(input.identity.project_ids) &&
-        correction.integrations_digest === input.identity.integrations_digest &&
-        correction.work_id === input.identity.work_id &&
-        correction.attempt === input.attempt &&
-        correction.action_id === input.actionId &&
-        correction.prior_issue_id === input.issueId &&
-        correctionOriginal?.issue_id === input.issueId &&
-        recordField(correctionOriginal?.observation, 'status') === 'reported_complete' &&
-        !correctionOriginal?.research_normalization &&
-        canonicalJsonDigest(correctionOriginal?.request) === canonicalJsonDigest(item?.request);
+      const dispatch = this.#rebindDispatch(input);
+      const correctionValid = this.#matchesRebindCorrection(input, item);
 
       if (
         !(
           journal.run_id === work.execution.run_id &&
           item !== undefined &&
-          (focused
-            ? item?.issue_id === input.issueId && item.observation?.status === 'reported_failed'
-            : input.synthesisCorrection
-              ? item?.issue_id === null && correctionValid
-              : item?.issue_id === input.issueId) &&
-          (focused ||
-            (item.observation === null &&
-              !item.research_activation &&
-              !item.research_normalization &&
-              !item.host_reservation)) &&
+          matchesRebindIssue(item, input, correctionValid) &&
           item.request.config_digest === work.binding.config_digest &&
           item.request.scope_digest === work.binding.work_source_revision &&
-          (focused ||
-            input.synthesisCorrection ||
-            (dispatch &&
-              canonicalJsonDigest(dispatchValue) === dispatch.digest &&
-              dispatchValue &&
-              dispatchIssueId === input.issueId))
+          matchesRebindDispatch(dispatch, input)
         )
       )
         throw new HostStateError('runtime-code rebind issued read-only action changed');
@@ -16474,11 +16669,7 @@ export class HostStateStore {
       const reboundWork = {
         ...work,
         revision: work.revision + 1,
-        binding: {
-          ...work.binding,
-          runtime_code_digest: input.newRuntimeCodeDigest,
-          runtime_source_revision: input.newRuntimeCodeDigest,
-        },
+        binding: nextBinding,
         lifecycle: {
           ...work.lifecycle,
           revision: work.revision + 1,
@@ -16521,14 +16712,6 @@ export class HostStateStore {
 
       const receipt = {
         ...pendingReceipt,
-        identity: input.identity,
-        attempt: input.attempt,
-        action_id: input.actionId,
-        issue_id: input.issueId,
-        old_runtime_code_digest: input.oldRuntimeCodeDigest,
-        new_runtime_code_digest: input.newRuntimeCodeDigest,
-        prior_work_version: input.expectedWork,
-        journal_version: input.expectedJournal,
         retired_execution_approval_ids: work.lifecycle.references
           .filter(
             (reference) => !focused && reference.kind === 'execution_approval' && reference.disposition === 'current',
@@ -23326,6 +23509,34 @@ export class HostStateStore {
     }).immediate();
   }
 
+  #retirementJournalItem(request: InterruptedSourceRetirementRequest) {
+    const journalRow = readWorkspaceMastraSqlRow(
+      this.#database,
+      this.#workspaceId,
+      request.identity.work_id,
+      request.attempt,
+    );
+
+    if (
+      !(
+        journalRow &&
+        journalRow.revision === request.expectedJournal.revision &&
+        journalRow.digest === request.expectedJournal.digest
+      )
+    )
+      throw new HostStateError('interrupted Source retirement journal CAS changed');
+    const journal = parseMastraSessionLedgerState(journalRow.value);
+    requireState(
+      journal.schema === 'MastraSessionLedger/v1' &&
+        journal.attempt === request.attempt &&
+        journal.work_id === request.identity.work_id &&
+        journal.workspace_id === this.#workspaceId,
+      'interrupted Source retirement journal identity differs',
+    );
+
+    return terminalJournalItem(journal, request.actionId);
+  }
+
   /** Retire an interrupted Source owner without resolving its unknown provider effect. */
   retireInterruptedSourceOwner(input: InterruptedSourceRetirementRequest): InterruptedSourceRetirementResult {
     const request = snapshot(input);
@@ -23383,25 +23594,7 @@ export class HostStateStore {
         );
 
       if (priorRelease) {
-        requireState(
-          priorRelease.kind === 'release' &&
-            priorRelease.decided_by === request.operatorHandle &&
-            priorRelease.decision_pointer === request.decisionPointer,
-          'interrupted Source retirement retry differs',
-        );
-        requireState(
-          work.execution.status === 'suspended' &&
-            work.lease === null &&
-            target?.status === 'released' &&
-            work.execution.assignment_attempts.some(
-              (attempt) =>
-                attempt.attempt_id === request.authorization.receipt.attempt.attempt_id &&
-                attempt.status === 'uncertain' &&
-                attempt.result === null &&
-                attempt.result_digest === null,
-            ),
-          'interrupted Source retirement retry no longer has its retained unknown outcome',
-        );
+        assertRetirementReplay(request, work, target, priorRelease);
         this.#assertNoOverlappingActiveSourceOwner(ledger, target!);
 
         const attempt = work.execution.assignment_attempts.find(
@@ -23421,30 +23614,7 @@ export class HostStateStore {
         };
       }
 
-      if (
-        !(
-          work.lease &&
-          request.authorization.receipt.identity &&
-          identityKey(request.authorization.receipt.identity) === identityKey(request.identity) &&
-          request.authorization.receipt.maintenanceGeneration === request.expectedMaintenanceGeneration &&
-          request.authorization.receipt.attempt.status === 'started' &&
-          request.authorization.receipt.attempt.result === null &&
-          request.authorization.receipt.attempt.result_digest === null &&
-          canonicalJsonDigest(request.authorization.receipt.attempt.lease) === canonicalJsonDigest(work.lease) &&
-          target?.status === 'active' &&
-          target.thread_id === request.operatorHandle &&
-          target.generation === work.lease.generation &&
-          target.ticket_id === work.lease.ticket_id &&
-          target.exclusive_resources.some((resource) => resource.startsWith('file:')) &&
-          target.active_resources.some((resource) => resource.startsWith('file:')) &&
-          activeClaims.length === 1 &&
-          target.claim_ids.includes(activeClaims[0]!.claim_id) &&
-          activeClaims[0]!.thread_id === target.thread_id &&
-          activeClaims[0]!.generation === target.generation &&
-          sameCoordinationStrings(activeClaims[0]!.resources, target.active_resources)
-        )
-      )
-        throw new HostStateError('interrupted Source retirement owner, lease, ticket, or claim differs');
+      assertRetirementOwner(request, work, target, activeClaims);
       matchesExpected(before.workVersion, request.expectedWork);
       matchesExpected(before.ledgerVersion, request.expectedLedger);
       this.#assertNoOverlappingActiveSourceOwner(ledger, target);
@@ -23458,74 +23628,15 @@ export class HostStateStore {
         'earlier FIFO Source owner is waiting for the resource',
       );
 
-      const journalRow = readWorkspaceMastraSqlRow(
-        this.#database,
-        this.#workspaceId,
-        request.identity.work_id,
-        request.attempt,
-      );
-
-      if (
-        !(
-          journalRow &&
-          journalRow.revision === request.expectedJournal.revision &&
-          journalRow.digest === request.expectedJournal.digest
-        )
-      )
-        throw new HostStateError('interrupted Source retirement journal CAS changed');
-      const journal = parseMastraSessionLedgerState(journalRow.value);
-      requireState(
-        journal.schema === 'MastraSessionLedger/v1' &&
-          journal.attempt === request.attempt &&
-          journal.work_id === request.identity.work_id &&
-          journal.workspace_id === this.#workspaceId,
-        'interrupted Source retirement journal identity differs',
-      );
-
-      const journalItems = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)],
-        item = journalItems.find((entry) => entry.request.action_id === request.actionId);
-
-      const reservation = item?.host_reservation,
-        authorization = request.authorization,
-        approval = authorization.approval;
-
-      if (
-        !(
-          item &&
-          item.issue_id === request.issueId &&
-          item.observation === null &&
-          reservation &&
-          reservation.request.stageId === item.request.stage_id &&
-          reservation.request.assignmentIndex === item.request.assignment_index &&
-          reservation.receipt.attempt.attempt_id === authorization.receipt.attempt.attempt_id &&
-          reservation.approvalAction === 'source.write' &&
-          reservation.authorization?.approval?.status === 'commit_unknown' &&
-          approval?.status === 'commit_unknown' &&
-          approval.attempt_id === authorization.receipt.attempt.attempt_id &&
-          approval.store_id === reservation.authorization.approval.store_id &&
-          canonicalJsonDigest(reservation.authorization.approval) === canonicalJsonDigest(approval)
-        )
-      )
-        throw new HostStateError('interrupted Source retirement issue or commit-unknown approval differs');
+      const item = this.#retirementJournalItem(request);
+      const authorization = request.authorization;
+      const approval = retirementApproval(item, request);
       const storedApproval = this.#governanceRead(approval.store_id, 'approval', canonicalJsonDigest(approval.binding));
 
       if (!(storedApproval && canonicalJsonDigest(storedApproval.record) === canonicalJsonDigest(approval)))
         throw new HostStateError('interrupted Source retirement approval fence changed');
 
-      const expectedAttempt = authorization.receipt.attempt,
-        presentAttempt = work.execution.assignment_attempts.find(
-          (entry) => entry.attempt_id === expectedAttempt.attempt_id,
-        ),
-        uncertainAttempt = { ...expectedAttempt, status: 'uncertain' as const, result: null, result_digest: null };
-
-      if (
-        !(
-          presentAttempt &&
-          (canonicalJsonDigest(presentAttempt) === canonicalJsonDigest(expectedAttempt) ||
-            canonicalJsonDigest(presentAttempt) === canonicalJsonDigest(uncertainAttempt))
-        )
-      )
-        throw new HostStateError('interrupted Source retirement attempt changed');
+      assertRetirementAttempt(work, authorization.receipt.attempt);
 
       const uncertain = this.#finishAttemptInTransaction(authorization.receipt, 'uncertain', null),
         staged = this.#read(request.identity),
