@@ -5,7 +5,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { HostStateStore } from '../../src/host-state.ts';
+import { HostStateStore, type TaskSourceWriterReport } from '../../src/host-state.ts';
 import { loadProjectSetContext } from '../../src/config/project-context.ts';
 import { runtimeConfigDigest } from '../../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
@@ -257,6 +257,41 @@ test(
   90_000,
 );
 
+function checkWriterReportSubstitution(
+  owner: Fixture,
+  expectedJournal: TaskSourceWriterReport['expectedJournal'],
+  observation: TaskSourceWriterReport['observation'],
+) {
+  let reads = 0;
+  expect(() =>
+    owner.store.readTaskSourceWriterReport(owner.identity, {
+      attempt: 1,
+      expectedJournal,
+      observation: {
+        ...observation,
+        get changed_paths() {
+          return ++reads === 1 ? [] : observation.changed_paths;
+        },
+      },
+    }),
+  ).toThrow('task source writer report differs from owned scoped file changes');
+  expect(reads).toBe(1);
+
+  let journalReads = 0;
+  expect(() =>
+    owner.store.readTaskSourceWriterReport(owner.identity, {
+      attempt: 1,
+      get expectedJournal() {
+        return ++journalReads === 1
+          ? { ...expectedJournal, digest: '0'.repeat(64) }
+          : { ...expectedJournal, revision: expectedJournal.revision + 1 };
+      },
+      observation,
+    }),
+  ).toThrow('task source writer report journal CAS changed');
+  expect(journalReads).toBe(1);
+}
+
 test('public writer report accepts the changed bytes of the adopted TaskSource', async () => {
   let bound: { owner: Fixture; sourceRoot: string } | undefined;
 
@@ -290,6 +325,9 @@ test('public writer report accepts the changed bytes of the adopted TaskSource',
         expect(report?.binding.source_root).toBe(sourceRoot);
         expect(report?.source.digest).not.toBe(journal.state.source_scope?.digest);
       }, [2, 1]);
+
+      checkWriterReportSubstitution(owner, journal.version, observation);
+      expect(snapshot()).toEqual(before);
 
       await assert.rejects(
         submit({

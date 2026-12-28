@@ -1375,6 +1375,110 @@ function expiredIssuedAttemptBinding(attempt: AssignmentAttempt) {
   return binding;
 }
 
+function matchesWriterReportJournal(row: WorkspaceMastraSqlRow, expected: StateVersion) {
+  return row.revision === expected.revision && row.digest === expected.digest;
+}
+
+function matchesWriterObservation(observation: SessionBridgeObservation, item: MastraLedgerItem) {
+  return (
+    item.observation === null &&
+    item.issue_id === observation.issue_id &&
+    observation.status === 'reported_complete' &&
+    observation.recovery_reason === undefined &&
+    observation.output_digest === canonicalJsonDigest(observation.summary)
+  );
+}
+
+function matchesWriterAttempt(
+  work: WorkState,
+  actual: AssignmentAttempt | undefined,
+  issued: AssignmentAttempt,
+  item: MastraLedgerItem,
+  observation: SessionBridgeObservation,
+) {
+  return (
+    actual !== undefined &&
+    sameJson(expiredIssuedAttemptBinding(actual), expiredIssuedAttemptBinding(issued)) &&
+    (actual.status === 'started'
+      ? sameJson(actual, issued)
+      : actual.status === 'completed' && completedSourceJournalObservationMatches(work, { ...item, observation }))
+  );
+}
+
+function requireWriterIssuance(
+  work: WorkState,
+  lease: NonNullable<WorkState['lease']>,
+  journal: MastraSessionLedgerState,
+  observation: SessionBridgeObservation,
+  identity: WorkIdentity,
+  maintenanceGeneration: number,
+) {
+  const item = journal.items.find((entry) => entry.request.action_id === observation.action_id);
+  const reservation = item?.host_reservation;
+  const issued = reservation?.receipt.attempt;
+  const actual = work.execution.assignment_attempts.find((entry) => entry.attempt_id === issued?.attempt_id);
+
+  if (
+    !(
+      journal.step_id !== null &&
+      journal.research_wave_exposure !== 'preparing' &&
+      item &&
+      matchesWriterObservation(observation, item) &&
+      matchesWriterReservation(reservation, identity, maintenanceGeneration) &&
+      issued?.status === 'started' &&
+      issued.attempt_id === observation.host_attempt_id &&
+      sameJson(issued.lease, lease) &&
+      matchesWriterAttempt(work, actual, issued, item, observation)
+    )
+  )
+    throw new HostStateError('task source writer report differs from the open authorized issuance');
+}
+
+function matchesWriterReservation(
+  reservation: MastraLedgerItem['host_reservation'],
+  identity: WorkIdentity,
+  maintenanceGeneration: number,
+) {
+  return (
+    reservation?.approvalAction === 'source.write' &&
+    sameJson(reservation.receipt.identity, identity) &&
+    reservation.receipt.maintenanceGeneration === maintenanceGeneration
+  );
+}
+
+function journalHasToolCall(journal: MastraSessionLedgerState, toolCallRef: string) {
+  const matches = (entry: MastraLedgerItem) => entry.observation?.tool_call_ref === toolCallRef;
+
+  return journal.items.some(matches) || journal.completed.some((wave) => wave.items.some(matches));
+}
+
+function requireWriterOwnership(
+  ledger: CoordinationLedger,
+  lease: NonNullable<WorkState['lease']>,
+  work: WorkState,
+  identity: WorkIdentity,
+) {
+  const ticket = ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
+
+  const claim = ledger.claims.find(
+    (entry) => entry.ticket_id === lease.ticket_id && entry.thread_id === lease.thread_id && entry.status === 'active',
+  );
+
+  requireState(
+    livePredecessorTicket(ticket, lease) &&
+      ticket.work_id === identity.work_id &&
+      ticket.blocked_resources.length === 0 &&
+      claim?.work_id === identity.work_id &&
+      claim.generation === lease.generation &&
+      ticket.claim_ids.includes(claim.claim_id) &&
+      timestamp(claim.lease_expires_at) > Date.now() &&
+      completedSourceTicketEpochMatches(work.execution.assignment_attempts, lease, ledger.open_generation),
+    'task source writer report lease is stale',
+  );
+
+  return { ticket, claim };
+}
+
 function completedSourceTicketEpochMatches(
   attempts: readonly AssignmentAttempt[],
   currentLease: AssignmentAttempt['lease'],
@@ -4789,6 +4893,10 @@ interface StoredDeliveredContinuationRow {
   readonly digest: string;
   readonly action_id: string;
   readonly attempt: number;
+}
+
+function deliveredActionId(action: DeliveredWorkContinuationReceipt['request']['action']) {
+  return action.kind === 'configured_frontier' ? action.request.action_id : action.capture.action_id;
 }
 
 function storedDeliveredContinuationRows(
@@ -14183,45 +14291,17 @@ export class HostStateStore {
 
     if (!(work && lease && current.ledger)) throw new HostStateError('task source writer report has no Host owner');
     const row = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id);
+    const attempt = report.attempt;
     requireState(
-      row?.attempt === report.attempt &&
-        row.revision === report.expectedJournal.revision &&
-        row.digest === report.expectedJournal.digest,
+      row != null && row.attempt === attempt && matchesWriterReportJournal(row, report.expectedJournal),
       'task source writer report journal CAS changed',
     );
     const journal = parseMastraSessionLedgerState(row.value);
     validateWorkSessionBinding(work, journal, this.#repositoryRoot);
     const observation = report.observation;
-    const item = journal.items.find((entry) => entry.request.action_id === observation.action_id);
-    const reservation = item?.host_reservation;
-    const issued = reservation?.receipt.attempt;
-    const actual = work.execution.assignment_attempts.find((entry) => entry.attempt_id === issued?.attempt_id);
+    requireWriterIssuance(work, lease, journal, observation, identity, current.maintenanceGeneration);
 
-    if (
-      !(
-        journal.step_id !== null &&
-        journal.research_wave_exposure !== 'preparing' &&
-        item?.observation === null &&
-        item.issue_id === observation.issue_id &&
-        observation.status === 'reported_complete' &&
-        observation.recovery_reason === undefined &&
-        observation.output_digest === canonicalJsonDigest(observation.summary) &&
-        reservation?.approvalAction === 'source.write' &&
-        sameJson(reservation.receipt.identity, identity) &&
-        reservation.receipt.maintenanceGeneration === current.maintenanceGeneration &&
-        issued?.status === 'started' &&
-        issued.attempt_id === observation.host_attempt_id &&
-        sameJson(issued.lease, lease) &&
-        actual &&
-        sameJson(expiredIssuedAttemptBinding(actual), expiredIssuedAttemptBinding(issued)) &&
-        (actual.status === 'started'
-          ? sameJson(actual, issued)
-          : actual.status === 'completed' && completedSourceJournalObservationMatches(work, { ...item, observation }))
-      )
-    )
-      throw new HostStateError('task source writer report differs from the open authorized issuance');
-
-    const { binding } = this.#resolveTaskSource(identity, lease.thread_id, report.attempt, false, {
+    const { binding } = this.#resolveTaskSource(identity, lease.thread_id, attempt, false, {
       host: current,
       journal,
       journalRow: row,
@@ -14229,33 +14309,10 @@ export class HostStateStore {
 
     if (!binding) return null;
     requireState(
-      ![...journal.items, ...journal.completed.flatMap((wave) => wave.items)].some(
-        (entry) => entry.observation?.tool_call_ref === observation.tool_call_ref,
-      ),
+      !journalHasToolCall(journal, observation.tool_call_ref),
       'task source writer report tool call reference was already used',
     );
-    const ticket = current.ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
-
-    const claim = current.ledger.claims.find(
-      (entry) =>
-        entry.ticket_id === lease.ticket_id && entry.thread_id === lease.thread_id && entry.status === 'active',
-    );
-
-    requireState(
-      ticket?.status === 'active' &&
-        ticket.work_id === identity.work_id &&
-        ticket.thread_id === lease.thread_id &&
-        ticket.generation === lease.generation &&
-        ticket.expires_at !== null &&
-        timestamp(ticket.expires_at) > Date.now() &&
-        ticket.blocked_resources.length === 0 &&
-        claim?.work_id === identity.work_id &&
-        claim.generation === lease.generation &&
-        ticket.claim_ids.includes(claim.claim_id) &&
-        timestamp(claim.lease_expires_at) > Date.now() &&
-        completedSourceTicketEpochMatches(work.execution.assignment_attempts, lease, current.ledger.open_generation),
-      'task source writer report lease is stale',
-    );
+    const { ticket, claim } = requireWriterOwnership(current.ledger, lease, work, identity);
     const before = validateTaskSourceJournalScope(journal.source_scope);
 
     const source = this.#snapshotTaskSourceFiles(
@@ -14265,9 +14322,10 @@ export class HostStateStore {
     );
 
     const changed = compareScopedSourceSnapshots(before, source).map((entry) => entry.path);
+    const changedPaths = observation.changed_paths;
     requireState(
-      Array.isArray(observation.changed_paths) &&
-        sameJson(changed, [...observation.changed_paths].sort()) &&
+      Array.isArray(changedPaths) &&
+        sameJson(changed, [...changedPaths].sort()) &&
         changed.every(
           (relative) =>
             work.binding.implementation_paths.includes(relative) &&
@@ -17870,7 +17928,7 @@ export class HostStateStore {
       'delivered continuation maintenance fence differs',
     );
 
-    const actionId = action.kind === 'historical_terminal_review' ? action.capture.action_id : action.request.action_id,
+    const actionId = deliveredActionId(action),
       lookupExisting = (): DeliveredWorkContinuationReceipt | null => {
         const table = this.#database
           .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_delivered_work_continuation'")
@@ -19614,6 +19672,24 @@ export class HostStateStore {
   ): DeliveredWorkContinuationReceipt | null {
     return this.#readDeliveredWorkContinuationBundle(identity, attempt)?.receipt ?? null;
   }
+  #deliveredContinuationRow(identity: WorkIdentity, attempt: number, ambiguity: string) {
+    const table = this.#database
+      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_delivered_work_continuation'")
+      .get();
+
+    if (!table) return null;
+
+    const rows = this.#database
+      .query<{ payload: string; digest: string; action_id: string }, [string, string, number]>(
+        'SELECT payload,digest,action_id FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
+      )
+      .all(this.#workspaceId, identity.work_id, attempt);
+
+    requireState(rows.length <= 1, ambiguity);
+
+    return rows[0] ?? null;
+  }
+
   #readDeliveredWorkContinuationBundle(
     identity: WorkIdentity,
     attempt: number,
@@ -19627,23 +19703,10 @@ export class HostStateStore {
 
     if (!current.work) return null;
 
-    const table = this.#database
-      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_delivered_work_continuation'")
-      .get();
+    const row = this.#deliveredContinuationRow(identity, attempt, 'delivered-work receipt identity is ambiguous');
 
-    if (!table) return null;
+    if (!row) return null;
 
-    const rows = this.#database
-      .query<{ payload: string; digest: string; action_id: string }, [string, string, number]>(
-        'SELECT payload,digest,action_id FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
-      )
-      .all(this.#workspaceId, identity.work_id, attempt);
-
-    requireState(rows.length <= 1, 'delivered-work receipt identity is ambiguous');
-
-    if (rows.length === 0) return null;
-
-    const row = rows[0]!;
     const receiptValue: unknown = JSON.parse(row.payload);
 
     assertDeliveredWorkContinuationReceipt(receiptValue);
@@ -19674,9 +19737,7 @@ export class HostStateStore {
           ).binding,
           receipt.successor_binding,
         ) &&
-        (action.kind === 'configured_frontier'
-          ? action.request.action_id === row.action_id
-          : action.capture.action_id === row.action_id),
+        deliveredActionId(action) === row.action_id,
       'delivered-work receipt or current binding differs',
     );
 
@@ -19691,23 +19752,14 @@ export class HostStateStore {
 
     if (!current.work || !current.workVersion) return null;
 
-    const table = this.#database
-      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_delivered_work_continuation'")
-      .get();
+    const row = this.#deliveredContinuationRow(
+      identity,
+      attempt,
+      'delivered-work continuation lookup is ambiguous for this attempt',
+    );
 
-    if (!table) return null;
+    if (!row) return null;
 
-    const rows = this.#database
-      .query<{ payload: string; digest: string; action_id: string }, [string, string, number]>(
-        'SELECT payload,digest,action_id FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
-      )
-      .all(this.#workspaceId, identity.work_id, attempt);
-
-    requireState(rows.length <= 1, 'delivered-work continuation lookup is ambiguous for this attempt');
-
-    if (rows.length === 0) return null;
-
-    const row = rows[0]!;
     const receiptValue: unknown = JSON.parse(row.payload);
 
     assertDeliveredWorkContinuationReceipt(receiptValue);
@@ -25016,12 +25068,8 @@ export class HostStateStore {
       'expired issued Source report recovery runtime configuration differs from the issued Work',
     );
 
-    const sameToolInvocation = (entry: MastraLedgerItem) =>
-      entry.observation?.tool_call_ref === observation.tool_call_ref;
-
     requireState(
-      !priorJournal.items.some(sameToolInvocation) &&
-        !priorJournal.completed.some((wave) => wave.items.some(sameToolInvocation)),
+      !journalHasToolCall(priorJournal, observation.tool_call_ref),
       'expired issued Source report recovery tool call reference was replayed outside an allowed read-only slot batch',
     );
     requireState(
