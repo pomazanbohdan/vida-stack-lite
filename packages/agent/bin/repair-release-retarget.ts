@@ -722,14 +722,21 @@ export function recheckNativeRetargetCandidate(root: string, candidate: { observ
   sameObservations(root, candidate.observations);
 }
 
+function candidateSchema(candidate: JsonRecord) {
+  const { schema } = candidate;
+  const target = schema === 'VidaNativeRetargetCandidate/v2' ? candidate.target : undefined;
+  keys(candidate, target === undefined ? candidateFields : [...candidateFields, 'target']);
+  require(schema === 'VidaNativeRetargetCandidate/v1' ||
+    (schema === 'VidaNativeRetargetCandidate/v2' &&
+      (target === 'bun-linux-x64' || target === 'bun-windows-x64')), 'candidate identity differs');
+
+  return { schema, target };
+}
+
 function nativeCandidate(candidateValue: JsonValue, operation: string): NativeCandidate {
   require(isRecord(candidateValue), 'candidate identity differs');
-  const target = candidateValue.schema === 'VidaNativeRetargetCandidate/v2' ? candidateValue.target : undefined;
-  keys(candidateValue, target === undefined ? candidateFields : [...candidateFields, 'target']);
-  require(((candidateValue.schema === 'VidaNativeRetargetCandidate/v1' && target === undefined) ||
-    (candidateValue.schema === 'VidaNativeRetargetCandidate/v2' &&
-      (target === 'bun-linux-x64' || target === 'bun-windows-x64'))) &&
-    candidateValue.operation_id === operation &&
+  const { schema, target } = candidateSchema(candidateValue);
+  require(candidateValue.operation_id === operation &&
     isStringValue(candidateValue.version) &&
     isStringValue(candidateValue.source_binding) &&
     SHA256_HEX.test(candidateValue.source_binding) &&
@@ -737,7 +744,7 @@ function nativeCandidate(candidateValue: JsonValue, operation: string): NativeCa
 
   const candidate: NativeCandidate = {
     ...candidateValue,
-    schema: candidateValue.schema,
+    schema,
     operation_id: candidateValue.operation_id,
     version: candidateValue.version,
     source_binding: candidateValue.source_binding,
@@ -1723,6 +1730,14 @@ function assertCompletedContinuity(
     json(expectedCurrent) === json(plan.release_after), 'completed retarget three-field continuity differs');
 }
 
+function matchesReleaseIdentity(record: JsonRecord, current: EligibleRelease) {
+  return (
+    record.operation_id === current.operation_id &&
+    record.version === current.version &&
+    record.source_binding === current.source_binding
+  );
+}
+
 function ordinarySuccessorObservations(
   root: string,
   current: EligibleRelease,
@@ -1739,9 +1754,7 @@ function ordinarySuccessorObservations(
   require(receipt.sha256 === basis.admission_sha256 &&
     sha(json(admission)) === receipt.sha256 &&
     admission.schema === 'VidaOrdinaryInstallAdmission/v1' &&
-    admission.operation_id === current.operation_id &&
-    admission.version === current.version &&
-    admission.source_binding === current.source_binding &&
+    matchesReleaseIdentity(admission, current) &&
     admission.candidate_sha256 === current.tarball_sha256 &&
     basis.candidate_sha256 === current.tarball_sha256, 'completed retarget ordinary install admission differs');
 
@@ -1755,9 +1768,7 @@ function ordinarySuccessorObservations(
   ]);
 
   require(formation.authority === 'local_consistency_only' &&
-    formation.operation_id === current.operation_id &&
-    formation.version === current.version &&
-    formation.source_binding === current.source_binding &&
+    matchesReleaseIdentity(formation, current) &&
     Array.isArray(formation.targets) &&
     formation.targets.length === 2, 'completed retarget ordinary install formation differs');
 

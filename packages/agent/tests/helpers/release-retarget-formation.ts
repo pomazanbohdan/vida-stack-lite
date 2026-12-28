@@ -219,6 +219,17 @@ async function stageFormationPair({ current, caseName, selectedVersion }: Format
   if (!isFixtureRecord(primaryRaw)) throw new Error('primary native candidate fixture is malformed');
   const { target: _target, ...primaryFields } = primaryRaw;
   const primaryFile = '.tmp/primary-native.json';
+
+  if (caseName === 'ordinary-retry') {
+    const stage = () => stageNativeRetargetCandidate({ ...current, candidateFile: primaryFile });
+    write(root, primaryFile, { ...primaryRaw, schema: 'VidaNativeRetargetCandidate/v1' });
+    await assert.rejects(stage(), /repair contract fields differ/);
+    write(root, primaryFile, primaryFields);
+    await assert.rejects(stage(), /candidate identity differs/);
+    write(root, primaryFile, { ...primaryRaw, target: 'foreign' });
+    await assert.rejects(stage(), /candidate identity differs/);
+  }
+
   write(root, primaryFile, { ...primaryFields, schema: 'VidaNativeRetargetCandidate/v1' });
   await stageNativeRetargetCandidate({ ...current, candidateFile: primaryFile });
 
