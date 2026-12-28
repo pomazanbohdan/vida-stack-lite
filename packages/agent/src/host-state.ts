@@ -2558,6 +2558,155 @@ function requireSynchronousVerification(result: unknown, message: string): void 
   requireState(synchronousProof(result, message) === undefined, message);
 }
 
+function assertUnpreparedCaller(
+  root: string | undefined,
+  input: UnpreparedWorkAuthorityContext & { readonly decisionPointer?: string },
+  requireDecisionPointer: boolean,
+): asserts root is string {
+  const decisionPointer = input.decisionPointer;
+
+  requireState(
+    !!root &&
+      input.operatorHandle.trim().length > 0 &&
+      input.operatorHandle.length <= 256 &&
+      !/\p{Cc}/u.test(input.operatorHandle) &&
+      (!requireDecisionPointer ||
+        (isStringValue(decisionPointer) && decisionPointer.trim().length > 0 && decisionPointer.length <= 512)) &&
+      Number.isSafeInteger(input.attempt) &&
+      input.attempt > 0,
+    'unprepared recovery caller or intent invalid',
+  );
+}
+
+function assertUnstartedIntakeOwner(original: WorkState, input: UnpreparedWorkAuthorityContext) {
+  requireState(
+    original.lifecycle.phase === 'INTAKE' &&
+      original.lifecycle.seal === null &&
+      original.lifecycle.assurance.correction_count === 0 &&
+      original.execution.status === 'active' &&
+      original.execution.assignment_attempts.length === 0 &&
+      original.lease?.thread_id === input.operatorHandle,
+    'unprepared recovery requires original unstarted same-owner intake',
+  );
+}
+
+interface UnpreparedIntake {
+  readonly intakeRef: WorkArtifactReference;
+  readonly intakeText: string;
+  readonly intakeValue: ReturnType<typeof parseStoredRecord>;
+}
+
+function assertUnpreparedIntake(
+  input: UnpreparedWorkPreparationInput,
+  work: WorkState,
+  { intakeRef, intakeText, intakeValue }: UnpreparedIntake,
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+) {
+  requireState(
+    intakeValue.schema === 'VidaLocalSessionIntake/v1' &&
+      intakeRef.path === `.agent/work/${input.identity.work_id}/local-session-intake.v1.json` &&
+      intakeRef.stage_id === 'intake' &&
+      intakeRef.source_revision === work.binding.work_source_revision &&
+      intakeRef.scope_id === work.binding.scope_id &&
+      sameJson(intakeRef.ac_ids, work.binding.ac_ids) &&
+      canonicalJson(intakeValue) === intakeText,
+    'unprepared preparation retained intake path or normalized bytes differ',
+  );
+  const runtimeCodePaths: unknown = intakeValue.runtime_code_paths;
+
+  requireState(
+    Array.isArray(runtimeCodePaths) &&
+      runtimeCodePaths.length > 0 &&
+      runtimeCodePaths.every(isStringValue) &&
+      sameJson(runtimeCodePaths, [...new Set(runtimeCodePaths)].sort()),
+    'unprepared preparation retained intake runtime paths differ',
+  );
+  const requestedBytes = access.readBytes(input.intakePath, 'unprepared preparation requested intake');
+  requireState(requestedBytes.length <= 32768, 'unprepared preparation requested intake exceeds the bound');
+
+  const requested = parseStoredRecord(requestedBytes.toString('utf8'), 'unprepared preparation requested intake');
+  requireState(
+    canonicalJson({ ...requested, runtime_code_paths: runtimeCodePaths }) === intakeText,
+    'unprepared preparation requested intake differs',
+  );
+}
+
+function assertUnpreparedContracts(
+  input: UnpreparedWorkPreparationInput,
+  work: WorkState,
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+) {
+  const scopeBytes = access.readBytes(work.contracts.scope.path, 'unprepared preparation retained scope'),
+    acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'unprepared preparation retained acceptance');
+
+  requireState(
+    sha256Hex(scopeBytes) === work.contracts.scope.sha256 &&
+      work.contracts.scope.sha256 === work.binding.scope_contract_digest &&
+      sha256Hex(acceptanceBytes) === work.contracts.acceptance.sha256 &&
+      work.contracts.acceptance.sha256 === work.binding.acceptance_manifest_digest &&
+      work.contracts.scope.schema === 'ImplementationScope/v1' &&
+      work.contracts.acceptance.schema === 'AcceptanceManifest/v1',
+    'unprepared preparation retained scope or acceptance changed',
+  );
+
+  const scopeValue = parseStoredRecord(scopeBytes.toString('utf8'), 'unprepared preparation retained scope'),
+    acceptanceValue = parseStoredRecord(acceptanceBytes.toString('utf8'), 'unprepared preparation retained acceptance');
+
+  requireState(validateImplementationScope(scopeValue), 'unprepared preparation retained scope invalid');
+  requireState(validateAcceptanceManifestSchema(acceptanceValue), 'unprepared preparation retained acceptance invalid');
+  assertUnpreparedScope(input, work, scopeValue);
+  assertUnpreparedAcceptance(work, acceptanceValue);
+}
+
+function assertUnpreparedScope(
+  input: UnpreparedWorkPreparationInput,
+  work: WorkState,
+  scopeValue: ReturnType<typeof parseStoredRecord>,
+) {
+  requireState(
+    scopeValue.schema === 'ImplementationScope/v1' &&
+      scopeValue.work_id === work.binding.lifecycle_work_id &&
+      scopeValue.scope_id === work.binding.scope_id &&
+      scopeValue.source_revision === work.binding.work_source_revision &&
+      sameJson(scopeValue.ac_ids, work.binding.ac_ids) &&
+      sameJson(scopeValue.implementation_paths, work.binding.implementation_paths) &&
+      sameJson(scopeValue.allowed_paths, work.lifecycle.scope.allowed_paths) &&
+      sameJson(scopeValue.documentation_paths ?? [], work.lifecycle.scope.documentation_paths),
+    'unprepared preparation retained scope or acceptance differs',
+  );
+  requireState(
+    isPlainRecord(scopeValue.attribution) && scopeValue.attribution.thread_id === input.operatorHandle,
+    'unprepared preparation retained scope or acceptance differs',
+  );
+}
+
+function assertUnpreparedAcceptance(work: WorkState, acceptanceValue: ReturnType<typeof parseStoredRecord>) {
+  requireState(
+    acceptanceValue.schema === 'AcceptanceManifest/v1' &&
+      acceptanceValue.scope === work.binding.scope_id &&
+      acceptanceValue.source_revision === work.binding.work_source_revision &&
+      sameJson(acceptanceValue.ac_ids, work.binding.ac_ids),
+    'unprepared preparation retained scope or acceptance differs',
+  );
+}
+
+function assertLivePreparationOwner(
+  input: UnpreparedWorkPreparationInput,
+  work: WorkState,
+  ticket: CoordinationTicket,
+  claim: CoordinationClaim,
+) {
+  const now = Date.now();
+  requireState(
+    ticket.source_revision === work.binding.work_source_revision &&
+      ticket.expires_at !== null &&
+      timestamp(ticket.expires_at) > now &&
+      claim.work_id === input.identity.work_id &&
+      timestamp(claim.lease_expires_at) > now,
+    'unprepared preparation owner lease or claim is not live',
+  );
+}
+
 function parseStoredRecord(payload: string, label: string): Record<string, CanonicalJsonValue> {
   const value: unknown = JSON.parse(payload);
   requireState(isPlainRecord(value), label + ' must be a JSON record');
@@ -9133,29 +9282,7 @@ export class HostStateStore {
     });
   }
 
-  #assertUnpreparedWorkAuthority(
-    input: UnpreparedWorkAuthorityContext & { readonly decisionPointer?: string },
-    original: WorkState,
-    requireDecisionPointer: boolean,
-  ) {
-    this.#assertReconciliationWritesAllowed();
-
-    const decisionPointer = input.decisionPointer;
-
-    if (
-      !(
-        this.#repositoryRoot &&
-        input.operatorHandle.trim().length > 0 &&
-        input.operatorHandle.length <= 256 &&
-        !/\p{Cc}/u.test(input.operatorHandle) &&
-        (!requireDecisionPointer ||
-          (isStringValue(decisionPointer) && decisionPointer.trim().length > 0 && decisionPointer.length <= 512)) &&
-        Number.isSafeInteger(input.attempt) &&
-        input.attempt > 0
-      )
-    )
-      throw new HostStateError('unprepared recovery caller or intent invalid');
-    const current = loadRuntimeConfig(this.#repositoryRoot);
+  #assertUnpreparedStorage(root: string, current: UnpreparedWorkAuthorityContext['config']) {
     const physical = lstatSync(this.#database.filename, { bigint: true });
     requireState(
       physical.isFile() &&
@@ -9163,40 +9290,39 @@ export class HostStateStore {
         physical.nlink === 1n &&
         physical.dev === this.#producerDatabaseIdentity?.dev &&
         physical.ino === this.#producerDatabaseIdentity?.ino &&
-        realpathSync.native(this.#database.filename) ===
-          realpathSync.native(sessionHandoffDatabasePath(this.#repositoryRoot, current)),
+        realpathSync.native(this.#database.filename) === realpathSync.native(sessionHandoffDatabasePath(root, current)),
       'unprepared recovery Host storage differs',
     );
+  }
+
+  #assertUnpreparedWorkAuthority(
+    input: UnpreparedWorkAuthorityContext & { readonly decisionPointer?: string },
+    original: WorkState,
+    requireDecisionPointer: boolean,
+  ) {
+    this.#assertReconciliationWritesAllowed();
+
+    const root = this.#repositoryRoot;
+    assertUnpreparedCaller(root, input, requireDecisionPointer);
+    const current = loadRuntimeConfig(root);
+    this.#assertUnpreparedStorage(root, current);
     requireState(
       current.control.work_root === input.config.control.work_root &&
         runtimeConfigDigest(input.config) === original.binding.config_digest &&
-        deriveWorkspaceId(input.config.repository.repository_id, this.#repositoryRoot) === this.#workspaceId &&
+        deriveWorkspaceId(input.config.repository.repository_id, root) === this.#workspaceId &&
         original.workspace_id === this.#workspaceId &&
         sameJson(workIdentity(original), input.identity),
       'unprepared recovery original storage or identity differs',
     );
 
-    const project = loadProjectSetContext(
-      this.#repositoryRoot,
-      current,
-      input.identity.repository_id,
-      input.identity.project_ids,
-    );
+    const project = loadProjectSetContext(root, current, input.identity.repository_id, input.identity.project_ids);
 
     requireState(
       project.integrations_digest === input.identity.integrations_digest &&
         sameJson(project.project_ids, input.identity.project_ids),
       'unprepared recovery project differs',
     );
-    requireState(
-      original.lifecycle.phase === 'INTAKE' &&
-        original.lifecycle.seal === null &&
-        original.lifecycle.assurance.correction_count === 0 &&
-        original.execution.status === 'active' &&
-        original.execution.assignment_attempts.length === 0 &&
-        original.lease?.thread_id === input.operatorHandle,
-      'unprepared recovery requires original unstarted same-owner intake',
-    );
+    assertUnstartedIntakeOwner(original, input);
 
     const intakeRef = original.artifacts.find(
       (item) => item.artifact_id === 'local-session-intake' && item.schema === 'VidaLocalSessionIntake/v1',
@@ -9204,11 +9330,9 @@ export class HostStateStore {
 
     if (!intakeRef) throw new HostStateError('unprepared recovery original intake missing');
 
-    const bytes = requireSafeRepositoryAccess(this.#repositoryRoot).readBytes(
-        intakeRef.path,
-        'unprepared original intake',
-      ),
-      intake = parseStoredRecord(bytes.toString('utf8'), 'unprepared recovery original intake');
+    const bytes = requireSafeRepositoryAccess(root).readBytes(intakeRef.path, 'unprepared original intake'),
+      intakeText = bytes.toString('utf8'),
+      intake = parseStoredRecord(intakeText, 'unprepared recovery original intake');
 
     assertUnpreparedRecoveryOriginalIntake(
       bytes,
@@ -9232,7 +9356,7 @@ export class HostStateStore {
       'unprepared recovery original attempt differs',
     );
 
-    return { intakeRef, intakeBytes: bytes };
+    return { intakeRef, intakeText, intakeValue: intake };
   }
 
   #assertUnpreparedSessionEngineAbsent(input: UnpreparedWorkAuthorityContext, original: WorkState): void {
@@ -9260,8 +9384,7 @@ export class HostStateStore {
   #assertUnpreparedWorkPreparationEvidence(
     input: UnpreparedWorkPreparationInput,
     work: WorkState,
-    intakeRef: WorkArtifactReference,
-    intakeBytes: Buffer,
+    retained: UnpreparedIntake,
   ): ScopedSourceSnapshot {
     const root = this.#repositoryRoot;
 
@@ -9272,80 +9395,10 @@ export class HostStateStore {
       'unprepared preparation current configuration differs',
     );
 
-    const access = requireSafeRepositoryAccess(root),
-      intakeText = intakeBytes.toString('utf8'),
-      intakeValue = parseStoredRecord(intakeText, 'unprepared preparation retained intake');
+    const access = requireSafeRepositoryAccess(root);
 
-    requireState(
-      intakeValue.schema === 'VidaLocalSessionIntake/v1' &&
-        intakeRef.path === `.agent/work/${input.identity.work_id}/local-session-intake.v1.json` &&
-        intakeRef.stage_id === 'intake' &&
-        intakeRef.source_revision === work.binding.work_source_revision &&
-        intakeRef.scope_id === work.binding.scope_id &&
-        sameJson(intakeRef.ac_ids, work.binding.ac_ids) &&
-        canonicalJson(intakeValue) === intakeText,
-      'unprepared preparation retained intake path or normalized bytes differ',
-    );
-    const runtimeCodePaths: unknown = intakeValue.runtime_code_paths;
-
-    requireState(
-      Array.isArray(runtimeCodePaths) &&
-        runtimeCodePaths.length > 0 &&
-        runtimeCodePaths.every(isStringValue) &&
-        sameJson(runtimeCodePaths, [...new Set(runtimeCodePaths)].sort()),
-      'unprepared preparation retained intake runtime paths differ',
-    );
-    const requestedBytes = access.readBytes(input.intakePath, 'unprepared preparation requested intake');
-    requireState(requestedBytes.length <= 32768, 'unprepared preparation requested intake exceeds the bound');
-
-    const requested = parseStoredRecord(requestedBytes.toString('utf8'), 'unprepared preparation requested intake');
-    requireState(
-      canonicalJson({ ...requested, runtime_code_paths: runtimeCodePaths }) === intakeText,
-      'unprepared preparation requested intake differs',
-    );
-
-    const scopeBytes = access.readBytes(work.contracts.scope.path, 'unprepared preparation retained scope'),
-      acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'unprepared preparation retained acceptance'),
-      digestBytes = (bytes: Buffer) => sha256Hex(bytes);
-
-    requireState(
-      digestBytes(scopeBytes) === work.contracts.scope.sha256 &&
-        work.contracts.scope.sha256 === work.binding.scope_contract_digest &&
-        digestBytes(acceptanceBytes) === work.contracts.acceptance.sha256 &&
-        work.contracts.acceptance.sha256 === work.binding.acceptance_manifest_digest &&
-        work.contracts.scope.schema === 'ImplementationScope/v1' &&
-        work.contracts.acceptance.schema === 'AcceptanceManifest/v1',
-      'unprepared preparation retained scope or acceptance changed',
-    );
-
-    const scopeValue = parseStoredRecord(scopeBytes.toString('utf8'), 'unprepared preparation retained scope'),
-      acceptanceValue = parseStoredRecord(
-        acceptanceBytes.toString('utf8'),
-        'unprepared preparation retained acceptance',
-      );
-
-    requireState(validateImplementationScope(scopeValue), 'unprepared preparation retained scope invalid');
-    requireState(
-      validateAcceptanceManifestSchema(acceptanceValue),
-      'unprepared preparation retained acceptance invalid',
-    );
-    requireState(
-      scopeValue.schema === 'ImplementationScope/v1' &&
-        scopeValue.work_id === work.binding.lifecycle_work_id &&
-        scopeValue.scope_id === work.binding.scope_id &&
-        scopeValue.source_revision === work.binding.work_source_revision &&
-        sameJson(scopeValue.ac_ids, work.binding.ac_ids) &&
-        sameJson(scopeValue.implementation_paths, work.binding.implementation_paths) &&
-        sameJson(scopeValue.allowed_paths, work.lifecycle.scope.allowed_paths) &&
-        sameJson(scopeValue.documentation_paths ?? [], work.lifecycle.scope.documentation_paths) &&
-        isPlainRecord(scopeValue.attribution) &&
-        scopeValue.attribution.thread_id === input.operatorHandle &&
-        acceptanceValue.schema === 'AcceptanceManifest/v1' &&
-        acceptanceValue.scope === work.binding.scope_id &&
-        acceptanceValue.source_revision === work.binding.work_source_revision &&
-        sameJson(acceptanceValue.ac_ids, work.binding.ac_ids),
-      'unprepared preparation retained scope or acceptance differs',
-    );
+    assertUnpreparedIntake(input, work, retained, access);
+    assertUnpreparedContracts(input, work, access);
 
     return this.#readAdmissionSource(work, input.config.control.work_root, input.attempt, access);
   }
@@ -9410,25 +9463,10 @@ export class HostStateStore {
         this.#assertUnpreparedWorkAuthority(input, work, false),
       );
 
-      const work = owned.work,
-        claim = owned.claims[0]!,
-        now = Date.now();
+      const work = owned.work;
+      assertLivePreparationOwner(input, work, owned.ticket, owned.claims[0]!);
 
-      requireState(
-        owned.ticket.source_revision === work.binding.work_source_revision &&
-          owned.ticket.expires_at !== null &&
-          timestamp(owned.ticket.expires_at) > now &&
-          claim.work_id === input.identity.work_id &&
-          timestamp(claim.lease_expires_at) > now,
-        'unprepared preparation owner lease or claim is not live',
-      );
-
-      const source = this.#assertUnpreparedWorkPreparationEvidence(
-          input,
-          work,
-          owned.context.intakeRef,
-          owned.context.intakeBytes,
-        ),
+      const source = this.#assertUnpreparedWorkPreparationEvidence(input, work, owned.context),
         runId = work.execution.run_id;
 
       requireState(isStringValue(runId) && runId.length > 0, 'unprepared recovery original attempt differs');

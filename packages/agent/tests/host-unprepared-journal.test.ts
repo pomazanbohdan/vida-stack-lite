@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { run } from '../bin/run.ts';
@@ -68,6 +68,17 @@ async function checkPreparationReplay(
   expectUnchanged();
 }
 
+function expectExpiredOwnerRefusal(expiry: string | null | undefined, prepare: () => void) {
+  if (!expiry) throw new Error('Missing ticket expiry.');
+  const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(expiry));
+
+  try {
+    expect(prepare).toThrow(/owner lease or claim is not live/u);
+  } finally {
+    clock.mockRestore();
+  }
+}
+
 test('Host prepares one Journal and repeats the original request without new effects', async () => {
   await withAutomaticWorkAdmissionCase(async ({ createFixture }) => {
     const f = createFixture(false, true);
@@ -115,6 +126,11 @@ test('Host prepares one Journal and repeats the original request without new eff
     expect(f.store.readWorkSessionJournal(identity)).toBeNull();
     expect(f.store.readHostStateSnapshot(identity)).toEqual(host);
     const engine = createEmptyEngine(engineFile);
+    const expiry = host.ledger?.tickets.find((ticket) => ticket.ticket_id === work.lease?.ticket_id)?.expires_at;
+
+    expectExpiredOwnerRefusal(expiry, () => f.store.prepareUnpreparedWork(request));
+    expect(f.store.readWorkSessionJournal(identity)).toBeNull();
+    expect(f.store.readHostStateSnapshot(identity)).toEqual(host);
     const prepared = f.store.prepareUnpreparedWork(request);
     expect(prepared.host).toEqual(host);
     expect(prepared.journal.state).toMatchObject({
