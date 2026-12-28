@@ -64,6 +64,55 @@ test('source writer promotion rejects predecessor expiry at the Host CAS boundar
   }
 });
 
+test('source writer queues once for a case-folded file conflict and replays without writes', () => {
+  const f = fixture(true);
+
+  try {
+    const writer = (id: string, file: string) => {
+      const { host } = f.admit(f.prepare(id, 'user:' + id, id, [file]));
+      const { repository_id, project_ids, integrations_digest } = host.work.binding;
+      const identity = { repository_id, project_ids, integrations_digest, work_id: id };
+      const read = () => f.store.readHostStateSnapshot(identity);
+
+      const acquire = () => {
+        const current = read();
+        assertCompleteHostSnapshot(current);
+
+        return acquireLocalSourceWriterLease({
+          repositoryRoot: f.root,
+          config: f.config,
+          store: f.store,
+          identity,
+          nativeSessionHandle: id,
+          expectedWork: current.workVersion,
+          expectedLedger: current.ledgerVersion,
+          stageId: 'develop_change',
+          assignmentIndex: 0,
+        });
+      };
+
+      return { read, acquire };
+    };
+
+    const owner = writer('owner', 'AGENT.sidecar.md');
+    const acquired = owner.acquire();
+    expect(owner.acquire()).toEqual(acquired);
+    expect(owner.read()).toEqual(acquired);
+    const contender = writer('contender', 'agent.sidecar.md');
+    const denial = 'source writer ownership is queued behind an earlier exclusive resource';
+    expect(contender.acquire).toThrow(denial);
+    const queued = contender.read();
+    assertCompleteHostSnapshot(queued);
+    expect(
+      queued.ledger.tickets.filter((ticket) => ticket.work_id === 'contender' && ticket.status === 'queued'),
+    ).toHaveLength(1);
+    expect(contender.acquire).toThrow(denial);
+    expect(contender.read()).toEqual(queued);
+  } finally {
+    f.close();
+  }
+});
+
 test(
   'ten successive source writers release file rights while their work and Runtime acceptance remain incomplete',
   () => successiveWritersReleaseRights(),

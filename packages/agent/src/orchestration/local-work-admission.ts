@@ -4,7 +4,7 @@ import {
   validateWorkSessionBindingAndReturnCorrectiveAuthority,
 } from './final-assurance.js';
 import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
-import { sameCoordinationStrings } from '../contracts/envelopes.js';
+import { sameCoordinationStrings, type CoordinationLedger, type CoordinationTicket } from '../contracts/envelopes.js';
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
 import { validateImplementationScope as validScope } from '../contracts/implementation-scope.js';
 import {
@@ -124,15 +124,17 @@ function hasAcceptanceContracts(value: unknown): value is AcceptanceContractsArt
   );
 }
 
-/** Admit a fresh task with same-work execution fencing, without reserving future files. */
-export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
-  const { repositoryRoot, config, store, selection, context, nativeSessionHandle, workItem } = input;
-  requireAdmission(
-    nativeSessionHandle.length > 0 && nativeSessionHandle.length <= 256 && !/\p{Cc}/u.test(nativeSessionHandle),
-    'native session handle is invalid',
-  );
-  requireAdmission(store.workspaceId.length === 64, 'local work workspace is invalid');
-  const selected = selectWorkflow(config, selection);
+function includesAll(available: readonly string[], requested: readonly string[]): boolean {
+  const keys = new Set(available);
+
+  return requested.every((item) => keys.has(item));
+}
+
+function assertSelectedWorkItem({
+  workItem,
+  context,
+  selection,
+}: Pick<LocalWorkAdmissionInput, 'workItem' | 'context' | 'selection'>): void {
   requireAdmission(
     workItem.schema === 'WorkItem/v1' &&
       workItem.id === context.work_id &&
@@ -144,6 +146,45 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
       Array.isArray(workItem.labels),
     'accepted work item differs from selected task',
   );
+}
+
+function assertScopeBinding(
+  scope: ImplementationScopeArtifact,
+  acceptance: AcceptanceArtifact,
+  {
+    context,
+    nativeSessionHandle,
+    config,
+    selection,
+  }: Pick<LocalWorkAdmissionInput, 'context' | 'nativeSessionHandle' | 'config' | 'selection'>,
+): void {
+  requireAdmission(
+    scope.work_id === context.work_id &&
+      scope.attribution.thread_id === nativeSessionHandle &&
+      acceptance.scope === scope.scope_id &&
+      canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(acceptance.ac_ids) &&
+      scope.implementation_paths.length > 0 &&
+      includesAll(scope.allowed_paths, scope.implementation_paths),
+    'accepted task scope, AC or session binding differs',
+  );
+  requireAdmission(
+    [...scope.allowed_paths, ...scope.implementation_paths].every((item) =>
+      projectMayScopeRepositoryPath(config.projects, item, selection.project),
+    ),
+    'accepted scope path is outside selected project membership',
+  );
+}
+
+/** Admit a fresh task with same-work execution fencing, without reserving future files. */
+export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
+  const { repositoryRoot, config, store, selection, context, nativeSessionHandle, workItem } = input;
+  requireAdmission(
+    nativeSessionHandle.length > 0 && nativeSessionHandle.length <= 256 && !/\p{Cc}/u.test(nativeSessionHandle),
+    'native session handle is invalid',
+  );
+  requireAdmission(store.workspaceId.length === 64, 'local work workspace is invalid');
+  const selected = selectWorkflow(config, selection);
+  assertSelectedWorkItem({ workItem, context, selection });
   loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, [selection.project]);
   store.recordAdmissionAttempt(context.work_id, context.attempt, {
     workItem,
@@ -174,21 +215,7 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
     throw new Error('accepted work scope or acceptance schema is invalid');
   const scope = scopeValue;
   const acceptance = acceptanceValue;
-  requireAdmission(
-    scope.work_id === context.work_id &&
-      scope.attribution.thread_id === nativeSessionHandle &&
-      acceptance.scope === scope.scope_id &&
-      canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(acceptance.ac_ids) &&
-      scope.implementation_paths.length > 0 &&
-      scope.implementation_paths.every((item) => scope.allowed_paths.includes(item)),
-    'accepted task scope, AC or session binding differs',
-  );
-  requireAdmission(
-    [...scope.allowed_paths, ...scope.implementation_paths].every((item) =>
-      projectMayScopeRepositoryPath(config.projects, item, selection.project),
-    ),
-    'accepted scope path is outside selected project membership',
-  );
+  assertScopeBinding(scope, acceptance, { context, nativeSessionHandle, config, selection });
   const source: IssuedScopedSourceSnapshot = snapshotDeclaredSources(access, scope.allowed_paths);
   requireAdmission(
     context.scope_digest === source.digest &&
@@ -778,8 +805,7 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
   return { host, source };
 }
 
-/** Queue or acquire exact ownership immediately before the configured source writer is issued. */
-export function acquireLocalSourceWriterLease(input: {
+type WriterAdmission = {
   readonly repositoryRoot: string;
   readonly config: AgentRuntimeConfig;
   readonly store: HostStateStore;
@@ -790,7 +816,56 @@ export function acquireLocalSourceWriterLease(input: {
   readonly expectedWork: StateVersion;
   readonly expectedLedger: StateVersion;
   readonly expectedSessionJournal?: { readonly attempt: number; readonly version: StateVersion };
-}): HostStateSnapshot {
+};
+
+function assertWriterAssignment(input: WriterAdmission, workflowId: string): void {
+  const assignment = input.config.workflows[workflowId]?.stages.find((stage) => stage.id === input.stageId)
+    ?.assignments[input.assignmentIndex];
+
+  const profile = assignment && input.config.agents.profiles[assignment.profile];
+  requireAdmission(
+    profile?.mutation_scope === 'repository_source' &&
+      input.config.agents.tool_policies[profile.tools_policy]?.source_write,
+    'configured assignment is not a source writer',
+  );
+}
+
+function writerQueuePosition(
+  ledger: CoordinationLedger,
+  prior: CoordinationTicket,
+  resources: readonly string[],
+  input: WriterAdmission,
+) {
+  const queued = ledger.tickets.find(
+    (ticket) =>
+      ticket.work_id === input.identity.work_id &&
+      ticket.status === 'queued' &&
+      ticket.thread_id === input.nativeSessionHandle &&
+      sameCoordinationStrings(ticket.exclusive_resources, resources),
+  );
+
+  const ticketId =
+    queued?.ticket_id ??
+    'writer-ticket-' + canonicalJsonDigest({ prior: prior.ticket_id, sequence: ledger.next_sequence }).slice(0, 40);
+
+  const sequence = queued?.sequence ?? ledger.next_sequence;
+
+  const requested = new Set(resources.map((item) => item.toLowerCase()));
+
+  const conflicts = ledger.tickets.some(
+    (ticket) =>
+      ticket.ticket_id !== ticketId &&
+      ticket.ticket_id !== prior.ticket_id &&
+      ticket.sequence < sequence &&
+      ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
+      ticket.exclusive_resources.some((resource) => requested.has(resource.toLowerCase())),
+  );
+
+  return { queued, ticketId, sequence, conflicts };
+}
+
+/** Queue or acquire exact ownership immediately before the configured source writer is issued. */
+export function acquireLocalSourceWriterLease(input: WriterAdmission): HostStateSnapshot {
   const before = input.store.readHostStateSnapshot(input.identity);
   const work = before.work;
   const ledger = before.ledger;
@@ -804,16 +879,7 @@ export function acquireLocalSourceWriterLease(input: {
     'source writer admission CAS changed',
   );
 
-  const assignment = input.config.workflows[work.binding.workflow_id]?.stages.find(
-    (stage) => stage.id === input.stageId,
-  )?.assignments[input.assignmentIndex];
-
-  const profile = assignment && input.config.agents.profiles[assignment.profile];
-  requireAdmission(
-    profile?.mutation_scope === 'repository_source' &&
-      input.config.agents.tool_policies[profile.tools_policy]?.source_write,
-    'configured assignment is not a source writer',
-  );
+  assertWriterAssignment(input, work.binding.workflow_id);
   requireAdmission(
     work.binding.config_digest === runtimeConfigDigest(input.config) &&
       work.lease.thread_id === input.nativeSessionHandle,
@@ -897,7 +963,7 @@ export function acquireLocalSourceWriterLease(input: {
   if (prior.exclusive_resources.some((resource) => resource.startsWith('file:'))) {
     requireAdmission(
       prior.blocked_resources.length === 0 &&
-        resources.every((resource) => prior.active_resources.includes(resource)) &&
+        includesAll(prior.active_resources, resources) &&
         Date.parse(prior.expires_at ?? '') > Date.now(),
       'source writer exact ownership is stale',
     );
@@ -905,30 +971,7 @@ export function acquireLocalSourceWriterLease(input: {
     return before;
   }
 
-  const queued = ledger.tickets.find(
-    (ticket) =>
-      ticket.work_id === input.identity.work_id &&
-      ticket.status === 'queued' &&
-      ticket.thread_id === input.nativeSessionHandle &&
-      sameCoordinationStrings(ticket.exclusive_resources, resources),
-  );
-
-  const ticketId =
-    queued?.ticket_id ??
-    'writer-ticket-' + canonicalJsonDigest({ prior: prior.ticket_id, sequence: ledger.next_sequence }).slice(0, 40);
-
-  const sequence = queued?.sequence ?? ledger.next_sequence;
-
-  const conflicts = ledger.tickets.some(
-    (ticket) =>
-      ticket.ticket_id !== ticketId &&
-      ticket.ticket_id !== prior.ticket_id &&
-      ticket.sequence < sequence &&
-      ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
-      ticket.exclusive_resources.some((resource) =>
-        resources.some((item) => item.toLowerCase() === resource.toLowerCase()),
-      ),
-  );
+  const { queued, ticketId, sequence, conflicts } = writerQueuePosition(ledger, prior, resources, input);
 
   if (conflicts && queued) throw new Error('source writer ownership is queued behind an earlier exclusive resource');
   const now = new Date().toISOString();
