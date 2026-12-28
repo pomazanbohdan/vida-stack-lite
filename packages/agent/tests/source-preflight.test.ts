@@ -27,6 +27,11 @@ function assertDeniedBeforeReservation(value: PreflightFixture, reason: RegExp) 
 
 test('fully bound current preflight passes before Host attempt reservation', () => {
   const value = fixture();
+  const [first] = value.input.preparations;
+  assert.ok(first);
+  const bytes = first.bytes;
+  let reads = 0;
+  Object.defineProperty(first, 'bytes', { get: () => (reads++ === 0 ? bytes : Buffer.from('{}')) });
   const result = expectReturned(() => validateSourceWritePreflight(value.input));
   assert.equal(result.length, 5);
   assert.equal(
@@ -446,6 +451,14 @@ test('preparation set rejections keep their exact error texts', () => {
     const [first] = value.input.preparations;
     assert.ok(first);
     setProperty(first, 'bytes', Buffer.from('{}'));
+  });
+  rejected('preparation reference is not current or its bytes changed', (value) => {
+    const [first] = value.input.preparations;
+    assert.ok(first);
+    const original = first.reference;
+    const foreign = { ...original, path: '.agent/preparations/foreign.json' };
+    let reads = 0;
+    Object.defineProperty(first, 'reference', { get: () => (reads++ === 0 ? foreign : original) });
   });
   rejected(
     'lifecycle preparation record does not match LifecyclePreparationObservation/v1',
