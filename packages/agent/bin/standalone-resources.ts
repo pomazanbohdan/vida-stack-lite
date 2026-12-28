@@ -14,6 +14,7 @@ import {
   renameSync,
   unlinkSync,
   writeFileSync,
+  type BigIntStats,
   type Stats,
 } from 'node:fs';
 import path from 'node:path';
@@ -139,7 +140,7 @@ export function readResource(root: string, relative: string) {
   return readResourceAt(path.join(root, resourcePath(relative)), relative);
 }
 
-function readResourceAt(file: string, relative: string, expectedBytes?: number) {
+function inspectResourceFile(file: string, relative: string, expectedBytes?: number) {
   resourceDirectory(path.dirname(file));
   const before = lstatSync(file, { bigint: true });
   assert.ok(
@@ -148,31 +149,39 @@ function readResourceAt(file: string, relative: string, expectedBytes?: number) 
   );
 
   if (expectedBytes !== undefined) assert.equal(before.size, BigInt(expectedBytes), 'Resource payload differs');
+
+  return before;
+}
+
+function readOpenedResource(file: string, descriptor: number, before: BigIntStats, expectedBytes?: number) {
+  const opened = fstatSync(descriptor, { bigint: true });
+  assert.ok(opened.dev === before.dev && opened.ino === before.ino && opened.nlink === 1n, 'Resource identity changed');
+
+  if (expectedBytes !== undefined) assert.equal(opened.size, BigInt(expectedBytes), 'Resource payload differs');
+
+  const bytes = expectedBytes === undefined ? readFileSync(descriptor) : readIndexedBytes(descriptor, expectedBytes),
+    after = lstatSync(file, { bigint: true });
+
+  assert.ok(
+    after.dev === opened.dev &&
+      after.ino === opened.ino &&
+      after.size === opened.size &&
+      after.nlink === 1n &&
+      !after.isSymbolicLink(),
+    'Resource changed during read',
+  );
+
+  return bytes;
+}
+
+function readResourceAt(file: string, relative: string, expectedBytes?: number) {
+  const before = inspectResourceFile(file, relative, expectedBytes);
   const descriptor = openSync(file, 'r');
   let outcome: { readonly ok: true; readonly value: Buffer } | { readonly ok: false; readonly error: unknown };
   let closeFailure: { readonly error: unknown } | undefined;
 
   try {
-    const opened = fstatSync(descriptor, { bigint: true });
-    assert.ok(
-      opened.dev === before.dev && opened.ino === before.ino && opened.nlink === 1n,
-      'Resource identity changed',
-    );
-
-    if (expectedBytes !== undefined) assert.equal(opened.size, BigInt(expectedBytes), 'Resource payload differs');
-
-    const bytes = expectedBytes === undefined ? readFileSync(descriptor) : readIndexedBytes(descriptor, expectedBytes),
-      after = lstatSync(file, { bigint: true });
-
-    assert.ok(
-      after.dev === opened.dev &&
-        after.ino === opened.ino &&
-        after.size === opened.size &&
-        after.nlink === 1n &&
-        !after.isSymbolicLink(),
-      'Resource changed during read',
-    );
-    outcome = { ok: true, value: bytes };
+    outcome = { ok: true, value: readOpenedResource(file, descriptor, before, expectedBytes) };
   } catch (error) {
     outcome = { ok: false, error };
   } finally {

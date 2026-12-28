@@ -121,10 +121,12 @@ function parseManifest(bytes: string): Record<string, unknown> {
 
 type StandaloneRuntime = { root: string; executable: string };
 
+function isAbsoluteMarker(value: unknown): value is string {
+  return isStringValue(value) && path.isAbsolute(value);
+}
+
 // These markers select an already materialized executable payload, never authority.
-export function readStandalonePackage(
-  env: NodeJS.ProcessEnv = process.env,
-): (StandaloneRuntime & { manifest: Record<string, unknown> }) | null {
+function standaloneMarkers(env: NodeJS.ProcessEnv): StandaloneRuntime | null {
   const root = env.VIDA_STANDALONE_ROOT;
   const executable = env.VIDA_STANDALONE_EXECUTABLE;
 
@@ -134,17 +136,19 @@ export function readStandalonePackage(
   if (
     !isStringValue(process.versions.bun) ||
     env.BUN_BE_BUN !== '1' ||
-    !isStringValue(root) ||
-    !path.isAbsolute(root) ||
+    !isAbsoluteMarker(root) ||
     path.resolve(root) !== root ||
-    !isStringValue(executable) ||
-    !path.isAbsolute(executable)
+    !isAbsoluteMarker(executable)
   )
     throw new Error(invalidMarkers);
   const executing = realpathSync.native(process.execPath);
 
   if (executable !== process.execPath && realpathSync.native(executable) !== executing) throw new Error(invalidMarkers);
 
+  return { root, executable: executing };
+}
+
+function assertStandaloneRoot(root: string): void {
   for (let current = root; ; current = path.dirname(current)) {
     const info = lstatSync(current);
 
@@ -153,7 +157,16 @@ export function readStandalonePackage(
 
     if (current === path.dirname(current)) break;
   }
+}
 
+export function readStandalonePackage(
+  env: NodeJS.ProcessEnv = process.env,
+): (StandaloneRuntime & { manifest: Record<string, unknown> }) | null {
+  const selected = standaloneMarkers(env);
+
+  if (!selected) return null;
+  const { root, executable: executing } = selected;
+  assertStandaloneRoot(root);
   const manifest = parseManifest(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
   if (manifest.name !== 'vida-agent') throw new Error('Embedded package identity differs.');
