@@ -785,9 +785,6 @@
     }
   },
   "src/orchestration/mastra-session-ledger.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 8
-    },
     "anti-slop/no-unknown-returns": {
       "count": 7
     }
