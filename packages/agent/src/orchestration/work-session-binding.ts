@@ -89,6 +89,21 @@ type CorrectiveAuthorityContract = Pick<
   readonly stage_ids: readonly string[];
 };
 
+export function matchingCorrectiveLineage(
+  work: WorkState,
+  authority: Pick<CorrectiveAuthorization, 'config_digest'>,
+  lineage: CorrectiveAuthorityLineage | undefined,
+): CorrectiveAuthorityLineage | undefined {
+  if (
+    lineage !== undefined &&
+    authority.config_digest === lineage.priorBinding.config_digest &&
+    canonicalJson(work.binding) === canonicalJson(lineage.successorBinding)
+  )
+    return lineage;
+
+  return undefined;
+}
+
 function readValidatedCorrectiveAuthority(
   work: WorkState,
   state: WorkSessionRunBinding,
@@ -144,11 +159,11 @@ function readValidatedCorrectiveAuthority(
   // when A is the retained per-attempt binding joined A→B for this attempt
   // and every other contract field is equal.
 
+  const matched = matchingCorrectiveLineage(work, authority, lineage);
+
   const lineageJoined =
-    lineage !== undefined &&
-    authority.config_digest === lineage.priorBinding.config_digest &&
-    canonicalJson(work.binding) === canonicalJson(lineage.successorBinding) &&
-    canonicalJson({ ...authorityBinding, config_digest: lineage.successorBinding.config_digest }) ===
+    matched !== undefined &&
+    canonicalJson({ ...authorityBinding, config_digest: matched.successorBinding.config_digest }) ===
       expectedBindingJson;
 
   requireAssurance(
