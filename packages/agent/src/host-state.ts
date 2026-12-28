@@ -10990,6 +10990,8 @@ export class HostStateStore {
         'held maintenance fence belongs to another operation',
       );
 
+      archive.assertNoOrphanLocator(binding.operation_id);
+
       if (archive.hasPending()) {
         const { ledger, version } = this.#readLedgerState();
         requireState(ledger !== null && version !== null, 'Ledger rollover requires a shared Ledger');
@@ -11034,8 +11036,11 @@ export class HostStateStore {
       requireState(
         previous === undefined &&
           this.#database
-            .query('SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? LIMIT 1')
-            .get(this.#workspaceId) === null,
+            .query(
+              'SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? ' +
+                'UNION ALL SELECT 1 FROM main.agent_host_ledger_archive_locator WHERE workspace_id=? LIMIT 1',
+            )
+            .get(this.#workspaceId, this.#workspaceId) === null,
         'Ledger rollover prior maintenance fence missing',
       );
 

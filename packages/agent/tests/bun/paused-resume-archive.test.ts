@@ -28,6 +28,7 @@ import {
 import {
   acquireRolloverFence,
   assertLocator,
+  assertMissingArchiveRefused,
   assertPendingArtifactDenied,
   assertStaleIntentRefusals,
   readRolloverRows,
@@ -262,6 +263,7 @@ test('rollover commits archive, locator and empty successor, and repeats without
   const closed = paused.paused.ledger;
   const { maintenance, receipt, rollover, locator } = rollOver(paused);
   const committed = rolloverRows();
+  await assertMissingArchiveRefused(database, maintenance, receipt, paused.paused.ledgerVersion);
 
   expect(() =>
     maintenance.commitLedgerRollover({ ...receipt, token: crypto.randomUUID() }, paused.paused.ledgerVersion),

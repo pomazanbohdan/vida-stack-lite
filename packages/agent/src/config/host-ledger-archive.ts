@@ -558,12 +558,24 @@ export function assertNoPendingRollover(database: Database, workspaceId: string)
   if (hasLedgerRolloverSchema(database)) assertNoInstalledPending(database, workspaceId);
 }
 
+function assertNoOrphanLocator(database: Database, workspaceId: string, operationId: string) {
+  const orphan = database
+    .query(
+      'SELECT 1 FROM main.agent_host_ledger_archive_locator WHERE workspace_id=? AND operation_id=? ' +
+        'AND NOT EXISTS (SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? AND operation_id=?) LIMIT 1',
+    )
+    .get(workspaceId, operationId, workspaceId, operationId);
+
+  if (orphan) throw new Error('Ledger rollover locator references a missing archive');
+}
+
 /** Use only within the current transaction, before any callback or schema change. */
 export function openRolloverReader(database: Database, workspaceId: string) {
   assertLedgerRolloverSchema(database);
 
   return {
     hasPending: () => hasPendingRollover(database, workspaceId),
+    assertNoOrphanLocator: (operationId: string) => assertNoOrphanLocator(database, workspaceId, operationId),
     assertNoPending: () => assertNoInstalledPending(database, workspaceId),
     readReceipt: (operationId: string) => readWorkspaceLedgerRollover(database, workspaceId, operationId),
   };
@@ -609,13 +621,17 @@ function readWorkspaceLedgerRollover(database: Database, workspaceId: string, op
     )
     .get(workspaceId, operationId);
 
-  return row
-    ? readVerifiedLedgerArchive(database, workspaceId, {
-        workspace_id: workspaceId,
-        revision: row.archived_revision,
-        digest: row.archived_digest,
-      }).receipt
-    : undefined;
+  if (!row) {
+    assertNoOrphanLocator(database, workspaceId, operationId);
+
+    return undefined;
+  }
+
+  return readVerifiedLedgerArchive(database, workspaceId, {
+    workspace_id: workspaceId,
+    revision: row.archived_revision,
+    digest: row.archived_digest,
+  }).receipt;
 }
 
 /** Inserts are exclusive: an existing row for the same archive or pause fails the caller's transaction. */

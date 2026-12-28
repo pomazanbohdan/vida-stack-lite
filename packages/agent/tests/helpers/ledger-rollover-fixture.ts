@@ -1,5 +1,6 @@
 import { expect, spyOn } from 'bun:test';
 import type { Database } from 'bun:sqlite';
+import { openRolloverReader } from '../../src/config/host-ledger-archive.ts';
 import { coordinationLedgerJson, type CoordinationLedger } from '../../src/contracts/envelopes.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { randomUUID } from 'node:crypto';
@@ -13,6 +14,49 @@ export function readRolloverRows(database: Database) {
     locator: database.query('SELECT * FROM agent_host_ledger_archive_locator').all(),
     state: database.query('SELECT * FROM agent_host_state ORDER BY kind,id').all(),
   };
+}
+
+export async function assertMissingArchiveRefused(
+  database: Database,
+  store: HostStateStore,
+  receipt: MaintenanceFenceReceipt,
+  head: Version,
+) {
+  const { workspace_id, binding } = receipt.fence;
+  const operation = binding.operation_id;
+  const foreign = workspace_id === '0'.repeat(64) ? '1'.repeat(64) : '0'.repeat(64);
+  database.exec('CREATE TEMP TABLE saved_archive AS SELECT * FROM main.agent_host_ledger_archive');
+
+  const removed = database
+    .query('DELETE FROM main.agent_host_ledger_archive WHERE workspace_id=? AND operation_id=?')
+    .run(workspace_id, operation);
+
+  expect(removed.changes).toBe(1);
+  const before = sha256Hex(database.serialize());
+  database
+    .transaction(() => {
+      expect(openRolloverReader(database, foreign).readReceipt(operation)).toBeUndefined();
+      expect(openRolloverReader(database, workspace_id).readReceipt('unrelated')).toBeUndefined();
+    })
+    .deferred();
+  expect(() => store.preflightLedgerRolloverFence(binding)).toThrow(/locator references a missing archive/);
+  await expect(store.releaseMaintenanceFence(receipt)).rejects.toThrow(/locator references a missing archive/);
+  expect(() => store.commitLedgerRollover(receipt, head)).toThrow(/locator references a missing archive/);
+  expect(store.readMaintenanceFence()).toEqual(receipt.fence);
+  expect(sha256Hex(database.serialize())).toBe(before);
+  database.exec('CREATE TEMP TABLE saved_fence AS SELECT * FROM main.agent_host_maintenance');
+  database.query('DELETE FROM main.agent_host_maintenance WHERE workspace_id=?').run(workspace_id);
+  expect(() => store.preflightLedgerRolloverFence(binding)).toThrow(/fence missing/);
+  database
+    .query('INSERT INTO main.agent_host_maintenance SELECT * FROM temp.saved_fence WHERE workspace_id=?')
+    .run(workspace_id);
+  database.exec('DROP TABLE temp.saved_fence');
+  database
+    .query(
+      'INSERT INTO main.agent_host_ledger_archive SELECT * FROM temp.saved_archive WHERE workspace_id=? AND operation_id=?',
+    )
+    .run(workspace_id, operation);
+  database.exec('DROP TABLE temp.saved_archive');
 }
 
 export function assertReacquiredRights(
