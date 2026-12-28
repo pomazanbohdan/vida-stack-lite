@@ -424,3 +424,60 @@ export function productPair(input: CatalogInput) {
 
   return [first, second] as const;
 }
+
+export const invalidRoutingFields = [
+  ['work_id', '', /work identity/u],
+  ['attempt', 0, /work identity/u],
+  ['canonical_kind', '', /work kind/u],
+  ['project_ids', ['a', 'a'], /unique/u],
+  ['project_ids', Array<string>(1), /project ids/u],
+  ['requested_route_id', '', /route id/u],
+  ['requested_level', 'unknown', /execution level/u],
+  ['catalog', null, /catalog must/u],
+  ['labels', [false], /metadata/u],
+  ['labels', 'urgent', /metadata/u],
+  ['risk_flags', Array<string>(1), /metadata/u],
+  ['intent', 'mystery', /intent/u],
+  ['team', 'caller-team', /unknown or legacy/u],
+  ['team_id', 'caller-team', /unknown or legacy/u],
+] as const;
+
+export function restoredRoutingFailures(catalog: ExecutionCatalog) {
+  const restore = () => structuredClone(routeInput(catalog));
+  const cases: [ValidatedRoutingInput, RegExp][] = [];
+
+  function edit(reason: RegExp, change: (value: ExecutionCatalog) => boolean) {
+    const input = restore();
+
+    if (!change(input.catalog)) throw new Error('Failed to change restored catalog.');
+    cases.push([input, reason]);
+  }
+
+  const malformed = restore();
+  Object.setPrototypeOf(malformed, {});
+  cases.push([malformed, /Routing input must/u]);
+  edit(/Catalog product must/u, (c) => Reflect.set(c.project.projects, 0, null));
+  edit(/invalid product identity/u, (c) => Reflect.set(c.project.projects, 0, {}));
+  edit(/rule target does not exist/u, (c) => Reflect.deleteProperty(c.routing.routes, 'standard'));
+  edit(/No execution route/u, (c) => Reflect.deleteProperty(c.routing.global, 'default_route'));
+  const standard = (c: ExecutionCatalog) => c.routing.routes.standard!;
+  edit(/default level has no team/u, (c) => Reflect.set(standard(c), 'teams_by_level', null));
+  edit(/default level has no team/u, (c) => Reflect.deleteProperty(standard(c).teams_by_level, 'standard'));
+
+  for (const ref of ['bad', null, undefined])
+    edit(/malformed component reference/u, (c) => Reflect.set(standard(c).teams_by_level, 'standard', ref));
+
+  const teams = (c: ExecutionCatalog) => c.components.package.teams;
+  const team = (c: ExecutionCatalog) => teams(c).entries['standard-team']!;
+  edit(/catalog entry must/u, (c) => Reflect.set(teams(c).entries, 'standard-team', null));
+  edit(/catalog entry must/u, (c) => Reflect.set(teams(c), 'entries', null));
+  edit(/task binding must/u, (c) => Reflect.set(team(c), 'task_assignments', null));
+  edit(/outside the selected team contract/u, (c) =>
+    Reflect.set(team(c), 'task_assignments', { 'package:task/implementation-task': {} }),
+  );
+  edit(/task binding must/u, (c) =>
+    Reflect.set(team(c), 'task_assignments', { 'package:task/implementation-task': null }),
+  );
+
+  return cases;
+}

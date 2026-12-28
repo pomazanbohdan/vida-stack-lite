@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import {
   assignRoute,
+  invalidRoutingFields,
+  restoredRoutingFailures,
   makeInput,
   productPair,
   projectIds,
@@ -333,12 +335,25 @@ test('catalog-t01-refuse-unknown-kind-or-product', () => {
 test('catalog-t01-refuse-multi-product-route-conflict', () => {
   const input = makeInput();
   const [first, second] = productPair(input);
+  setProjectRoute(input, second, { default_route: 'standard' });
+  const resolve = () => resolveExecutionRoute({ ...routeInput(parsed(input), first), project_ids: [first, second] });
+  const shared = resolve();
+  expect(shared.per_product.map((row) => row.rule_tier)).toEqual(['global_default', 'product_default']);
+  expect(shared.per_product.map((row) => row.route_digest)).toEqual([shared.route_digest, shared.route_digest]);
+  const team = input.components.package.teams.entries['standard-team']!;
+  team.allowed_projects = [first];
+  expect(resolve).toThrow(/not allowed for this product/u);
+  const ids = [first, second];
+  Object.defineProperty(ids, 'map', { value: <T>(fn: (id: string) => T) => [fn(first), fn(first)] });
+  expect(() => resolveExecutionRoute({ ...routeInput(parsed(input)), project_ids: ids })).toThrow(/not allowed/u);
+  team.allowed_projects = ['*'];
   assignRoute(input, 'alternate');
   setProjectRoute(input, second, { default_route: 'alternate' });
-  const catalog = parsed(input);
-  expect(() => resolveExecutionRoute({ ...routeInput(catalog, first), project_ids: [first, second] })).toThrow(
-    /conflicting/,
-  );
+  expect(resolve).toThrow(/conflicting/u);
+  const custom = makeInput();
+  custom.components.custom.teams.entries.local = structuredClone(team);
+  custom.routing.routes.standard!.teams_by_level.standard = 'custom:team/local';
+  expect(resolveExecutionRoute(routeInput(parsed(custom))).team_ref).toBe('custom:team/local');
 });
 
 test('catalog-t01-enforce-scope-and-class-checks', () => {
@@ -398,6 +413,10 @@ test('catalog-t01-enforce-scope-and-class-checks', () => {
 
 test('catalog-t01-keep-resolved-route-level-team-digest-stable-on-restart', () => {
   const first = parsed();
+
+  for (const [input, reason] of restoredRoutingFailures(first))
+    expect(() => resolveExecutionRoute(input)).toThrow(reason);
+
   const secondInput: unknown = JSON.parse(JSON.stringify(makeInput()));
   const second = parseExecutionCatalog(secondInput);
   const a = resolveExecutionRoute(routeInput(first));
@@ -443,22 +462,7 @@ test('catalog-t01-preserve-obligations-across-intent-labels-flags', () => {
 test('catalog-t01-refuse-unknown-intent-and-legacy-team-fields', () => {
   const catalog = parsed();
 
-  for (const [field, value, reason] of [
-    ['work_id', '', /work identity/u],
-    ['attempt', 0, /work identity/u],
-    ['canonical_kind', '', /work kind/u],
-    ['project_ids', ['a', 'a'], /unique/u],
-    ['project_ids', Array<string>(1), /project ids/u],
-    ['requested_route_id', '', /route id/u],
-    ['requested_level', 'unknown', /execution level/u],
-    ['catalog', null, /catalog must/u],
-    ['labels', [false], /metadata/u],
-    ['labels', 'urgent', /metadata/u],
-    ['risk_flags', Array<string>(1), /metadata/u],
-    ['intent', 'mystery', /intent/u],
-    ['team', 'caller-team', /unknown or legacy/u],
-    ['team_id', 'caller-team', /unknown or legacy/u],
-  ] as const) {
+  for (const [field, value, reason] of invalidRoutingFields) {
     const input = routeInput(catalog);
     expect(Reflect.set(input, field, value)).toBe(true);
     expect(() => resolveExecutionRoute(input)).toThrow(reason);
