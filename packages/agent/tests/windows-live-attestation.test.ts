@@ -28,16 +28,9 @@ afterAll(() => {
   if (process.platform === 'win32') void mock.module('node:fs', () => ({ ...realFs, default: realFs }));
 });
 
-// Forward the title unchanged so registration audits can identify both wrappers.
+// Forward the title unchanged so registration audits can identify the wrapper.
 const windowsTest = (title: string, fn: () => void | Promise<void>, timeout?: number) =>
   test.skipIf(process.platform !== 'win32')(title, fn, timeout);
-
-const windowsTestEach = <T extends readonly string[]>(
-  title: string,
-  fn: (which: T[number]) => void | Promise<void>,
-  cases: T,
-  timeout?: number,
-) => test.skipIf(process.platform !== 'win32').each(cases)(title, fn, timeout);
 
 async function withFixture(run: (root: string) => void | Promise<void>): Promise<void> {
   const root = realFs.realpathSync(realFs.mkdtempSync(path.join(tmpdir(), 'vida-windows-live-attestation-')));
@@ -111,7 +104,7 @@ windowsTest('Windows read-only path denies disabled, foreign and changed live bi
   });
 });
 
-windowsTestEach(
+test.skipIf(process.platform !== 'win32').each(['js', 'native'] as const)(
   'Windows capture and creation deny missing or replaced %s cache entries without loading',
   async (which) => {
     await withFixture(async (root) => {
@@ -142,7 +135,6 @@ windowsTestEach(
       expect(access.readText('value', 'restored cache')).toBe('preserved');
     });
   },
-  ['js', 'native'] as const,
 );
 
 windowsTest('unit guard: read-only module validation never invokes an accessor descriptor', async () => {
@@ -280,13 +272,20 @@ function checkNestedRead(root: string, fault: Parameters<typeof instrumentAttest
   for (const directory of directoryFds) expect(() => fstatSync(directory)).toThrow();
 }
 
-windowsTestEach(
-  'unit guard: fixture read rejects %s and closes root, parent and leaf FDs',
-  async (fault) => {
-    await withFixture((root) => checkNestedRead(root, fault));
-  },
-  ['short-eof', 'leaf-identity', 'root-identity', 'postread', 'growth', 'truncation', 'oversize', 'hardlink'] as const,
-);
+test
+  .skipIf(process.platform !== 'win32')
+  .each([
+    'short-eof',
+    'leaf-identity',
+    'root-identity',
+    'postread',
+    'growth',
+    'truncation',
+    'oversize',
+    'hardlink',
+  ] as const)('unit guard: fixture read rejects %s and closes root, parent and leaf FDs', async (fault) => {
+  await withFixture((root) => checkNestedRead(root, fault));
+});
 
 windowsTest(
   'unit guard: parent admission failure closes both opened directory FDs before a leaf is opened',
@@ -422,29 +421,36 @@ windowsTest(
   30_000,
 );
 
-windowsTestEach(
-  'unit guard: %s attestation fault denies output and closes the leaf FD',
-  async (fault) => {
-    await withFixture(async (root) => {
-      const creator = await requireSafeRepositoryAccess(root).prepareExclusiveCreation();
-      const probe = instrumentAttestation(fault);
+test
+  .skipIf(process.platform !== 'win32')
+  .each([
+    'bytes',
+    'short-eof',
+    'leaf-identity',
+    'root-identity',
+    'postread',
+    'growth',
+    'truncation',
+    'oversize',
+  ] as const)('unit guard: %s attestation fault denies output and closes the leaf FD', async (fault) => {
+  await withFixture(async (root) => {
+    const creator = await requireSafeRepositoryAccess(root).prepareExclusiveCreation();
+    const probe = instrumentAttestation(fault);
 
-      try {
-        await Promise.resolve(expect(creator.writeExclusive('denied', 'data', fault)).rejects.toThrow());
-        expect(existsSync(path.join(root, 'denied'))).toBe(false);
-      } finally {
-        probe.restore();
-      }
+    try {
+      await Promise.resolve(expect(creator.writeExclusive('denied', 'data', fault)).rejects.toThrow());
+      expect(existsSync(path.join(root, 'denied'))).toBe(false);
+    } finally {
+      probe.restore();
+    }
 
-      const { injected, leafFd: fd } = probe.observed();
-      expect(injected).toBe(true);
+    const { injected, leafFd: fd } = probe.observed();
+    expect(injected).toBe(true);
 
-      if (fd === undefined) throw new Error('Attestation leaf FD was not observed');
-      expect(() => fstatSync(fd)).toThrow();
-    });
-  },
-  ['bytes', 'short-eof', 'leaf-identity', 'root-identity', 'postread', 'growth', 'truncation', 'oversize'] as const,
-);
+    if (fd === undefined) throw new Error('Attestation leaf FD was not observed');
+    expect(() => fstatSync(fd)).toThrow();
+  });
+});
 
 windowsTest('unit guard: consistent hardlink metadata remains allowed', async () => {
   await withFixture(async (root) => {
