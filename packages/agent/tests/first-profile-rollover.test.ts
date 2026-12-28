@@ -19,7 +19,7 @@ function host(verifyFirstProfileRollover?: MaintenanceReleaseVerifier['verifyFir
   return new HostStateStore(suite.database, workspace, undefined, undefined, undefined, verifier);
 }
 
-async function afterProfile() {
+function ordinaryLedger() {
   const db = suite.database;
   const { nextLedger } = fixture();
   nextLedger.tickets = [];
@@ -33,6 +33,12 @@ async function afterProfile() {
     head.digest,
   );
   installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
+
+  return { db, head, nextLedger };
+}
+
+async function afterProfile() {
+  const { db, head, nextLedger } = ordinaryLedger();
   const store = host();
   const profile = store.acquireMaintenanceFence(maintenanceBinding());
   const released = await store.releaseMaintenanceFence(profile);
@@ -70,6 +76,31 @@ async function assertReleaseRequiresSuccessor(receipt: MaintenanceFenceReceipt, 
   db.exec('INSERT INTO main.agent_host_state SELECT * FROM temp.saved_ledger; DROP TABLE temp.saved_ledger');
 }
 
+test('first ordinary rollover cannot be abandoned or republished after losing its only archive', async () => {
+  const { db, head, nextLedger } = ordinaryLedger();
+  const store = host();
+  const binding = maintenanceBinding();
+  const token = randomUUID();
+  const receipt = store.acquireLedgerRolloverFence(binding, token, null);
+  const prior = store.preflightLedgerRolloverFence(binding);
+  const published = store.commitLedgerRollover(receipt, head);
+  expect(host().acquireLedgerRolloverFence(binding, token, prior)).toEqual(receipt);
+  db.exec(
+    'CREATE TEMP TABLE saved_first AS SELECT * FROM main.agent_host_ledger_archive; DELETE FROM main.agent_host_ledger_archive',
+  );
+  const lost = sha256Hex(db.serialize());
+  await expect(host().releaseMaintenanceFence(receipt)).rejects.toThrow(/stale or forged/);
+  expect(() => host().acquireLedgerRolloverFence(binding, token, prior)).toThrow(/stale or forged/);
+  expect(() => host().commitLedgerRollover(receipt, published.new_head)).toThrow(/stale or forged/);
+  expect(sha256Hex(db.serialize())).toBe(lost);
+  const altered = writeFixtureLedger(db, { ...nextLedger, next_sequence: nextLedger.next_sequence + 1 });
+  expect(() => store.commitLedgerRollover(receipt, altered)).toThrow(/stale or forged/);
+  writeFixtureLedger(db, rolloverSuccessor(nextLedger));
+  db.exec('INSERT INTO main.agent_host_ledger_archive SELECT * FROM temp.saved_first; DROP TABLE temp.saved_first');
+  expect(host().commitLedgerRollover(receipt, head)).toEqual(published);
+  expect((await store.releaseMaintenanceFence(receipt)).status).toBe('released');
+});
+
 test('first archive consumes one grant and authenticated retries return the original result across generations', async () => {
   const { db, head, released, binding, token, nextLedger } = await afterProfile();
   let approvals = 0;
@@ -100,10 +131,10 @@ test('first archive consumes one grant and authenticated retries return the orig
     1,
   );
   const lost = sha256Hex(db.serialize());
-  await expect(store.releaseMaintenanceFence(second)).rejects.toThrow(/rollover archive continuity differs/);
-  expect(() => store.commitLedgerRollover(second, published.new_head)).toThrow(/rollover archive continuity differs/);
+  await expect(store.releaseMaintenanceFence(second)).rejects.toThrow(/stale or forged/);
+  expect(() => store.commitLedgerRollover(second, published.new_head)).toThrow(/stale or forged/);
   expect(sha256Hex(db.serialize())).toBe(lost);
-  db.exec('INSERT INTO main.agent_host_ledger_archive SELECT * FROM temp.saved_second; DROP TABLE temp.saved_second');
+  db.exec('INSERT INTO main.agent_host_ledger_archive SELECT * FROM temp.saved_second');
   expect(store.commitLedgerRollover(second, first.rollover.new_head)).toEqual(published);
   await assertReleaseRequiresSuccessor(second, rolloverSuccessor(nextLedger));
   await store.releaseMaintenanceFence(second);
@@ -117,6 +148,14 @@ test('first archive consumes one grant and authenticated retries return the orig
   const unused = { ...maintenanceBinding(), operation_id: 'unpublished' };
   const prior = store.preflightLedgerRolloverFence(unused, second);
   const abandoned = store.acquireLedgerRolloverFence(unused, randomUUID(), prior, second);
+  db.exec("DELETE FROM main.agent_host_ledger_archive WHERE operation_id='second-archive'");
+  const gap = sha256Hex(db.serialize());
+  await expect(store.releaseMaintenanceFence(abandoned)).rejects.toThrow(/rollover archive continuity differs/);
+  expect(() => store.commitLedgerRollover(abandoned, published.new_head)).toThrow(
+    /rollover archive continuity differs/,
+  );
+  expect(sha256Hex(db.serialize())).toBe(gap);
+  db.exec('INSERT INTO main.agent_host_ledger_archive SELECT * FROM temp.saved_second; DROP TABLE temp.saved_second');
   expect((await store.releaseMaintenanceFence(abandoned)).status).toBe('released');
 });
 

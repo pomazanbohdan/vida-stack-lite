@@ -354,18 +354,19 @@ test('rollover rolls every row back when a write inside the commit fails', async
 
 test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinked pause', async () => {
   const paused = await pausedWork();
-  const { maintenance, receipt } = beginRollover('refused');
   const closed = paused.paused.ledger;
   const ticket = firstOf(closed.tickets, 'paused ticket');
   const claim = firstOf(closed.claims, 'paused claim');
   const release = firstOf(closed.operations, 'pause release');
 
   const refuse = (message: RegExp, version: { revision: number; digest: string }) => {
+    const { maintenance, receipt } = beginRollover('refused');
     const before = rolloverRows();
 
     expect(() => maintenance.commitLedgerRollover(receipt, version)).toThrow(message);
     expect(rolloverRows()).toEqual(before);
     expect(database.query('SELECT * FROM agent_host_ledger_rollover_pending').all()).toEqual([]);
+    database.exec('DELETE FROM main.agent_host_maintenance');
   };
 
   refuse(/compare-and-swap/u, { ...paused.paused.ledgerVersion, digest: 'd'.repeat(64) });
@@ -390,7 +391,6 @@ test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinke
 test('rollover follows writer handoffs only to the Journal-bound pause', async () => {
   const paused = await pausedWork();
   const chain = withWriterHandoffs(paused.paused.ledger);
-  const { maintenance, receipt } = beginRollover('writer-chain');
 
   for (const index of [0, 1, 2, 3, 4]) {
     const operations = chain.operations.map((operation, i) =>
@@ -398,13 +398,16 @@ test('rollover follows writer handoffs only to the Journal-bound pause', async (
     );
 
     const version = writeActiveLedger({ ...chain, operations });
+    const { maintenance, receipt } = beginRollover('writer-chain');
     const before = rolloverRows();
 
     expect(() => maintenance.commitLedgerRollover(receipt, version)).toThrow(/exactly one released ticket/);
     expect(rolloverRows()).toEqual(before);
+    database.exec('DELETE FROM main.agent_host_maintenance');
   }
 
   const head = writeActiveLedger(chain);
+  const { maintenance, receipt } = beginRollover('writer-chain');
   maintenance.commitLedgerRollover(receipt, head);
   await maintenance.releaseMaintenanceFence(receipt);
   expect(resume(paused)).toMatchObject({ status: 'resumed' });

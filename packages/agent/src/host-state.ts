@@ -16,6 +16,7 @@ import {
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
 import { rolloverReleaseSelector } from './orchestration/resume-paused-local-work.js';
+import { hasLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
 import { terminalRolloverRequests } from './contracts/terminal-owner-release-request.js';
 import {
   assertNoPendingRollover,
@@ -2673,10 +2674,10 @@ function maintenanceTokenDigest(fence: MaintenanceFence, token: string): string 
   });
 }
 
-function rolloverTokenDigest(fence: MaintenanceFence, token: string): string {
+function rolloverTokenDigest(fence: MaintenanceFence, token: string, head: StateVersion | null): string {
   const { workspace_id, revision, generation, binding } = fence;
 
-  return canonicalJsonDigest({ purpose: 'ledger-rollover', workspace_id, revision, generation, binding, token });
+  return canonicalJsonDigest({ purpose: 'ledger-rollover', workspace_id, revision, generation, binding, token, head });
 }
 
 function profileRolloverTokenDigest(fence: MaintenanceFence, token: string): string {
@@ -2697,16 +2698,44 @@ function checkedReceiptFence(receipt: MaintenanceFenceReceipt) {
   return checkedMaintenanceFence(receipt.fence);
 }
 
+// Only a token candidate. Publication and release still verify the complete archive and live Ledger.
+function rolloverStartingHead(database: Database, fence: MaintenanceFence) {
+  const archived = database
+    .query<StateVersion, [string, string]>(
+      'SELECT archived_revision AS revision,archived_digest AS digest FROM main.agent_host_ledger_archive ' +
+        'WHERE workspace_id=? AND operation_id=?',
+    )
+    .get(fence.workspace_id, fence.binding.operation_id);
+
+  return (
+    archived ??
+    database
+      .query<StateVersion, [string]>(
+        "SELECT revision,digest FROM main.agent_host_state WHERE workspace_id=? AND kind='ledger' AND id='shared'",
+      )
+      .get(fence.workspace_id)
+  );
+}
+
 function matchesMaintenanceToken(
+  database: Database,
   current: MaintenanceFence,
   receipt: MaintenanceFenceReceipt,
   purpose: MaintenanceReceiptPurpose,
+  startingHead?: StateVersion | null,
 ) {
-  return (
-    (purpose !== 'rollover' && current.token_digest === maintenanceTokenDigest(current, receipt.token)) ||
-    (purpose !== 'general' && current.token_digest === rolloverTokenDigest(current, receipt.token)) ||
-    (purpose !== 'general' && current.token_digest === profileRolloverTokenDigest(current, receipt.token))
-  );
+  if (purpose !== 'rollover' && current.token_digest === maintenanceTokenDigest(current, receipt.token)) return true;
+
+  if (purpose === 'general') return false;
+
+  if (current.token_digest === profileRolloverTokenDigest(current, receipt.token)) return true;
+
+  if (startingHead !== undefined)
+    return current.token_digest === rolloverTokenDigest(current, receipt.token, startingHead);
+
+  if (purpose === 'release' && !hasLedgerRolloverSchema(database)) return false;
+
+  return current.token_digest === rolloverTokenDigest(current, receipt.token, rolloverStartingHead(database, current));
 }
 
 function profileRolloverRequestDigest(
@@ -2902,7 +2931,7 @@ function assertCommittedRollover(receipt: MaintenanceFenceReceipt, committed: Le
       fence.workspace_id === committed.workspace_id &&
       fence.binding.operation_id === committed.operation_id &&
       fence.generation === committed.maintenance_generation &&
-      (fence.token_digest === rolloverTokenDigest(fence, receipt.token) ||
+      (fence.token_digest === rolloverTokenDigest(fence, receipt.token, committed.archived_head) ||
         fence.token_digest === profileRolloverTokenDigest(fence, receipt.token)) &&
       canonicalJsonDigest(fence) === committed.held_fence_digest,
     'Ledger rollover receipt stale or forged',
@@ -10799,11 +10828,14 @@ export class HostStateStore {
       'maintenance generation is stale or missing',
     );
   }
-  #assertMaintenanceQuiescent(works: readonly WorkState[]) {
+  #assertMaintenanceQuiescent(
+    works: readonly WorkState[],
+    state?: { ledger: CoordinationLedger | null; version: StateVersion | null },
+  ) {
     this.#assertGovernanceQuiescent(works);
 
     for (const work of works) requireState(work.lease === null, 'active work lease blocks maintenance');
-    const { ledger, version } = this.#readLedgerState();
+    const { ledger, version } = state ?? this.#readLedgerState();
     requireState(
       !ledger?.claims.some((claim) => claim.status === 'active') &&
         !ledger?.tickets.some((ticket) => ticket.status === 'active' || ticket.status === 'queued'),
@@ -10850,6 +10882,7 @@ export class HostStateStore {
     observed?: MaintenanceFence | null,
     purpose: MaintenanceReceiptPurpose = 'general',
     versions?: Map<WorkState, StateVersion>,
+    startingHead?: StateVersion | null,
   ) {
     const expected = checkedReceiptFence(receipt);
     const current = observed === undefined ? this.#readMaintenanceFence() : observed;
@@ -10857,7 +10890,7 @@ export class HostStateStore {
       current?.status === 'held' &&
         current.workspace_id === this.#workspaceId &&
         canonicalJsonDigest(current) === canonicalJsonDigest(expected) &&
-        matchesMaintenanceToken(current, receipt, purpose),
+        matchesMaintenanceToken(this.#database, current, receipt, purpose, startingHead),
       'maintenance fence receipt stale or forged',
     );
 
@@ -11177,7 +11210,7 @@ export class HostStateStore {
       }
 
       const works = this.#assertMaintenanceProjects(input);
-      this.#assertMaintenanceQuiescent(works);
+      const { version } = this.#assertMaintenanceQuiescent(works);
 
       const draft: MaintenanceFence = {
         schema: 'MaintenanceFence/v1',
@@ -11189,8 +11222,10 @@ export class HostStateStore {
         token_digest: '0'.repeat(64),
       };
 
-      const digest = purpose === 'general' ? maintenanceTokenDigest : rolloverTokenDigest;
-      const fence = checkedMaintenanceFence({ ...draft, token_digest: digest(draft, token) });
+      const token_digest =
+        purpose === 'general' ? maintenanceTokenDigest(draft, token) : rolloverTokenDigest(draft, token, version);
+
+      const fence = checkedMaintenanceFence({ ...draft, token_digest });
       this.#writeMaintenanceFence(fence, prior);
 
       return snapshot({ fence, token });
@@ -11529,7 +11564,7 @@ export class HostStateStore {
       const { ledger, version } = this.#assertMaintenanceQuiescent(works);
       const firstProfile = current.token_digest === profileRolloverTokenDigest(current, input.token);
 
-      if (firstProfile || current.token_digest === rolloverTokenDigest(current, input.token)) {
+      if (current.token_digest !== maintenanceTokenDigest(current, input.token)) {
         const committed = openRolloverReader(this.#database, this.#workspaceId).readReceipt(
           current.binding.operation_id,
         );
@@ -12423,8 +12458,9 @@ export class HostStateStore {
 
       // Prepare and publish each validate their own rows. No version crosses the transaction boundary.
       const versions = new Map<WorkState, StateVersion>();
-      const { fence, works } = this.#assertMaintenanceReceipt(input, undefined, 'rollover', versions);
-      const { ledger, version } = this.#assertMaintenanceQuiescent(works);
+      const state = this.#readLedgerState();
+      const { fence, works } = this.#assertMaintenanceReceipt(input, undefined, 'rollover', versions, state.version);
+      const { ledger, version } = this.#assertMaintenanceQuiescent(works, state);
       requireState(ledger !== null, 'Ledger rollover requires a shared Ledger');
       matchesExpected(version, expectedLedger);
       requireState(

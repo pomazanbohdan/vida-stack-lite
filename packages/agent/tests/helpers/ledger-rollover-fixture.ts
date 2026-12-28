@@ -40,7 +40,7 @@ export async function assertMissingArchiveRefused(
     })
     .deferred();
   expect(() => store.preflightLedgerRolloverFence(binding)).toThrow(/locator references a missing archive/);
-  await expect(store.releaseMaintenanceFence(receipt)).rejects.toThrow(/locator references a missing archive/);
+  await expect(store.releaseMaintenanceFence(receipt)).rejects.toThrow(/stale or forged/);
   expect(() => store.commitLedgerRollover(receipt, head)).toThrow(/locator references a missing archive/);
   expect(store.readMaintenanceFence()).toEqual(receipt.fence);
   expect(sha256Hex(database.serialize())).toBe(before);
