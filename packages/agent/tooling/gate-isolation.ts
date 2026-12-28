@@ -28,6 +28,7 @@ export const rebindIsolationFamily = [
   'tests/bun/runtime-initialization.test.ts',
   'tests/standalone-resource-custody-contract.test.ts',
   'tests/windows-live-attestation.test.ts',
+  'tests/repair-cli-behavior.test.ts',
 ];
 
 export const interferenceCanaryPair = [

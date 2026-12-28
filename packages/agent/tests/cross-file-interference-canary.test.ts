@@ -44,6 +44,13 @@ const gates = [pinned, repair];
 test('gate phase scripts route the rebind family through the isolation runner', () => {
   const live = 'tests/windows-live-attestation.test.ts';
   const metadata = 'tests/windows-readonly-metadata.test.ts';
+  const cli = 'tests/repair-cli-behavior.test.ts';
+  const host = 'tests/host-state-cas-contract.test.ts';
+  assert.deepEqual(targetedIsolationPlan([host, cli]), [
+    { kind: 'isolated-file', files: [cli] },
+    { kind: 'shared-pool', files: [host] },
+  ]);
+
   assert.deepEqual(targetedIsolationPlan([live, metadata]), [
     { kind: 'isolated-file', files: [live] },
     { kind: 'shared-pool', files: [metadata] },
