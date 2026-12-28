@@ -11067,16 +11067,7 @@ export class HostStateStore {
         'Ledger rollover prior release differs',
       );
     } else {
-      requireState(
-        previous === undefined &&
-          this.#database
-            .query(
-              'SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? ' +
-                'UNION ALL SELECT 1 FROM main.agent_host_ledger_archive_locator WHERE workspace_id=? LIMIT 1',
-            )
-            .get(this.#workspaceId, this.#workspaceId) === null,
-        'Ledger rollover prior maintenance fence missing',
-      );
+      requireState(previous === undefined && !archive.hasHistory(), 'Ledger rollover prior maintenance fence missing');
 
       return null;
     }
@@ -11127,12 +11118,6 @@ export class HostStateStore {
 
     requireState(sameJson(prior, released), 'first rollover profile release changed');
     archive.assertNoPending();
-    requireState(
-      !this.#database
-        .query('SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? LIMIT 1')
-        .get(this.#workspaceId),
-      'first rollover requires an empty archive',
-    );
     const verify = this.#verifyFirstProfileRollover;
     requireState(
       verify !== undefined && this.#verifyMaintenanceAcquisition !== undefined,
@@ -11141,6 +11126,9 @@ export class HostStateStore {
     this.#assertMaintenanceAcquisition(input, prior);
     const approved = this.#withMaintenanceSnapshotReadScope(() => verify(released, snapshot(receipt.fence)));
     requireState(approved === canonicalJsonDigest(receipt.fence), 'first rollover grant differs');
+    const current = openRolloverReader(this.#database, this.#workspaceId);
+    current.assertNoPending();
+    requireState(!current.hasHistory(), 'first rollover requires an empty archive');
     this.#writeMaintenanceFence(receipt.fence, released);
 
     return 'prepare';
@@ -12447,6 +12435,8 @@ export class HostStateStore {
 
         return snapshot(committed);
       }
+
+      if (firstProfile) requireState(!reader.hasHistory(), 'first rollover requires an empty archive');
 
       // A held first-profile fence was acquired atomically with its intent.
       // Neither entrypoint may reconstruct a missing intent on retry.

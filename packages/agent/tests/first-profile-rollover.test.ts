@@ -159,6 +159,14 @@ test('first archive consumes one grant and authenticated retries return the orig
   expect((await store.releaseMaintenanceFence(abandoned)).status).toBe('released');
 });
 
+function insertUnrelatedLocator(owner = workspace) {
+  suite.database
+    .query(
+      "INSERT INTO main.agent_host_ledger_archive_locator VALUES(?,'paused','other',1,'run',1,'lost',1,'digest','{}','digest')",
+    )
+    .run(owner);
+}
+
 test('first archive refuses a general token, missing authority, verifier drift and stale Ledger without consuming the grant', async () => {
   const { db, head, released, binding, token, profile } = await afterProfile();
   const before = sha256Hex(db.serialize());
@@ -172,6 +180,19 @@ test('first archive refuses a general token, missing authority, verifier drift a
   const changed = { ...binding, request_digest: canonicalJsonDigest({ head: stale, terminal_requests: [] }) };
   expect(() => store.commitFirstProfileRollover(released, changed, token, stale)).toThrow(/compare-and-swap/);
   expect(sha256Hex(db.serialize())).toBe(before);
+
+  const drift = host((_, held) => {
+    insertUnrelatedLocator();
+
+    return canonicalJsonDigest(held);
+  });
+
+  expect(() => drift.commitFirstProfileRollover(released, binding, token, head)).toThrow(/empty archive/);
+  expect(sha256Hex(db.serialize())).toBe(before);
+  insertUnrelatedLocator();
+  const orphan = sha256Hex(db.serialize());
+  expect(() => host().commitFirstProfileRollover(released, binding, token, head)).toThrow(/empty archive/);
+  expect(sha256Hex(db.serialize())).toBe(orphan);
 });
 
 test('an interrupted first archive resumes only the held operation without consuming a second grant', async () => {
@@ -197,6 +218,13 @@ test('an interrupted first archive resumes only the held operation without consu
   const pending = sha256Hex(db.serialize());
   expect(() => store.commitFirstProfileRollover(released, binding, randomUUID(), head)).toThrow(/held fence differs/);
   expect(sha256Hex(db.serialize())).toBe(pending);
+  insertUnrelatedLocator('other-workspace');
+  insertUnrelatedLocator();
+  const orphan = sha256Hex(db.serialize());
+  expect(recover).toThrow(/empty archive/);
+  expect(() => store.commitLedgerRollover({ fence, token }, head)).toThrow(/empty archive/);
+  expect(sha256Hex(db.serialize())).toBe(orphan);
+  db.query('DELETE FROM main.agent_host_ledger_archive_locator WHERE workspace_id=?').run(workspace);
   const completed = recover();
   expect(completed.receipt.fence).toEqual(fence);
   expect(completed.rollover.archived_head).toEqual(head);

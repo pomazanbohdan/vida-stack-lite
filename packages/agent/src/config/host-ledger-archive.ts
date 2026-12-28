@@ -612,6 +612,13 @@ export function openRolloverReader(database: Database, workspaceId: string) {
   assertLedgerRolloverSchema(database);
 
   return {
+    hasHistory: () =>
+      database
+        .query(
+          'SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? ' +
+            'UNION ALL SELECT 1 FROM main.agent_host_ledger_archive_locator WHERE workspace_id=? LIMIT 1',
+        )
+        .get(workspaceId, workspaceId) !== null,
     hasPending: () => hasPendingRollover(database, workspaceId),
     assertNoOrphanLocator: (operationId: string) => assertNoOrphanLocator(database, workspaceId, operationId),
     assertNoPending: () => assertNoInstalledPending(database, workspaceId),
