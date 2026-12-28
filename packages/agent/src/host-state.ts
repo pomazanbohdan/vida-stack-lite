@@ -3064,6 +3064,26 @@ type CanonicalTaskSourceActionColumns = {
   readonly raw_payload_bytes: CanonicalJsonValue;
 };
 
+type HistoricalTaskSourceRead = {
+  terminalRequestDigest?: string | undefined;
+  identity: WorkIdentity;
+  threadId: string;
+  attempt: number;
+  canonicalHostRoot: string;
+  paths: readonly string[];
+};
+
+function matchesHistoricalTaskOwner(binding: TaskSourceBinding, input: HistoricalTaskSourceRead) {
+  return (
+    binding.thread_id === input.threadId &&
+    binding.work_id === input.identity.work_id &&
+    binding.attempt === input.attempt &&
+    binding.repository_id === input.identity.repository_id &&
+    sameJson(binding.project_ids, input.identity.project_ids) &&
+    binding.canonical_host_root === input.canonicalHostRoot
+  );
+}
+
 type TaskSourceOperation = {
   readonly row: TaskSourceOperationRow;
   readonly request: TaskSourceBindingRequest;
@@ -14080,6 +14100,61 @@ export class HostStateStore {
     return Object.freeze({ binding, source });
   }
 
+  #hasTaskSourceEffectStorage(prefix: string) {
+    const tables = this.#database
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_task_source_binding_operation','agent_host_task_source_binding_action')",
+      )
+      .all();
+
+    if (!tables.some((table) => table.name === 'agent_host_task_source_binding_action')) return false;
+
+    requireState(tables.length === 2, prefix + 'task source action has no preparation storage');
+    requireState(
+      !this.#database
+        .query(
+          'SELECT a.operation_id FROM agent_host_task_source_binding_action a LEFT JOIN agent_host_task_source_binding_operation p ON p.workspace_id=a.workspace_id AND p.operation_id=a.operation_id WHERE a.workspace_id=? AND p.operation_id IS NULL LIMIT 1',
+        )
+        .get(this.#workspaceId),
+      'orphan ' + prefix + 'task source action prevents Source root resolution',
+    );
+
+    return true;
+  }
+
+  #taskSourceEffects(
+    workId: string,
+    tickets: CoordinationLedger['tickets'],
+    view: 'current' | 'historical',
+  ): TaskSourceOperation[] {
+    const prefix = view === 'historical' ? 'historical ' : '';
+    const available = this.#hasTaskSourceEffectStorage(prefix);
+    const outstanding = new Set<string>();
+
+    for (const ticket of tickets) {
+      if (ticket.work_id === workId && ticket.ticket_id.startsWith('task-source-ticket:') && ticket.status !== 'queued')
+        outstanding.add(ticket.ticket_id);
+    }
+
+    if (!available) {
+      requireState(outstanding.size === 0, prefix + 'reserved task source ticket has no effect storage');
+
+      return [];
+    }
+
+    const operations = readTaskSourceOperations(this.#database, this.#workspaceId, workId);
+
+    for (const { request, actionInput } of operations) {
+      if (outstanding.size === 0) break;
+
+      if (actionInput !== null) outstanding.delete(taskSourceTicketId(request));
+    }
+
+    requireState(outstanding.size === 0, prefix + 'reserved task source ticket has no retained effect record');
+
+    return operations;
+  }
+
   #resolveTaskSource(
     identity: WorkIdentity,
     threadId: string,
@@ -14126,45 +14201,7 @@ export class HostStateStore {
       'task source binding runtime configuration differs from current Host Work',
     );
 
-    const operationsTable = this.#database
-      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_operation'")
-      .get();
-
-    const actionsTable = this.#database
-      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_action'")
-      .get();
-
-    if (!(!actionsTable || operationsTable)) throw new HostStateError('task source action has no preparation storage');
-
-    if (actionsTable)
-      requireState(
-        !this.#database
-          .query(
-            'SELECT a.operation_id FROM agent_host_task_source_binding_action a LEFT JOIN agent_host_task_source_binding_operation p ON p.workspace_id=a.workspace_id AND p.operation_id=a.operation_id WHERE a.workspace_id=? AND p.operation_id IS NULL LIMIT 1',
-          )
-          .get(this.#workspaceId),
-        'orphan task source action prevents Source root resolution',
-      );
-
-    const reservedTickets =
-      current.ledger?.tickets.filter(
-        (ticket) =>
-          ticket.work_id === identity.work_id &&
-          ticket.ticket_id.startsWith('task-source-ticket:') &&
-          ticket.status !== 'queued',
-      ) ?? [];
-
-    if (!(reservedTickets.length === 0 || (operationsTable && actionsTable)))
-      throw new HostStateError('reserved task source ticket has no effect storage');
-
-    if (!operationsTable || !actionsTable) return { work, binding: null };
-    const workRows = readTaskSourceOperations(this.#database, this.#workspaceId, identity.work_id);
-    requireState(
-      reservedTickets.every((ticket) =>
-        workRows.some((row) => taskSourceTicketId(row.request) === ticket.ticket_id && row.actionInput !== null),
-      ),
-      'reserved task source ticket has no retained effect record',
-    );
+    const workRows = this.#taskSourceEffects(identity.work_id, current.ledger?.tickets ?? [], 'current');
 
     if (!workRows.some((row) => row.actionInput !== null)) return { work, binding: null };
 
@@ -14271,15 +14308,121 @@ export class HostStateStore {
     return { work, binding };
   }
 
+  #historicalTaskSourceJournal(input: HistoricalTaskSourceRead) {
+    const journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
+
+    const journalState = journal ? parseMastraSessionLedgerState(journal.value) : null;
+
+    if (
+      !(
+        journal &&
+        journalState?.schema === 'MastraSessionLedger/v1' &&
+        journalState.workspace_id === this.#workspaceId &&
+        journalState.work_id === input.identity.work_id &&
+        journalState.attempt === input.attempt &&
+        canonicalJsonDigest(journalState) === journal.digest
+      )
+    )
+      throw new HostStateError('historical task source original journal is missing or changed');
+
+    return { revision: journal.revision, digest: journal.digest };
+  }
+
+  #historicalTaskSourceLedger(
+    input: HistoricalTaskSourceRead,
+    work: WorkState,
+    ledger: CoordinationLedger,
+    workVersion: HostStateSnapshot['workVersion'],
+  ) {
+    const journalVersion = this.#historicalTaskSourceJournal(input);
+
+    const archive =
+      work.lease === null && workVersion && input.terminalRequestDigest
+        ? this.#verifiedTerminalArchive({
+            identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
+            attempt: input.attempt,
+            run_id: work.execution.run_id!,
+            work_version: workVersion,
+            journal_version: journalVersion,
+          })
+        : undefined;
+
+    if (archive)
+      requireState(
+        archive.locator.terminal.kind === 'ordinary_completed_writer_failed_test' &&
+          archive.locator.terminal.requestDigest === input.terminalRequestDigest,
+        'terminal owner source request differs',
+      );
+    const history = archive?.ledger ?? ledger;
+    requireState(
+      work.lease?.thread_id === input.threadId ||
+        (work.lease === null &&
+          history.operations.some(
+            (operation) =>
+              operation.kind === 'release' &&
+              operation.work_id === input.identity.work_id &&
+              operation.thread_id === input.threadId &&
+              (!archive || operation.operation_id === archive.locator.release_operation_id),
+          )),
+      'historical task source original owner differs',
+    );
+
+    return history;
+  }
+
+  #historicalTaskSourceObservation(
+    { row, request, actionInput }: TaskSourceOperation,
+    input: HistoricalTaskSourceRead,
+  ) {
+    if (actionInput === null) return;
+
+    const checked = validateTaskSourceActionPair(
+      row,
+      decodeTaskSourceActionRow(this.#database, actionInput),
+      historicalTaskSourceActionPairDiagnostics,
+    );
+
+    if (request.operation === 'inspect') return;
+    requireState(checked.action.status === 'reported', 'historical task source effect remains issued or unknown');
+    const report = checked.recoveryReport ?? checked.report;
+    requireState(
+      report?.status === 'observed' && report.binding !== null,
+      'historical task source has no valid retained observed result',
+    );
+
+    if (request.attempt !== input.attempt) return;
+
+    return { checked, request, binding: report.binding };
+  }
+
+  #historicalTaskSourceRoot(input: HistoricalTaskSourceRead, work: WorkState, history: CoordinationLedger) {
+    const operations = this.#taskSourceEffects(input.identity.work_id, history.tickets, 'historical');
+    let sourceRoot: string | null = null;
+
+    for (const entry of operations) {
+      const observation = this.#historicalTaskSourceObservation(entry, input);
+
+      if (!observation) continue;
+      const { checked, request, binding } = observation;
+      requireState(
+        sourceRoot === null &&
+          request.thread_id === input.threadId &&
+          matchesHistoricalTaskOwner(binding, input) &&
+          binding.config_digest === work.binding.config_digest &&
+          binding.source_scope.digest === work.binding.work_source_revision &&
+          recordField(checked.operation.authority, 'source_scope_digest') === work.binding.work_source_revision &&
+          binding.project_context_digest === request.project_context_digest &&
+          binding.common_dir === binding.canonical_host_common_dir,
+        'historical task source retained binding is foreign or ambiguous',
+      );
+      sourceRoot = binding.source_root;
+    }
+
+    return sourceRoot;
+  }
+
   /** Read original scoped bytes for historical release; this grants no current execution rights. */
-  snapshotHistoricalTaskSourceSources(input: {
-    terminalRequestDigest?: string | undefined;
-    identity: WorkIdentity;
-    threadId: string;
-    attempt: number;
-    canonicalHostRoot: string;
-    paths: readonly string[];
-  }): ScopedSourceSnapshot {
+  snapshotHistoricalTaskSourceSources(input: HistoricalTaskSourceRead): ScopedSourceSnapshot {
     requireState(
       !this.#database.inTransaction && Number.isSafeInteger(input.attempt) && input.attempt > 0,
       'historical task source read context is invalid',
@@ -14311,144 +14454,8 @@ export class HostStateStore {
           'historical task source paths differ from original fingerprint scope',
         );
 
-        const journal = readWorkspaceMastraSqlRow(
-          this.#database,
-          this.#workspaceId,
-          input.identity.work_id,
-          input.attempt,
-        );
-
-        const journalState = journal ? parseMastraSessionLedgerState(journal.value) : null;
-
-        if (
-          !(
-            journal &&
-            journalState?.schema === 'MastraSessionLedger/v1' &&
-            journalState.workspace_id === this.#workspaceId &&
-            journalState.work_id === input.identity.work_id &&
-            journalState.attempt === input.attempt &&
-            canonicalJsonDigest(journalState) === journal.digest
-          )
-        )
-          throw new HostStateError('historical task source original journal is missing or changed');
-
-        const archive =
-          work.lease === null && host.workVersion && input.terminalRequestDigest
-            ? this.#verifiedTerminalArchive({
-                identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
-                attempt: input.attempt,
-                run_id: work.execution.run_id!,
-                work_version: host.workVersion,
-                journal_version: { revision: journal.revision, digest: journal.digest },
-              })
-            : undefined;
-
-        if (archive)
-          requireState(
-            archive.locator.terminal.kind === 'ordinary_completed_writer_failed_test' &&
-              archive.locator.terminal.requestDigest === input.terminalRequestDigest,
-            'terminal owner source request differs',
-          );
-        const history = archive?.ledger ?? host.ledger;
-        requireState(
-          work.lease?.thread_id === input.threadId ||
-            (work.lease === null &&
-              history.operations.some(
-                (operation) =>
-                  operation.kind === 'release' &&
-                  operation.work_id === input.identity.work_id &&
-                  operation.thread_id === input.threadId &&
-                  (!archive || operation.operation_id === archive.locator.release_operation_id),
-              )),
-          'historical task source original owner differs',
-        );
-
-        const tables = this.#database
-          .query<{ name: string }, []>(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_task_source_binding_operation','agent_host_task_source_binding_action')",
-          )
-          .all();
-
-        requireState(
-          !tables.some((table) => table.name === 'agent_host_task_source_binding_action') || tables.length === 2,
-          'historical task source action has no preparation storage',
-        );
-
-        if (tables.length === 2)
-          requireState(
-            !this.#database
-              .query(
-                'SELECT a.operation_id FROM agent_host_task_source_binding_action a LEFT JOIN agent_host_task_source_binding_operation p ON p.workspace_id=a.workspace_id AND p.operation_id=a.operation_id WHERE a.workspace_id=? AND p.operation_id IS NULL LIMIT 1',
-              )
-              .get(this.#workspaceId),
-            'orphan historical task source action prevents Source root resolution',
-          );
-
-        const reservedTickets = history.tickets.filter(
-          (ticket) =>
-            ticket.work_id === input.identity.work_id &&
-            ticket.ticket_id.startsWith('task-source-ticket:') &&
-            ticket.status !== 'queued',
-        );
-
-        requireState(
-          reservedTickets.length === 0 || tables.length === 2,
-          'historical reserved task source ticket has no effect storage',
-        );
-        let sourceRoot: string | null = null;
-
-        if (tables.length === 2) {
-          const operations = readTaskSourceOperations(this.#database, this.#workspaceId, input.identity.work_id);
-          requireState(
-            reservedTickets.every((ticket) =>
-              operations.some(
-                ({ request, actionInput }) => taskSourceTicketId(request) === ticket.ticket_id && actionInput !== null,
-              ),
-            ),
-            'historical reserved task source ticket has no retained effect record',
-          );
-
-          for (const { row, request, actionInput } of operations) {
-            if (actionInput === null) continue;
-
-            const checked = validateTaskSourceActionPair(
-              row,
-              decodeTaskSourceActionRow(this.#database, actionInput),
-              historicalTaskSourceActionPairDiagnostics,
-            );
-
-            if (request.operation === 'inspect') continue;
-            requireState(
-              checked.action.status === 'reported',
-              'historical task source effect remains issued or unknown',
-            );
-            const report = checked.recoveryReport ?? checked.report;
-            requireState(
-              report?.status === 'observed' && report.binding !== null,
-              'historical task source has no valid retained observed result',
-            );
-
-            if (request.attempt !== input.attempt) continue;
-            const binding = report.binding;
-            requireState(
-              sourceRoot === null &&
-                request.thread_id === input.threadId &&
-                binding.thread_id === input.threadId &&
-                binding.work_id === input.identity.work_id &&
-                binding.attempt === input.attempt &&
-                binding.repository_id === input.identity.repository_id &&
-                sameJson(binding.project_ids, input.identity.project_ids) &&
-                binding.canonical_host_root === input.canonicalHostRoot &&
-                binding.config_digest === work.binding.config_digest &&
-                binding.source_scope.digest === work.binding.work_source_revision &&
-                recordField(checked.operation.authority, 'source_scope_digest') === work.binding.work_source_revision &&
-                binding.project_context_digest === request.project_context_digest &&
-                binding.common_dir === binding.canonical_host_common_dir,
-              'historical task source retained binding is foreign or ambiguous',
-            );
-            sourceRoot = binding.source_root;
-          }
-        }
+        const history = this.#historicalTaskSourceLedger(input, work, host.ledger, host.workVersion);
+        const sourceRoot = this.#historicalTaskSourceRoot(input, work, history);
 
         return snapshotDeclaredSources(
           sourceRoot === null ? access : requireSafeRepositoryAccess(sourceRoot),

@@ -375,6 +375,22 @@ const historicalActions = async (reportMode: 'direct' | 'recovered-unknown') => 
     const journalBefore = f.store.readWorkSessionJournal(f.identity);
     expect(readHistory).toThrow('historical task source effect remains issued or unknown');
 
+    const moveAction = f.database.query(
+      'UPDATE agent_host_task_source_binding_action SET workspace_id=? WHERE workspace_id=? AND operation_id=?',
+    );
+
+    const workspace = f.store.workspaceId;
+    const foreign = workspace + '-other';
+    expect(moveAction.run(foreign, workspace, f.request.operation_id).changes).toBe(1);
+
+    try {
+      expect(currentBinding).toThrow(/^reserved task source ticket has no retained effect record$/u);
+      expect(readHistory).toThrow(/^historical reserved task source ticket has no retained effect record$/u);
+      expect(f.store.readHostStateSnapshot(f.identity)).toEqual(reserved);
+    } finally {
+      expect(moveAction.run(workspace, foreign, f.request.operation_id).changes).toBe(1);
+    }
+
     const unknownReport: TaskSourceBindingReport | null =
       reportMode === 'recovered-unknown'
         ? {
