@@ -25,7 +25,7 @@ import { sdkCompatibilityManifest } from '../tooling/pack-sdk.ts';
 import { standaloneBuildInputInventory } from '../tooling/maintained-source-inventory.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const levels = ['compact', 'standard', 'extended'];
+const levels = ['compact', 'standard', 'extended'] as const;
 
 function parsed(input?: CatalogInput) {
   if (input) refreshDigests(input);
@@ -34,10 +34,13 @@ function parsed(input?: CatalogInput) {
 }
 
 test('catalog-t01-parse-all-three-levels', () => {
+  const base = routeInput(parsed());
+
   for (const level of levels) {
     const input = makeInput();
     input.routing.routes.standard!.default_level = level;
     expect(parsed(input).routing.routes.standard?.default_level).toBe(level);
+    expect(resolveExecutionRoute({ ...base, requested_level: level }).level).toBe(level);
   }
 
   const incomplete = makeInput();

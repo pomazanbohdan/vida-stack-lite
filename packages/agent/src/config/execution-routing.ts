@@ -94,8 +94,6 @@ const INTENTS = new Set([
   'task_execution',
 ]);
 
-const LEVELS: ReadonlySet<unknown> = new Set<ExecutionLevel>(['compact', 'standard', 'extended']);
-
 const EFFECTS: ReadonlySet<unknown> = new Set<EffectClass>([
   'read',
   'source_write',
@@ -169,7 +167,9 @@ function assertRequestedRoute(input: ValidatedRoutingInput): void {
 }
 
 function assertRequestedLevel(input: ValidatedRoutingInput): void {
-  if (input.requested_level !== undefined && !LEVELS.has(input.requested_level))
+  const levels: readonly ExecutionLevel[] = ['compact', 'standard', 'extended'];
+
+  if (input.requested_level !== undefined && !levels.includes(input.requested_level))
     refuse('Requested execution level is invalid.');
 }
 
