@@ -772,16 +772,21 @@ export function readSessionLedgerSqlRow(
   return querySqliteRow<SessionLedgerSqlRow>(db, sql, 'session ledger query', ...bindings);
 }
 
+function compileFixtureWork(text: string) {
+  const schema = checkedRecord(parseFixtureJson(text), 'maintained WorkState schema');
+
+  return { text, validate: new Ajv2020().compile<WorkState>(schema) };
+}
+
+let fixtureWorkSchema: ReturnType<typeof compileFixtureWork> | undefined;
+
 // Keep: accepts parsed-JSON and in-file constructed WorkState carriers; the Ajv validation is the decoding boundary.
 export function checkedFixtureWork(value: unknown, f: RuntimeFixture): WorkState {
-  const schema = checkedRecord(
-    parseFixtureJson(readFileSync(path.join(f.root, `${f.bundle}/schemas/work-state.v1.schema.json`), 'utf8')),
-    'maintained WorkState schema',
-  );
+  const text = readFileSync(path.join(f.root, `${f.bundle}/schemas/work-state.v1.schema.json`), 'utf8');
 
-  const validate = new Ajv2020().compile<WorkState>(schema);
+  if (fixtureWorkSchema?.text !== text) fixtureWorkSchema = compileFixtureWork(text);
 
-  if (!validate(value)) throw Error('Fixture WorkState does not match the maintained contract');
+  if (!fixtureWorkSchema.validate(value)) throw Error('Fixture WorkState does not match the maintained contract');
 
   return value;
 }
@@ -1572,6 +1577,33 @@ function historicalSourceFiles() {
   ];
 }
 
+let sourceProjection: { yaml: string; projectId: string; bundle: string; output: string } | undefined;
+
+export function sourceFixtureYaml(yaml: string, projectId: string, bundle: string): string {
+  const prior = sourceProjection;
+
+  if (prior?.yaml === yaml && prior.projectId === projectId && prior.bundle === bundle) return prior.output;
+
+  const values = parseRuntimeConfigYaml(yaml.replaceAll('src/**', 'packages/agent/**'));
+
+  if (values.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
+
+  if (!values.projects.some((project) => project.project_id === projectId))
+    throw Error('Fixture Source project is missing');
+
+  const sourceConfig: AgentRuntimeConfig = {
+    ...values,
+    projects: values.projects.map((project) =>
+      project.project_id === projectId ? { ...project, project_root: bundle } : project,
+    ),
+  };
+
+  const output = stringifyYaml(sourceConfig);
+  sourceProjection = { yaml, projectId, bundle, output };
+
+  return output;
+}
+
 export function fixture({
   sourceMode = false,
   extraProject = false,
@@ -1606,21 +1638,7 @@ export function fixture({
   if (sourceMode) {
     put('package.json', json({ private: true, workspaces: [bundle] }));
 
-    const values = parseRuntimeConfigYaml(yaml.replaceAll('src/**', 'packages/agent/**'));
-
-    if (values.schema !== 'AgentRuntimeConfig/v1') throw new Error('Fixture requires a v1 runtime config');
-
-    if (!values.projects.some((project) => project.project_id === projectId))
-      throw Error('Fixture Source project is missing');
-
-    const sourceConfig: AgentRuntimeConfig = {
-      ...values,
-      projects: values.projects.map((project) =>
-        project.project_id === projectId ? { ...project, project_root: bundle } : project,
-      ),
-    };
-
-    yaml = stringifyYaml(sourceConfig);
+    yaml = sourceFixtureYaml(yaml, projectId, bundle);
 
     const directories = new Set<string>();
 

@@ -1,5 +1,7 @@
 import { test, expect, spyOn } from 'bun:test';
 import type { Database } from 'bun:sqlite';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { currentState } from '../bin/runtime-config-rebind.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import { canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../src/contracts/public-ingress.ts';
@@ -22,6 +24,7 @@ import {
   profileEffectArgs,
   seedManyReadonlyWorks,
   seedState,
+  sourceFixtureYaml,
   withDatabase,
   registerRuntimeConfigFixtureCleanup,
   type HostStateRawPayloadRow,
@@ -30,6 +33,41 @@ import {
 } from './helpers/runtime-config-rebind-fixture.ts';
 
 registerRuntimeConfigFixtureCleanup();
+
+test('fixture Work decoding checks every value against current schema bytes across roots', () => {
+  const f = fixture();
+  const { work } = seedState(f);
+  const name = f.bundle + '/schemas/work-state.v1.schema.json';
+  const original = readFileSync(path.join(f.root, name));
+  const reject = json({ not: {} });
+  const invalid = /Fixture WorkState does not match/;
+  expect(checkedFixtureWork(work, f)).toBe(work);
+  expect(() => checkedFixtureWork({}, f)).toThrow(invalid);
+  f.put(name, '{');
+  expect(() => checkedFixtureWork(work, f)).toThrow(SyntaxError);
+  f.put(name, reject);
+  expect(() => checkedFixtureWork(work, f)).toThrow(invalid);
+  f.put(name, original);
+  expect(checkedFixtureWork(work, f)).toBe(work);
+  const other = fixture();
+  other.put(name, reject);
+  expect(() => checkedFixtureWork(work, other)).toThrow(invalid);
+});
+
+test('Source projection follows the current template, project and bundle', () => {
+  const { oldYaml } = fixture();
+  const project = 'fixture-project';
+  const render = (yaml: string) => sourceFixtureYaml(yaml, project, 'packages/agent');
+  const initial = render(oldYaml);
+  expect(render(oldYaml)).toBe(initial);
+  expect(sourceFixtureYaml(oldYaml, project, 'packages/other')).toContain('project_root: packages/other');
+  expect(() => sourceFixtureYaml(oldYaml, 'missing', 'packages/other')).toThrow('Fixture Source project is missing');
+  const changed = oldYaml.replace('fixture-repository repository', 'fixture-repository Repository');
+  expect(render(oldYaml)).toBe(initial);
+  expect(render(changed)).toContain('fixture-repository Repository');
+  expect(() => render('[')).toThrow();
+  expect(render(oldYaml)).toBe(initial);
+});
 
 test('rebind seed rejects changed schemas in later roots before writing Host rows', () => {
   seedState(fixture());
