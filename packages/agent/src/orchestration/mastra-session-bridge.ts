@@ -133,6 +133,24 @@ async function prepareWorkflowStorageSeed(): Promise<Buffer> {
   return image;
 }
 
+async function failWorkflowInitialization({
+  owner,
+  error,
+}: {
+  readonly owner: LibSQLStore | ReturnType<typeof openBunSqliteClient>;
+  readonly error: unknown;
+}): Promise<never> {
+  try {
+    await owner.close();
+  } catch (cleanup) {
+    throw new AggregateError([error, cleanup], 'Mastra initialization and storage close failed', {
+      cause: cleanup,
+    });
+  }
+
+  throw error;
+}
+
 async function initializeWorkflowStorage(
   repositoryRoot: string,
   config: AgentRuntimeConfig,
@@ -189,16 +207,7 @@ async function initializeWorkflowStorage(
 
       return storage;
     } catch (error) {
-      try {
-        if (storage) await storage.close();
-        else await client.close();
-      } catch (cleanup) {
-        throw new AggregateError([error, cleanup], 'Mastra initialization and storage close failed', {
-          cause: cleanup,
-        });
-      }
-
-      throw error;
+      return await failWorkflowInitialization({ owner: storage ?? client, error });
     }
   } catch (error) {
     try {
@@ -666,15 +675,7 @@ export class MastraSessionBridge {
 
       return bridge;
     } catch (error) {
-      try {
-        await storage.close();
-      } catch (cleanup) {
-        throw new AggregateError([error, cleanup], 'Mastra initialization and storage close failed', {
-          cause: cleanup,
-        });
-      }
-
-      throw error;
+      return failWorkflowInitialization({ owner: storage, error });
     }
   }
 

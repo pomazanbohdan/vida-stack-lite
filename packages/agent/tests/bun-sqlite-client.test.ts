@@ -306,6 +306,34 @@ test('transaction close and rollback are terminal and discard uncommitted rows',
     await Promise.resolve(expect(rolledBack.commit()).rejects.toThrow(/transaction is closed/));
     expect((await client.execute('SELECT COUNT(*) AS count FROM transaction_terminal')).rows[0]?.count).toBe(0);
   });
+
+  for (const owner of ['transaction', 'client'])
+    await withMemoryClient(async (database, client) => {
+      const transaction = await client.transaction('write');
+      const failure = new Error('injected rollback failure');
+      const close = spyOn(database, 'close');
+
+      const exec = spyOn(database, 'exec').mockImplementation(() => {
+        throw failure;
+      });
+
+      try {
+        const error = await rejectionReason(
+          Promise.resolve().then(() => (owner === 'transaction' ? transaction.rollback() : client.close())),
+        );
+
+        if (!(error instanceof AggregateError)) throw error;
+        expect(error.errors).toEqual([failure, failure]);
+        expect(exec.mock.calls).toEqual([['ROLLBACK'], ['ROLLBACK']]);
+        expect(transaction.closed).toBe(true);
+        expect(client.closed).toBe(true);
+        await client.close();
+        expect(close).toHaveBeenCalledTimes(1);
+      } finally {
+        exec.mockRestore();
+        close.mockRestore();
+      }
+    });
 });
 
 test('supported named bindings preserve blobs and integers outside the safe number range', async () => {

@@ -447,9 +447,7 @@ class BunSqliteClient implements SqliteClient {
           slot.release();
         },
         () => {
-          this.#closed = true;
-          connections.delete(this);
-          closeClientDatabase(this.#database, this.#location);
+          if (this.#claimClose()) closeClientDatabase(this.#database, this.#location);
         },
         mode === 'read',
         () => this.#assertOpen(),
@@ -473,10 +471,16 @@ class BunSqliteClient implements SqliteClient {
     }
   }
 
-  close(): void {
-    if (this.#closed) return;
+  #claimClose(): boolean {
+    if (this.#closed) return false;
     this.#closed = true;
     connections.delete(this);
+
+    return true;
+  }
+
+  close(): void {
+    if (!this.#claimClose()) return;
     const errors: unknown[] = [];
 
     try {
