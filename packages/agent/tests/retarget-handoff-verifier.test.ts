@@ -286,7 +286,12 @@ test.each(['apply input', 'handoff input', 'apply publication', 'handoff publica
       const capture = () => snapshot(value.root, [...tracked, input]);
       const before = capture();
       const check = handoff ? verifyCompletedReleaseRetargetHandoff : applyReleaseRetarget;
-      await assert.rejects(check(value.input), /retained receipt|publication|archive afterimage/);
+
+      const diagnostic = handoff
+        ? /completed retarget (retained receipt differs|archive afterimage differs)/
+        : /retained receipt changed|publication stage missing or changed/;
+
+      await assert.rejects(check(value.input), diagnostic);
       assert.deepEqual(capture(), before);
     } finally {
       rmSync(value.root, { recursive: true, force: true });

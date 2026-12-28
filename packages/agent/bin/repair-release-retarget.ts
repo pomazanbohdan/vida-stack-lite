@@ -1355,17 +1355,25 @@ export async function planReleaseRetarget(
   });
 }
 
-function observeRetainedCustody(root: string, plan: RetargetPlan, observations: ReadObservation[]) {
+function observeRetainedCustody(
+  root: string,
+  plan: RetargetPlan,
+  observations: ReadObservation[],
+  phase: 'apply' | 'handoff',
+) {
   const archive = archivePath(plan.operation_id, archiveName(plan.release_after.pack_metadata));
+  const completed = phase === 'handoff';
 
   for (const entry of plan.custody) {
     const copy = observation(root, entry.copy, binaryLimit);
-    require(copy.sha256 === entry.sha256, 'custody changed');
+    require(copy.sha256 === entry.sha256, completed ? 'completed retarget custody copy differs' : 'custody changed');
     observations.push(copy);
 
     if (entry.path === archive || plan.before.some((before) => before.path === entry.path)) continue;
     const retained = observation(root, entry.path, entry.path.endsWith('.tgz') ? binaryLimit : textLimit);
-    require(retained.sha256 === entry.sha256, 'retained receipt changed');
+    require(retained.sha256 === entry.sha256, completed
+      ? 'completed retarget retained receipt differs'
+      : 'retained receipt changed');
     observations.push(retained);
   }
 }
@@ -1399,7 +1407,7 @@ export async function applyReleaseRetarget(
     sourceObservations(sourceTree, plan.source_binding, boundSource),
   );
 
-  observeRetainedCustody(root, plan, stable);
+  observeRetainedCustody(root, plan, stable, 'apply');
 
   const originalCopy = plan.custody.find((entry) => entry.path === base(operation) + '/release.json');
   require(originalCopy, 'original release custody missing');
@@ -1628,7 +1636,7 @@ function completedRetargetCustodyObservations(
     json(custodySeal.entries) === json(plan.custody), 'completed retarget custody seal differs');
   const observations = [...published.observations, observation(root, custodySealPath)];
 
-  observeRetainedCustody(root, plan, observations);
+  observeRetainedCustody(root, plan, observations, 'handoff');
 
   return observations;
 }
