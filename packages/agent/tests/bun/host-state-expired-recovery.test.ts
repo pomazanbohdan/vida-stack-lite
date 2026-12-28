@@ -1,4 +1,10 @@
 import { expect, mock, test } from 'bun:test';
+import {
+  coordinationLedgerDigest,
+  coordinationLedgerJson,
+  validateCoordinationLedgerV1,
+} from '../../src/contracts/envelopes.ts';
+import { mutableCoordinationLedger } from '../helpers/configured-frontier-host-fixture.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import {
   attemptRequest,
@@ -159,6 +165,67 @@ function expectInvalidProofsDenied({ request, digestB, unchanged }: RecoveryStag
   }).toThrow('expired recovery current proof must finish synchronously');
   unchanged();
 }
+
+test('expired recovery cannot jump a conflicting ticket queued after the original lease', async () => {
+  const { initial, journal, ownerTicket, request } = await expiredRecoveryStage();
+  const ledger = mutableCoordinationLedger(initial.ledger);
+  ledger.revision++;
+  ledger.tickets.push({
+    ...ownerTicket,
+    ticket_id: 'queued-after-owner',
+    work_id: 'waiting-for-owner',
+    thread_id: 'waiting-thread',
+    sequence: ledger.next_sequence++,
+    status: 'queued',
+    exclusive_resources: [...ownerTicket.active_resources],
+    active_resources: [],
+    blocked_resources: [],
+    claim_ids: [],
+    expires_at: null,
+  });
+  expect(validateCoordinationLedgerV1(ledger).ok).toBe(true);
+  const digest = coordinationLedgerDigest(ledger);
+
+  const result = suite.database
+    .query(
+      "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND digest=?",
+    )
+    .run(
+      ledger.revision,
+      coordinationLedgerJson(ledger),
+      digest,
+      suite.store.workspaceId,
+      initial.ledgerVersion.revision,
+      initial.ledgerVersion.digest,
+    );
+
+  expect(result.changes).toBe(1);
+  const before = readFixtureHostRows(suite.database);
+  const verifyCurrent = mock(request.verifyCurrent);
+  const now = Date.now;
+
+  try {
+    Date.now = () => Date.parse(requiredValue(ownerTicket.expires_at, 'recovery ticket expiry')) + 1;
+    expect(() =>
+      suite.store.recoverExpiredLocalLease({
+        ...request,
+        expectedLedger: { revision: ledger.revision, digest },
+        verifyCurrent,
+      }),
+    ).toThrow('expired lease recovery conflicts with earlier FIFO ticket');
+    expect(verifyCurrent).not.toHaveBeenCalled();
+    expect(readFixtureHostRows(suite.database)).toEqual(before);
+    expect(suite.store.readWorkSessionJournal(identity)).toEqual({
+      attempt: request.attempt,
+      version: journal.version,
+      state: journal.state,
+    });
+  } finally {
+    Date.now = now;
+  }
+
+  suite.preserveRoot = false;
+});
 
 test('expired recovery fences stale CAS, foreign thread, generation and invalid bundle proofs', async () => {
   const stage = await expiredRecoveryStage();

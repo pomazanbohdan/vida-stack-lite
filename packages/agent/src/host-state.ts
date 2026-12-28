@@ -1645,6 +1645,163 @@ function requireState(condition: boolean, message: string): asserts condition {
   if (!condition) throw new HostStateError(message);
 }
 
+type LeaseOperation = 'lease renewal' | 'expired lease recovery';
+
+type LeaseRequest = {
+  identity: WorkIdentity;
+  attempt: number;
+  nativeSessionHandle: string;
+  generation: number;
+  expectedWork: StateVersion;
+  expectedLedger: StateVersion;
+  expectedJournal: StateVersion;
+  expectedMaintenanceGeneration: number;
+};
+
+type LeaseClaim = CoordinationLedger['claims'][number];
+
+function assertLeaseResources(ledger: CoordinationLedger, ticket: CoordinationTicket, operation: LeaseOperation): void {
+  const active = new Set(ticket.active_resources);
+  const sequence = operation === 'lease renewal' ? ticket.sequence : ledger.next_sequence;
+
+  requireState(
+    !ledger.claims.some(
+      (entry) =>
+        entry.status === 'active' &&
+        entry.ticket_id !== ticket.ticket_id &&
+        entry.resources.some((resource) => active.has(resource)),
+    ),
+    operation + ' conflicts with another active claim',
+  );
+  requireState(
+    !ledger.tickets.some(
+      (entry) =>
+        entry.status === 'queued' &&
+        entry.sequence < sequence &&
+        entry.exclusive_resources.some((resource) => active.has(resource)),
+    ),
+    operation + ' conflicts with earlier FIFO ticket',
+  );
+}
+
+function assertLeaseExpiry(
+  ticket: CoordinationTicket,
+  claim: LeaseClaim,
+  lease: NonNullable<WorkState['lease']>,
+  operation: LeaseOperation,
+  now: number,
+  denial: string,
+): void {
+  const valid = (expiry: string) =>
+    operation === 'lease renewal' ? timestamp(expiry) > now : timestamp(expiry) <= now;
+
+  requireState(
+    ticket.thread_id === lease.thread_id &&
+      ticket.generation === lease.generation &&
+      ticket.status === 'active' &&
+      ticket.expires_at !== null &&
+      valid(ticket.expires_at) &&
+      valid(claim.lease_expires_at) &&
+      claim.thread_id === lease.thread_id &&
+      claim.generation === lease.generation,
+    denial,
+  );
+}
+
+function assertRecoveryPhase(
+  work: WorkState,
+  ticket: CoordinationTicket,
+  input: LeaseRequest,
+  completedSourceRecovery: CompletedSourceReportRecoveryReceipt | null,
+  correctiveValidation: boolean,
+): void {
+  requireState(
+    (work.lifecycle.phase === 'INTAKE' ||
+      (completedSourceRecovery !== null && work.lifecycle.phase !== 'COMPLETE') ||
+      correctiveValidation) &&
+      work.lifecycle.seal === null &&
+      (work.lifecycle.assurance.review_generation === 0 || correctiveValidation) &&
+      work.lifecycle.assurance.delivery_cycle_id === null &&
+      work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed') &&
+      ticket.exclusive_resources.every((resource) => resource === 'execution:' + input.identity.work_id),
+    'issued writer outcome must settle before expired lease recovery',
+  );
+}
+
+function assertCorrectiveOwner(
+  input: LeaseRequest,
+  ticket: CoordinationTicket,
+  claim: LeaseClaim,
+  completedSourceRecovery: CompletedSourceReportRecoveryReceipt | null,
+): void {
+  const resources = ['execution:' + input.identity.work_id];
+  requireState(
+    !completedSourceRecovery &&
+      ticket.work_id === input.identity.work_id &&
+      claim.work_id === ticket.work_id &&
+      sameCoordinationStrings(ticket.claim_ids, [claim.claim_id]) &&
+      ticket.expires_at === claim.lease_expires_at &&
+      sameCoordinationStrings(ticket.exclusive_resources, resources) &&
+      sameCoordinationStrings(ticket.active_resources, resources) &&
+      sameCoordinationStrings(claim.resources, resources) &&
+      ticket.blocked_resources.length === 0,
+    'expired corrective recovery requires the exact execution-only owner',
+  );
+}
+
+function acceptedRecoveryItems(
+  work: WorkState,
+  journal: MastraSessionLedgerState,
+  completedSourceRecovery: CompletedSourceReportRecoveryReceipt | null,
+  correctiveValidation: boolean,
+) {
+  const currentItems = journal.items;
+  const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(work, journal, completedSourceRecovery);
+  const completed = journal.completed;
+  requireState(
+    (completed.length > 0 || correctiveValidation) &&
+      completed.every(
+        (wave) =>
+          wave.items.length > 0 &&
+          wave.items.every(
+            (item: MastraSessionLedgerState['items'][number]) =>
+              item.issue_id !== null &&
+              item.observation?.status === 'reported_complete' &&
+              (!item.host_reservation || completedSourceJournalObservationMatches(work, item)),
+          ),
+      ),
+    'expired recovery historical outcomes must already be accepted',
+  );
+
+  const acceptedItems = [
+    ...completed.flatMap((wave) => wave.items),
+    ...(acceptedCurrentSourceWave ? currentItems : []),
+  ];
+
+  requireState(
+    correctiveValidation ||
+      work.execution.assignment_attempts.every((attempt) =>
+        acceptedItems.some(
+          (item) =>
+            item.host_reservation?.receipt.attempt.attempt_id === attempt.attempt_id &&
+            completedSourceJournalObservationMatches(work, item),
+        ),
+      ),
+    'expired execution recovery requires every writer result durably accepted',
+  );
+  requireState(
+    correctiveValidation ||
+      acceptedCurrentSourceWave ||
+      (currentItems.length > 0 &&
+        currentItems.every(
+          (item) => item.issue_id === null && item.observation === null && item.host_reservation === undefined,
+        )),
+    'expired recovery requires an entirely unissued wave or the exact accepted Source report wave',
+  );
+
+  return acceptedItems;
+}
+
 type StoppedCaptureInput = Omit<
   Parameters<HostStateStore['captureStoppedSourceObservation']>[0],
   'verifyCurrent' | 'fault'
@@ -22400,18 +22557,141 @@ export class HostStateStore {
     }).immediate();
   }
 
+  #readLeaseOwner(input: LeaseRequest, operation: LeaseOperation) {
+    const before = this.#read(input.identity);
+    this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
+    matchesExpected(before.workVersion, input.expectedWork);
+    matchesExpected(before.ledgerVersion, input.expectedLedger);
+
+    const work = before.work,
+      ledger = before.ledger,
+      lease = work?.lease;
+
+    const ticket = ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
+
+    const claims =
+      ledger?.claims.filter((entry) => entry.ticket_id === lease?.ticket_id && entry.status === 'active') ?? [];
+
+    const now = Date.now();
+
+    const denial = operation + ' owner, fencing identity or live expiry differs';
+
+    if (!work || !ledger || !lease || !ticket || claims.length !== 1) throw new HostStateError(denial);
+
+    requireState(
+      work.execution.status === 'active' &&
+        lease.thread_id === input.nativeSessionHandle &&
+        lease.generation === input.generation,
+      denial,
+    );
+    const claim = claims[0]!;
+    assertLeaseExpiry(ticket, claim, lease, operation, now, denial);
+
+    return { before, work, ledger, ticket, claim, now };
+  }
+
+  #readLeaseJournal(input: LeaseRequest, work: WorkState, operation: LeaseOperation) {
+    const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
+
+    if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
+      throw new HostStateError(operation + ' journal CAS changed');
+    const journal = parseMastraSessionLedgerState(row.value);
+
+    if (operation === 'lease renewal') validateWorkSessionBinding(work, journal, this.#repositoryRoot);
+
+    requireState(
+      canonicalJsonDigest(journal) === row.digest &&
+        journal.schema === 'MastraSessionLedger/v1' &&
+        journal.workspace_id === this.#workspaceId &&
+        journal.work_id === input.identity.work_id &&
+        journal.attempt === input.attempt,
+      operation + ' journal identity changed',
+    );
+
+    return { row, journal };
+  }
+
+  #leaseSourceRoot(input: LeaseRequest) {
+    return this.#repositoryRoot === undefined
+      ? undefined
+      : (this.#resolveTaskSource(input.identity, input.nativeSessionHandle, input.attempt, false).binding
+          ?.source_root ?? this.#repositoryRoot);
+  }
+
+  #assertRecoveryLineage(
+    input: LeaseRequest,
+    host: HostStateSnapshot,
+    journal: MastraSessionLedgerState,
+    version: StateVersion,
+    completedSourceRecovery: CompletedSourceReportRecoveryReceipt,
+  ) {
+    const initialReceipt = this.#readInitialSourceContinuationReceipt(input.identity, input.attempt);
+
+    const frontierReceipt = initialReceipt
+      ? this.#readInitialSourceFrontierCodeRebindReceipt(input.identity, input.attempt, initialReceipt.continuation_id)
+      : null;
+
+    validateCompletedSourceReportRecoveryLineage({
+      host,
+      journal: { version, state: journal },
+      initialReceipt,
+      frontierReceipt,
+      recoveryReceipt: completedSourceRecovery,
+    });
+  }
+
+  #readRecoveryJournal(
+    input: Parameters<HostStateStore['recoverExpiredLocalLease']>[0],
+    before: HostStateSnapshot,
+    work: WorkState,
+    completedSourceRecovery: CompletedSourceReportRecoveryReceipt | null,
+    correctiveValidation: boolean,
+  ) {
+    const { row, journal } = this.#readLeaseJournal(input, work, 'expired lease recovery');
+    requireState(
+      journal.run_id === (correctiveValidation ? journal.corrective_execution?.engine_run_id : work.execution.run_id),
+      'expired lease recovery journal identity changed',
+    );
+
+    if (completedSourceRecovery)
+      this.#assertRecoveryLineage(input, before, journal, input.expectedJournal, completedSourceRecovery);
+    const acceptedItems = acceptedRecoveryItems(work, journal, completedSourceRecovery, correctiveValidation);
+
+    if (correctiveValidation)
+      this.#assertExpiredCorrectiveFocused(work, journal, acceptedItems, input.correctiveEngine);
+
+    return { row, journal };
+  }
+
+  #verifyExpiredLease(
+    input: Parameters<HostStateStore['recoverExpiredLocalLease']>[0],
+    work: WorkState,
+    journal: MastraSessionLedgerState,
+  ) {
+    const verified = synchronousProof(
+      input.verifyCurrent(snapshot(work), snapshot(journal), this.#leaseSourceRoot(input)),
+      'expired recovery current proof must finish synchronously',
+    );
+
+    const newRuntimeDigest = verified.runtimeCodeDigest;
+    requireState(
+      isStringValue(verified.authorityPointer) &&
+        verified.authorityPointer.length > 0 &&
+        verified.authorityPointer.length <= 512 &&
+        !/\p{Cc}/u.test(verified.authorityPointer),
+      'expired recovery authority reference invalid',
+    );
+    requireState(hashPattern.test(newRuntimeDigest), 'expired recovery current bundle binding invalid');
+
+    return { verified, newRuntimeDigest };
+  }
+
   /** Extend one live owner's expiry without changing its fencing identity or issued journal payload. */
-  renewActiveLocalLease(input: {
-    identity: WorkIdentity;
-    attempt: number;
-    nativeSessionHandle: string;
-    generation: number;
-    expectedWork: StateVersion;
-    expectedLedger: StateVersion;
-    expectedJournal: StateVersion;
-    expectedMaintenanceGeneration: number;
-    verifyCurrent: (work: WorkState, journal: MastraSessionLedgerState, sourceRoot: string | undefined) => void;
-  }): HostStateSnapshot {
+  renewActiveLocalLease(
+    input: LeaseRequest & {
+      verifyCurrent: (work: WorkState, journal: MastraSessionLedgerState, sourceRoot: string | undefined) => void;
+    },
+  ): HostStateSnapshot {
     requireState(
       Number.isSafeInteger(input.attempt) &&
         input.attempt > 0 &&
@@ -22423,81 +22703,15 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#transactionWithProducerFence(() => {
-      const before = this.#read(input.identity);
-      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
-      matchesExpected(before.workVersion, input.expectedWork);
-      matchesExpected(before.ledgerVersion, input.expectedLedger);
-
-      const work = before.work,
-        ledger = before.ledger,
-        lease = work?.lease;
-
-      const ticket = ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
-
-      const claims =
-        ledger?.claims.filter((entry) => entry.ticket_id === lease?.ticket_id && entry.status === 'active') ?? [];
-
-      const now = Date.now();
-
-      if (
-        !(
-          work &&
-          ledger &&
-          lease &&
-          ticket &&
-          claims.length === 1 &&
-          work.execution.status === 'active' &&
-          lease.thread_id === input.nativeSessionHandle &&
-          lease.generation === input.generation &&
-          ticket.thread_id === lease.thread_id &&
-          ticket.generation === lease.generation &&
-          ticket.status === 'active' &&
-          ticket.expires_at !== null &&
-          timestamp(ticket.expires_at) > now &&
-          timestamp(claims[0]!.lease_expires_at) > now &&
-          claims[0]!.thread_id === lease.thread_id &&
-          claims[0]!.generation === lease.generation
-        )
-      )
-        throw new HostStateError('lease renewal owner, fencing identity or live expiry differs');
+      const { before, work, ledger, ticket, claim, now } = this.#readLeaseOwner(input, 'lease renewal');
       requireState(
         work.execution.assignment_attempts.every(
           (entry) => !['started', 'uncertain'].includes(entry.status) || sameJson(entry.lease, work.lease),
         ),
         'lease renewal cannot retain a foreign writer fence',
       );
-      requireState(
-        !ledger.claims.some(
-          (entry) =>
-            entry.status === 'active' &&
-            entry.ticket_id !== ticket.ticket_id &&
-            entry.resources.some((resource) => ticket.active_resources.includes(resource)),
-        ),
-        'lease renewal conflicts with another active claim',
-      );
-      requireState(
-        !ledger.tickets.some(
-          (entry) =>
-            entry.status === 'queued' &&
-            entry.sequence < ticket.sequence &&
-            entry.exclusive_resources.some((resource) => ticket.active_resources.includes(resource)),
-        ),
-        'lease renewal conflicts with earlier FIFO ticket',
-      );
-      const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
-
-      if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
-        throw new HostStateError('lease renewal journal CAS changed');
-      const journal = parseMastraSessionLedgerState(row.value);
-      validateWorkSessionBinding(work, journal, this.#repositoryRoot);
-      requireState(
-        canonicalJsonDigest(journal) === row.digest &&
-          journal.schema === 'MastraSessionLedger/v1' &&
-          journal.workspace_id === this.#workspaceId &&
-          journal.work_id === input.identity.work_id &&
-          journal.attempt === input.attempt,
-        'lease renewal journal identity changed',
-      );
+      assertLeaseResources(ledger, ticket, 'lease renewal');
+      const { row, journal } = this.#readLeaseJournal(input, work, 'lease renewal');
       requireState(
         journal.items.every(
           (entry) =>
@@ -22508,19 +22722,12 @@ export class HostStateStore {
         'lease renewal writer reservation fence differs',
       );
       requireSynchronousVerification(
-        input.verifyCurrent(
-          snapshot(work),
-          snapshot(journal),
-          this.#repositoryRoot === undefined
-            ? undefined
-            : (this.#resolveTaskSource(input.identity, input.nativeSessionHandle, input.attempt, false).binding
-                ?.source_root ?? this.#repositoryRoot),
-        ),
+        input.verifyCurrent(snapshot(work), snapshot(journal), this.#leaseSourceRoot(input)),
         'lease renewal current proof must finish synchronously',
       );
 
       const expiry = new Date(
-        Math.max(now + 60 * 60 * 1000, timestamp(ticket.expires_at), timestamp(claims[0]!.lease_expires_at)),
+        Math.max(now + 60 * 60 * 1000, timestamp(ticket.expires_at!), timestamp(claim.lease_expires_at)),
       ).toISOString();
 
       const nextWork = this.#checkedWork({
@@ -22536,7 +22743,7 @@ export class HostStateStore {
           entry.ticket_id === ticket.ticket_id ? { ...entry, expires_at: expiry } : entry,
         ),
         claims: ledger.claims.map((entry) =>
-          entry.claim_id === claims[0]!.claim_id
+          entry.claim_id === claim.claim_id
             ? { ...entry, lease_expires_at: expiry, renewed_at: new Date(now).toISOString() }
             : entry,
         ),
@@ -23112,22 +23319,16 @@ export class HostStateStore {
   }
 
   /** Forward one quiescent expired owner onto a fresh ticket without replaying accepted evidence. */
-  recoverExpiredLocalLease(input: {
-    identity: WorkIdentity;
-    attempt: number;
-    nativeSessionHandle: string;
-    generation: number;
-    expectedWork: StateVersion;
-    expectedLedger: StateVersion;
-    expectedJournal: StateVersion;
-    expectedMaintenanceGeneration: number;
-    correctiveEngine?: Pick<SessionEngineBinding, 'config' | 'selection'>;
-    verifyCurrent: (
-      work: WorkState,
-      journal: MastraSessionLedgerState,
-      sourceRoot: string | undefined,
-    ) => { runtimeCodeDigest: string; authorityPointer: string };
-  }): HostStateSnapshot {
+  recoverExpiredLocalLease(
+    input: LeaseRequest & {
+      correctiveEngine?: Pick<SessionEngineBinding, 'config' | 'selection'>;
+      verifyCurrent: (
+        work: WorkState,
+        journal: MastraSessionLedgerState,
+        sourceRoot: string | undefined,
+      ) => { runtimeCodeDigest: string; authorityPointer: string };
+    },
+  ): HostStateSnapshot {
     requireState(
       Number.isSafeInteger(input.attempt) &&
         input.attempt > 0 &&
@@ -23139,196 +23340,24 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#transactionWithProducerFenceAndStoredWorkHistoryCache(() => {
-      const before = this.#read(input.identity);
-      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
-      matchesExpected(before.workVersion, input.expectedWork);
-      matchesExpected(before.ledgerVersion, input.expectedLedger);
-
-      const work = before.work,
-        ledger = before.ledger,
-        lease = work?.lease;
-
-      const ticket = ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
-
-      const claims =
-        ledger?.claims.filter((entry) => entry.ticket_id === lease?.ticket_id && entry.status === 'active') ?? [];
-
-      const now = Date.now();
-
-      if (
-        !(
-          work &&
-          ledger &&
-          lease &&
-          ticket &&
-          claims.length === 1 &&
-          work.execution.status === 'active' &&
-          lease.thread_id === input.nativeSessionHandle &&
-          lease.generation === input.generation &&
-          ticket.thread_id === lease.thread_id &&
-          ticket.generation === lease.generation &&
-          ticket.status === 'active' &&
-          ticket.expires_at !== null &&
-          timestamp(ticket.expires_at) <= now &&
-          timestamp(claims[0]!.lease_expires_at) <= now &&
-          claims[0]!.thread_id === lease.thread_id &&
-          claims[0]!.generation === lease.generation
-        )
-      )
-        throw new HostStateError('expired lease recovery owner, fencing identity or live expiry differs');
+      const { before, work, ledger, ticket, claim, now } = this.#readLeaseOwner(input, 'expired lease recovery');
       const completedSourceRecovery = this.#readCompletedSourceReportRecoveryReceiptRow(input.identity, input.attempt);
       const correctiveValidation = work.lifecycle.phase === 'EXECUTE' && work.lifecycle.assurance.correction_count > 0;
-      requireState(
-        (work.lifecycle.phase === 'INTAKE' ||
-          (completedSourceRecovery !== null && work.lifecycle.phase !== 'COMPLETE') ||
-          correctiveValidation) &&
-          work.lifecycle.seal === null &&
-          (work.lifecycle.assurance.review_generation === 0 || correctiveValidation) &&
-          work.lifecycle.assurance.delivery_cycle_id === null &&
-          work.execution.assignment_attempts.every((attempt) => attempt.status === 'completed') &&
-          ticket.exclusive_resources.every((resource) => resource === 'execution:' + input.identity.work_id),
-        'issued writer outcome must settle before expired lease recovery',
+      assertRecoveryPhase(work, ticket, input, completedSourceRecovery, correctiveValidation);
+
+      if (correctiveValidation) assertCorrectiveOwner(input, ticket, claim, completedSourceRecovery);
+
+      assertLeaseResources(ledger, ticket, 'expired lease recovery');
+
+      const { row, journal } = this.#readRecoveryJournal(
+        input,
+        before,
+        work,
+        completedSourceRecovery,
+        correctiveValidation,
       );
 
-      if (correctiveValidation) {
-        const resources = ['execution:' + input.identity.work_id];
-        const claim = claims[0]!;
-        requireState(
-          !completedSourceRecovery &&
-            ticket.work_id === input.identity.work_id &&
-            claim.work_id === ticket.work_id &&
-            sameCoordinationStrings(ticket.claim_ids, [claim.claim_id]) &&
-            ticket.expires_at === claim.lease_expires_at &&
-            sameCoordinationStrings(ticket.exclusive_resources, resources) &&
-            sameCoordinationStrings(ticket.active_resources, resources) &&
-            sameCoordinationStrings(claim.resources, resources) &&
-            ticket.blocked_resources.length === 0,
-          'expired corrective recovery requires the exact execution-only owner',
-        );
-      }
-
-      requireState(
-        !ledger.claims.some(
-          (entry) =>
-            entry.status === 'active' &&
-            entry.ticket_id !== ticket.ticket_id &&
-            entry.resources.some((resource) => ticket.active_resources.includes(resource)),
-        ),
-        'expired lease recovery conflicts with another active claim',
-      );
-      requireState(
-        !ledger.tickets.some(
-          (entry) =>
-            entry.status === 'queued' &&
-            entry.sequence < ledger.next_sequence &&
-            entry.exclusive_resources.some((resource) => ticket.active_resources.includes(resource)),
-        ),
-        'expired lease recovery conflicts with earlier FIFO ticket',
-      );
-      const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
-
-      if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
-        throw new HostStateError('expired lease recovery journal CAS changed');
-      const journal = parseMastraSessionLedgerState(row.value);
-      requireState(
-        canonicalJsonDigest(journal) === row.digest &&
-          journal.schema === 'MastraSessionLedger/v1' &&
-          journal.workspace_id === this.#workspaceId &&
-          journal.work_id === input.identity.work_id &&
-          journal.attempt === input.attempt &&
-          journal.run_id ===
-            (correctiveValidation ? journal.corrective_execution?.engine_run_id : work.execution.run_id),
-        'expired lease recovery journal identity changed',
-      );
-
-      if (completedSourceRecovery) {
-        const initialReceipt = this.#readInitialSourceContinuationReceipt(input.identity, input.attempt);
-
-        const frontierReceipt = initialReceipt
-          ? this.#readInitialSourceFrontierCodeRebindReceipt(
-              input.identity,
-              input.attempt,
-              initialReceipt.continuation_id,
-            )
-          : null;
-
-        validateCompletedSourceReportRecoveryLineage({
-          host: before,
-          journal: { version: input.expectedJournal, state: journal },
-          initialReceipt,
-          frontierReceipt,
-          recoveryReceipt: completedSourceRecovery,
-        });
-      }
-
-      const currentItems = journal.items;
-      const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(work, journal, completedSourceRecovery);
-      const completed = journal.completed;
-      requireState(
-        (completed.length > 0 || correctiveValidation) &&
-          completed.every(
-            (wave) =>
-              wave.items.length > 0 &&
-              wave.items.every(
-                (item: MastraSessionLedgerState['items'][number]) =>
-                  item.issue_id !== null &&
-                  item.observation?.status === 'reported_complete' &&
-                  (!item.host_reservation || completedSourceJournalObservationMatches(work, item)),
-              ),
-          ),
-        'expired recovery historical outcomes must already be accepted',
-      );
-
-      const acceptedItems = [
-        ...completed.flatMap((wave) => wave.items),
-        ...(acceptedCurrentSourceWave ? currentItems : []),
-      ];
-
-      requireState(
-        correctiveValidation ||
-          work.execution.assignment_attempts.every((attempt) =>
-            acceptedItems.some(
-              (item) =>
-                item.host_reservation?.receipt.attempt.attempt_id === attempt.attempt_id &&
-                completedSourceJournalObservationMatches(work, item),
-            ),
-          ),
-        'expired execution recovery requires every writer result durably accepted',
-      );
-      requireState(
-        correctiveValidation ||
-          acceptedCurrentSourceWave ||
-          (currentItems.length > 0 &&
-            currentItems.every(
-              (item) => item.issue_id === null && item.observation === null && item.host_reservation === undefined,
-            )),
-        'expired recovery requires an entirely unissued wave or the exact accepted Source report wave',
-      );
-
-      if (correctiveValidation)
-        this.#assertExpiredCorrectiveFocused(work, journal, acceptedItems, input.correctiveEngine);
-
-      const verified = synchronousProof(
-        input.verifyCurrent(
-          snapshot(work),
-          snapshot(journal),
-          this.#repositoryRoot === undefined
-            ? undefined
-            : (this.#resolveTaskSource(input.identity, input.nativeSessionHandle, input.attempt, false).binding
-                ?.source_root ?? this.#repositoryRoot),
-        ),
-        'expired recovery current proof must finish synchronously',
-      );
-
-      const newRuntimeDigest = verified.runtimeCodeDigest;
-      requireState(
-        isStringValue(verified.authorityPointer) &&
-          verified.authorityPointer.length > 0 &&
-          verified.authorityPointer.length <= 512 &&
-          !/\p{Cc}/u.test(verified.authorityPointer),
-        'expired recovery authority reference invalid',
-      );
-      requireState(hashPattern.test(newRuntimeDigest), 'expired recovery current bundle binding invalid');
+      const { verified, newRuntimeDigest } = this.#verifyExpiredLease(input, work, journal);
 
       const timestampNow = new Date(now).toISOString(),
         expiry = new Date(now + 60 * 60 * 1000).toISOString();
@@ -23347,7 +23376,7 @@ export class HostStateStore {
       };
 
       const successorClaim = {
-        ...claims[0]!,
+        ...claim,
         claim_id: claimId,
         ticket_id: ticketId,
         generation: ledger.open_generation,
@@ -23402,7 +23431,7 @@ export class HostStateStore {
         ],
         claims: [
           ...ledger.claims.map((entry) =>
-            entry.claim_id === claims[0]!.claim_id ? { ...entry, status: 'recovered' } : entry,
+            entry.claim_id === claim.claim_id ? { ...entry, status: 'recovered' } : entry,
           ),
           successorClaim,
         ],
@@ -23417,9 +23446,9 @@ export class HostStateStore {
             ticket_id: ticketId,
             thread_id: input.nativeSessionHandle,
             source_revision: ticket.source_revision,
-            resources: [...claims[0]!.resources],
-            claimed_resources: [...claims[0]!.resources],
-            retired_claim_ids: [claims[0]!.claim_id],
+            resources: [...claim.resources],
+            claimed_resources: [...claim.resources],
+            retired_claim_ids: [claim.claim_id],
             reason: 'expired same-owner quiescent lease recovery',
             decided_by: input.nativeSessionHandle,
             decision_pointer: verified.authorityPointer,
@@ -23458,32 +23487,19 @@ export class HostStateStore {
       );
 
       if (completedSourceRecovery) {
-        const initialReceipt = this.#readInitialSourceContinuationReceipt(input.identity, input.attempt);
-
-        const frontierReceipt = initialReceipt
-          ? this.#readInitialSourceFrontierCodeRebindReceipt(
-              input.identity,
-              input.attempt,
-              initialReceipt.continuation_id,
-            )
-          : null;
-
-        validateCompletedSourceReportRecoveryLineage({
-          host: {
+        this.#assertRecoveryLineage(
+          input,
+          {
             ...before,
             work: nextWork,
             ledger: nextLedger,
             workVersion: version(nextWork),
             ledgerVersion: version(nextLedger, 'ledger'),
           },
-          journal: {
-            version: { revision: row.revision + 1, digest: row.digest },
-            state: journal,
-          },
-          initialReceipt,
-          frontierReceipt,
-          recoveryReceipt: completedSourceRecovery,
-        });
+          journal,
+          { revision: row.revision + 1, digest: row.digest },
+          completedSourceRecovery,
+        );
       }
 
       for (const [kind, id, value, expected] of [
