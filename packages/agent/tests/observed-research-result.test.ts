@@ -141,6 +141,32 @@ function synthesisFixture(): ObservedResearchFixture {
 }
 
 test('observed research and synthesis builders keep their exact prologue error texts', () => {
+  const original = fixture();
+  let requestReads = 0;
+
+  const switched = {
+    ...original,
+    get request() {
+      return ++requestReads === 1 ? { ...original.request, action_id: 'foreign' } : original.request;
+    },
+  };
+
+  expect(() => buildObservedResearchResult(switched)).toThrow('outside the admitted research action');
+  expect(requestReads).toBe(1);
+
+  for (const field of ['scopeBytes', 'acceptanceBytes'] as const) {
+    let reads = 0;
+
+    const substituted = Object.defineProperty({ ...original }, field, {
+      get() {
+        return ++reads === 1 ? Buffer.concat([original[field], Buffer.from(' ')]) : original[field];
+      },
+    });
+
+    expect(() => buildObservedResearchResult(substituted)).toThrow('outside the admitted research action');
+    expect(reads).toBe(1);
+  }
+
   for (const [label, build, input, summaryName] of [
     ['research', buildObservedResearchResult, fixture(), 'research summary'],
     [

@@ -286,9 +286,7 @@ export function synthesisSourceCatalog(results: readonly ResearchResult[]) {
 
 /** Bind agent synthesis to every admitted predecessor result and current issued action. */
 export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput): ResearchSynthesis {
-  const { config, request } = input;
-
-  const { observation, activation, scope, binding } = admitObservedReport(
+  const { config, observation, activation, scope, binding } = admitObservedReport(
     'synthesis',
     input,
     (stage, use) =>
@@ -304,10 +302,12 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
     schema: 'VidaSynthesisObservationOutput/v1',
   });
 
+  const { researchResults } = input;
+
   requireSynthesis(
-    input.researchResults.length > 0 &&
-      new Set(input.researchResults.map((result) => result.result_id)).size === input.researchResults.length &&
-      input.researchResults.every(
+    researchResults.length > 0 &&
+      new Set(researchResults.map((result) => result.result_id)).size === researchResults.length &&
+      researchResults.every(
         (result) =>
           result.schema === 'ResearchResult/v1' &&
           result.work_item_id === binding.lifecycle_work_id &&
@@ -316,8 +316,8 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
       ),
     'synthesis predecessor results are missing, duplicate or foreign',
   );
-  const sourceCatalog = synthesisSourceCatalog(input.researchResults);
-  const sourceRows = qualifiedResearchSourceCatalog(sourceCatalog.result_refs, input.researchResults);
+  const sourceCatalog = synthesisSourceCatalog(researchResults);
+  const sourceRows = qualifiedResearchSourceCatalog(sourceCatalog.result_refs, researchResults);
 
   const cited = [
     ...observedCitations(output.findings, 'source_refs'),
@@ -352,7 +352,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
     canonicalJsonDigest([...acIds].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))) ===
       canonicalJsonDigest([...scope.ac_ids].sort()) &&
       acIds.every((id) =>
-        input.researchResults.some(
+        researchResults.some(
           (result) => result.ac_ids.includes(id) && result.source_refs.some((source) => source.claim.includes(id)),
         ),
       ),
@@ -360,7 +360,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   );
 
   for (const key of ['br_ids', 'sr_ids', 'gap_ids'] as const) {
-    const supported = new Set(input.researchResults.flatMap((result) => [...result[key]]));
+    const supported = new Set(researchResults.flatMap((result) => [...result[key]]));
     requireSynthesis(
       Array.isArray(output[key]) && output[key].every((id) => isStringValue(id) && supported.has(id)),
       `synthesis ${key} are unsupported by admitted research`,
@@ -371,7 +371,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
 
   const body = {
     schema: 'ResearchSynthesis/v1' as const,
-    bundle_id: `synthesis-${request.action_id.slice(0, 40)}`,
+    bundle_id: `synthesis-${observation.action_id.slice(0, 40)}`,
     work_item_id: binding.lifecycle_work_id,
     source_revision: binding.work_source_revision,
     scope_id: binding.scope_id,
@@ -394,8 +394,8 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   // structuredJsonValue rebuilds the body as canonical JSON exactly as the validator's own shape gate does;
   // validateResearchSynthesis then owns the whole-record contract.
   const synthesis = validateResearchSynthesis(structuredJsonValue({ ...body, digest: canonicalJsonDigest(body) }));
-  validateSynthesisReferencesForResults(synthesis, input.researchResults);
-  validateSynthesisExternalValidationForResults(synthesis, input.researchResults);
+  validateSynthesisReferencesForResults(synthesis, researchResults);
+  validateSynthesisExternalValidationForResults(synthesis, researchResults);
 
   return synthesis;
 }

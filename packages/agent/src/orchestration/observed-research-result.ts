@@ -104,52 +104,79 @@ export function admitObservedReport(
   const { config, request, issueId, work, workItem } = input;
   const observation = parseSessionBridgeObservation(input.observation);
   const activation = validateActivationUse(input.activationUse);
-  const scope = parseAccepted(label, input.scopeBytes, validScope, 'accepted scope');
-  const acceptance = parseAccepted(label, input.acceptanceBytes, validAcceptance, 'accepted acceptance');
+  const scopeBytes = Buffer.from(input.scopeBytes);
+  const scope = parseAccepted(label, scopeBytes, validScope, 'accepted scope');
+  const acceptanceBytes = Buffer.from(input.acceptanceBytes);
+  const acceptance = parseAccepted(label, acceptanceBytes, validAcceptance, 'accepted acceptance');
 
   const binding = work.binding;
   const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
   const assignment = stage?.assignments[request.assignment_index];
+  const lease = work.lease;
+
+  const matchesWork = () =>
+    work.schema === 'WorkState/v1' &&
+    !!lease &&
+    work.execution.run_id === request.run_id &&
+    work.execution.status === 'active' &&
+    workItem.id === binding.provider_work_item_id &&
+    canonicalJsonDigest(workItem) === binding.work_item_digest &&
+    request.workflow_id === binding.workflow_id &&
+    request.config_digest === runtimeConfigDigest(config) &&
+    request.config_digest === binding.config_digest;
+
+  const matchesScope = () =>
+    request.scope_digest === binding.work_source_revision &&
+    request.scope_digest === scope.source_revision &&
+    request.scope_digest === acceptance.source_revision &&
+    scope.schema === 'ImplementationScope/v1' &&
+    acceptance.schema === 'AcceptanceManifest/v1' &&
+    scope.scope_id === binding.scope_id &&
+    acceptance.scope === scope.scope_id &&
+    scope.work_id === binding.lifecycle_work_id;
+
+  const matchesContracts = () => {
+    const scopeDigest = sha256(scopeBytes);
+
+    if (scopeDigest !== work.contracts.scope.sha256 || scopeDigest !== binding.scope_contract_digest) return false;
+    const acceptanceDigest = sha256(acceptanceBytes);
+
+    if (
+      acceptanceDigest !== work.contracts.acceptance.sha256 ||
+      acceptanceDigest !== binding.acceptance_manifest_digest
+    )
+      return false;
+    const ids = canonicalJsonDigest(scope.ac_ids);
+
+    return (
+      ids === canonicalJsonDigest(acceptance.ac_ids) &&
+      ids === canonicalJsonDigest(binding.ac_ids) &&
+      scope.attribution?.thread_id === lease?.thread_id
+    );
+  };
+
+  const matchesObservation = () =>
+    observation.status === 'reported_complete' &&
+    observation.action_id === request.action_id &&
+    observation.issue_id === issueId &&
+    observation.output_digest === canonicalJsonDigest(observation.summary) &&
+    activation.work_item_id === binding.lifecycle_work_id &&
+    activation.source_revision === binding.work_source_revision &&
+    activation.scope_id === binding.scope_id;
+
   requireObserved(
     label,
-    work.schema === 'WorkState/v1' &&
-      work.lease !== null &&
-      work.execution.run_id === request.run_id &&
-      work.execution.status === 'active' &&
-      workItem.id === binding.provider_work_item_id &&
-      canonicalJsonDigest(workItem) === binding.work_item_digest &&
-      request.workflow_id === binding.workflow_id &&
-      request.config_digest === runtimeConfigDigest(config) &&
-      request.config_digest === binding.config_digest &&
-      request.scope_digest === binding.work_source_revision &&
-      request.scope_digest === scope.source_revision &&
-      request.scope_digest === acceptance.source_revision &&
-      scope.schema === 'ImplementationScope/v1' &&
-      acceptance.schema === 'AcceptanceManifest/v1' &&
-      scope.scope_id === binding.scope_id &&
-      acceptance.scope === scope.scope_id &&
-      scope.work_id === binding.lifecycle_work_id &&
-      sha256(input.scopeBytes) === work.contracts.scope.sha256 &&
-      sha256(input.scopeBytes) === binding.scope_contract_digest &&
-      sha256(input.acceptanceBytes) === work.contracts.acceptance.sha256 &&
-      sha256(input.acceptanceBytes) === binding.acceptance_manifest_digest &&
-      canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(acceptance.ac_ids) &&
-      canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
-      scope.attribution?.thread_id === work.lease.thread_id &&
+    matchesWork() &&
+      matchesScope() &&
+      matchesContracts() &&
       stage !== undefined &&
       stageAdmits(stage, activation) &&
       assignment?.role === request.role &&
-      observation.status === 'reported_complete' &&
-      observation.action_id === request.action_id &&
-      observation.issue_id === issueId &&
-      observation.output_digest === canonicalJsonDigest(observation.summary) &&
-      activation.work_item_id === binding.lifecycle_work_id &&
-      activation.source_revision === binding.work_source_revision &&
-      activation.scope_id === binding.scope_id,
+      matchesObservation(),
     `native report is outside the admitted ${label} action`,
   );
 
-  return { observation, activation, scope, binding };
+  return { config, observation, activation, scope, binding };
 }
 
 /** The summary must be one JSON object with exactly the issued output keys and schema. */
@@ -223,9 +250,7 @@ export type ObservedResearchResultInput = ObservedReportInput;
 
 /** Convert one persisted native research report; only substantive fields come from the agent. */
 export function buildObservedResearchResult(input: ObservedResearchResultInput): ResearchResult {
-  const { config, request } = input;
-
-  const { observation, activation, scope, binding } = admitObservedReport(
+  const { config, observation, activation, scope, binding } = admitObservedReport(
     'research',
     input,
     (stage) => stage.kind === 'research',
@@ -273,7 +298,7 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
 
   const body = {
     schema: 'ResearchResult/v1' as const,
-    result_id: `research-${request.action_id.slice(0, 40)}`,
+    result_id: `research-${observation.action_id.slice(0, 40)}`,
     work_item_id: binding.lifecycle_work_id,
     source_revision: binding.work_source_revision,
     scope_id: binding.scope_id,

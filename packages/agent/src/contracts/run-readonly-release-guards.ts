@@ -146,6 +146,30 @@ type ReadonlyReleaseObservedFrontierEntry = {
   };
 };
 
+function isUnreservedObservation(item: ReadonlyReleaseObservedFrontierEntry['item']): boolean {
+  return (
+    item.issue_id !== null &&
+    item.observation !== null &&
+    item.observation !== undefined &&
+    !item.host_reservation &&
+    !item.research_activation &&
+    !item.research_normalization
+  );
+}
+
+function matchesCompletedObservation(
+  match: ReadonlyReleaseObservedFrontierEntry,
+  actionId: string,
+  digest: (summary: string) => string,
+): boolean {
+  return (
+    match.observed.status === 'reported_complete' &&
+    match.observed.action_id === actionId &&
+    match.observed.issue_id === match.item.issue_id &&
+    match.observed.output_digest === digest(match.observed.summary)
+  );
+}
+
 /** @param {readonly {action_id: string}[]} expected @param {readonly ReadonlyReleaseObservedFrontierEntry[]} journal
  * @param {number} inertCount @param {(left: unknown, right: unknown) => boolean} equal
  * @param {(summary: string) => string} digest
@@ -157,44 +181,34 @@ export function assertReadonlyReleaseObservedFrontier(
   equal: (left: unknown, right: unknown) => boolean,
   digest: (summary: string) => string,
 ): void {
-  const refuse = () => {
-    throw Error('Readonly release actual engine frontier differs');
-  };
+  const issued = new Map<string, ReadonlyReleaseObservedFrontierEntry>();
+  journal.forEach((entry) => issued.set(entry.issued.action_id, entry));
 
-  const actionIds = journal.map((entry) => entry.issued.action_id),
-    issueIds = journal.map((entry) => entry.item.issue_id),
+  const issueIds = journal.map((entry) => entry.item.issue_id),
     expectedActionIds = expected.map((entry) => entry.action_id);
 
-  if (
-    inertCount !== 0 ||
-    expected.length === 0 ||
-    journal.length !== expected.length ||
-    new Set(expectedActionIds).size !== expectedActionIds.length ||
-    new Set(actionIds).size !== actionIds.length ||
-    new Set(issueIds).size !== issueIds.length ||
-    !equal([...actionIds].sort(), [...expectedActionIds].sort())
-  )
-    refuse();
+  const sameFrontier = () =>
+    inertCount === 0 &&
+    expected.length > 0 &&
+    journal.length === expected.length &&
+    new Set(expectedActionIds).size === expectedActionIds.length &&
+    issued.size === journal.length &&
+    new Set(issueIds).size === issueIds.length &&
+    equal([...issued.keys()].sort(), [...expectedActionIds].sort());
+
+  if (!sameFrontier()) throw Error('Readonly release actual engine frontier differs');
 
   for (const request of expected) {
-    const match = requireOneReadonlyReleaseMatch(
-      journal.filter((entry) => entry.issued.action_id === request.action_id),
-    );
+    const match = issued.get(request.action_id);
+
+    if (!match) throw Error('Readonly release actual engine completion differs');
 
     if (
       !equal(match.issued, request) ||
-      match.item.issue_id === null ||
-      match.item.observation === null ||
-      match.item.observation === undefined ||
-      match.item.host_reservation ||
-      match.item.research_activation ||
-      match.item.research_normalization ||
-      match.observed.status !== 'reported_complete' ||
-      match.observed.action_id !== request.action_id ||
-      match.observed.issue_id !== match.item.issue_id ||
-      match.observed.output_digest !== digest(match.observed.summary)
+      !isUnreservedObservation(match.item) ||
+      !matchesCompletedObservation(match, request.action_id, digest)
     )
-      refuse();
+      throw Error('Readonly release actual engine frontier differs');
   }
 }
 

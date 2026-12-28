@@ -1,11 +1,4 @@
-/**
- * Leaf home for the initial-source continuation state schemas (SCC
- * strangler segment 8a-2): definitions formerly in mastra-session-ledger.ts,
- * moved verbatim so the ledger imports them without new runtime edges. The
- * frozen key array keeps its instance semantics: consumers receive the same
- * instance the ledger used. Value imports are leaf-safe only (zod, contracts
- * leaves, the segment 8a-1 envelope leaf); no ring-member imports.
- */
+import { scopedSourceChange } from './scoped-source-snapshot-comparison.js';
 import { z } from 'zod';
 import { type CoordinationLedger, validateCoordinationLedgerV1 } from '../contracts/envelopes.js';
 import { digestSchema, rawEnvelope } from './initial-source-envelope-schema.js';
@@ -61,12 +54,7 @@ export const scopedSourceChangeSchema = rawEnvelope(
       const valid =
         change.path === before.path &&
         change.path === after.path &&
-        ((change.kind === 'appeared' && before.exists === false && after.exists === true) ||
-          (change.kind === 'disappeared' && before.exists === true && after.exists === false) ||
-          (change.kind === 'changed' &&
-            before.exists === true &&
-            after.exists === true &&
-            (before.bytes !== after.bytes || before.sha256 !== after.sha256)));
+        scopedSourceChange(before, after)?.kind === change.kind;
 
       if (!valid) context.addIssue({ code: 'custom', message: 'source change does not bind two distinct entries' });
     }),

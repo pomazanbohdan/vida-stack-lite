@@ -362,6 +362,9 @@ const checkObservedFrontier = () => {
 
   expect(() => verify(positive)).not.toThrow();
   expect(positive).toEqual(positiveBefore);
+  const reordered = observedFrontierFixture();
+  reordered.journal.reverse();
+  expect(() => verify(reordered)).not.toThrow();
 
   const markFlag =
     (flag: 'host_reservation' | 'research_activation' | 'research_normalization') =>
