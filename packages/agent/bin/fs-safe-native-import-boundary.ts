@@ -373,16 +373,16 @@ function readExactPrefix(fd: number, label: string, length: number): Buffer {
   }
   return prefix;
 }
-function windowsCapturePinnedFile<T>(
+function windowsPinnedRead(
   root: string,
   rootFd: number,
   relative: string,
   binding: WindowsNativeBinding,
   label: string,
   singleLink: boolean,
-  capture: PinnedCapture<T>,
-): T {
+) {
   const absolute = path.join(root, relative);
+
   const checkPath = () => {
     windowsCheckReadRoot(root, rootFd, label);
     assertNoSymlinkParentsSync({
@@ -393,15 +393,21 @@ function windowsCapturePinnedFile<T>(
       messagePrefix: label,
     });
   };
-  checkPath();
+
   let parentFd = rootFd;
   let fileFd: number | undefined;
   const parentRelative = path.dirname(relative);
-  try {
+
+  const checkParent = () => windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
+
+  const open = () => {
+    checkPath();
+
     if (singleLink && parentRelative !== '.') {
       parentFd = binding.openBeneath(rootFd, parentRelative, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
-      windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
+      checkParent();
     }
+
     fileFd = binding.openBeneath(
       parentFd,
       parentFd === rootFd ? relative : path.basename(relative),
@@ -409,21 +415,17 @@ function windowsCapturePinnedFile<T>(
     ).fd;
     const before = fstatSync(fileFd, { bigint: true });
     const byPath = lstatSync(absolute, { bigint: true });
-    reject(
-      !before.isFile() ||
-        !byPath.isFile() ||
-        byPath.isSymbolicLink() ||
-        before.dev === 0n ||
-        before.ino === 0n ||
-        (singleLink && before.nlink !== 1n) ||
-        !sameFsSafeCaptureMetadata(before, byPath) ||
-        before.size < 0n,
-      label + ' file is unsafe: ' + relative,
-    );
-    const captured = capture.read(fileFd, before);
-    const after = fstatSync(fileFd, { bigint: true });
+
+    assertPinnedFile(before, byPath, singleLink, label, relative);
+
+    return { fd: fileFd, before };
+  };
+
+  const verify = (fd: number, before: BigIntStats) => {
+    const after = fstatSync(fd, { bigint: true });
     checkPath();
-    if (parentFd !== rootFd) windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
+
+    if (parentFd !== rootFd) checkParent();
     const afterPath = lstatSync(absolute, { bigint: true });
     reject(
       !after.isFile() ||
@@ -433,16 +435,64 @@ function windowsCapturePinnedFile<T>(
         !sameFsSafeCaptureMetadata(before, afterPath),
       label + ' file changed: ' + relative,
     );
-    capture.accept?.(captured, after);
-    return captured;
-  } finally {
+
+    return after;
+  };
+
+  const close = () => {
     try {
       if (fileFd !== undefined) closeSync(fileFd);
     } finally {
       if (parentFd !== rootFd) closeSync(parentFd);
     }
+  };
+
+  return { open, verify, close };
+}
+
+function assertPinnedFile(
+  before: BigIntStats,
+  byPath: BigIntStats,
+  singleLink: boolean,
+  label: string,
+  relative: string,
+) {
+  reject(
+    !before.isFile() ||
+      !byPath.isFile() ||
+      byPath.isSymbolicLink() ||
+      before.dev === 0n ||
+      before.ino === 0n ||
+      (singleLink && before.nlink !== 1n) ||
+      !sameFsSafeCaptureMetadata(before, byPath) ||
+      before.size < 0n,
+    label + ' file is unsafe: ' + relative,
+  );
+}
+
+function windowsCapturePinnedFile<T>(
+  root: string,
+  rootFd: number,
+  relative: string,
+  binding: WindowsNativeBinding,
+  label: string,
+  singleLink: boolean,
+  capture: PinnedCapture<T>,
+): T {
+  const operation = windowsPinnedRead(root, rootFd, relative, binding, label, singleLink);
+
+  try {
+    const { fd, before } = operation.open();
+    const captured = capture.read(fd, before);
+    const after = operation.verify(fd, before);
+    capture.accept?.(captured, after);
+
+    return captured;
+  } finally {
+    operation.close();
   }
 }
+
 function windowsReadPinnedFile(
   root: string,
   rootFd: number,

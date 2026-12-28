@@ -180,8 +180,9 @@ export const nativeDenials: readonly [string, string, string, number][] = [
     'changed pinned capture identity check',
     '!sameFsSafeCaptureMetadata(before, afterPath),',
     'sameFsSafeCaptureMetadata(before, afterPath),',
-    2,
+    1,
   ],
+  ['skipped pinned ancestor verification', 'assertAncestorChain(directory, label);', 'void directory;', 1],
   [
     'changed pinned capture prefix bound',
     'Buffer.allocUnsafe(captureReadLimit(length))',
