@@ -349,23 +349,19 @@ function captureRecovery(
   return { journal, view, verifyPlan };
 }
 
-function capture(
-  request: ConsumerConfigurationRequestV1 | ConsumerConfigurationRequestV2,
-  recovery?: ConfigurationRecovery,
-  executorModel?: string,
+type ExistingConfig = ReturnType<typeof parseRuntimeConfigYaml>;
+
+type ConfigurationView = ConfigurationObservation['observation'];
+
+type ProductRequest = ReturnType<typeof productRequestSchema.parse>;
+
+type ConfigurationDocument = ReturnType<typeof parseDocument>;
+
+function existingIntegration(
+  ctx: ConfigurationObservation,
+  view: ConfigurationView,
+  request: VersionedConsumerConfigurationRequest,
 ) {
-  const projectMappings = consumerConfigurationProjectMappings(request);
-
-  const productRequest =
-    request.schema === 'ConsumerConfigurationRequest/v2' ? productRequestSchema.parse(request) : undefined;
-
-  const ctx = initializationObservationContext({ ...request, projectMappings });
-  const physical = ctx.observation;
-  const capturedRecovery = recovery ? captureRecovery(ctx, request, recovery) : undefined;
-  const recoveryJournal = capturedRecovery?.journal;
-
-  const view = capturedRecovery?.view ?? physical;
-
   if (view.fileExists(pendingPath, 'pending initialization'))
     throw new Error('Pending initialization or configuration requires recovery');
   const before = outputs.map(([, output]) => view.readBytes(output, 'existing integration output'));
@@ -396,6 +392,48 @@ function capture(
     throw new Error('Existing documentation policy is invalid');
   }
 
+  return { before, configBytes, policyBytes, config };
+}
+
+function sortedTeamGrants(request: VersionedConsumerConfigurationRequest) {
+  if (request.teamProjectGrants !== undefined && !Array.isArray(request.teamProjectGrants))
+    throw new Error('Team grants must be an array of TEAM=PROJECT mappings');
+  const grants: string[] = [];
+
+  for (const grant of request.teamProjectGrants ?? []) {
+    if (!isStringValue(grant)) throw new Error('Team grants must be unique TEAM=PROJECT mappings');
+    grants.push(grant);
+  }
+
+  if (new Set(grants).size !== grants.length) throw new Error('Team grants must be unique TEAM=PROJECT mappings');
+
+  return grants.sort();
+}
+
+function requireCurrentProjects(
+  current: ReadonlyMap<string, string>,
+  selected: ReadonlyMap<string, { readonly root: string }>,
+  mappedId: (id: string) => string,
+  moves: readonly ConsumerProjectMove[],
+) {
+  const moving = new Set(moves.map((move) => move.id));
+
+  for (const [id, root] of current) {
+    const requested = selected.get(mappedId(id));
+
+    if (!requested) throw new Error('Removing or renaming a project is unsupported');
+
+    if (requested.root !== root && !moving.has(id)) throw new Error('Project relocation requires an explicit move');
+  }
+}
+
+function configurationProjects(
+  ctx: ConfigurationObservation,
+  request: VersionedConsumerConfigurationRequest,
+  config: ExistingConfig,
+  productRequest: ProductRequest | undefined,
+  recoveryJournal: RecoveryJournal | undefined,
+) {
   const current = new Map(config.projects.map((project) => [project.project_id, project.project_root]));
   const mappedId = (id: string) => productRequest?.legacyProjectIdMap?.[id] ?? id;
 
@@ -412,30 +450,15 @@ function capture(
     ? recoveryJournal.relocation.inventory.map((item) => observeFrozenProjectMove(ctx.canonicalRoot, item))
     : moves.map((move) => captureConsumerProjectMoveInventory(ctx.canonicalRoot, move));
 
-  if (request.teamProjectGrants !== undefined && !Array.isArray(request.teamProjectGrants))
-    throw new Error('Team grants must be an array of TEAM=PROJECT mappings');
-  const grants: string[] = [];
-
-  for (const grant of request.teamProjectGrants ?? []) {
-    if (!isStringValue(grant)) throw new Error('Team grants must be unique TEAM=PROJECT mappings');
-    grants.push(grant);
-  }
-
-  if (new Set(grants).size !== grants.length) throw new Error('Team grants must be unique TEAM=PROJECT mappings');
-  grants.sort();
+  const grants = sortedTeamGrants(request);
+  const selected = new Map(ctx.selectedProjects.map((entry) => [entry.id, entry]));
 
   const parsedGrants = grants.map((grant) => {
     const parts = grant.split('=');
     const team = parts[0];
     const project = parts[1];
 
-    if (
-      parts.length !== 2 ||
-      !team ||
-      !project ||
-      !Object.hasOwn(config.teams, team) ||
-      !ctx.selectedProjects.some((entry) => entry.id === project)
-    )
+    if (parts.length !== 2 || !team || !project || !Object.hasOwn(config.teams, team) || !selected.has(project))
       throw new Error('Team grant must name an existing team and desired project');
     const existingTeam = config.teams[team];
 
@@ -445,23 +468,89 @@ function capture(
     return { team, project };
   });
 
-  for (const [id, root] of current) {
-    const requested = ctx.selectedProjects.find((project) => project.id === mappedId(id));
+  requireCurrentProjects(current, selected, mappedId, moves);
 
-    if (!requested) throw new Error('Removing or renaming a project is unsupported');
+  return { current, mappedId, moves, inventory, grants, parsedGrants };
+}
 
-    if (requested.root !== root && !moves.some((move) => move.id === id))
-      throw new Error('Project relocation requires an explicit move');
-  }
-
-  const directories = ctx.selectedProjects.map((project) => [project.id, ctx.projectDirectoryIdentity(project.root)]);
-
-  if (
+function hasWorkState(view: ConfigurationView, config: ExistingConfig) {
+  return (
     view.fileExists(config.control.coordination_ledger, 'coordination ledger') ||
     (view.fileExists(config.control.work_root, 'work state') &&
       view.listFiles(config.control.work_root, 'work state').length > 0)
+  );
+}
+
+function hasHostDatabase(view: ConfigurationView, databasePaths: readonly string[]) {
+  return databasePaths.some((database) =>
+    ['', '-wal', '-shm', '-journal'].some((suffix) => view.fileExists(database + suffix, 'Host database observation')),
+  );
+}
+
+function receiptEvidence(
+  ctx: ConfigurationObservation,
+  before: readonly Buffer[],
+  receipt: ReturnType<typeof validateRuntimeInitializationReceipt>,
+) {
+  const evidence = outputs.map(([template, output], i) => ({
+    template,
+    template_sha256: digest(ctx.readPackageBytes(template)),
+    output,
+    output_sha256: digest(before[i] ?? new Uint8Array()),
+  }));
+
+  if (
+    receipt.templates.some(
+      (entry, i) => entry.template !== evidence[i]?.template || entry.template_sha256 !== evidence[i]?.template_sha256,
+    )
   )
-    throw new Error('Existing work or coordination state is not eligible');
+    throw new Error('Executing templates differ from the receipt; older bundle validation is unsupported');
+
+  return evidence;
+}
+
+function initializationReceipt(
+  ctx: ConfigurationObservation,
+  view: ConfigurationView,
+  request: VersionedConsumerConfigurationRequest,
+  existing: ReturnType<typeof existingIntegration>,
+  current: ReadonlyMap<string, string>,
+) {
+  const { before, config } = existing;
+  const rawSchema = text(ctx.readPackageBytes('schemas/runtime-initialization.v1.schema.json'));
+
+  if (!view.fileExists(RUNTIME_INITIALIZATION_PATH, 'initialization receipt')) return null;
+  const receiptBytes = view.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt');
+  const receipt = validateRuntimeInitializationReceipt(JSON.parse(text(receiptBytes)), rawSchema);
+
+  const evidence = receiptEvidence(ctx, before, receipt);
+
+  if (
+    receipt.workspace_binding_status !== 'pending' ||
+    receipt.repository_id !== request.repository ||
+    receipt.workspace_id !== deriveWorkspaceId(request.repository, ctx.canonicalRoot) ||
+    receipt.bundle !== config.runtime.bundle ||
+    receipt.config_digest !== runtimeConfigDigest(config) ||
+    receipt.integrations_digest !== canonicalJsonDigest(config.integrations) ||
+    JSON.stringify(receipt.project_ids) !== JSON.stringify([...current.keys()].sort()) ||
+    JSON.stringify(receipt.templates) !== JSON.stringify(evidence)
+  )
+    throw new Error('Initialization receipt differs or workspace is bound');
+
+  return receiptBytes;
+}
+
+function captureEligibility(
+  ctx: ConfigurationObservation,
+  view: ConfigurationView,
+  request: VersionedConsumerConfigurationRequest,
+  existing: ReturnType<typeof existingIntegration>,
+  current: ReadonlyMap<string, string>,
+) {
+  const { config, before } = existing;
+  const directories = ctx.selectedProjects.map((project) => [project.id, ctx.projectDirectoryIdentity(project.root)]);
+
+  if (hasWorkState(view, config)) throw new Error('Existing work or coordination state is not eligible');
 
   const databasePaths = [
     sessionHandoffDatabaseRelativePath(config),
@@ -469,49 +558,128 @@ function capture(
     PROJECT_WORKSPACE_DATABASE_PATH,
   ];
 
-  for (const database of databasePaths)
-    for (const suffix of ['', '-wal', '-shm', '-journal'])
-      if (view.fileExists(database + suffix, 'Host database observation'))
-        throw new Error('Host database state is not eligible');
-  const rawSchema = text(ctx.readPackageBytes('schemas/runtime-initialization.v1.schema.json'));
-  let receiptBytes: Buffer | null = null;
+  if (hasHostDatabase(view, databasePaths)) throw new Error('Host database state is not eligible');
+  const receiptBytes = initializationReceipt(ctx, view, request, existing, current);
 
-  if (view.fileExists(RUNTIME_INITIALIZATION_PATH, 'initialization receipt')) {
-    receiptBytes = view.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt');
-    const receipt = validateRuntimeInitializationReceipt(JSON.parse(text(receiptBytes)), rawSchema);
-
-    const evidence = outputs.map(([template, output], i) => ({
-      template,
-      template_sha256: digest(ctx.readPackageBytes(template)),
-      output,
-      output_sha256: digest(before[i] ?? new Uint8Array()),
-    }));
-
+  const verify = () => {
     if (
-      receipt.templates.some(
-        (entry, i) =>
-          entry.template !== evidence[i]?.template || entry.template_sha256 !== evidence[i]?.template_sha256,
-      )
+      view.fileExists(pendingPath, 'pending initialization') ||
+      outputs.some(
+        ([, output], i) => !view.readBytes(output, 'existing integration output').equals(before[i] ?? Buffer.alloc(0)),
+      ) ||
+      hasHostDatabase(view, databasePaths) ||
+      view.fileExists(RUNTIME_INITIALIZATION_PATH, 'initialization receipt') !== (receiptBytes !== null) ||
+      (receiptBytes !== null &&
+        !view.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt').equals(receiptBytes)) ||
+      hasWorkState(view, config) ||
+      ctx.selectedProjects.some((project, i) => ctx.projectDirectoryIdentity(project.root) !== directories[i]?.[1])
     )
-      throw new Error('Executing templates differ from the receipt; older bundle validation is unsupported');
+      throw new Error('Configuration observations changed during planning');
+  };
 
-    if (
-      receipt.workspace_binding_status !== 'pending' ||
-      receipt.repository_id !== request.repository ||
-      receipt.workspace_id !== deriveWorkspaceId(request.repository, ctx.canonicalRoot) ||
-      receipt.bundle !== config.runtime.bundle ||
-      receipt.config_digest !== runtimeConfigDigest(config) ||
-      receipt.integrations_digest !== canonicalJsonDigest(config.integrations) ||
-      JSON.stringify(receipt.project_ids) !== JSON.stringify([...current.keys()].sort()) ||
-      JSON.stringify(receipt.templates) !== JSON.stringify(evidence)
-    )
-      throw new Error('Initialization receipt differs or workspace is bound');
+  return { directories, receiptBytes, verify };
+}
+
+function executorOffsets(range: number[] | null | undefined, configSource: string) {
+  const validRange =
+    Array.isArray(range) &&
+    range.length === 3 &&
+    range.every((offset) => Number.isInteger(offset)) &&
+    range[0]! >= 0 &&
+    range[1]! > range[0]! &&
+    range[1]! <= configSource.length;
+
+  if (!validRange) throw new Error('Executor model scalar range is unsupported');
+
+  return { start: range[0]!, end: range[1]! };
+}
+
+function executorRange(range: number[] | null | undefined, configSource: string, model: string) {
+  const { start, end } = executorOffsets(range, configSource);
+  const raw = configSource.slice(start, end);
+  const scalar = raw && !/[\r\n]/.test(raw) ? parseDocument(raw) : undefined;
+  const scalarNode = scalar?.contents;
+
+  if (!raw || scalar === undefined || scalar.errors.length > 0 || !isScalar(scalarNode) || scalarNode.value !== model)
+    throw new Error('Executor model scalar range is unsupported');
+
+  return { start, end };
+}
+
+function executorTarget(document: ConfigurationDocument, configSource: string, executorModel: string) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(executorModel))
+    throw new Error('Executor model is not a supported scalar');
+  const modelNode: unknown = document.getIn(['agents', 'profiles', 'executor', 'model'], true);
+
+  if (!isScalar(modelNode) || !isStringValue(modelNode.value) || modelNode.anchor || modelNode.tag)
+    throw new Error('Executor model is not a plain configuration scalar');
+
+  if (modelNode.value === executorModel) throw new Error('Executor model is unchanged');
+  const { start, end } = executorRange(modelNode.range, configSource, modelNode.value);
+
+  return configSource.slice(0, start) + JSON.stringify(executorModel) + configSource.slice(end);
+}
+
+function relocateProject(document: ConfigurationDocument, config: ExistingConfig, move: ConsumerProjectMove) {
+  const index = config.projects.findIndex((project) => project.project_id === move.id);
+
+  if (index < 0) throw new Error('Relocation project is missing');
+  const project = config.projects[index]!;
+  document.setIn(['projects', index, 'project_root'], move.newRoot);
+
+  const productPaths: [readonly (string | number)[], string][] = [
+    [['documents', 'root'], project.documents.root],
+    [['documents', 'index'], project.documents.index],
+    [['documents', 'requirements', 'root'], project.documents.requirements.root],
+    ...Object.entries(project.documents.requirements.areas).flatMap(([area, paths]) =>
+      Object.entries(paths).map(([kind, value]): [readonly (string | number)[], string] => [
+        ['documents', 'requirements', 'areas', area, kind],
+        value,
+      ]),
+    ),
+    [['documents', 'research'], project.documents.research],
+    [['documents', 'decisions'], project.documents.decisions],
+    [['work_items', 'storage_root'], project.work_items.storage_root],
+  ];
+
+  for (const [field, value] of productPaths) {
+    if (!isStringValue(value)) throw new Error('Project path is invalid');
+    document.setIn(['projects', index, ...field], rebaseProjectPath(value, [move]));
   }
 
-  const defaults = executorModel === undefined ? ctx.defaultConfig() : null;
-  const mappedCurrent = new Set([...current.keys()].map(mappedId));
-  const added = ctx.selectedProjects.filter((project) => !mappedCurrent.has(project.id));
-  const configSource = text(configBytes);
+  const selectors = project.code_selectors;
+
+  if (!selectors) throw new Error('Project selectors are invalid');
+
+  for (let i = 0; i < selectors.length; i++)
+    document.setIn(['projects', index, 'code_selectors', i], rebaseProjectPath(selectors[i]!, [move]));
+  const overrides = project.path_overrides;
+
+  if (overrides)
+    for (const [key, value] of Object.entries(overrides)) {
+      if (!isStringValue(value)) throw new Error('Project path override is invalid');
+      document.setIn(['projects', index, 'path_overrides', key], rebaseProjectPath(value, [move]));
+    }
+}
+
+function updateBundle(document: ConfigurationDocument, config: ExistingConfig, defaults: ExistingConfig) {
+  const oldBundlePrefix = config.runtime.bundle + '/';
+
+  if (config.runtime.bundle !== defaults.runtime.bundle) {
+    for (const [index, source] of config.knowledge.sources.entries()) {
+      if (source.kind === 'local' && source.location.startsWith(oldBundlePrefix))
+        document.setIn(
+          ['knowledge', 'sources', index, 'location'],
+          defaults.runtime.bundle + '/' + source.location.slice(oldBundlePrefix.length),
+        );
+    }
+  }
+
+  for (const key of ['bundle', 'schema_root', 'instruction_root', 'tooling_root'] as const)
+    document.setIn(['runtime', key], defaults.runtime[key]);
+}
+
+function configurationCollections(configSource: string) {
   const document = parseDocument(configSource);
 
   if (document.errors.length) throw new Error('Existing configuration is invalid');
@@ -519,91 +687,18 @@ function capture(
   const providers = document.getIn(['integrations', 'providers']);
 
   if (!isSeq(projects) || !isSeq(providers)) throw new Error('Configuration collections are invalid');
-  let executorModelSplice: { readonly start: number; readonly end: number; readonly replacement: string } | undefined;
 
-  if (executorModel !== undefined) {
-    if (productRequest || moves.length || parsedGrants.length || added.length)
-      throw new Error('Executor model change excludes product, grant and relocation inputs');
+  return { projects, providers, document };
+}
 
-    if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(executorModel))
-      throw new Error('Executor model is not a supported scalar');
-    const modelNode = document.getIn(['agents', 'profiles', 'executor', 'model'], true);
-
-    if (!isScalar(modelNode) || !isStringValue(modelNode.value) || modelNode.anchor || modelNode.tag)
-      throw new Error('Executor model is not a plain configuration scalar');
-
-    if (modelNode.value === executorModel) throw new Error('Executor model is unchanged');
-    const range = modelNode.range;
-
-    const validRange =
-      Array.isArray(range) &&
-      range.length === 3 &&
-      range.every((offset) => Number.isInteger(offset)) &&
-      range[0]! >= 0 &&
-      range[1]! > range[0]! &&
-      range[1]! <= configSource.length;
-
-    const raw = validRange ? configSource.slice(range![0]!, range![1]!) : '';
-    const scalar = raw && !/[\r\n]/.test(raw) ? parseDocument(raw) : undefined;
-    const scalarNode = scalar?.contents;
-
-    if (
-      !validRange ||
-      !raw ||
-      scalar === undefined ||
-      scalar.errors.length > 0 ||
-      !isScalar(scalarNode) ||
-      scalarNode.value !== modelNode.value
-    )
-      throw new Error('Executor model scalar range is unsupported');
-    executorModelSplice = {
-      start: range![0]!,
-      end: range![1]!,
-      replacement: JSON.stringify(executorModel),
-    };
-  }
-
-  for (const move of moves) {
-    const index = config.projects.findIndex((project) => project.project_id === move.id);
-
-    if (index < 0) throw new Error('Relocation project is missing');
-    const project = config.projects[index]!;
-    document.setIn(['projects', index, 'project_root'], move.newRoot);
-
-    const productPaths: [readonly (string | number)[], string][] = [
-      [['documents', 'root'], project.documents.root],
-      [['documents', 'index'], project.documents.index],
-      [['documents', 'requirements', 'root'], project.documents.requirements.root],
-      ...Object.entries(project.documents.requirements.areas).flatMap(([area, paths]) =>
-        Object.entries(paths).map(([kind, value]): [readonly (string | number)[], string] => [
-          ['documents', 'requirements', 'areas', area, kind],
-          value,
-        ]),
-      ),
-      [['documents', 'research'], project.documents.research],
-      [['documents', 'decisions'], project.documents.decisions],
-      [['work_items', 'storage_root'], project.work_items.storage_root],
-    ];
-
-    for (const [field, value] of productPaths) {
-      if (!isStringValue(value)) throw new Error('Project path is invalid');
-      document.setIn(['projects', index, ...field], rebaseProjectPath(value, [move]));
-    }
-
-    const selectors = project.code_selectors;
-
-    if (!selectors) throw new Error('Project selectors are invalid');
-
-    for (let i = 0; i < selectors.length; i++)
-      document.setIn(['projects', index, 'code_selectors', i], rebaseProjectPath(selectors[i]!, [move]));
-    const overrides = config.projects[index]?.path_overrides;
-
-    if (overrides)
-      for (const [key, value] of Object.entries(overrides)) {
-        if (!isStringValue(value)) throw new Error('Project path override is invalid');
-        document.setIn(['projects', index, 'path_overrides', key], rebaseProjectPath(value, [move]));
-      }
-  }
+function addProjectsAndGrants(
+  collections: ReturnType<typeof configurationCollections>,
+  added: ConfigurationObservation['selectedProjects'],
+  defaults: ExistingConfig | null,
+  config: ExistingConfig,
+  parsedGrants: ReturnType<typeof configurationProjects>['parsedGrants'],
+) {
+  const { document, projects, providers } = collections;
 
   for (const project of added) {
     const defaultProject = defaults?.projects.find((entry) => entry.project_id === project.id);
@@ -623,25 +718,35 @@ function capture(
     if (!isSeq(allowed)) throw new Error('Team project allowlist is invalid');
     allowed.add(project);
   }
+}
 
-  if (defaults) {
-    const oldBundlePrefix = config.runtime.bundle + '/';
+function configurationTarget(
+  existing: ReturnType<typeof existingIntegration>,
+  changes: ReturnType<typeof configurationProjects>,
+  added: ConfigurationObservation['selectedProjects'],
+  defaults: ExistingConfig | null,
+  productRequest: ProductRequest | undefined,
+  executorModel: string | undefined,
+) {
+  const { config, configBytes } = existing;
+  const { moves, parsedGrants } = changes;
+  const configSource = text(configBytes);
+  const collections = configurationCollections(configSource);
+  const { document } = collections;
 
-    if (config.runtime.bundle !== defaults.runtime.bundle) {
-      for (const [index, source] of config.knowledge.sources.entries()) {
-        if (source.kind === 'local' && source.location.startsWith(oldBundlePrefix))
-          document.setIn(
-            ['knowledge', 'sources', index, 'location'],
-            defaults.runtime.bundle + '/' + source.location.slice(oldBundlePrefix.length),
-          );
-      }
-    }
+  if (executorModel !== undefined) {
+    if (productRequest || moves.length || parsedGrants.length || added.length)
+      throw new Error('Executor model change excludes product, grant and relocation inputs');
 
-    for (const key of ['bundle', 'schema_root', 'instruction_root', 'tooling_root'] as const)
-      document.setIn(['runtime', key], defaults.runtime[key]);
+    return executorTarget(document, configSource, executorModel);
   }
 
-  const target = productRequest
+  for (const move of moves) relocateProject(document, config, move);
+  addProjectsAndGrants(collections, added, defaults, config, parsedGrants);
+
+  if (defaults) updateBundle(document, config, defaults);
+
+  return productRequest
     ? stringify(
         applyProductModelToRuntimeConfig(
           parseRuntimeConfigYaml(String(document)),
@@ -651,13 +756,37 @@ function capture(
             : { legacy_project_id_map: productRequest.legacyProjectIdMap },
         ),
       )
-    : executorModelSplice
-      ? configSource.slice(0, executorModelSplice.start) +
-        executorModelSplice.replacement +
-        configSource.slice(executorModelSplice.end)
-      : String(document);
+    : String(document);
+}
 
-  const targetPolicy = rebaseDocumentationPolicy(text(policyBytes), moves);
+const executorModelDigest = (value: ReturnType<typeof parseRuntimeConfigYaml>): string => {
+  const copy: unknown = JSON.parse(JSON.stringify(value));
+
+  if (isRecord(copy)) {
+    const agents: unknown = copy.agents;
+
+    if (isRecord(agents)) {
+      const profiles: unknown = agents.profiles;
+
+      if (isRecord(profiles)) {
+        const executor: unknown = profiles.executor;
+
+        if (executor !== null && isObjectValue(executor)) Object.assign(executor, { model: null });
+      }
+    }
+  }
+
+  return canonicalJsonDigest(copy);
+};
+
+function validateTarget(
+  ctx: ConfigurationObservation,
+  config: ExistingConfig,
+  target: string,
+  targetPolicy: string,
+  inventory: readonly ConsumerProjectMoveInventory[],
+  executorModel: string | undefined,
+) {
   let targetConfig: ReturnType<typeof parseRuntimeConfigYaml>;
 
   try {
@@ -673,33 +802,15 @@ function capture(
   );
 
   if (executorModel !== undefined) {
-    const executorModelDigest = (value: ReturnType<typeof parseRuntimeConfigYaml>): string => {
-      const copy: unknown = JSON.parse(JSON.stringify(value));
-
-      if (isRecord(copy)) {
-        const agents: unknown = copy.agents;
-
-        if (isRecord(agents)) {
-          const profiles: unknown = agents.profiles;
-
-          if (isRecord(profiles)) {
-            const executor: unknown = profiles.executor;
-
-            if (executor !== null && isObjectValue(executor)) Object.assign(executor, { model: null });
-          }
-        }
-      }
-
-      return canonicalJsonDigest(copy);
-    };
-
     if (
       targetConfig.agents.profiles['executor']?.model !== executorModel ||
       executorModelDigest(config) !== executorModelDigest(targetConfig)
     )
       throw new Error('Executor model change altered other configuration');
   }
+}
 
+function configurationPackageBinding(ctx: ConfigurationObservation, productRequest: ProductRequest | undefined) {
   const packagePaths = [
     ...new Set([
       ...ctx.packageCodePaths(),
@@ -716,28 +827,14 @@ function capture(
     ]),
   ].sort();
 
-  const packageBinding = ctx.readPackageBinding(packagePaths);
+  return ctx.readPackageBinding(packagePaths);
+}
 
-  if (
-    view.fileExists('.agent/runtime-initialization.pending.v1.json', 'pending initialization') ||
-    outputs.some(
-      ([, output], i) => !view.readBytes(output, 'existing integration output').equals(before[i] ?? Buffer.alloc(0)),
-    ) ||
-    databasePaths.some((database) =>
-      ['', '-wal', '-shm', '-journal'].some((suffix) =>
-        view.fileExists(database + suffix, 'Host database observation'),
-      ),
-    ) ||
-    view.fileExists(RUNTIME_INITIALIZATION_PATH, 'initialization receipt') !== (receiptBytes !== null) ||
-    (receiptBytes !== null &&
-      !view.readBytes(RUNTIME_INITIALIZATION_PATH, 'initialization receipt').equals(receiptBytes)) ||
-    view.fileExists(config.control.coordination_ledger, 'coordination ledger') ||
-    (view.fileExists(config.control.work_root, 'work state') &&
-      view.listFiles(config.control.work_root, 'work state').length > 0) ||
-    ctx.selectedProjects.some((project, i) => ctx.projectDirectoryIdentity(project.root) !== directories[i]?.[1])
-  )
-    throw new Error('Configuration observations changed during planning');
-
+function verifyInventory(
+  ctx: ConfigurationObservation,
+  inventory: readonly ConsumerProjectMoveInventory[],
+  recoveryJournal: RecoveryJournal | undefined,
+) {
   for (const item of inventory) {
     const frozen = recoveryJournal?.relocation?.inventory.find((entry) => entry.move.id === item.move.id);
 
@@ -747,6 +844,15 @@ function capture(
 
     if (JSON.stringify(fresh) !== JSON.stringify(item)) throw new Error('Relocation inventory changed during planning');
   }
+}
+
+function configurationRequest(
+  ctx: ConfigurationObservation,
+  request: VersionedConsumerConfigurationRequest,
+  changes: ReturnType<typeof configurationProjects>,
+  productRequest: ProductRequest | undefined,
+) {
+  const { moves, grants } = changes;
 
   const canonicalRequest = {
     repository: request.repository,
@@ -761,6 +867,42 @@ function capture(
       product_model: productRequest.productModel,
       legacy_project_id_map: productRequest.legacyProjectIdMap ?? {},
     });
+
+  return canonicalRequest;
+}
+
+function capture(
+  request: ConsumerConfigurationRequestV1 | ConsumerConfigurationRequestV2,
+  recovery?: ConfigurationRecovery,
+  executorModel?: string,
+) {
+  const projectMappings = consumerConfigurationProjectMappings(request);
+
+  const productRequest =
+    request.schema === 'ConsumerConfigurationRequest/v2' ? productRequestSchema.parse(request) : undefined;
+
+  const ctx = initializationObservationContext({ ...request, projectMappings });
+  const physical = ctx.observation;
+  const capturedRecovery = recovery ? captureRecovery(ctx, request, recovery) : undefined;
+  const recoveryJournal = capturedRecovery?.journal;
+
+  const view = capturedRecovery?.view ?? physical;
+
+  const existing = existingIntegration(ctx, view, request);
+  const { config, policyBytes, before } = existing;
+  const changes = configurationProjects(ctx, request, config, productRequest, recoveryJournal);
+  const { current, mappedId, moves, inventory, grants } = changes;
+  const { directories, receiptBytes, verify } = captureEligibility(ctx, view, request, existing, current);
+  const defaults = executorModel === undefined ? ctx.defaultConfig() : null;
+  const mappedCurrent = new Set([...current.keys()].map(mappedId));
+  const added = ctx.selectedProjects.filter((project) => !mappedCurrent.has(project.id));
+  const target = configurationTarget(existing, changes, added, defaults, productRequest, executorModel);
+  const targetPolicy = rebaseDocumentationPolicy(text(policyBytes), moves);
+  validateTarget(ctx, config, target, targetPolicy, inventory, executorModel);
+  const packageBinding = configurationPackageBinding(ctx, productRequest);
+  verify();
+  verifyInventory(ctx, inventory, recoveryJournal);
+  const canonicalRequest = configurationRequest(ctx, request, changes, productRequest);
 
   const relocationBinding = moves.length
     ? {
@@ -794,6 +936,8 @@ function capture(
     }),
   );
 
+  const directoryCount = inventory.reduce((n, item) => n + item.directories.length, 0);
+
   const details: ConsumerConfigurationPlanBase = {
     operation_id: `config-${binding}`,
     binding,
@@ -803,8 +947,8 @@ function capture(
       relocation: moves.length
         ? {
             files: inventory.reduce((n, item) => n + item.files.length, 0),
-            directories: inventory.reduce((n, item) => n + item.directories.length, 0),
-            source_directories_retained: inventory.reduce((n, item) => n + item.directories.length, 0),
+            directories: directoryCount,
+            source_directories_retained: directoryCount,
             source_empty_directories_retained: inventory.reduce(
               (n, item) => n + item.directories.filter((dir) => dir.entries.length === 0).length,
               0,

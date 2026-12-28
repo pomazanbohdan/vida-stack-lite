@@ -410,8 +410,21 @@ test('interrupted executor model operation resumes only with the exact model', a
   expect(archive.request).toEqual(request);
 }, 60000);
 
+test('executor change excludes a valid grant even when no project is added', async () => {
+  const { root, desired } = await fixture();
+  const expanded = captureConsumerConfiguration(desired);
+  await writeFile(path.join(root, config), expanded.targetConfig);
+  const grant = { ...desired, teamProjectGrants: ['default-development=two'] };
+  const { changes } = planConsumerConfiguration(grant);
+  expect(changes.added_projects).toEqual([]);
+  expect(changes.team_project_grants).toEqual(grant.teamProjectGrants);
+  expect(() => planConsumerConfiguration(grant, EXECUTOR_MODEL)).toThrow(
+    'Executor model change excludes product, grant and relocation inputs',
+  );
+}, 60000);
+
 test('executor model plan refuses substitution, unchanged values, anchors and conflicting inputs', async () => {
-  const { root, request } = await fixture();
+  const { root, request, desired } = await fixture();
   const before = await readFile(path.join(root, config), 'utf8');
   const currentModel = /executor:\s*\r?\n\s+model: ([^\s#]+)/.exec(before)![1]!;
   const planA = planConsumerConfiguration(request, EXECUTOR_MODEL);
@@ -421,9 +434,9 @@ test('executor model plan refuses substitution, unchanged values, anchors and co
   expect(() => planConsumerConfiguration(request, currentModel)).toThrow(/unchanged/);
   expect(() => planConsumerConfiguration(request, 'not a model')).toThrow(/scalar/);
   expect(() => planConsumerConfiguration(request, '')).toThrow(/scalar/);
-  expect(() =>
-    captureConsumerConfiguration({ ...request, teamProjectGrants: ['missing=one'] }, EXECUTOR_MODEL),
-  ).toThrow();
+  expect(() => planConsumerConfiguration(desired, EXECUTOR_MODEL)).toThrow(
+    'Executor model change excludes product, grant and relocation inputs',
+  );
   await expectRejection(
     applyConsumerConfiguration(request, planA.binding, planA.operation_id, OTHER_MODEL),
     /binding/i,
