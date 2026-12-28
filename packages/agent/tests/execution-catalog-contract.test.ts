@@ -304,6 +304,14 @@ test('catalog-t01-product-default-beats-global-kind', () => {
 });
 
 test('catalog-t01-refuse-disabled-or-missing-route-target', () => {
+  const explicit = routeInput(structuredClone(parsed()));
+
+  for (const requested_route_id of ['absent', 'constructor'])
+    expect(() => resolveExecutionRoute({ ...explicit, requested_route_id })).toThrow(/Requested route does not exist/u);
+  const named = makeInput();
+  assignRoute(named, 'constructor');
+  const request = { ...routeInput(parsed(named)), requested_route_id: 'constructor' };
+  expect(resolveExecutionRoute(request).route_id).toBe('constructor');
   const disabled = makeInput();
   disabled.routing.routes.standard!.enabled = false;
   expect(() => resolveExecutionRoute(routeInput(parsed(disabled)))).toThrow(/disabled/);
@@ -441,6 +449,17 @@ test('catalog-t01-refuse-unknown-intent-and-legacy-team-fields', () => {
   const catalog = parsed();
 
   for (const [field, value, reason] of [
+    ['work_id', '', /work identity/u],
+    ['attempt', 0, /work identity/u],
+    ['canonical_kind', '', /work kind/u],
+    ['project_ids', ['a', 'a'], /unique/u],
+    ['project_ids', Array<string>(1), /project ids/u],
+    ['requested_route_id', '', /route id/u],
+    ['requested_level', 'unknown', /execution level/u],
+    ['catalog', null, /catalog must/u],
+    ['labels', [false], /metadata/u],
+    ['labels', 'urgent', /metadata/u],
+    ['risk_flags', Array<string>(1), /metadata/u],
     ['intent', 'mystery', /intent/u],
     ['team', 'caller-team', /unknown or legacy/u],
     ['team_id', 'caller-team', /unknown or legacy/u],

@@ -135,13 +135,17 @@ function assertRoutingWorkIdentity(input: ValidatedRoutingInput): void {
     refuse('Routing work identity is invalid.');
 }
 
+function isRoutingStringList(value: readonly string[]): boolean {
+  if (!Array.isArray(value)) return false;
+
+  for (let index = 0; index < value.length; index++)
+    if (!Object.hasOwn(value, index) || !isStringValue(value[index])) return false;
+
+  return true;
+}
+
 function assertProjectIds(value: readonly string[]): void {
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    value.some((id) => !isStringValue(id)) ||
-    new Set(value).size !== value.length
-  )
+  if (!isRoutingStringList(value) || value.length === 0 || new Set(value).size !== value.length)
     refuse('Admitted project ids must be nonempty and unique.');
 }
 
@@ -165,8 +169,7 @@ function assertIntent(input: ValidatedRoutingInput): void {
 function assertStringMetadata(input: ValidatedRoutingInput, key: 'risk_flags' | 'labels'): void {
   const list = input[key];
 
-  if (list !== undefined && (!Array.isArray(list) || list.some((item) => !isStringValue(item))))
-    refuse('Routing work metadata is invalid.');
+  if (list !== undefined && !isRoutingStringList(list)) refuse('Routing work metadata is invalid.');
 }
 
 function assertRoutingInput(value: ValidatedRoutingInput): asserts value is ValidatedRoutingInput {
@@ -206,8 +209,12 @@ function knownKinds(catalog: ExecutionCatalog): Set<string> {
 
 type RouteCandidate = { route_id: string | undefined; tier: RouteTier; rule_key: string };
 
+function routingEntry<T>(map: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+  return map && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
 function explicitRouteSelection(routes: ExecutionRoutingDocument['routes'], routeId: string): Selection {
-  const route = routes[routeId];
+  const route = routingEntry(routes, routeId);
 
   if (route === undefined) refuse('Requested route does not exist.');
 
@@ -219,13 +226,13 @@ function routeCandidates(
   productId: string,
   kind: string,
 ): readonly RouteCandidate[] {
-  const product = routing.products?.[productId];
+  const product = routingEntry(routing.products, productId);
   const global = routing.global;
 
   return [
-    { route_id: product?.by_kind?.[kind], tier: 'product_kind', rule_key: productId + ':' + kind },
+    { route_id: routingEntry(product?.by_kind, kind), tier: 'product_kind', rule_key: productId + ':' + kind },
     { route_id: product?.default_route, tier: 'product_default', rule_key: productId },
-    { route_id: global.by_kind?.[kind], tier: 'global_kind', rule_key: kind },
+    { route_id: routingEntry(global.by_kind, kind), tier: 'global_kind', rule_key: kind },
     { route_id: global.default_route, tier: 'global_default', rule_key: '*' },
   ];
 }
@@ -235,7 +242,7 @@ function candidateSelection(
   candidate: RouteCandidate,
 ): Selection | undefined {
   if (candidate.route_id === undefined) return undefined;
-  const route = routes[candidate.route_id];
+  const route = routingEntry(routes, candidate.route_id);
 
   if (route === undefined) refuse('Route rule target does not exist.');
 
