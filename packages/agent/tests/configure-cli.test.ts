@@ -267,6 +267,39 @@ test('CLI awaits asynchronous operation before writing output', async () => {
   ]);
 });
 
+test('configure keeps profile planning and approval separate from executor changes', () => {
+  const projectRoot = path.resolve('.');
+  const root = ['--project-root', projectRoot];
+  const operationId = 'profile-config-test';
+  const targetPath = 'agent-runtime.config.v1.yaml';
+  const baselinePath = 'accepted.yaml';
+  const profile = ['--profile-target', targetPath, '--profile-baseline', baselinePath, '--operation', operationId];
+
+  expect(configureArguments(['plan', ...root, ...profile, '--actor', 'local', '--instruction-ref', 'ref'])).toEqual({
+    mode: 'plan',
+    profileRebind: {
+      mode: 'plan',
+      projectRoot,
+      targetPath,
+      baselinePath,
+      operationId,
+      actor: 'local',
+      instructionRef: 'ref',
+    },
+  });
+
+  for (const mode of ['apply', 'resume'] as const) {
+    const approval = [mode, ...root, '--profile-operation', operationId, '--approve-plan', binding];
+    expect(configureArguments(approval)).toEqual({
+      mode,
+      profileRebind: { mode, projectRoot, operationId, approval: binding },
+    });
+    expect(() => configureArguments([...approval, '--executor-model', 'm'])).toThrow(
+      'Profile rebind excludes other configuration inputs',
+    );
+  }
+});
+
 test('configure executor-model option is scoped to plan/apply/resume and exclusive', () => {
   const root = path.resolve('.');
   expect(configureArguments(['plan', '--project-root', root, '--executor-model', 'swe-2-flash-medium'])).toEqual({
@@ -316,12 +349,16 @@ test('configure model arguments preserve mode, grants and moves while refusing m
       'team=app',
       '--move-project',
       'app=old:new',
+      '--allow-project',
+      'other=api',
+      '--move-project',
+      'api=before:after',
     ]),
   ).toEqual({
     mode: 'plan',
     setup: { file: 'setup.yaml' },
-    teamProjectGrants: ['team=app'],
-    projectMoves: ['app=old:new'],
+    teamProjectGrants: ['team=app', 'other=api'],
+    projectMoves: ['app=old:new', 'api=before:after'],
   });
   expect(configureArguments(['resume', '--input', 'setup.json', '--operation', `config-${binding}`])).toEqual({
     mode: 'resume',
@@ -329,6 +366,10 @@ test('configure model arguments preserve mode, grants and moves while refusing m
     teamProjectGrants: [],
     operation: `config-${binding}`,
   });
+
+  expect(() =>
+    configureArguments(['plan', '--product-model', 'one', '--input', 'two', '--executor-model', 'm']),
+  ).toThrow('Choose either --product-model or --input.');
 
   for (const args of [
     ['plan', '--product-model', 'one', '--input', 'two'],

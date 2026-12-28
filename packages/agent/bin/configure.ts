@@ -91,18 +91,30 @@ function configurationInputFile(values: Map<string, string[]>): string | undefin
   return values.get('--product-model')?.[0] ?? values.get('--input')?.[0];
 }
 
-const profilePlanOptions = ['--project-root', '--profile-target', '--operation', '--actor', '--instruction-ref'];
-const profileApplyOptions = ['--project-root', '--profile-operation', '--approve-plan'];
+const profilePlanFields = ['--profile-target', '--profile-baseline', '--actor', '--instruction-ref'];
+const profileApprovalFields = ['--profile-operation', '--approve-plan'];
+const profileSelectors = [...profilePlanFields, ...profileApprovalFields];
+const profilePlanOptions = new Set(['--project-root', '--operation', ...profilePlanFields]);
+const profileApprovalOptions = new Set(['--project-root', ...profileApprovalFields]);
+const executorOptions = new Set(['--project-root', '--executor-model', '--operation']);
+
+function requireOnlyOptions(
+  values: ReadonlyMap<string, string[]>,
+  allowed: ReadonlySet<string>,
+  message: string,
+): void {
+  for (const key of values.keys()) {
+    if (!allowed.has(key)) throw Error(message);
+  }
+}
 
 function profileArguments(
   values: Map<string, string[]>,
   mode: Exclude<Mode, 'inspect'>,
 ): ConfigureProfileRebindRequest {
   const baselinePath = values.get('--profile-baseline')?.[0];
-  const allowed = mode === 'plan' ? [...profilePlanOptions, '--profile-baseline'] : profileApplyOptions;
-
-  if ([...values.keys()].some((key) => !allowed.includes(key)))
-    throw Error('Profile rebind excludes other configuration inputs');
+  const allowed = mode === 'plan' ? profilePlanOptions : profileApprovalOptions;
+  requireOnlyOptions(values, allowed, 'Profile rebind excludes other configuration inputs');
   const projectRoot = requiredOption(values, '--project-root');
 
   if (mode === 'plan') {
@@ -137,19 +149,7 @@ export function configureArguments(args: readonly string[]): Parsed {
 
   if (mode === 'inspect') return { mode, projectRoot: requiredOption(values, '--project-root') };
 
-  if (
-    [...values.keys()].some((name) =>
-      [
-        '--profile-target',
-        '--profile-baseline',
-        '--profile-operation',
-        '--approve-plan',
-        '--actor',
-        '--instruction-ref',
-      ].includes(name),
-    )
-  )
-    return { mode, profileRebind: profileArguments(values, mode) };
+  if (profileSelectors.some((key) => values.has(key))) return { mode, profileRebind: profileArguments(values, mode) };
 
   if (mode === 'plan' && values.has('--operation'))
     throw Error('Configuration plan requires a profile target for an operation ID');
@@ -170,39 +170,38 @@ export function configureArguments(args: readonly string[]): Parsed {
   return configurationRequestArguments(values, mode, projectRoot);
 }
 
+function executorArguments(values: Map<string, string[]>, mode: 'plan' | 'resume', executorModel: string): Parsed {
+  requireOnlyOptions(
+    values,
+    executorOptions,
+    'Executor model change excludes product, repository, project, grant and relocation inputs',
+  );
+  const projectRoot = requiredOption(values, '--project-root');
+
+  return mode === 'plan'
+    ? { mode, executorModel, projectRoot }
+    : { mode, executorModel, projectRoot, operation: requiredOption(values, '--operation') };
+}
+
+function projectChanges(values: ReadonlyMap<string, string[]>) {
+  const teamProjectGrants = values.get('--allow-project') ?? [];
+  const projectMoves = values.get('--move-project');
+
+  return projectMoves === undefined ? { teamProjectGrants } : { teamProjectGrants, projectMoves };
+}
+
 function configurationRequestArguments(
   values: Map<string, string[]>,
   mode: 'plan' | 'resume',
   projectRoot?: string,
 ): Parsed {
-  const file = configurationInputFile(values),
-    projects = values.get('--project') ?? [];
-
-  const moves = values.get('--move-project');
+  const file = configurationInputFile(values);
   const executorModel = values.get('--executor-model')?.[0];
 
-  if (executorModel !== undefined) {
-    if (
-      file !== undefined ||
-      values.has('--repository') ||
-      projects.length ||
-      values.has('--allow-project') ||
-      moves !== undefined
-    )
-      throw new Error('Executor model change excludes product, repository, project, grant and relocation inputs');
-    const root = requiredOption(values, '--project-root');
+  if (executorModel !== undefined) return executorArguments(values, mode, executorModel);
 
-    return mode === 'plan'
-      ? { mode, executorModel, projectRoot: root }
-      : { mode, executorModel, projectRoot: root, operation: requiredOption(values, '--operation') };
-  }
-
-  const common = {
-    teamProjectGrants: values.get('--allow-project') ?? [],
-  };
-
-  if (moves !== undefined) Object.assign(common, { projectMoves: moves });
-
+  const projects = values.get('--project') ?? [];
+  const common = projectChanges(values);
   const operation = mode === 'resume' ? requiredOption(values, '--operation') : undefined;
 
   if (values.has('--repository') || projects.length) {
