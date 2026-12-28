@@ -10925,6 +10925,34 @@ export class HostStateStore {
       rollback,
     });
   }
+  #assertArtifactMutationState(guard: Omit<GuardedArtifactMutation<unknown>, 'action' | 'rollback'>): void {
+    this.#assertProducerTransactionAllowed('general');
+    this.#assertMaintenanceGeneration(guard.expectedMaintenanceGeneration, this.#assertMaintenanceAvailable());
+    const before = this.#read(guard.identity);
+    matchesExpected(before.workVersion, guard.expectedWork);
+    matchesExpected(before.ledgerVersion, guard.expectedLedger);
+    requireState(before.work !== null && before.ledger !== null, 'historical normalization Host state is missing');
+
+    const journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, guard.identity.work_id, guard.attempt);
+
+    if (
+      !(
+        journal &&
+        journal.revision === guard.expectedJournal.revision &&
+        journal.digest === guard.expectedJournal.digest
+      )
+    )
+      throw new HostStateError('historical normalization Journal CAS conflict');
+    const state = parseMastraSessionLedgerState(journal.value);
+    requireState(
+      canonicalJsonDigest(state) === journal.digest &&
+        state.work_id === guard.identity.work_id &&
+        state.attempt === guard.attempt &&
+        state.workspace_id === this.#workspaceId,
+      'historical normalization Journal identity differs',
+    );
+  }
+
   async #withGuardedArtifactMutation<T>(input: GuardedArtifactMutation<T>): Promise<T> {
     const guard = snapshot({
       repositoryRoot: input.repositoryRoot,
@@ -10965,36 +10993,7 @@ export class HostStateStore {
     try {
       this.#database.exec('BEGIN IMMEDIATE');
       transactionOpen = true;
-      this.#assertProducerTransactionAllowed('general');
-      this.#assertMaintenanceGeneration(guard.expectedMaintenanceGeneration, this.#assertMaintenanceAvailable());
-      const before = this.#read(guard.identity);
-      matchesExpected(before.workVersion, guard.expectedWork);
-      matchesExpected(before.ledgerVersion, guard.expectedLedger);
-      requireState(before.work !== null && before.ledger !== null, 'historical normalization Host state is missing');
-
-      const journal = readWorkspaceMastraSqlRow(
-        this.#database,
-        this.#workspaceId,
-        guard.identity.work_id,
-        guard.attempt,
-      );
-
-      if (
-        !(
-          journal &&
-          journal.revision === guard.expectedJournal.revision &&
-          journal.digest === guard.expectedJournal.digest
-        )
-      )
-        throw new HostStateError('historical normalization Journal CAS conflict');
-      const state = parseMastraSessionLedgerState(journal.value);
-      requireState(
-        canonicalJsonDigest(state) === journal.digest &&
-          state.work_id === guard.identity.work_id &&
-          state.attempt === guard.attempt &&
-          state.workspace_id === this.#workspaceId,
-        'historical normalization Journal identity differs',
-      );
+      this.#assertArtifactMutationState(guard);
       entered = true;
       const result = await action();
       this.#database.exec('COMMIT');

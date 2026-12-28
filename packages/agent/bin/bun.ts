@@ -905,7 +905,7 @@ function coverageIterationBudget(args: readonly string[], options: BunOptions) {
   };
 }
 
-export function runPinnedBun(args: readonly string[], options: BunOptions = {}): number {
+function resolvePinnedLaunch(args: readonly string[], options: BunOptions) {
   // Coverage owns a single wall deadline beginning before package checks and
   // pinned-runtime resolution. Ordinary launches retain their existing order.
   const coverageProfile = coverageIterationBudget(args, options);
@@ -923,7 +923,28 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
   const budget = coverageProfile.budget ?? options.budget ?? commandBudget;
   const resolution = { ...options, root, spawn, env, cleanup, budget };
   const executable = embedded ? resolveEmbeddedBun(embedded, resolution) : resolvePinnedBun(resolution);
-  const timeoutMs = budget.remaining(maximum);
+
+  return { executable, embedded, env, root, spawn, cleanup, budget, coverageProfile };
+}
+
+function pinnedCommandStatus(result: TrackedCommandResult): number {
+  if (result.error || result.signal || !Number.isInteger(result.status)) {
+    succeeded(result, 'Pinned Bun command');
+  }
+  // The existing terminal boundary above rejects a non-integer status.
+
+  if (!isNumberValue(result.status)) throw new Error('Pinned Bun returned no terminal status.');
+
+  return result.status;
+}
+
+export function runPinnedBun(args: readonly string[], options: BunOptions = {}): number {
+  const { executable, embedded, env, root, spawn, cleanup, budget, coverageProfile } = resolvePinnedLaunch(
+    args,
+    options,
+  );
+
+  const timeoutMs = budget.remaining(coverageProfile.maximum);
 
   const spawnOptions: BoundedSpawnOptions = {
     cwd: options.cwd ?? process.cwd(),
@@ -952,14 +973,7 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
     cleanup,
   );
 
-  if (result.error || result.signal || !Number.isInteger(result.status)) {
-    succeeded(result, 'Pinned Bun command');
-  }
-  // The existing terminal boundary above rejects a non-integer status.
-
-  if (!isNumberValue(result.status)) throw new Error('Pinned Bun returned no terminal status.');
-
-  return result.status;
+  return pinnedCommandStatus(result);
 }
 
 export function main({
