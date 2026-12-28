@@ -23,7 +23,7 @@ import {
   type QualifiedRuntimeCodeEndpoints,
 } from './qualified-runtime-code-continuation.js';
 import { snapshotDeclaredSources, snapshotRuntimePackageSources } from './scoped-source-snapshot.js';
-import { createSessionActionProjector } from './session-handoff.js';
+import { createSessionActionProjector, type SessionAgentAction } from './session-handoff.js';
 import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 const terminalAssuranceAuthorizationSchema = z
@@ -115,33 +115,36 @@ export function verifyOrdinaryTerminalCodeAdoptionEvidence(
   return verifyTerminalWorkEvidence(input, endpoints.oldRuntime);
 }
 
-function verifyTerminalWorkEvidence(
-  input: TerminalWorkEvidenceInput,
-  parent?: QualifiedRuntimeCodeEndpoints['oldRuntime'],
-) {
-  const {
-    repositoryRoot,
-    sourceRoot,
-    identity,
-    current: { host, journal },
-  } = input;
-
+function activeTerminalWork({ host, journal }: HostWorkSessionSnapshot) {
   const work = host.work;
   const runId = work?.execution.run_id;
   requireTerminalEvidence(
     work?.lease &&
       host.workVersion &&
       host.ledgerVersion &&
-      work.lifecycle.phase === 'PLAN' &&
-      work.lifecycle.seal === null &&
-      work.lifecycle.assurance.review_generation === 0 &&
-      work.lifecycle.assurance.delivery_cycle_id === null &&
-      work.execution.status === 'active' &&
+      isOriginalPlan(work) &&
       runId &&
       journal &&
       !journal.state.corrective_execution,
     'original active PLAN work and Journal are required',
   );
+
+  return { work, runId, journal, lease: work.lease, workVersion: host.workVersion, ledgerVersion: host.ledgerVersion };
+}
+
+function isOriginalPlan(work: NonNullable<HostWorkSessionSnapshot['host']['work']>) {
+  return (
+    work.lifecycle.phase === 'PLAN' &&
+    work.lifecycle.seal === null &&
+    work.lifecycle.assurance.review_generation === 0 &&
+    work.lifecycle.assurance.delivery_cycle_id === null &&
+    work.execution.status === 'active'
+  );
+}
+
+type TerminalWork = ReturnType<typeof activeTerminalWork>;
+
+function terminalObservations({ journal, runId }: TerminalWork, identity: WorkIdentity) {
   const state = journal.state;
   requireTerminalEvidence(
     state.work_id === identity.work_id && state.run_id === runId && state.step_id === null && state.items.length === 0,
@@ -153,6 +156,16 @@ function verifyTerminalWorkEvidence(
     'accepted observations are missing or failed',
   );
 
+  return observed;
+}
+
+type Observed = ReturnType<typeof terminalObservations>;
+
+function terminalWorkflow(
+  { repositoryRoot, identity }: TerminalWorkEvidenceInput,
+  { work }: TerminalWork,
+  observed: Observed,
+) {
   const config = loadRuntimeConfig(repositoryRoot);
   const configDigest = runtimeConfigDigest(config);
   const project = loadProjectSetContext(repositoryRoot, config, identity.repository_id, identity.project_ids);
@@ -174,7 +187,12 @@ function verifyTerminalWorkEvidence(
     'one configured terminal delivery observation is required',
   );
 
-  const { intake, binding } = ordinaryTerminalBinding(repositoryRoot, config, work, state);
+  return { config, configDigest, workflow };
+}
+
+type TerminalWorkflow = ReturnType<typeof terminalWorkflow>;
+
+function runtimeInventory(config: TerminalWorkflow['config'], parent?: QualifiedRuntimeCodeEndpoints['oldRuntime']) {
   const packageAccess = runtimePackageAccess();
   const runtimePaths = parent?.codePaths ?? runtimePackageCodePaths(config.runtime.bundle, packageAccess);
 
@@ -189,31 +207,65 @@ function verifyTerminalWorkEvidence(
     ),
   );
 
+  return { runtimePaths, runtimeDigest, schemaDigest };
+}
+
+function verifyRuntimeInventory(
+  { host }: HostWorkSessionSnapshot,
+  { work, journal, lease }: TerminalWork,
+  intake: ReturnType<typeof ordinaryTerminalBinding>['intake'],
+  { runtimePaths, runtimeDigest, schemaDigest }: ReturnType<typeof runtimeInventory>,
+) {
   const history = host.runtimeCodeContinuations;
   const firstAdoption = history?.[0]?.request;
   const adoption = history?.at(-1)?.request;
 
   if (adoption) projectQualifiedRuntimeCodeAncestor(work, history);
+
+  const matchesAdoption = () =>
+    !adoption ||
+    (adoption.attempt === journal.attempt &&
+      adoption.nativeSessionHandle === lease.thread_id &&
+      adoption.leaseGeneration === lease.generation &&
+      adoption.journalSourceScopeDigest === journal.state.source_scope?.digest &&
+      canonicalJson(adoption.currentRuntimeCodePaths) === canonicalJson(runtimePaths));
+
   requireTerminalEvidence(
     canonicalJson(intake.runtime_code_paths) === canonicalJson(firstAdoption?.oldRuntimeCodePaths ?? runtimePaths) &&
-      (!adoption ||
-        (adoption.attempt === journal.attempt &&
-          adoption.nativeSessionHandle === work.lease.thread_id &&
-          adoption.leaseGeneration === work.lease.generation &&
-          adoption.journalSourceScopeDigest === state.source_scope?.digest &&
-          canonicalJson(adoption.currentRuntimeCodePaths) === canonicalJson(runtimePaths))) &&
+      matchesAdoption() &&
       runtimeDigest === work.binding.runtime_code_digest &&
       schemaDigest === work.binding.schema_digest,
     'admitted runtime inventory or schema differs',
   );
-  const { selection, context } = binding;
+}
 
-  const actionProjector = createSessionActionProjector(
-    config,
-    selection,
-    work.binding.workflow_id,
-    work.lifecycle.risk,
+type TerminalBinding = ReturnType<typeof ordinaryTerminalBinding>['binding'];
+
+function matchesConfiguredAction(
+  request: Observed[number]['request'],
+  action: SessionAgentAction | undefined,
+  binding: TerminalBinding,
+  configDigest: string,
+  waveIndex: number,
+) {
+  return (
+    action &&
+    request.run_id === binding.runId &&
+    request.workflow_id === binding.workflowId &&
+    request.config_digest === configDigest &&
+    request.scope_digest === binding.context.scope_digest &&
+    request.wave_index === waveIndex &&
+    request.stage_id === action.stage_id &&
+    request.assignment_index === action.assignment_index &&
+    request.role === action.role &&
+    request.corrective_execution === undefined
   );
+}
+
+function verifyCompletedWaves({ journal }: TerminalWork, binding: TerminalBinding, configDigest: string) {
+  const state = journal.state;
+  const { selection, context, config, workflowId, lifecycleRisk } = binding;
+  const actionProjector = createSessionActionProjector(config, selection, workflowId, lifecycleRisk);
 
   const expectedWaves = actionProjector.executableWaveIndices();
   requireTerminalEvidence(
@@ -229,45 +281,51 @@ function verifyTerminalWorkEvidence(
       'completed wave differs from configured workflow',
     );
 
+    const remaining = new Map(expected.map((action) => [action.action_id, action]));
+
     for (const { request } of persisted.items) {
-      const action = expected.find((entry) => entry.action_id === request.action_id);
+      const actionId = request.action_id;
+      const action = remaining.get(actionId);
       requireTerminalEvidence(
-        action &&
-          request.run_id === runId &&
-          request.workflow_id === work.binding.workflow_id &&
-          request.config_digest === configDigest &&
-          request.scope_digest === context.scope_digest &&
-          request.wave_index === waveIndex &&
-          request.stage_id === action.stage_id &&
-          request.assignment_index === action.assignment_index &&
-          request.role === action.role &&
-          request.corrective_execution === undefined,
+        matchesConfiguredAction(request, action, binding, configDigest, waveIndex),
         'completed request differs from configured action',
       );
+      remaining.delete(actionId);
     }
   }
+}
 
-  const engine = requireOrdinaryTerminalSuccess(binding, observed);
+function verifyReportAssignment(
+  { config }: TerminalWorkflow,
+  stage: TerminalWorkflow['workflow']['stages'][number] | undefined,
+  { request, observation }: Observed[number],
+) {
+  const assignment = stage?.assignments[request.assignment_index];
+  const profile = assignment && config.agents.profiles[assignment.profile];
+  requireTerminalEvidence(stage && profile && assignment.role === request.role && observation, 'assignment differs');
 
+  return { stage, profile, observation };
+}
+
+function verifyWriter(work: TerminalWork['work'], item: Observed[number], writers: Set<string>) {
+  const writerId = item.host_reservation?.receipt.attempt.attempt_id;
+  requireTerminalEvidence(
+    writerId && !writers.has(writerId) && completedSourceJournalObservationMatches(work, item),
+    'accepted writer and Host result differ',
+  );
+  writers.add(writerId);
+}
+
+function verifyFocusedReports({ work }: TerminalWork, configured: TerminalWorkflow, observed: Observed) {
+  const stages = new Map(configured.workflow.stages.map((stage) => [stage.id, stage]));
   const writers = new Set<string>();
   let validationReports = 0;
   let testReports = 0;
 
   for (const item of observed) {
-    const { request, observation } = item;
-    const stage = workflow.stages.find(({ id }) => id === request.stage_id);
-    const assignment = stage?.assignments[request.assignment_index];
-    const profile = assignment && config.agents.profiles[assignment.profile];
-    requireTerminalEvidence(stage && profile && assignment.role === request.role && observation, 'assignment differs');
+    const { stage, profile, observation } = verifyReportAssignment(configured, stages.get(item.request.stage_id), item);
 
-    if (profile.mutation_scope === 'repository_source' || item.host_reservation) {
-      const writerId = item.host_reservation?.receipt.attempt.attempt_id;
-      requireTerminalEvidence(
-        writerId && !writers.has(writerId) && completedSourceJournalObservationMatches(work, item),
-        'accepted writer and Host result differ',
-      );
-      writers.add(writerId);
-    }
+    if (profile.mutation_scope === 'repository_source' || item.host_reservation) verifyWriter(work, item, writers);
 
     if (stage.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1')) {
       requireTerminalEvidence(
@@ -291,8 +349,26 @@ function verifyTerminalWorkEvidence(
     'writer or focused reports are missing',
   );
 
+  return { writers: writers.size, validationReports, testReports };
+}
+
+function verifyTerminalWorkEvidence(
+  input: TerminalWorkEvidenceInput,
+  parent?: QualifiedRuntimeCodeEndpoints['oldRuntime'],
+) {
+  const { repositoryRoot, sourceRoot, identity, current } = input;
+  const terminal = activeTerminalWork(current);
+  const { work, runId, journal } = terminal;
+  const observed = terminalObservations(terminal, identity);
+  const configured = terminalWorkflow(input, terminal, observed);
+  const { config, configDigest } = configured;
+  const { intake, binding } = ordinaryTerminalBinding(repositoryRoot, config, work, journal.state);
+  verifyRuntimeInventory(current, terminal, intake, runtimeInventory(config, parent));
+  verifyCompletedWaves(terminal, binding, configDigest);
+  const engine = requireOrdinaryTerminalSuccess(binding, observed);
+  const reports = verifyFocusedReports(terminal, configured, observed);
   const source = snapshotDeclaredSources(requireSafeRepositoryAccess(sourceRoot), work.lifecycle.scope.allowed_paths);
-  requireTerminalEvidence(source.digest === state.source_scope?.digest, 'scoped Source differs');
+  requireTerminalEvidence(source.digest === journal.state.source_scope?.digest, 'scoped Source differs');
   requireTerminalEvidence(
     runtimeConfigDigest(loadRuntimeConfig(repositoryRoot)) === configDigest,
     'configuration changed during inspection',
@@ -301,13 +377,11 @@ function verifyTerminalWorkEvidence(
   return Object.freeze({
     runId,
     journal: journal.version,
-    work: host.workVersion,
-    ledger: host.ledgerVersion,
-    maintenanceGeneration: host.maintenanceGeneration,
+    work: terminal.workVersion,
+    ledger: terminal.ledgerVersion,
+    maintenanceGeneration: current.host.maintenanceGeneration,
     engineDigest: canonicalJsonDigest(engine),
     sourceDigest: source.digest,
-    writers: writers.size,
-    validationReports,
-    testReports,
+    ...reports,
   });
 }

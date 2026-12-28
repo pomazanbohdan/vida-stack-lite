@@ -3,6 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, spyOn, test } from 'bun:test';
 import { sessionBridgeDatabaseRelativePath } from '../../src/config/project-paths.js';
+import { verifyTerminalAssuranceEvidence } from '../../src/orchestration/terminal-assurance-evidence.js';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import {
   createFailedFinalCorrectionFixture,
@@ -40,6 +41,29 @@ function expectEvidenceDrift(
   read: ReturnType<typeof inspection>['read'],
   unchanged: () => void,
 ) {
+  const current = f.store.readWorkSessionSnapshot(f.identity, 1);
+  const journal = current.journal;
+  assert.ok(journal);
+  const wave = journal.state.completed.find((entry) => entry.items.length > 1);
+  assert.ok(wave);
+  const [first, second] = wave.items;
+  assert.ok(first && second && first.request.action_id !== second.request.action_id);
+
+  const completed = journal.state.completed.map((entry) =>
+    entry === wave ? { ...entry, items: [first, first, ...entry.items.slice(2)] } : entry,
+  );
+
+  const duplicate = { ...journal, state: { ...journal.state, completed } };
+  expect(() =>
+    verifyTerminalAssuranceEvidence({
+      repositoryRoot: f.root,
+      sourceRoot: f.root,
+      identity: f.identity,
+      current: { ...current, journal: duplicate },
+    }),
+  ).toThrow('Terminal assurance evidence: completed request differs from configured action');
+  unchanged();
+
   const enginePath = path.join(f.root, sessionBridgeDatabaseRelativePath(f.config));
   const heldEnginePath = enginePath + '.held-for-refusal';
   renameSync(enginePath, heldEnginePath);
