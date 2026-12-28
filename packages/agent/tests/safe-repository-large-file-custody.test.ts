@@ -1,5 +1,6 @@
 import { rejectionReason } from './helpers/expect-rejection.ts';
-import { expect, test } from 'bun:test';
+import * as fs from 'node:fs';
+import { expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
@@ -247,9 +248,54 @@ onlyWindows(
   90_000,
 );
 
+async function growAfterDestinationCheck() {
+  const { root, observe, move } = fixture();
+  const original = await observe('source', 'control');
+  const target = path.join(root, 'target');
+  const source = path.join(root, 'source');
+  let checks = 0;
+  let grew = false;
+
+  const probe = new Proxy(fs.lstatSync, {
+    apply(read, _receiver, args: Parameters<typeof fs.lstatSync>) {
+      if (args[0] === target && ++checks === 2) {
+        queueMicrotask(() => {
+          if (existsSync(source)) {
+            fs.appendFileSync(source, 'growth');
+            grew = true;
+          }
+        });
+      }
+
+      return read(...args);
+    },
+  });
+
+  const spy = spyOn(fs, 'lstatSync').mockImplementation(probe);
+
+  try {
+    const failure = await rejectionReason(move('source', 'target', original, 'late growth'));
+
+    expect(grew).toBe(true);
+    expect(failure).toBeInstanceOf(SafeRepositoryMoveError);
+
+    if (!(failure instanceof SafeRepositoryMoveError) || !(failure.cause instanceof Error))
+      throw new Error('missing late growth cause');
+
+    expect(failure.code).toBe('SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN');
+    expect(failure.cause.message).toContain('source or destination changed before rename');
+    expect(existsSync(target)).toBe(false);
+    expect(statSync(source).size).toBe(original.size + 6);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 onlyWindows(
   'denies a move when a file grows, truncates or changes during the native hash',
   async () => {
+    await growAfterDestinationCheck();
+
     for (const change of ['grow', 'truncate', 'overwrite'] as const) {
       const { root, observe, move } = fixture();
       const original = await observe('source', 'control');

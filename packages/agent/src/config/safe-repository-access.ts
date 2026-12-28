@@ -6118,15 +6118,7 @@ function windowsDirectoryEntry(root: string, target: string, label: string): str
   return windowsDirectoryIdentity(root, target, label);
 }
 
-async function windowsMoveDirectoryNoReplace(
-  root: string,
-  source: string,
-  target: string,
-  expected: string,
-  label: string,
-): Promise<'moved' | 'already_moved'> {
-  const provider = await windowsDirectoryProviderAsync(label);
-  reject(!isStringValue(expected) || expected.length === 0, label + ' expected identity is invalid');
+function directoryMovePaths(root: string, source: string, target: string, label: string) {
   const fromPath = windowsNativeRelative(root, source, label);
   const toPath = windowsNativeRelative(root, target, label);
   const fromFolded = fromPath.toLowerCase();
@@ -6139,32 +6131,43 @@ async function windowsMoveDirectoryNoReplace(
       toFolded.startsWith(fromFolded + '/'),
     label + ' source and target overlap',
   );
+
+  return { fromPath, toPath };
+}
+
+async function windowsMoveDirectoryNoReplace(
+  root: string,
+  source: string,
+  target: string,
+  expected: string,
+  label: string,
+): Promise<'moved' | 'already_moved'> {
+  const provider = await windowsDirectoryProviderAsync(label);
+  reject(!isStringValue(expected) || expected.length === 0, label + ' expected identity is invalid');
+  const { fromPath, toPath } = directoryMovePaths(root, source, target, label);
   let attempted = false;
-  let completed = false;
 
-  try {
-    const sourceBefore = windowsDirectoryEntry(root, fromPath, label);
-    const targetBefore = windowsDirectoryEntry(root, toPath, label);
+  const recover = async () => {
+    const sourceChain = windowsLargeChain(root, fromPath, label);
+    const targetChain = windowsLargeChain(root, toPath, label);
+    const parent = windowsOpenParent(root, toPath, label);
+    let recoveryFd: number | undefined;
 
-    if (sourceBefore === null && targetBefore === expected) {
-      const sourceChain = windowsLargeChain(root, fromPath, label);
-      const targetChain = windowsLargeChain(root, toPath, label);
-      const parent = windowsOpenParent(root, toPath, label);
-      let recoveryFd: number | undefined;
+    try {
+      const rootStat = fstatSync(parent.rootFd, { bigint: true });
+      const parentStat = fstatSync(parent.parentFd, { bigint: true });
+      recoveryFd = provider.binding.openBeneath(
+        parent.parentFd,
+        parent.basename,
+        windowsNativeOpenFlags(fsConstants.O_RDONLY),
+      ).fd;
+      const native = provider.binding.fstatIdentity(recoveryFd);
 
-      try {
-        const rootStat = fstatSync(parent.rootFd, { bigint: true });
-        const parentStat = fstatSync(parent.parentFd, { bigint: true });
-        recoveryFd = provider.binding.openBeneath(
-          parent.parentFd,
-          parent.basename,
-          windowsNativeOpenFlags(fsConstants.O_RDONLY),
-        ).fd;
-        const native = provider.binding.fstatIdentity(recoveryFd);
+      const verifyRecovery = () => {
         reject(
           !native.isDirectory ||
             native.isSymbolicLink ||
-            windowsDirectoryStatIdentity(fstatSync(recoveryFd, { bigint: true }), label) !== expected ||
+            windowsDirectoryStatIdentity(fstatSync(recoveryFd!, { bigint: true }), label) !== expected ||
             windowsDirectoryEntry(root, fromPath, label) !== null ||
             windowsDirectoryEntry(root, toPath, label) !== expected ||
             !sameLargeChain(sourceChain, windowsLargeChain(root, fromPath, label)) ||
@@ -6176,19 +6179,23 @@ async function windowsMoveDirectoryNoReplace(
             ),
           label + ' recovery changed',
         );
-        await windowsDirectoryProviderAsync(label);
+      };
 
-        return 'already_moved';
+      verifyRecovery();
+      await windowsDirectoryProviderAsync(label);
+      verifyRecovery();
+
+      return 'already_moved' as const;
+    } finally {
+      try {
+        if (recoveryFd !== undefined) closeSync(recoveryFd);
       } finally {
-        try {
-          if (recoveryFd !== undefined) closeSync(recoveryFd);
-        } finally {
-          windowsCloseParent(parent);
-        }
+        windowsCloseParent(parent);
       }
     }
+  };
 
-    reject(sourceBefore !== expected || targetBefore !== null, label + ' source/target conflict');
+  const move = async () => {
     const fromChain = windowsLargeChain(root, fromPath, label);
     const toChain = windowsLargeChain(root, toPath, label);
     const from = windowsOpenParent(root, fromPath, label);
@@ -6206,29 +6213,32 @@ async function windowsMoveDirectoryNoReplace(
       const stat = fstatSync(fd, { bigint: true });
       const native = provider.binding.fstatIdentity(fd);
 
-      const check = (): void => {
+      const anchorsChanged = () =>
+        !sameLargeChain(fromChain, windowsLargeChain(root, fromPath, label)) ||
+        !sameLargeChain(toChain, windowsLargeChain(root, toPath, label)) ||
+        !sameFileIdentity(fromRoot, fstatSync(from.rootFd, { bigint: true })) ||
+        !sameFileIdentity(toRoot, fstatSync(to!.rootFd, { bigint: true })) ||
+        !sameFileIdentity(fromParent, fstatSync(from.parentFd, { bigint: true })) ||
+        !sameFileIdentity(toParent, fstatSync(to!.parentFd, { bigint: true }));
+
+      const pathsChanged = () =>
+        !sameFileIdentity(fromRoot, lstatSync(root, { bigint: true })) ||
+        !sameFileIdentity(toRoot, lstatSync(root, { bigint: true })) ||
+        !sameFileIdentity(
+          fromParent,
+          lstatSync(path.dirname(fsSafeAbsolute(root, fromPath, label)), { bigint: true }),
+        ) ||
+        !sameFileIdentity(toParent, lstatSync(path.dirname(fsSafeAbsolute(root, toPath, label)), { bigint: true }));
+
+      const check = () => {
         reject(
           !native.isDirectory ||
             native.isSymbolicLink ||
             windowsDirectoryStatIdentity(stat, label) !== expected ||
             windowsDirectoryStatIdentity(fstatSync(fd!, { bigint: true }), label) !== expected ||
             windowsDirectoryEntry(root, fromPath, label) !== expected ||
-            !sameLargeChain(fromChain, windowsLargeChain(root, fromPath, label)) ||
-            !sameLargeChain(toChain, windowsLargeChain(root, toPath, label)) ||
-            !sameFileIdentity(fromRoot, fstatSync(from.rootFd, { bigint: true })) ||
-            !sameFileIdentity(toRoot, fstatSync(to!.rootFd, { bigint: true })) ||
-            !sameFileIdentity(fromParent, fstatSync(from.parentFd, { bigint: true })) ||
-            !sameFileIdentity(toParent, fstatSync(to!.parentFd, { bigint: true })) ||
-            !sameFileIdentity(fromRoot, lstatSync(root, { bigint: true })) ||
-            !sameFileIdentity(toRoot, lstatSync(root, { bigint: true })) ||
-            !sameFileIdentity(
-              fromParent,
-              lstatSync(path.dirname(fsSafeAbsolute(root, fromPath, label)), { bigint: true }),
-            ) ||
-            !sameFileIdentity(
-              toParent,
-              lstatSync(path.dirname(fsSafeAbsolute(root, toPath, label)), { bigint: true }),
-            ) ||
+            anchorsChanged() ||
+            pathsChanged() ||
             stat.dev !== toParent.dev ||
             windowsDirectoryEntry(root, toPath, label) !== null,
           label + ' directory or parent changed',
@@ -6251,29 +6261,30 @@ async function windowsMoveDirectoryNoReplace(
           stat.ino,
         ),
       );
-      completed = true;
+
       await windowsDirectoryProviderAsync(label);
       targetFd = provider.binding.openBeneath(
         to.parentFd,
         to.basename,
         windowsNativeOpenFlags(fsConstants.O_RDONLY),
       ).fd;
-      reject(
-        !sameLargeChain(fromChain, windowsLargeChain(root, fromPath, label)) ||
-          !sameLargeChain(toChain, windowsLargeChain(root, toPath, label)) ||
-          !sameFileIdentity(fromParent, fstatSync(from.parentFd, { bigint: true })) ||
-          !sameFileIdentity(toParent, fstatSync(to.parentFd, { bigint: true })) ||
-          !sameFileIdentity(fromRoot, fstatSync(from.rootFd, { bigint: true })) ||
-          !sameFileIdentity(toRoot, fstatSync(to.rootFd, { bigint: true })) ||
-          windowsDirectoryEntry(root, fromPath, label) !== null ||
-          windowsDirectoryEntry(root, toPath, label) !== expected ||
-          windowsDirectoryStatIdentity(fstatSync(targetFd, { bigint: true }), label) !== expected ||
-          windowsDirectoryStatIdentity(fstatSync(fd, { bigint: true }), label) !== expected,
-        label + ' post-move proof failed',
-      );
-      await windowsDirectoryProviderAsync(label);
 
-      return 'moved';
+      const verifyMove = () => {
+        reject(
+          anchorsChanged() ||
+            windowsDirectoryEntry(root, fromPath, label) !== null ||
+            windowsDirectoryEntry(root, toPath, label) !== expected ||
+            windowsDirectoryStatIdentity(fstatSync(targetFd!, { bigint: true }), label) !== expected ||
+            windowsDirectoryStatIdentity(fstatSync(fd!, { bigint: true }), label) !== expected,
+          label + ' post-move proof failed',
+        );
+      };
+
+      verifyMove();
+      await windowsDirectoryProviderAsync(label);
+      verifyMove();
+
+      return 'moved' as const;
     } finally {
       try {
         if (targetFd !== undefined) closeSync(targetFd);
@@ -6289,35 +6300,45 @@ async function windowsMoveDirectoryNoReplace(
         }
       }
     }
-  } catch (error) {
-    if (!attempted) {
-      try {
-        await windowsDirectoryProviderAsync(label);
-        const fromChain = windowsLargeChain(root, fromPath, label);
-        const toChain = windowsLargeChain(root, toPath, label);
+  };
 
-        if (
-          windowsDirectoryEntry(root, fromPath, label) === expected &&
-          windowsDirectoryEntry(root, toPath, label) === null &&
-          sameLargeChain(fromChain, windowsLargeChain(root, fromPath, label)) &&
-          sameLargeChain(toChain, windowsLargeChain(root, toPath, label)) &&
-          windowsDirectoryEntry(root, fromPath, label) === expected &&
-          windowsDirectoryEntry(root, toPath, label) === null
-        )
-          throw new SafeRepositoryMoveError(
-            'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
-            label + ' rename was not issued; revalidate before retry',
-            { cause: error },
-          );
-      } catch (probeError) {
-        if (probeError instanceof SafeRepositoryMoveError && probeError.code === 'SAFE_REPOSITORY_MOVE_NOT_APPLIED')
-          throw probeError;
-      }
+  const unchanged = async () => {
+    try {
+      await windowsDirectoryProviderAsync(label);
+      const fromChain = windowsLargeChain(root, fromPath, label);
+      const toChain = windowsLargeChain(root, toPath, label);
+
+      return (
+        windowsDirectoryEntry(root, fromPath, label) === expected &&
+        windowsDirectoryEntry(root, toPath, label) === null &&
+        sameLargeChain(fromChain, windowsLargeChain(root, fromPath, label)) &&
+        sameLargeChain(toChain, windowsLargeChain(root, toPath, label)) &&
+        windowsDirectoryEntry(root, fromPath, label) === expected &&
+        windowsDirectoryEntry(root, toPath, label) === null
+      );
+    } catch {
+      return false;
     }
+  };
 
+  try {
+    const sourceBefore = windowsDirectoryEntry(root, fromPath, label);
+    const targetBefore = windowsDirectoryEntry(root, toPath, label);
+
+    if (sourceBefore === null && targetBefore === expected) return await recover();
+    reject(sourceBefore !== expected || targetBefore !== null, label + ' source/target conflict');
+
+    return await move();
+  } catch (error) {
+    if (!attempted && (await unchanged()))
+      throw new SafeRepositoryMoveError(
+        'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
+        label + ' rename was not issued; revalidate before retry',
+        { cause: error },
+      );
     throw new SafeRepositoryMoveError(
       'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-      label + (attempted || completed ? ' move requires reconciliation' : ' state requires reconciliation'),
+      label + (attempted ? ' move requires reconciliation' : ' state requires reconciliation'),
       { cause: error },
     );
   }
@@ -6329,10 +6350,13 @@ async function windowsWithLargeFile<T>(
   label: string,
   use: (
     observation: LargeFileObservation,
-    parent: ReturnType<typeof windowsOpenParent>,
-    fd: number,
-    stats: BigIntStats,
-    chain: readonly string[],
+    opened: {
+      parent: ReturnType<typeof windowsOpenParent>;
+      fd: number;
+      before: BigIntStats;
+      chain: readonly string[];
+      verify: () => void;
+    },
   ) => T | Promise<T>,
   provider: (label: string) => WindowsNativeBinding | Promise<WindowsNativeBinding> = windowsLargeProviderAsync,
 ): Promise<T> {
@@ -6352,56 +6376,73 @@ async function windowsWithLargeFile<T>(
         !sameFileIdentity(parentStats, lstatSync(path.dirname(absolute), { bigint: true })),
       label + ' opened directory changed',
     );
-    fd = binding.openBeneath(parent.parentFd, parent.basename, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
-    const before = fstatSync(fd, { bigint: true });
-    const pathBefore = lstatSync(absolute, { bigint: true });
-    regularFile(before, label);
-    regularFile(pathBefore, label);
-    const identity = observedFileIdentity(before, label);
-    reject(before.size < 0n || before.size > BigInt(maxLargeFileBytes), label + ' exceeds large-file limit');
-    reject(
-      !sameCaptureMetadata(before, pathBefore, captureFileFields) ||
-        observedFileIdentity(pathBefore, label) !== identity,
-      label + ' pathname changed before hashing',
-    );
-    const native = binding.fstatIdentity(fd);
-    reject(
-      !native.isFile || native.isSymbolicLink || native.nlink !== 1 || native.size !== Number(before.size),
-      label + ' native file metadata mismatch',
-    );
+    const file = binding.openBeneath(parent.parentFd, parent.basename, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
+    fd = file;
+
+    const inspectFile = () => {
+      const before = fstatSync(file, { bigint: true });
+      const pathBefore = lstatSync(absolute, { bigint: true });
+      regularFile(before, label);
+      regularFile(pathBefore, label);
+      const identity = observedFileIdentity(before, label);
+      reject(before.size < 0n || before.size > BigInt(maxLargeFileBytes), label + ' exceeds large-file limit');
+      reject(
+        !sameCaptureMetadata(before, pathBefore, captureFileFields) ||
+          observedFileIdentity(pathBefore, label) !== identity,
+        label + ' pathname changed before hashing',
+      );
+      const native = binding.fstatIdentity(file);
+      reject(
+        !native.isFile || native.isSymbolicLink || native.nlink !== 1 || native.size !== Number(before.size),
+        label + ' native file metadata mismatch',
+      );
+
+      return { before, identity };
+    };
+
+    const { before, identity } = inspectFile();
+
     const digest = await binding.sha256File(fd, maxLargeFileBytes, undefined, true);
     reject((await provider(label)) !== binding, label + ' provider changed during hashing');
-    const after = fstatSync(fd, { bigint: true });
-    const pathAfter = lstatSync(absolute, { bigint: true });
-    regularFile(after, label);
-    regularFile(pathAfter, label);
-    reject(
-      !sameCaptureMetadata(before, after, captureFileFields) ||
-        !sameCaptureMetadata(before, pathAfter, captureFileFields) ||
-        observedFileIdentity(after, label) !== identity ||
-        observedFileIdentity(pathAfter, label) !== identity ||
-        digest.bytes !== Number(before.size) ||
-        !/^[a-f0-9]{64}$/u.test(digest.digest),
-      label + ' changed during hashing or failed exact EOF',
-    );
-    reject(
-      !sameLargeChain(chain, windowsLargeChain(root, target, label)) ||
-        !sameFileIdentity(rootStats, fstatSync(parent.rootFd, { bigint: true })) ||
-        !sameFileIdentity(parentStats, fstatSync(parent.parentFd, { bigint: true })) ||
-        !sameFileIdentity(rootStats, lstatSync(root, { bigint: true })) ||
-        !sameFileIdentity(parentStats, lstatSync(path.dirname(absolute), { bigint: true })),
-      label + ' directory changed during hashing',
-    );
 
-    const observed = await use(
+    const verifyFile = () => {
+      const after = fstatSync(file, { bigint: true });
+      const pathAfter = lstatSync(absolute, { bigint: true });
+      regularFile(after, label);
+      regularFile(pathAfter, label);
+      reject(
+        !sameCaptureMetadata(before, after, captureFileFields) ||
+          !sameCaptureMetadata(before, pathAfter, captureFileFields) ||
+          observedFileIdentity(after, label) !== identity ||
+          observedFileIdentity(pathAfter, label) !== identity ||
+          digest.bytes !== Number(before.size) ||
+          !/^[a-f0-9]{64}$/u.test(digest.digest),
+        label + ' changed during hashing or failed exact EOF',
+      );
+    };
+
+    const verifyParents = () => {
+      reject(
+        !sameLargeChain(chain, windowsLargeChain(root, target, label)) ||
+          !sameFileIdentity(rootStats, fstatSync(parent.rootFd, { bigint: true })) ||
+          !sameFileIdentity(parentStats, fstatSync(parent.parentFd, { bigint: true })) ||
+          !sameFileIdentity(rootStats, lstatSync(root, { bigint: true })) ||
+          !sameFileIdentity(parentStats, lstatSync(path.dirname(absolute), { bigint: true })),
+        label + ' directory changed during hashing',
+      );
+    };
+
+    const verify = () => {
+      verifyFile();
+      verifyParents();
+    };
+
+    verify();
+
+    return await use(
       { identity, size: Number(before.size), sha256: digest.digest },
-      parent,
-      fd,
-      before,
-      chain,
+      { parent, fd, before, chain, verify },
     );
-
-    return observed;
   } finally {
     try {
       if (fd !== undefined) closeSync(fd);
@@ -6415,19 +6456,7 @@ function sameLargeObservation(actual: LargeFileObservation, expected: LargeFileO
   return actual.identity === expected.identity && actual.size === expected.size && actual.sha256 === expected.sha256;
 }
 
-async function windowsMoveLargeFileNoReplace(
-  root: string,
-  source: string,
-  target: string,
-  expected: LargeFileObservation,
-  label: string,
-): Promise<'moved' | 'already_moved'> {
-  // tsuka-async G6: the caller tuple is snapshotted before any suspension, so caller
-  // mutation after the call cannot widen the guarded window. The provider pre-check
-  // only attests through the async path when unattested (an attested state settles
-  // without recomputation); the guarded section re-verifies per use.
-  if (!fsSafePackageAttested()) await windowsLargeProviderAsync(label);
-
+function snapshotLargeFile(expected: LargeFileObservation, label: string) {
   if (!expected) fail(label + ' invalid expected observation');
   const { identity, size, sha256 } = expected;
   reject(
@@ -6441,30 +6470,62 @@ async function windowsMoveLargeFileNoReplace(
       !/^[a-f0-9]{64}$/u.test(sha256),
     label + ' invalid expected observation',
   );
-  const snapshot: LargeFileObservation = { identity, size, sha256 };
+
+  return { identity, size, sha256 };
+}
+
+async function windowsMoveLargeFileNoReplace(
+  root: string,
+  source: string,
+  target: string,
+  expected: LargeFileObservation,
+  label: string,
+): Promise<'moved' | 'already_moved'> {
+  const snapshot = snapshotLargeFile(expected, label);
+
+  if (!fsSafePackageAttested()) await windowsLargeProviderAsync(label);
+
   const fromPath = windowsNativeRelative(root, source, label);
   const toPath = windowsNativeRelative(root, target, label);
   reject(fromPath.toLowerCase() === toPath.toLowerCase(), label + ' source and target must differ');
   let effectAttempted = false;
   let effectCompleted = false;
 
+  const confirmLocation = async (present: string, absent: string, message: string) => {
+    await windowsWithLargeFile(root, present, label, async (observation, { verify }) => {
+      const check = () =>
+        reject(!sameLargeObservation(observation, snapshot) || fsSafeFileExists(root, absent, label), label + message);
+
+      check();
+      await windowsLargeProviderAsync(label);
+      verify();
+      check();
+    });
+  };
+
+  const unchanged = async () => {
+    try {
+      if (fsSafeFileExists(root, toPath, label) || !fsSafeFileExists(root, fromPath, label)) return false;
+      await confirmLocation(fromPath, toPath, ' source no longer matches');
+
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   try {
     const fromExists = fsSafeFileExists(root, fromPath, label);
     const toExists = fsSafeFileExists(root, toPath, label);
 
     if (!fromExists && toExists) {
-      const result = await windowsWithLargeFile(root, toPath, label, (observation) => observation);
-      reject(
-        !sameLargeObservation(result, snapshot) || fsSafeFileExists(root, fromPath, label),
-        label + ' recovery identity conflict',
-      );
-      await windowsLargeProviderAsync(label);
+      await confirmLocation(toPath, fromPath, ' recovery identity conflict');
 
       return 'already_moved';
     }
 
     reject(!fromExists || toExists, label + ' source/target state is conflicting');
-    await windowsWithLargeFile(root, fromPath, label, async (observation, from, fd, before, chain) => {
+    await windowsWithLargeFile(root, fromPath, label, async (observation, { parent: from, fd, before, chain }) => {
       reject(!sameLargeObservation(observation, snapshot), label + ' source observation differs');
       const toChain = windowsLargeChain(root, toPath, label);
       const to = windowsOpenParent(root, toPath, label);
@@ -6473,20 +6534,27 @@ async function windowsMoveLargeFileNoReplace(
         const targetParent = fstatSync(to.parentFd, { bigint: true });
         const targetRoot = fstatSync(to.rootFd, { bigint: true });
         const absolute = fsSafeAbsolute(root, fromPath, label);
-        reject(
-          !sameCaptureMetadata(before, fstatSync(fd, { bigint: true }), captureFileFields) ||
-            !sameCaptureMetadata(before, lstatSync(absolute, { bigint: true }), captureFileFields) ||
-            !sameLargeChain(chain, windowsLargeChain(root, fromPath, label)) ||
-            !sameLargeChain(toChain, windowsLargeChain(root, toPath, label)) ||
-            !sameFileIdentity(targetRoot, lstatSync(root, { bigint: true })) ||
-            !sameFileIdentity(
-              targetParent,
-              lstatSync(path.dirname(fsSafeAbsolute(root, toPath, label)), { bigint: true }),
-            ) ||
-            fsSafeFileExists(root, toPath, label),
-          label + ' source or destination changed before rename',
-        );
+
+        const checkRename = () => {
+          reject(
+            !sameCaptureMetadata(before, fstatSync(fd, { bigint: true }), captureFileFields) ||
+              !sameCaptureMetadata(before, lstatSync(absolute, { bigint: true }), captureFileFields) ||
+              !sameLargeChain(chain, windowsLargeChain(root, fromPath, label)) ||
+              !sameLargeChain(toChain, windowsLargeChain(root, toPath, label)) ||
+              !sameFileIdentity(targetRoot, lstatSync(root, { bigint: true })) ||
+              !sameFileIdentity(
+                targetParent,
+                lstatSync(path.dirname(fsSafeAbsolute(root, toPath, label)), { bigint: true }),
+              ) ||
+              fsSafeFileExists(root, toPath, label),
+            label + ' source or destination changed before rename',
+          );
+        };
+
+        checkRename();
         const binding = await windowsLargeProviderAsync(label);
+        checkRename();
+
         effectAttempted = true;
         binding.renameNoReplace(from.parentFd, from.basename, to.parentFd, to.basename);
         effectCompleted = true;
@@ -6494,32 +6562,16 @@ async function windowsMoveLargeFileNoReplace(
         windowsCloseParent(to);
       }
     });
-    const after = await windowsWithLargeFile(root, toPath, label, (observation) => observation);
-    reject(
-      !sameLargeObservation(after, snapshot) || fsSafeFileExists(root, fromPath, label),
-      label + ' post-move verification failed',
-    );
-    await windowsLargeProviderAsync(label);
+    await confirmLocation(toPath, fromPath, ' post-move verification failed');
 
     return 'moved';
   } catch (error) {
-    try {
-      if (!effectCompleted && !fsSafeFileExists(root, toPath, label) && fsSafeFileExists(root, fromPath, label)) {
-        const current = await windowsWithLargeFile(root, fromPath, label, (observation) => observation);
-
-        if (sameLargeObservation(current, snapshot) && !fsSafeFileExists(root, toPath, label)) {
-          await windowsLargeProviderAsync(label);
-          throw new SafeRepositoryMoveError(
-            'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
-            label + ' move did not occur; revalidate before retry',
-            { cause: error },
-          );
-        }
-      }
-    } catch (probeError) {
-      if (probeError instanceof SafeRepositoryMoveError && probeError.code === 'SAFE_REPOSITORY_MOVE_NOT_APPLIED')
-        throw probeError;
-    }
+    if (!effectCompleted && (await unchanged()))
+      throw new SafeRepositoryMoveError(
+        'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
+        label + ' move did not occur; revalidate before retry',
+        { cause: error },
+      );
 
     throw new SafeRepositoryMoveError(
       'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
