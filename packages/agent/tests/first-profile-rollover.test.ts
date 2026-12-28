@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { HostStateStore, type MaintenanceReleaseVerifier } from '../src/host-state.ts';
+import { HostStateStore, type MaintenanceFenceReceipt, type MaintenanceReleaseVerifier } from '../src/host-state.ts';
+import { rolloverSuccessor } from '../src/config/host-ledger-archive.ts';
+import { writeFixtureLedger } from './helpers/ledger-rollover-fixture.ts';
 import { installLedgerRolloverSchemaOnCopy } from '../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../src/contracts/check-primitives.ts';
-import { coordinationLedgerJson } from '../src/contracts/envelopes.ts';
+import { coordinationLedgerJson, type CoordinationLedger } from '../src/contracts/envelopes.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { fixture, maintenanceBinding, maintenanceVerifier, workspace } from './helpers/host-state-test-shared.ts';
 import { registerHostStateFixture } from './helpers/host-state-fixture.ts';
@@ -42,11 +44,34 @@ async function afterProfile() {
     request_digest: canonicalJsonDigest({ head, terminal_requests: [] }),
   };
 
-  return { db, head, released, binding, profile, token: randomUUID() };
+  return { db, head, released, binding, profile, token: randomUUID(), nextLedger };
+}
+
+async function assertReleaseRequiresSuccessor(receipt: MaintenanceFenceReceipt, archived: CoordinationLedger) {
+  const db = suite.database;
+  const store = host();
+  const successor = rolloverSuccessor(archived);
+  db.exec("CREATE TEMP TABLE saved_ledger AS SELECT * FROM main.agent_host_state WHERE kind='ledger'");
+  // Replace the head while release awaits its independent authorization.
+  const release = store.releaseMaintenanceFence(receipt);
+  writeFixtureLedger(db, { ...successor, next_sequence: successor.next_sequence + 1 });
+  const drift = sha256Hex(db.serialize());
+  await expect(release).rejects.toThrow(/compare-and-swap/);
+  expect(sha256Hex(db.serialize())).toBe(drift);
+  expect(store.readMaintenanceFence()).toEqual(receipt.fence);
+  writeFixtureLedger(db, archived);
+  const stale = sha256Hex(db.serialize());
+  await expect(store.releaseMaintenanceFence(receipt)).rejects.toThrow(/compare-and-swap/);
+  expect(sha256Hex(db.serialize())).toBe(stale);
+  db.exec("DELETE FROM main.agent_host_state WHERE kind='ledger'");
+  const missing = sha256Hex(db.serialize());
+  await expect(store.releaseMaintenanceFence(receipt)).rejects.toThrow(/compare-and-swap/);
+  expect(sha256Hex(db.serialize())).toBe(missing);
+  db.exec('INSERT INTO main.agent_host_state SELECT * FROM temp.saved_ledger; DROP TABLE temp.saved_ledger');
 }
 
 test('first archive consumes one grant and authenticated retries return the original result across generations', async () => {
-  const { db, head, released, binding, token } = await afterProfile();
+  const { db, head, released, binding, token, nextLedger } = await afterProfile();
   let approvals = 0;
 
   const store = host((prior, held) => {
@@ -62,11 +87,13 @@ test('first archive consumes one grant and authenticated retries return the orig
   const first = run();
   expect(first.rollover.archived_head).toEqual(head);
   expect(run()).toEqual(first);
+  await assertReleaseRequiresSuccessor(first.receipt, nextLedger);
   await store.releaseMaintenanceFence(first.receipt);
   const next = { ...maintenanceBinding(), operation_id: 'second-archive' };
   const observation = store.preflightLedgerRolloverFence(next, first.receipt);
   const second = store.acquireLedgerRolloverFence(next, randomUUID(), observation, first.receipt);
   store.commitLedgerRollover(second, first.rollover.new_head);
+  await assertReleaseRequiresSuccessor(second, rolloverSuccessor(nextLedger));
   await store.releaseMaintenanceFence(second);
   const before = sha256Hex(db.serialize());
   expect(host().commitFirstProfileRollover(released, binding, token, head)).toEqual(first);
@@ -74,6 +101,11 @@ test('first archive consumes one grant and authenticated retries return the orig
   expect(() => store.commitLedgerRollover(first.receipt, first.rollover.new_head)).toThrow(/first rollover request/);
   expect(sha256Hex(db.serialize())).toBe(before);
   expect(approvals).toBe(1);
+
+  const unused = { ...maintenanceBinding(), operation_id: 'unpublished' };
+  const prior = store.preflightLedgerRolloverFence(unused, second);
+  const abandoned = store.acquireLedgerRolloverFence(unused, randomUUID(), prior, second);
+  expect((await store.releaseMaintenanceFence(abandoned)).status).toBe('released');
 });
 
 test('first archive refuses a general token, missing authority, verifier drift and stale Ledger without consuming the grant', async () => {

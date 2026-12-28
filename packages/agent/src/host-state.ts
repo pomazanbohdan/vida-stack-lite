@@ -11520,15 +11520,18 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const { fence: current, works } = this.#assertMaintenanceReceipt(input, undefined, 'release');
-      this.#assertMaintenanceQuiescent(works);
+      const { version } = this.#assertMaintenanceQuiescent(works);
+      const firstProfile = current.token_digest === profileRolloverTokenDigest(current, input.token);
 
-      if (current.token_digest === profileRolloverTokenDigest(current, input.token)) {
+      if (firstProfile || current.token_digest === rolloverTokenDigest(current, input.token)) {
         const committed = openRolloverReader(this.#database, this.#workspaceId).readReceipt(
           current.binding.operation_id,
         );
 
-        requireState(committed !== undefined, 'first rollover must commit before release');
-        assertCommittedRollover(input, committed);
+        if (committed) {
+          assertCommittedRollover(input, committed);
+          matchesExpected(version, committed.new_head);
+        } else requireState(!firstProfile, 'first rollover must commit before release');
       }
 
       const next = checkedMaintenanceFence({ ...current, revision: current.revision + 1, status: 'released' });
