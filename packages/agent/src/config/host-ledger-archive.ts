@@ -4,6 +4,7 @@ import { canonicalJsonWithDigest } from '../contracts/canonical-json-core.js';
 import { canonicalJson, canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../contracts/public-ingress.js';
 import {
   coordinationLedgerDigest,
+  coordinationResourceOverlap,
   coordinationLedgerJson,
   validateCoordinationLedgerV1,
   type CoordinationLedger,
@@ -442,14 +443,12 @@ export function assertStoppedReleaseContinuity(
   publishedHead?: LedgerRolloverReceipt['archived_head'],
 ) {
   let prior = first;
+  const overlaps = retryResources && coordinationResourceOverlap(retryResources);
 
   function advance(next: CoordinationLedger) {
     if (!followsArchive(prior, next)) throw new Error('stopped release archive continuity differs');
 
-    if (
-      retryResources &&
-      next.claims.some((claim) => claim.resources.some((resource) => retryResources.includes(resource)))
-    )
+    if (overlaps && next.claims.some((claim) => claim.resources.some(overlaps)))
       throw new Error('stopped-source capture retry follows newer scope grant');
     prior = next;
   }

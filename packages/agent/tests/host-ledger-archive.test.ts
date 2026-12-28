@@ -231,23 +231,34 @@ test('historical lookup binds the final closed head without changing the active 
     expect(database.serialize()).toEqual(before);
   }));
 
+function releasedAt(revision: number): CoordinationLedger {
+  const resources = [resource, 'file:src/Task.ts'];
+
+  return {
+    ...historical,
+    revision,
+    open_generation: 2,
+    next_sequence: 3,
+    tickets: historical.tickets.map((ticket) => ({
+      ...ticket,
+      generation: 2,
+      sequence: 2,
+      contour_keys: resources,
+      exclusive_resources: resources,
+    })),
+    claims: historical.claims.map((claim) => ({ ...claim, generation: 2, resources })),
+    operations: historical.operations.map((operation) => ({
+      ...operation,
+      resources,
+      from_ledger_revision: revision - 1,
+      to_ledger_revision: revision,
+    })),
+  };
+}
+
 test('capture retry inspects released claims even when a later archive reuses IDs', () =>
   withArchiveDatabase((database) => {
     const { receipt } = fixture(database);
-
-    const releasedAt = (revision: number): CoordinationLedger => ({
-      ...historical,
-      revision,
-      open_generation: 2,
-      next_sequence: 3,
-      tickets: historical.tickets.map((ticket) => ({ ...ticket, generation: 2, sequence: 2 })),
-      claims: historical.claims.map((claim) => ({ ...claim, generation: 2 })),
-      operations: historical.operations.map((operation) => ({
-        ...operation,
-        from_ledger_revision: revision - 1,
-        to_ledger_revision: revision,
-      })),
-    });
 
     const premature = releasedAt(historical.revision + 1);
     const later = releasedAt(13);
@@ -282,6 +293,9 @@ test('capture retry inspects released claims even when a later archive reuses ID
     expect(() =>
       assertStoppedReleaseContinuity(database, workspace_id, historical, rolloverSuccessor(historical)),
     ).toThrow(/continuity/u);
+    expect(() =>
+      assertStoppedReleaseContinuity(database, workspace_id, historical, live, ['file:SRC/task.ts']),
+    ).toThrow(/newer scope grant/u);
     expect(() => assertStoppedReleaseContinuity(database, workspace_id, historical, live, [resource])).toThrow(
       /newer scope grant/u,
     );

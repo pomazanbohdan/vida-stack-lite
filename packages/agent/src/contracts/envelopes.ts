@@ -384,6 +384,14 @@ function resourceKeyOrIssue(resource: string, path: string): string | Coordinati
   return resource.toLowerCase();
 }
 
+// Compare validated Ledger resources for conflicts only. Grants still require exact membership.
+export function coordinationResourceOverlap(resources: readonly string[]) {
+  const key = (resource: string) => (resource.startsWith('file:') ? resource.toLowerCase() : resource);
+  const keys = new Set(resources.map(key));
+
+  return (candidate: string) => keys.has(key(candidate));
+}
+
 function ledgerResourceKey(resource: string, path: string): string {
   const key = resourceKeyOrIssue(resource, path);
 

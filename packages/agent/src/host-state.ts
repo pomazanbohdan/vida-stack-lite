@@ -5,7 +5,7 @@ import {
   type StoppedSourceCandidatePresenceEntry,
   type StoppedSourceDriftCandidate,
 } from './orchestration/stopped-source-inventory.js';
-import { sameCoordinationStrings, type CoordinationClaim } from './contracts/envelopes.js';
+import { coordinationResourceOverlap, sameCoordinationStrings, type CoordinationClaim } from './contracts/envelopes.js';
 import { coordinationLedgerDigest, coordinationLedgerJson, coordinationComponentJson } from './contracts/envelopes.js';
 import {
   canonicalJsonWithDigest,
@@ -2953,28 +2953,23 @@ type LeaseRequest = {
 
 type LeaseClaim = CoordinationLedger['claims'][number];
 
+function earlierQueuedResource(ledger: CoordinationLedger, sequence: number, overlaps: (resource: string) => boolean) {
+  return ledger.tickets.some(
+    (entry) => entry.status === 'queued' && entry.sequence < sequence && entry.exclusive_resources.some(overlaps),
+  );
+}
+
 function assertLeaseResources(ledger: CoordinationLedger, ticket: CoordinationTicket, operation: LeaseOperation): void {
-  const active = new Set(ticket.active_resources);
+  const active = coordinationResourceOverlap(ticket.active_resources);
   const sequence = operation === 'lease renewal' ? ticket.sequence : ledger.next_sequence;
 
   requireState(
     !ledger.claims.some(
-      (entry) =>
-        entry.status === 'active' &&
-        entry.ticket_id !== ticket.ticket_id &&
-        entry.resources.some((resource) => active.has(resource)),
+      (entry) => entry.status === 'active' && entry.ticket_id !== ticket.ticket_id && entry.resources.some(active),
     ),
     operation + ' conflicts with another active claim',
   );
-  requireState(
-    !ledger.tickets.some(
-      (entry) =>
-        entry.status === 'queued' &&
-        entry.sequence < sequence &&
-        entry.exclusive_resources.some((resource) => active.has(resource)),
-    ),
-    operation + ' conflicts with earlier FIFO ticket',
-  );
+  requireState(!earlierQueuedResource(ledger, sequence, active), operation + ' conflicts with earlier FIFO ticket');
 }
 
 function assertLeaseExpiry(
@@ -14642,12 +14637,7 @@ export class HostStateStore {
       throw new HostStateError('task source owner ticket, claim, lease expiry or journal scope is stale');
     this.#assertNoOverlappingActiveSourceOwner(ledger, ticket);
     requireState(
-      !ledger.tickets.some(
-        (candidate) =>
-          candidate.status === 'queued' &&
-          candidate.sequence < ticket.sequence &&
-          candidate.exclusive_resources.some((resource) => ticket.exclusive_resources.includes(resource)),
-      ),
+      !earlierQueuedResource(ledger, ticket.sequence, coordinationResourceOverlap(ticket.exclusive_resources)),
       'earlier FIFO Source owner is waiting for the resource',
     );
 
@@ -16852,12 +16842,7 @@ export class HostStateStore {
           throw new HostStateError('interrupted repair source owner claim differs');
         this.#assertNoOverlappingActiveSourceOwner(ledger, ticket);
         requireState(
-          !ledger.tickets.some(
-            (candidate) =>
-              candidate.status === 'queued' &&
-              candidate.sequence < ticket.sequence &&
-              candidate.exclusive_resources.some((resource) => ticket.exclusive_resources.includes(resource)),
-          ),
+          !earlierQueuedResource(ledger, ticket.sequence, coordinationResourceOverlap(ticket.exclusive_resources)),
           'earlier FIFO Source owner is waiting for the resource',
         );
       };
@@ -20715,6 +20700,7 @@ export class HostStateStore {
         receipt.request.action.kind === 'configured_frontier'
           ? [executionResource, ...receipt.prior_work.binding.implementation_paths.map((path) => 'file:' + path)].sort()
           : [executionResource],
+      overlaps = coordinationResourceOverlap(resources),
       now = Date.now();
 
     if (
@@ -20745,7 +20731,7 @@ export class HostStateStore {
             (receipt.request.action.kind === 'configured_frontier'
               ? (['active', 'ready_for_handoff', 'blocked'].includes(candidate.status) ||
                   (candidate.status === 'queued' && candidate.sequence < ticket.sequence)) &&
-                candidate.exclusive_resources.some((resource) => resources.includes(resource))
+                candidate.exclusive_resources.some(overlaps)
               : candidate.sequence < ticket.sequence &&
                 ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(candidate.status) &&
                 candidate.exclusive_resources.includes(executionResource)),
@@ -22920,12 +22906,11 @@ export class HostStateStore {
     const segment = archived ?? current.ledger;
     const { ticket: releasedTicket, before } = stoppedSourceRelease(segment, record, observation.action_id);
     const resources = releasedTicket.exclusive_resources;
+    const overlaps = coordinationResourceOverlap(resources);
     const oldClaims = new Set(before.claims.map((entry) => entry.claim_id));
     requireState(
       !segment.claims.some(
-        (entry) =>
-          entry.resources.some((resource) => resources.includes(resource)) &&
-          (entry.status === 'active' || !oldClaims.has(entry.claim_id)),
+        (entry) => entry.resources.some(overlaps) && (entry.status === 'active' || !oldClaims.has(entry.claim_id)),
       ),
       'stopped-source capture retry follows newer scope grant',
     );
@@ -23256,56 +23241,78 @@ export class HostStateStore {
         assertRetiredSourceCaptureRetryDigest(record, existing.digest, requestDigest);
         requireSynchronousVerification(verifyCurrent(), 'retired Source proof must finish synchronously');
 
-        if (
-          !(
-            current.work?.lease === null &&
-            current.work.execution.status === 'suspended' &&
-            sameJson(current.workVersion, record.work_version) &&
-            sameJson(current.ledgerVersion, record.ledger_version) &&
-            journal &&
-            sameJson({ revision: journal.revision, digest: journal.digest }, record.journal_version)
-          )
-        )
+        const unchangedRetiredCapture = () =>
+          current.work?.lease === null &&
+          current.work.execution.status === 'suspended' &&
+          sameJson(current.workVersion, record.work_version) &&
+          sameJson(current.ledgerVersion, record.ledger_version) &&
+          journal &&
+          sameJson({ revision: journal.revision, digest: journal.digest }, record.journal_version);
+
+        if (!unchangedRetiredCapture())
           throw new HostStateError('retired-source capture retry follows dependent Host or Journal write');
 
         return { snapshot: current, request_digest: requestDigest };
       }
 
-      const before = this.#read(input.identity),
-        work = before.work,
-        ledger = before.ledger;
+      const readSuspendedOwner = () => {
+        const before = this.#read(input.identity),
+          work = before.work,
+          ledger = before.ledger;
 
-      matchesExpected(before.workVersion, input.expectedWork);
-      matchesExpected(before.ledgerVersion, input.expectedLedger);
-      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
+        matchesExpected(before.workVersion, input.expectedWork);
+        matchesExpected(before.ledgerVersion, input.expectedLedger);
+        this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
 
-      if (!(work && ledger && work.execution.status === 'suspended' && work.lease === null))
-        throw new HostStateError('retired-source capture requires suspended Work with no lease');
+        if (!(work && ledger && work.execution.status === 'suspended' && work.lease === null))
+          throw new HostStateError('retired-source capture requires suspended Work with no lease');
 
-      const attempt = input.terminalEvidence.host_attempt_id,
-        retiredAttempt = work.execution.assignment_attempts.find((entry) => entry.attempt_id === attempt),
-        ticketId = retiredAttempt?.lease.ticket_id,
-        ticket = ledger.tickets.find((entry) => entry.ticket_id === ticketId),
-        claim = ledger.claims.find((entry) => entry.claim_id === input.retirementClaimId),
-        release = ledger.operations.find((entry) => entry.operation_id === input.retirementOperationId);
+        return { before, work, ledger };
+      };
 
-      if (
-        !(
-          retiredAttempt &&
+      const { before, work, ledger } = readSuspendedOwner();
+
+      const readRetiredOwner = () => {
+        const attempt = input.terminalEvidence.host_attempt_id,
+          retiredAttempt = work.execution.assignment_attempts.find((entry) => entry.attempt_id === attempt),
+          ticketId = retiredAttempt?.lease.ticket_id,
+          ticket = ledger.tickets.find((entry) => entry.ticket_id === ticketId),
+          claim = ledger.claims.find((entry) => entry.claim_id === input.retirementClaimId),
+          release = ledger.operations.find((entry) => entry.operation_id === input.retirementOperationId);
+
+        const retirementMismatch = 'exact original retired ticket, claim or release operation differs';
+
+        if (!retiredAttempt) throw new HostStateError(retirementMismatch);
+
+        const isUncertain = () =>
           retiredAttempt.status === 'uncertain' &&
           retiredAttempt.result === null &&
           retiredAttempt.result_digest === null &&
-          retiredAttempt.lease.thread_id === input.operatorHandle &&
-          ticket?.status === 'released' &&
+          retiredAttempt.lease.thread_id === input.operatorHandle;
+
+        requireState(isUncertain(), retirementMismatch);
+
+        if (!(ticket?.status === 'released')) throw new HostStateError(retirementMismatch);
+
+        const matchesRetiredLease = () =>
           ticket.work_id === input.identity.work_id &&
           ticket.thread_id === input.operatorHandle &&
           ticket.generation === retiredAttempt.lease.generation &&
           ticket.ticket_id === retiredAttempt.lease.ticket_id &&
-          ticket.claim_ids.includes(input.retirementClaimId) &&
-          claim?.ticket_id === ticket.ticket_id &&
+          ticket.claim_ids.includes(input.retirementClaimId);
+
+        requireState(matchesRetiredLease(), retirementMismatch);
+
+        if (!(claim?.ticket_id === ticket.ticket_id)) throw new HostStateError(retirementMismatch);
+
+        const matchesReleasedClaim = () =>
           claim.status === 'released' &&
           claim.thread_id === input.operatorHandle &&
-          claim.generation === ticket.generation &&
+          claim.generation === ticket.generation;
+
+        requireState(matchesReleasedClaim(), retirementMismatch);
+
+        const matchesReleaseOperation = () =>
           release?.kind === 'release' &&
           release.ticket_id === ticket.ticket_id &&
           release.work_id === ticket.work_id &&
@@ -23313,50 +23320,77 @@ export class HostStateStore {
           release.source_revision === ticket.source_revision &&
           Array.isArray(release.resources) &&
           sameCoordinationStrings(release.resources, ticket.exclusive_resources) &&
-          release.decided_by === input.operatorHandle
-        )
-      )
-        throw new HostStateError('exact original retired ticket, claim or release operation differs');
+          release.decided_by === input.operatorHandle;
+
+        requireState(matchesReleaseOperation(), retirementMismatch);
+
+        return { attempt, retiredAttempt, ticket, claim, release };
+      };
+
+      const { attempt, retiredAttempt, ticket, claim, release } = readRetiredOwner();
       const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
 
       if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
         throw new HostStateError('retired-source Journal CAS differs');
 
-      const state = parseMastraSessionLedgerState(row.value),
-        allItems = [...state.items, ...state.completed.flatMap((wave) => wave.items)],
-        item = allItems.find((entry) => entry.request.action_id === input.actionId),
-        reservation = item?.host_reservation,
-        authorization = reservation?.authorization,
-        started = reservation?.receipt.attempt;
+      const readPendingIssue = () => {
+        const state = parseMastraSessionLedgerState(row.value),
+          allItems = [...state.items, ...state.completed.flatMap((wave) => wave.items)],
+          item = allItems.find((entry) => entry.request.action_id === input.actionId),
+          reservation = item?.host_reservation,
+          authorization = reservation?.authorization,
+          started = reservation?.receipt.attempt;
 
-      if (
-        !(
+        const pendingMismatch = 'retired-source pending issue, protected reservation or scope differs';
+
+        const matchesRetiredSession = () =>
           state.schema === 'MastraSessionLedger/v1' &&
           state.work_id === input.identity.work_id &&
-          state.attempt === input.attempt &&
-          item?.issue_id === input.issueId &&
-          item.observation === null &&
-          reservation &&
+          state.attempt === input.attempt;
+
+        requireState(matchesRetiredSession(), pendingMismatch);
+
+        if (!(item?.issue_id === input.issueId && item.observation === null && reservation))
+          throw new HostStateError(pendingMismatch);
+
+        const isLocalSourceWrite = () =>
           reservation.approvalAction === 'source.write' &&
           reservation.invocation.profile.mutation_scope === 'repository_source' &&
-          reservation.invocation.profile.egress_policy === 'none' &&
-          started?.attempt_id === attempt &&
+          reservation.invocation.profile.egress_policy === 'none';
+
+        requireState(isLocalSourceWrite(), pendingMismatch);
+
+        if (!(started?.attempt_id === attempt)) throw new HostStateError(pendingMismatch);
+
+        const matchesStartedAttempt = () =>
           started.status === 'started' &&
           started.result === null &&
           started.result_digest === null &&
           started.lease.ticket_id === ticket.ticket_id &&
-          started.lease.thread_id === input.operatorHandle &&
+          started.lease.thread_id === input.operatorHandle;
+
+        requireState(matchesStartedAttempt(), pendingMismatch);
+
+        const matchesOriginalScope = () =>
           sameJson(reservation.invocation.workContext.binding, work.binding) &&
           reservation.request.workItemId === work.binding.lifecycle_work_id &&
           reservation.request.configDigest === work.binding.config_digest &&
           reservation.request.workflowId === work.binding.workflow_id &&
           item.request.config_digest === work.binding.config_digest &&
-          item.request.scope_digest === state.source_scope?.digest &&
+          item.request.scope_digest === state.source_scope?.digest;
+
+        requireState(matchesOriginalScope(), pendingMismatch);
+
+        const matchesNativeIssue = () =>
           input.nativeReadResult.issue.work_item_id === work.binding.lifecycle_work_id &&
           input.nativeReadResult.issue.attempt === input.attempt &&
           input.nativeReadResult.issue.stage_id === item.request.stage_id &&
           input.nativeReadResult.issue.scope_digest === item.request.scope_digest &&
-          state.source_scope?.digest === work.binding.work_source_revision &&
+          state.source_scope?.digest === work.binding.work_source_revision;
+
+        requireState(matchesNativeIssue(), pendingMismatch);
+
+        const otherAttemptsSettled = () =>
           allItems.every(
             (entry) =>
               entry === item ||
@@ -23368,53 +23402,68 @@ export class HostStateStore {
           ) &&
           work.execution.assignment_attempts.every(
             (entry) => entry.attempt_id === attempt || entry.status === 'completed' || entry.status === 'no_effect',
-          )
-        )
-      )
-        throw new HostStateError('retired-source pending issue, protected reservation or scope differs');
+          );
+
+        requireState(otherAttemptsSettled(), pendingMismatch);
+
+        return { state, item, authorization, started };
+      };
+
+      const { state, item, authorization, started } = readPendingIssue();
       const uncertain = { ...started!, status: 'uncertain' as const, result: null, result_digest: null };
       requireState(sameJson(retiredAttempt, uncertain), 'retired Host attempt differs from original started receipt');
 
-      const approval = authorization?.approval,
-        stored = approval && this.#governanceRead(approval.store_id, 'approval', canonicalJsonDigest(approval.binding));
+      const readUnknownApproval = () => {
+        const approval = authorization?.approval,
+          stored =
+            approval && this.#governanceRead(approval.store_id, 'approval', canonicalJsonDigest(approval.binding));
 
-      if (
-        !(
-          approval?.status === 'commit_unknown' &&
-          approval.attempt_id === attempt &&
-          stored &&
-          sameJson(stored.record, approval)
+        if (
+          !(
+            approval?.status === 'commit_unknown' &&
+            approval.attempt_id === attempt &&
+            stored &&
+            sameJson(stored.record, approval)
+          )
         )
-      )
-        throw new HostStateError('retired-source commit-unknown approval fence differs');
+          throw new HostStateError('retired-source commit-unknown approval fence differs');
+
+        return { approval, stored };
+      };
+
+      const { approval, stored } = readUnknownApproval();
 
       const original = state.source_scope!,
         paths = original.entries.map((entry) => entry.path),
         candidate = input.candidateSnapshot.entries,
         byCandidate = new Map(candidate.map((entry) => [entry.path, entry]));
 
-      requireState(
-        candidate.length === paths.length &&
-          byCandidate.size === paths.length &&
-          paths.every((value) => byCandidate.has(value)) &&
-          candidate.every(
-            (entry) => hashPattern.test(entry.sha256) && Number.isSafeInteger(entry.size) && entry.size >= 0,
-          ),
-        'retired-source candidate snapshot is incomplete',
-      );
+      const validateCandidate = () => {
+        requireState(
+          candidate.length === paths.length &&
+            byCandidate.size === paths.length &&
+            paths.every((value) => byCandidate.has(value)) &&
+            candidate.every(
+              (entry) => hashPattern.test(entry.sha256) && Number.isSafeInteger(entry.size) && entry.size >= 0,
+            ),
+          'retired-source candidate snapshot is incomplete',
+        );
+      };
+
+      validateCandidate();
 
       const originalPaths = [
           ...new Set(evidence.original_tool_records.flatMap((entry) => [...entry.changed_paths])),
         ].sort(),
+        overlaps = coordinationResourceOverlap(paths.map((value) => 'file:' + value)),
         later = evidence.later_grants,
-        overlap = (entry: CoordinationTicket) =>
-          entry.exclusive_resources.some((resource) => paths.some((value) => resource === 'file:' + value)),
+        overlap = (entry: CoordinationTicket) => entry.exclusive_resources.some(overlaps),
         releaseIndex = ledger.operations.findIndex((entry) => entry.operation_id === input.retirementOperationId),
         retiredClaimIndex = ledger.claims.findIndex((entry) => entry.claim_id === claim.claim_id),
         laterClaims = ledger.claims.filter(
           (entry, index) =>
             entry.ticket_id !== ticket.ticket_id &&
-            entry.resources.some((resource) => paths.some((value) => resource === 'file:' + value)) &&
+            entry.resources.some(overlaps) &&
             (index > retiredClaimIndex ||
               ledger.operations.some(
                 (operation, operationIndex) =>
@@ -23426,48 +23475,48 @@ export class HostStateStore {
         ),
         laterTickets = laterClaims.map((entry) => ledger.tickets.find((grant) => grant.ticket_id === entry.ticket_id)!);
 
-      requireState(
-        sameJson([...observation.changed_paths!].sort(), originalPaths) &&
-          releaseIndex >= 0 &&
-          retiredClaimIndex >= 0 &&
-          !ledger.tickets.some((entry) => overlap(entry) && ['active', 'ready_for_handoff'].includes(entry.status)) &&
-          !ledger.claims.some(
-            (entry) =>
-              entry.status === 'active' &&
-              entry.resources.some((resource) => paths.some((value) => resource === 'file:' + value)),
-          ) &&
-          laterClaims.every((entry, index) => {
-            const grant = laterTickets[index]!,
-              released = ledger.operations.findIndex((operation, operationIndex) => {
-                const operationResources: unknown = operation.resources;
+      const validateGrantHistory = () => {
+        requireState(
+          sameJson([...observation.changed_paths!].sort(), originalPaths) &&
+            releaseIndex >= 0 &&
+            retiredClaimIndex >= 0 &&
+            !ledger.tickets.some((entry) => overlap(entry) && ['active', 'ready_for_handoff'].includes(entry.status)) &&
+            !ledger.claims.some((entry) => entry.status === 'active' && entry.resources.some(overlaps)) &&
+            laterClaims.every((entry, index) => {
+              const grant = laterTickets[index]!,
+                released = ledger.operations.findIndex((operation, operationIndex) => {
+                  const operationResources: unknown = operation.resources;
 
-                return (
-                  operationIndex > releaseIndex &&
-                  operation.kind === 'release' &&
-                  operation.ticket_id === grant.ticket_id &&
-                  operation.work_id === grant.work_id &&
-                  operation.thread_id === grant.thread_id &&
-                  sameCoordinationStrings(
-                    isStringArray(operationResources) ? [...operationResources].sort() : [],
-                    [...grant.exclusive_resources].sort(),
-                  )
-                );
-              });
+                  return (
+                    operationIndex > releaseIndex &&
+                    operation.kind === 'release' &&
+                    operation.ticket_id === grant.ticket_id &&
+                    operation.work_id === grant.work_id &&
+                    operation.thread_id === grant.thread_id &&
+                    sameCoordinationStrings(
+                      isStringArray(operationResources) ? [...operationResources].sort() : [],
+                      [...grant.exclusive_resources].sort(),
+                    )
+                  );
+                });
 
-            return (
-              grant.status === 'released' &&
-              entry.status === 'released' &&
-              grant.claim_ids.includes(entry.claim_id) &&
-              released > releaseIndex
-            );
-          }) &&
-          sameJson(
-            later.map((entry) => ({ ticket_id: entry.ticket_id, claim_id: entry.claim_id })),
-            laterClaims.map((entry) => ({ ticket_id: entry.ticket_id, claim_id: entry.claim_id })),
-            coordinationComponentJson,
-          ),
-        'original writes, later grants or active Source ownership are incomplete',
-      );
+              return (
+                grant.status === 'released' &&
+                entry.status === 'released' &&
+                grant.claim_ids.includes(entry.claim_id) &&
+                released > releaseIndex
+              );
+            }) &&
+            sameJson(
+              later.map((entry) => ({ ticket_id: entry.ticket_id, claim_id: entry.claim_id })),
+              laterClaims.map((entry) => ({ ticket_id: entry.ticket_id, claim_id: entry.claim_id })),
+              coordinationComponentJson,
+            ),
+          'original writes, later grants or active Source ownership are incomplete',
+        );
+      };
+
+      validateGrantHistory();
       requireState(
         input.attributions.every(
           (entry) =>
@@ -23496,61 +23545,70 @@ export class HostStateStore {
         )
         .all(this.#workspaceId);
 
-      for (const grant of later) {
-        const claimRows: CoordinationClaim[] = ledger.claims.filter((entry) => entry.ticket_id === grant.ticket_id);
-        requireState(
-          claimRows.length === 1 &&
-            claimRows[0]!.claim_id === grant.claim_id &&
-            grant.actor_id.length > 0 &&
-            grant.action_id.length > 0 &&
-            grant.issue_id.length > 0 &&
-            grant.host_attempt_id.length > 0 &&
-            grant.evidence_ref.trim().length > 0 &&
-            Array.isArray(grant.changed_paths),
-          'later Source grant claim or terminal issue mapping differs',
-        );
+      const verifyLaterGrants = () => {
+        for (const grant of later) {
+          const claimRows: CoordinationClaim[] = ledger.claims.filter((entry) => entry.ticket_id === grant.ticket_id);
 
-        const journalRows: { payload: string; digest: string }[] = this.#database
-            .query<{ payload: string; digest: string }, [string, string]>(
-              'SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=?',
-            )
-            .all(this.#workspaceId, grant.work_id),
-          witnessed: MastraLedgerItem[] = journalRows.flatMap((entry) => {
-            const journal = parseMastraSessionLedgerState(JSON.parse(entry.payload));
-
-            if (canonicalJsonDigest(journal) !== entry.digest) return [];
-
-            return [...journal.items, ...journal.completed.flatMap((wave) => wave.items)].filter(
-              (candidate) =>
-                candidate.request.action_id === grant.action_id &&
-                candidate.issue_id === grant.issue_id &&
-                candidate.host_reservation?.receipt.attempt.attempt_id === grant.host_attempt_id &&
-                candidate.host_reservation.receipt.attempt.lease.ticket_id === grant.ticket_id &&
-                candidate.host_reservation.approvalAction === 'source.write' &&
-                candidate.observation?.agent_id === grant.actor_id &&
-                candidate.observation?.host_attempt_id === grant.host_attempt_id &&
-                ['reported_complete', 'reported_failed'].includes(candidate.observation.status) &&
-                sameJson([...candidate.observation.changed_paths!].sort(), [...grant.changed_paths].sort()) &&
-                candidate.observation.evidence_refs.includes(grant.evidence_ref),
+          const validateGrantIdentity = () => {
+            requireState(
+              claimRows.length === 1 &&
+                claimRows[0]!.claim_id === grant.claim_id &&
+                grant.actor_id.length > 0 &&
+                grant.action_id.length > 0 &&
+                grant.issue_id.length > 0 &&
+                grant.host_attempt_id.length > 0 &&
+                grant.evidence_ref.trim().length > 0 &&
+                Array.isArray(grant.changed_paths),
+              'later Source grant claim or terminal issue mapping differs',
             );
-          });
+          };
 
-        const matchingWork = allWork
-            .map((entry) => checkedWorkStatePayload(entry.payload))
-            .filter((entry) => entry.binding.lifecycle_work_id === grant.work_id),
-          completed: boolean =
-            witnessed.length === 1 &&
-            matchingWork.length === 1 &&
-            matchingWork[0]!.execution.assignment_attempts.some(
-              (entry) =>
-                entry.attempt_id === grant.host_attempt_id &&
-                entry.lease.ticket_id === grant.ticket_id &&
-                entry.status === 'completed' &&
-                canonicalJsonDigest(entry.result) === canonicalJsonDigest(witnessed[0]!.observation),
-            );
+          validateGrantIdentity();
 
-        requireState(completed, 'later Source grant lacks its exact terminal Host and Journal evidence');
-      }
+          const journalRows: { payload: string; digest: string }[] = this.#database
+              .query<{ payload: string; digest: string }, [string, string]>(
+                'SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=?',
+              )
+              .all(this.#workspaceId, grant.work_id),
+            witnessed: MastraLedgerItem[] = journalRows.flatMap((entry) => {
+              const journal = parseMastraSessionLedgerState(JSON.parse(entry.payload));
+
+              if (canonicalJsonDigest(journal) !== entry.digest) return [];
+
+              return [...journal.items, ...journal.completed.flatMap((wave) => wave.items)].filter(
+                (candidate) =>
+                  candidate.request.action_id === grant.action_id &&
+                  candidate.issue_id === grant.issue_id &&
+                  candidate.host_reservation?.receipt.attempt.attempt_id === grant.host_attempt_id &&
+                  candidate.host_reservation.receipt.attempt.lease.ticket_id === grant.ticket_id &&
+                  candidate.host_reservation.approvalAction === 'source.write' &&
+                  candidate.observation?.agent_id === grant.actor_id &&
+                  candidate.observation?.host_attempt_id === grant.host_attempt_id &&
+                  ['reported_complete', 'reported_failed'].includes(candidate.observation.status) &&
+                  sameJson([...candidate.observation.changed_paths!].sort(), [...grant.changed_paths].sort()) &&
+                  candidate.observation.evidence_refs.includes(grant.evidence_ref),
+              );
+            });
+
+          const matchingWork = allWork
+              .map((entry) => checkedWorkStatePayload(entry.payload))
+              .filter((entry) => entry.binding.lifecycle_work_id === grant.work_id),
+            completed: boolean =
+              witnessed.length === 1 &&
+              matchingWork.length === 1 &&
+              matchingWork[0]!.execution.assignment_attempts.some(
+                (entry) =>
+                  entry.attempt_id === grant.host_attempt_id &&
+                  entry.lease.ticket_id === grant.ticket_id &&
+                  entry.status === 'completed' &&
+                  canonicalJsonDigest(entry.result) === canonicalJsonDigest(witnessed[0]!.observation),
+              );
+
+          requireState(completed, 'later Source grant lacks its exact terminal Host and Journal evidence');
+        }
+      };
+
+      verifyLaterGrants();
 
       const overlappingIds = new Set(ledger.tickets.filter(overlap).map((entry) => entry.ticket_id));
       requireState(
@@ -24639,12 +24697,7 @@ export class HostStateStore {
       matchesExpected(before.ledgerVersion, request.expectedLedger);
       this.#assertNoOverlappingActiveSourceOwner(ledger, target);
       requireState(
-        !ledger.tickets.some(
-          (entry) =>
-            entry.status === 'queued' &&
-            entry.sequence < target.sequence &&
-            entry.exclusive_resources.some((resource) => target.exclusive_resources.includes(resource)),
-        ),
+        !earlierQueuedResource(ledger, target.sequence, coordinationResourceOverlap(target.exclusive_resources)),
         'earlier FIFO Source owner is waiting for the resource',
       );
 
@@ -24742,12 +24795,13 @@ export class HostStateStore {
 
   #assertNoOverlappingActiveSourceOwner(ledger: CoordinationLedger, target: CoordinationTicket): void {
     const resources = target.exclusive_resources.filter((resource) => resource.startsWith('file:'));
+    const overlaps = coordinationResourceOverlap(resources);
     requireState(
       !ledger.tickets.some(
         (ticket) =>
           ticket.ticket_id !== target.ticket_id &&
           ['active', 'ready_for_handoff'].includes(ticket.status) &&
-          ticket.active_resources.some((resource) => resources.includes(resource)),
+          ticket.active_resources.some(overlaps),
       ),
       'another active Source owner overlaps the retired resource',
     );
@@ -24959,43 +25013,58 @@ export class HostStateStore {
       this.#assertReconciliationWritesAllowed();
       this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration);
 
-      const before = this.#read(request.identity),
-        priorWork = before.work,
-        priorLedger = before.ledger;
+      const readRecoveryOwner = () => {
+        const before = this.#read(request.identity),
+          priorWork = before.work,
+          priorLedger = before.ledger;
 
-      if (!(priorWork && priorLedger && priorWork.execution.status === 'active' && priorWork.lease))
-        throw new HostStateError('completed Source report recovery requires the original active Work and Source lease');
-      matchesExpected(before.workVersion, request.expectedWork);
-      matchesExpected(before.ledgerVersion, request.expectedLedger);
-      requireState(
-        priorWork.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
-          priorWork.binding.runtime_source_revision === request.oldRuntimeCodeDigest &&
-          priorWork.lifecycle.config_binding.runtime_code_digest === request.oldRuntimeCodeDigest,
-        'completed Source report recovery old/current runtime binding differs',
-      );
+        if (!(priorWork && priorLedger && priorWork.execution.status === 'active' && priorWork.lease))
+          throw new HostStateError(
+            'completed Source report recovery requires the original active Work and Source lease',
+          );
+        matchesExpected(before.workVersion, request.expectedWork);
+        matchesExpected(before.ledgerVersion, request.expectedLedger);
+        requireState(
+          priorWork.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
+            priorWork.binding.runtime_source_revision === request.oldRuntimeCodeDigest &&
+            priorWork.lifecycle.config_binding.runtime_code_digest === request.oldRuntimeCodeDigest,
+          'completed Source report recovery old/current runtime binding differs',
+        );
+        const originalLease = priorWork.lease;
 
-      const journalRow = readWorkspaceMastraSqlRow(
-        this.#database,
-        this.#workspaceId,
-        request.identity.work_id,
-        request.attempt,
-      );
+        return { before, priorWork, priorLedger, originalLease };
+      };
 
-      requireState(
-        journalRow !== null &&
-          journalRow.revision === request.expectedJournal.revision &&
-          journalRow.digest === request.expectedJournal.digest,
-        'completed Source report recovery Journal CAS is stale or corrupt',
-      );
-      const priorJournal = parseMastraSessionLedgerState(journalRow.value);
-      requireState(
-        priorJournal.schema === 'MastraSessionLedger/v1' &&
-          priorJournal.workspace_id === this.#workspaceId &&
-          priorJournal.work_id === request.identity.work_id &&
-          priorJournal.attempt === request.attempt &&
-          priorJournal.run_id === priorWork.execution.run_id,
-        'completed Source report recovery Journal identity differs',
-      );
+      const { before, priorWork, priorLedger, originalLease } = readRecoveryOwner();
+
+      const readOriginalJournal = () => {
+        const journalRow = readWorkspaceMastraSqlRow(
+          this.#database,
+          this.#workspaceId,
+          request.identity.work_id,
+          request.attempt,
+        );
+
+        requireState(
+          journalRow !== null &&
+            journalRow.revision === request.expectedJournal.revision &&
+            journalRow.digest === request.expectedJournal.digest,
+          'completed Source report recovery Journal CAS is stale or corrupt',
+        );
+        const priorJournal = parseMastraSessionLedgerState(journalRow.value);
+        requireState(
+          priorJournal.schema === 'MastraSessionLedger/v1' &&
+            priorJournal.workspace_id === this.#workspaceId &&
+            priorJournal.work_id === request.identity.work_id &&
+            priorJournal.attempt === request.attempt &&
+            priorJournal.run_id === priorWork.execution.run_id,
+          'completed Source report recovery Journal identity differs',
+        );
+
+        return priorJournal;
+      };
+
+      const priorJournal = readOriginalJournal();
 
       const priorItems = [...priorJournal.items, ...priorJournal.completed.flatMap((wave) => wave.items)],
         itemMatches = priorItems.filter(
@@ -25007,33 +25076,53 @@ export class HostStateStore {
         'completed Source report recovery original action is missing or ambiguous',
       );
 
-      const originalItem = itemMatches[0]!,
-        reservation = originalItem.host_reservation,
-        approvalAuthorization = reservation?.authorization,
-        ticket = priorLedger.tickets.find((entry) => entry.ticket_id === priorWork.lease!.ticket_id),
-        activeClaims = priorLedger.claims.filter(
-          (entry) => entry.ticket_id === priorWork.lease!.ticket_id && entry.status === 'active',
+      const readRecoveryReservation = () => {
+        const originalItem = itemMatches[0]!,
+          reservation = originalItem.host_reservation,
+          approvalAuthorization = reservation?.authorization,
+          ticket = priorLedger.tickets.find((entry) => entry.ticket_id === originalLease.ticket_id),
+          activeClaims = priorLedger.claims.filter(
+            (entry) => entry.ticket_id === originalLease.ticket_id && entry.status === 'active',
+          );
+
+        const reservationMismatch =
+          'completed Source report recovery reservation, started attempt, or original Source authorization differs';
+
+        requireState(
+          originalItem.observation === null &&
+            originalItem.issue_id === request.issueId &&
+            reservation !== undefined &&
+            reservation.approvalAction === 'source.write' &&
+            reservation.authorization !== null,
+          reservationMismatch,
         );
 
-      requireState(
-        originalItem.observation === null &&
-          originalItem.issue_id === request.issueId &&
-          reservation !== undefined &&
-          reservation.approvalAction === 'source.write' &&
-          reservation.authorization !== null &&
+        const matchesStartedReceipt = () =>
           reservation.receipt.attempt.attempt_id === request.hostAttemptId &&
           sameJson(reservation.receipt.identity, request.identity) &&
           reservation.receipt.attempt.status === 'started' &&
           reservation.receipt.attempt.result === null &&
-          reservation.receipt.attempt.result_digest === null &&
+          reservation.receipt.attempt.result_digest === null;
+
+        requireState(matchesStartedReceipt(), reservationMismatch);
+
+        const matchesReceiptLease = () =>
           reservation.receipt.attempt.lease.generation === request.leaseGeneration &&
-          reservation.receipt.attempt.lease.ticket_id === priorWork.lease.ticket_id &&
-          reservation.receipt.attempt.lease.thread_id === priorWork.lease.thread_id &&
+          reservation.receipt.attempt.lease.ticket_id === originalLease.ticket_id &&
+          reservation.receipt.attempt.lease.thread_id === originalLease.thread_id;
+
+        requireState(matchesReceiptLease(), reservationMismatch);
+
+        const matchesReservationRequest = () =>
           originalItem.request.stage_id === reservation.request.stageId &&
           originalItem.request.assignment_index === reservation.request.assignmentIndex &&
           originalItem.request.scope_digest === request.originalSourceScopeDigest &&
           reservation.request.configDigest === priorWork.binding.config_digest &&
-          request.sourceReservationDigest === canonicalJsonDigest(reservation) &&
+          request.sourceReservationDigest === canonicalJsonDigest(reservation);
+
+        requireState(matchesReservationRequest(), reservationMismatch);
+
+        const matchesSourceApproval = () =>
           priorWork.lifecycle.references.filter(
             (reference) =>
               reference.kind === 'execution_approval' &&
@@ -25043,39 +25132,62 @@ export class HostStateStore {
               reference.sha256 === request.originalSourceAuthorizationDigest,
           ).length === 1 &&
           priorJournal.source_scope?.digest === request.originalSourceScopeDigest &&
-          priorWork.binding.work_source_revision === request.originalSourceScopeDigest,
-        'completed Source report recovery reservation, started attempt, or original Source authorization differs',
-      );
+          priorWork.binding.work_source_revision === request.originalSourceScopeDigest;
 
-      const priorAttempt = priorWork.execution.assignment_attempts.find(
-          (attempt) => attempt.attempt_id === request.hostAttemptId,
-        ),
-        nextItems = [...request.nextJournal.items, ...request.nextJournal.completed.flatMap((wave) => wave.items)],
-        nextMatches = nextItems.filter(
-          (item) => item.request.action_id === request.actionId && item.issue_id === request.issueId,
+        requireState(matchesSourceApproval(), reservationMismatch);
+
+        const sourceAuthorization = reservation.authorization;
+
+        return { originalItem, reservation, approvalAuthorization, sourceAuthorization, ticket, activeClaims };
+      };
+
+      const { originalItem, reservation, approvalAuthorization, sourceAuthorization, ticket, activeClaims } =
+        readRecoveryReservation();
+
+      const readReportedAttempt = () => {
+        const priorAttempt = priorWork.execution.assignment_attempts.find(
+            (attempt) => attempt.attempt_id === request.hostAttemptId,
+          ),
+          nextItems = [...request.nextJournal.items, ...request.nextJournal.completed.flatMap((wave) => wave.items)],
+          nextMatches = nextItems.filter(
+            (item) => item.request.action_id === request.actionId && item.issue_id === request.issueId,
+          );
+
+        requireState(
+          priorAttempt !== undefined &&
+            priorAttempt.status === 'started' &&
+            priorAttempt.result === null &&
+            priorAttempt.result_digest === null &&
+            sameJson(priorAttempt, reservation.receipt.attempt) &&
+            nextMatches.length === 1,
+          'completed Source report recovery prior Host attempt is not the exact started/null reservation attempt',
         );
 
-      requireState(
-        priorAttempt !== undefined &&
-          priorAttempt.status === 'started' &&
-          priorAttempt.result === null &&
-          priorAttempt.result_digest === null &&
-          sameJson(priorAttempt, reservation.receipt.attempt) &&
-          nextMatches.length === 1,
-        'completed Source report recovery prior Host attempt is not the exact started/null reservation attempt',
-      );
+        return nextMatches;
+      };
 
-      const reportItem = nextMatches[0]!,
-        observation = reportItem.observation;
+      const nextMatches = readReportedAttempt();
 
-      requireState(
-        reportItem.request.action_id === request.actionId &&
+      const readReportedObservation = () => {
+        const reportItem = nextMatches[0]!,
+          observation = reportItem.observation;
+
+        const reportMismatch = 'completed Source report recovery exact reported-complete Journal body differs';
+
+        const matchesOriginalItem = () =>
+          reportItem.request.action_id === request.actionId &&
           reportItem.request.stage_id === originalItem.request.stage_id &&
           reportItem.request.assignment_index === originalItem.request.assignment_index &&
           sameJson(reportItem.request, originalItem.request) &&
-          sameJson(reportItem.host_reservation, reservation) &&
-          observation?.schema === 'VidaSessionObservation/v1' &&
-          observation.status === 'reported_complete' &&
+          sameJson(reportItem.host_reservation, reservation);
+
+        requireState(matchesOriginalItem(), reportMismatch);
+        requireState(
+          observation?.schema === 'VidaSessionObservation/v1' && observation.status === 'reported_complete',
+          reportMismatch,
+        );
+
+        const matchesReportEvidence = () =>
           observation.action_id === request.actionId &&
           observation.issue_id === request.issueId &&
           observation.host_attempt_id === request.hostAttemptId &&
@@ -25083,12 +25195,19 @@ export class HostStateStore {
           observation.output_digest === canonicalJsonDigest(observation.summary) &&
           Array.isArray(observation.changed_paths) &&
           sameJson([...observation.changed_paths!].sort(), request.reportSourcePaths) &&
-          request.reportDigest === canonicalJsonDigest(observation) &&
+          request.reportDigest === canonicalJsonDigest(observation);
+
+        requireState(matchesReportEvidence(), reportMismatch);
+        requireState(
           priorJournal.source_scope !== undefined &&
-          priorJournal.source_scope !== null &&
-          request.nextJournal.source_scope !== undefined &&
-          request.nextJournal.source_scope !== null &&
-          request.nextJournal.source_scope.digest === request.evolvedJournalSourceScopeDigest &&
+            priorJournal.source_scope !== null &&
+            request.nextJournal.source_scope !== undefined &&
+            request.nextJournal.source_scope !== null &&
+            request.nextJournal.source_scope.digest === request.evolvedJournalSourceScopeDigest,
+          reportMismatch,
+        );
+
+        const matchesJournalTransition = () =>
           sameJson(request.nextJournal, {
             ...priorJournal,
             source_scope: request.nextJournal.source_scope,
@@ -25101,49 +25220,63 @@ export class HostStateStore {
                 item.request.action_id === request.actionId ? { ...item, observation } : item,
               ),
             })),
-          }),
-        'completed Source report recovery exact reported-complete Journal body differs',
-      );
+          });
 
-      const sourceChanges = compareScopedSourceSnapshots(priorJournal.source_scope!, request.nextJournal.source_scope!),
-        actualChangedPaths = sourceChanges.map((entry) => entry.path).sort();
+        requireState(matchesJournalTransition(), reportMismatch);
 
-      requireState(
-        actualChangedPaths.length > 0 &&
-          sameJson(actualChangedPaths, request.changedPaths) &&
-          request.changedPaths.every(
-            (file) =>
-              priorWork.binding.implementation_paths.includes(file) &&
-              ticket?.exclusive_resources.includes('file:' + file),
+        return observation;
+      };
+
+      const observation = readReportedObservation();
+
+      const validateSourceChanges = () => {
+        const sourceChanges = compareScopedSourceSnapshots(
+            priorJournal.source_scope!,
+            request.nextJournal.source_scope!,
           ),
-        'completed Source report recovery source-scope diff differs from original ownership',
-      );
-      requireState(
-        ticket?.status === 'active' &&
-          ticket.thread_id === priorWork.lease.thread_id &&
-          ticket.generation === request.leaseGeneration &&
-          ticket.ticket_id === priorWork.lease.ticket_id &&
-          ticket.expires_at !== null &&
-          timestamp(ticket.expires_at) <= Date.now() &&
-          ticket.exclusive_resources.some((resource) => resource.startsWith('file:')) &&
-          ticket.active_resources.some((resource) => resource.startsWith('file:')) &&
-          activeClaims.length === 1 &&
-          activeClaims[0]!.claim_id === ticket.claim_ids[0] &&
-          activeClaims[0]!.thread_id === ticket.thread_id &&
-          activeClaims[0]!.generation === request.leaseGeneration &&
-          activeClaims[0]!.lease_expires_at === ticket.expires_at &&
-          timestamp(activeClaims[0]!.lease_expires_at) <= Date.now() &&
-          sameCoordinationStrings(activeClaims[0]!.resources, ticket.active_resources),
-        'completed Source report recovery original Source ticket or claim differs',
-      );
+          actualChangedPaths = sourceChanges.map((entry) => entry.path).sort();
+
+        requireState(
+          actualChangedPaths.length > 0 &&
+            sameJson(actualChangedPaths, request.changedPaths) &&
+            request.changedPaths.every(
+              (file) =>
+                priorWork.binding.implementation_paths.includes(file) &&
+                ticket?.exclusive_resources.includes('file:' + file),
+            ),
+          'completed Source report recovery source-scope diff differs from original ownership',
+        );
+      };
+
+      validateSourceChanges();
+      const leaseMismatch = 'completed Source report recovery original Source ticket or claim differs';
+      requireState(ticket?.status === 'active', leaseMismatch);
+
+      const matchesExpiredTicket = () =>
+        ticket.thread_id === originalLease.thread_id &&
+        ticket.generation === request.leaseGeneration &&
+        ticket.ticket_id === originalLease.ticket_id &&
+        ticket.expires_at !== null &&
+        timestamp(ticket.expires_at) <= Date.now() &&
+        ticket.exclusive_resources.some((resource) => resource.startsWith('file:')) &&
+        ticket.active_resources.some((resource) => resource.startsWith('file:'));
+
+      requireState(matchesExpiredTicket(), leaseMismatch);
+
+      const matchesExpiredClaim = () =>
+        activeClaims.length === 1 &&
+        activeClaims[0]!.claim_id === ticket.claim_ids[0] &&
+        activeClaims[0]!.thread_id === ticket.thread_id &&
+        activeClaims[0]!.generation === request.leaseGeneration &&
+        activeClaims[0]!.lease_expires_at === ticket.expires_at &&
+        timestamp(activeClaims[0]!.lease_expires_at) <= Date.now() &&
+        sameCoordinationStrings(activeClaims[0]!.resources, ticket.active_resources);
+
+      requireState(matchesExpiredClaim(), leaseMismatch);
+
       this.#assertNoOverlappingActiveSourceOwner(priorLedger, ticket!);
       requireState(
-        !priorLedger.tickets.some(
-          (entry) =>
-            entry.status === 'queued' &&
-            entry.sequence < ticket!.sequence &&
-            entry.exclusive_resources.some((resource) => ticket!.exclusive_resources.includes(resource)),
-        ),
+        !earlierQueuedResource(priorLedger, ticket!.sequence, coordinationResourceOverlap(ticket!.exclusive_resources)),
         'completed Source report recovery is behind an earlier FIFO Source owner',
       );
       requireState(
@@ -25154,32 +25287,43 @@ export class HostStateStore {
         'completed Source report recovery has another started or unknown Host effect',
       );
       const { stored, approval } = this.#storedWorkflowApproval(approvalAuthorization!, 'commit_unknown');
-      requireState(
-        approval.attempt_id === request.hostAttemptId &&
-          approval.status === 'commit_unknown' &&
-          reservation.authorization.approval?.status === 'commit_unknown',
-        'completed Source report recovery Source-write approval is not commit_unknown',
-      );
 
-      const initialReceipt = this.#readInitialSourceContinuationReceipt(request.identity, request.attempt),
-        frontierReceipt = initialReceipt
-          ? this.#readInitialSourceFrontierCodeRebindReceipt(
-              request.identity,
-              request.attempt,
-              initialReceipt.continuation_id,
-            )
-          : null;
+      const validateUnknownApproval = () => {
+        requireState(
+          approval.attempt_id === request.hostAttemptId &&
+            approval.status === 'commit_unknown' &&
+            sourceAuthorization.approval?.status === 'commit_unknown',
+          'completed Source report recovery Source-write approval is not commit_unknown',
+        );
+      };
 
-      requireState(
-        initialReceipt !== null &&
-          initialReceipt.continuation_id === request.initialContinuationId &&
-          initialReceipt.request_digest === request.initialContinuationRequestDigest &&
-          initialReceipt.request.sourceAuthorizationSha256 === request.originalSourceAuthorizationDigest &&
-          (frontierReceipt?.original_receipt_id ?? null) === request.frontierReceiptId &&
-          (frontierReceipt ? canonicalJsonDigest(frontierReceipt.record.request) : null) ===
-            request.frontierRequestDigest,
-        'completed Source report recovery initial/frontier ancestry differs',
-      );
+      validateUnknownApproval();
+
+      const readRecoveryAncestry = () => {
+        const initialReceipt = this.#readInitialSourceContinuationReceipt(request.identity, request.attempt),
+          frontierReceipt = initialReceipt
+            ? this.#readInitialSourceFrontierCodeRebindReceipt(
+                request.identity,
+                request.attempt,
+                initialReceipt.continuation_id,
+              )
+            : null;
+
+        requireState(
+          initialReceipt !== null &&
+            initialReceipt.continuation_id === request.initialContinuationId &&
+            initialReceipt.request_digest === request.initialContinuationRequestDigest &&
+            initialReceipt.request.sourceAuthorizationSha256 === request.originalSourceAuthorizationDigest &&
+            (frontierReceipt?.original_receipt_id ?? null) === request.frontierReceiptId &&
+            (frontierReceipt ? canonicalJsonDigest(frontierReceipt.record.request) : null) ===
+              request.frontierRequestDigest,
+          'completed Source report recovery initial/frontier ancestry differs',
+        );
+
+        return { initialReceipt, frontierReceipt };
+      };
+
+      const { initialReceipt, frontierReceipt } = readRecoveryAncestry();
 
       const state: CompletedSourceReportRecoveryState = {
         host: before,
@@ -25236,23 +25380,23 @@ export class HostStateStore {
 
       const verifiedCurrent = verifyAndBind();
 
-      const completedReceipt = this.#finishAttemptInTransaction(
-          reservation.authorization.receipt,
-          'completed',
-          observation,
-        ),
+      const completedReceipt = this.#finishAttemptInTransaction(sourceAuthorization.receipt, 'completed', observation),
         staged = this.#read(request.identity),
         completedAttempt = staged.work?.execution.assignment_attempts.find(
           (attempt) => attempt.attempt_id === request.hostAttemptId,
         );
 
-      requireState(
-        completedReceipt.attempt.status === 'completed' &&
-          completedAttempt?.status === 'completed' &&
-          sameJson(completedAttempt.result, observation) &&
-          completedAttempt.result_digest === request.reportDigest,
-        'completed Source report recovery Host attempt result differs from retained report',
-      );
+      const validateCompletedAttempt = () => {
+        requireState(
+          completedReceipt.attempt.status === 'completed' &&
+            completedAttempt?.status === 'completed' &&
+            sameJson(completedAttempt.result, observation) &&
+            completedAttempt.result_digest === request.reportDigest,
+          'completed Source report recovery Host attempt result differs from retained report',
+        );
+      };
+
+      validateCompletedAttempt();
 
       const appliedApproval: WorkflowApprovalConsumptionRecord = {
         ...approval,
@@ -25385,13 +25529,17 @@ export class HostStateStore {
         request.attempt,
       );
 
-      requireState(
-        sameJson(after.work, nextWork) &&
-          sameJson(after.ledgerVersion, receipt.ledger_version) &&
-          committedJournal !== null &&
-          sameJson({ revision: committedJournal.revision, digest: committedJournal.digest }, receipt.journal_version),
-        'completed Source report recovery successor afterimage differs',
-      );
+      const validateRecoveryCommit = () => {
+        requireState(
+          sameJson(after.work, nextWork) &&
+            sameJson(after.ledgerVersion, receipt.ledger_version) &&
+            committedJournal !== null &&
+            sameJson({ revision: committedJournal.revision, digest: committedJournal.digest }, receipt.journal_version),
+          'completed Source report recovery successor afterimage differs',
+        );
+      };
+
+      validateRecoveryCommit();
 
       return snapshotCompletedSourceReportRecoveryReceipt(receipt);
     }).immediate();
@@ -25471,12 +25619,11 @@ export class HostStateStore {
     this.#assertNoOverlappingActiveSourceOwner(priorLedger, ticket);
     // Ledger validation already rejects overlapping active claims.
     requireState(
-      !priorLedger.tickets.some(
-        (entry) =>
-          entry.ticket_id !== ticket.ticket_id &&
-          ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(entry.status) &&
-          entry.sequence < ticket.sequence &&
-          entry.exclusive_resources.some((resource) => ticket.exclusive_resources.includes(resource)),
+      !competingCorrectionTicket(
+        priorLedger,
+        new Set(ticket.exclusive_resources.map(coordinationResourceKey)),
+        ticket.ticket_id,
+        ticket.sequence,
       ),
       'expired issued Source report recovery has an earlier FIFO owner or a foreign active claim',
     );
@@ -25816,107 +25963,132 @@ export class HostStateStore {
           current = this.#read(input.identity),
           journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
 
-        requireState(
-          canonicalJsonDigest(receipt) === existing.digest &&
-            receipt.request_digest === requestDigest &&
-            receipt.identity.work_id === input.identity.work_id &&
-            receipt.action_id === input.actionId &&
-            receipt.issue_id === input.issueId,
-          'historical synthesis custody exact retry differs',
-        );
-        const expectedMaintenanceGeneration = receipt.request.expected_maintenance_generation;
-        requireState(
-          isNumberValue(expectedMaintenanceGeneration) &&
-            Number.isSafeInteger(expectedMaintenanceGeneration) &&
-            expectedMaintenanceGeneration >= 0,
-          'historical synthesis custody retry maintenance generation invalid',
-        );
-        this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+        const validateSynthesisRetry = () => {
+          requireState(
+            canonicalJsonDigest(receipt) === existing.digest &&
+              receipt.request_digest === requestDigest &&
+              receipt.identity.work_id === input.identity.work_id &&
+              receipt.action_id === input.actionId &&
+              receipt.issue_id === input.issueId,
+            'historical synthesis custody exact retry differs',
+          );
+          const expectedMaintenanceGeneration = receipt.request.expected_maintenance_generation;
+          requireState(
+            isNumberValue(expectedMaintenanceGeneration) &&
+              Number.isSafeInteger(expectedMaintenanceGeneration) &&
+              expectedMaintenanceGeneration >= 0,
+            'historical synthesis custody retry maintenance generation invalid',
+          );
+          this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+        };
 
-        if (
-          !(
-            current.work?.lease === null &&
-            current.work.execution.status === 'suspended' &&
-            sameJson(current.workVersion, receipt.work_version) &&
-            sameJson(current.ledgerVersion, receipt.ledger_version) &&
-            journal &&
-            sameJson({ revision: journal.revision, digest: journal.digest }, receipt.journal_version)
-          )
-        )
+        validateSynthesisRetry();
+
+        const unchangedSynthesisCapture = () =>
+          current.work?.lease === null &&
+          current.work.execution.status === 'suspended' &&
+          sameJson(current.workVersion, receipt.work_version) &&
+          sameJson(current.ledgerVersion, receipt.ledger_version) &&
+          journal &&
+          sameJson({ revision: journal.revision, digest: journal.digest }, receipt.journal_version);
+
+        if (!unchangedSynthesisCapture())
           throw new HostStateError('historical synthesis custody retry follows dependent Host or Journal write');
 
         return { snapshot: current, request_digest: requestDigest, receipt: snapshot(receipt) };
       }
 
-      const before = this.#read(input.identity),
-        work = before.work,
-        ledger = before.ledger;
+      const readSynthesisOwner = () => {
+        const before = this.#read(input.identity),
+          work = before.work,
+          ledger = before.ledger;
 
-      matchesExpected(before.workVersion, input.expectedWork);
-      matchesExpected(before.ledgerVersion, input.expectedLedger);
-      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
+        matchesExpected(before.workVersion, input.expectedWork);
+        matchesExpected(before.ledgerVersion, input.expectedLedger);
+        this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
 
-      const nextWork = input.nextWork,
-        nextLedger = input.nextLedger;
+        const nextWork = input.nextWork,
+          nextLedger = input.nextLedger;
 
-      requireState(
-        nextWork !== undefined && nextWork !== null && nextLedger !== undefined && nextLedger !== null,
-        'historical synthesis custody requires one exact active original owner release',
-      );
+        requireState(
+          nextWork !== undefined && nextWork !== null && nextLedger !== undefined && nextLedger !== null,
+          'historical synthesis custody requires one exact active original owner release',
+        );
 
-      if (
-        !(
-          work &&
-          ledger &&
-          work.execution.status === 'active' &&
-          work.lease?.thread_id === input.nativeSessionHandle &&
-          work.lease.generation > 0 &&
+        const ownerMismatch = 'historical synthesis custody requires one exact active original owner release';
+
+        if (
+          !(
+            work &&
+            ledger &&
+            work.execution.status === 'active' &&
+            work.lease?.thread_id === input.nativeSessionHandle &&
+            work.lease.generation > 0
+          )
+        )
+          throw new HostStateError(ownerMismatch);
+
+        const matchesSuspension = () =>
           nextWork.lease === null &&
           nextWork.execution.status === 'suspended' &&
           nextWork.revision === work.revision + 1 &&
           nextLedger.revision === ledger.revision + 1 &&
           sameJson(nextWork.binding, work.binding) &&
           sameJson(nextWork.execution.assignment_attempts, work.execution.assignment_attempts) &&
-          sameJson(nextWork.artifacts, work.artifacts)
-        )
-      )
-        throw new HostStateError('historical synthesis custody requires one exact active original owner release');
+          sameJson(nextWork.artifacts, work.artifacts);
 
-      const ticket = ledger.tickets.find((entry) => entry.ticket_id === work.lease!.ticket_id),
+        requireState(matchesSuspension(), ownerMismatch);
+
+        const originalLease = work.lease;
+
+        return { work, ledger, nextWork, nextLedger, originalLease };
+      };
+
+      const { work, ledger, nextWork, nextLedger, originalLease } = readSynthesisOwner();
+
+      const ticket = ledger.tickets.find((entry) => entry.ticket_id === originalLease.ticket_id),
         activeClaims = ledger.claims.filter(
-          (entry) => entry.ticket_id === work.lease!.ticket_id && entry.status === 'active',
+          (entry) => entry.ticket_id === originalLease.ticket_id && entry.status === 'active',
         ),
-        resources = [...(ticket?.exclusive_resources ?? [])].sort();
+        resources = [...(ticket?.exclusive_resources ?? [])].sort(),
+        overlaps = coordinationResourceOverlap(resources);
 
-      requireState(
-        ticket?.status === 'active' &&
-          ticket.thread_id === input.nativeSessionHandle &&
-          ticket.work_id === input.identity.work_id &&
-          ticket.generation === work.lease.generation &&
-          activeClaims.length === 1 &&
-          activeClaims[0]!.thread_id === input.nativeSessionHandle &&
-          activeClaims[0]!.work_id === input.identity.work_id &&
-          activeClaims[0]!.generation === work.lease.generation &&
-          sameCoordinationStrings([...activeClaims[0]!.resources].sort(), resources) &&
-          resources.length > 0 &&
-          !ledger.tickets.some(
-            (other) =>
-              other.ticket_id !== ticket.ticket_id &&
-              !(
-                other.status === 'queued' &&
-                other.work_id === input.identity.work_id &&
-                other.thread_id === input.nativeSessionHandle &&
-                other.generation === work.lease!.generation &&
-                other.repository_id === input.identity.repository_id &&
-                sameCoordinationStrings(other.project_ids, input.identity.project_ids) &&
-                other.integrations_digest === input.identity.integrations_digest &&
-                other.source_revision === work.binding.work_source_revision
-              ) &&
-              ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(other.status) &&
-              other.exclusive_resources.some((resource) => resources.includes(resource)),
-          ),
-        'historical synthesis custody owner, claim or FIFO release differs',
-      );
+      const sameQueuedOwner = (other: CoordinationTicket) =>
+        other.status === 'queued' &&
+        other.work_id === input.identity.work_id &&
+        other.thread_id === input.nativeSessionHandle &&
+        other.generation === originalLease.generation &&
+        other.repository_id === input.identity.repository_id &&
+        sameCoordinationStrings(other.project_ids, input.identity.project_ids) &&
+        other.integrations_digest === input.identity.integrations_digest &&
+        other.source_revision === work.binding.work_source_revision;
+
+      const custodyMismatch = 'historical synthesis custody owner, claim or FIFO release differs';
+      requireState(ticket?.status === 'active', custodyMismatch);
+
+      const matchesActiveCustody = () =>
+        ticket.thread_id === input.nativeSessionHandle &&
+        ticket.work_id === input.identity.work_id &&
+        ticket.generation === originalLease.generation &&
+        activeClaims.length === 1 &&
+        activeClaims[0]!.thread_id === input.nativeSessionHandle &&
+        activeClaims[0]!.work_id === input.identity.work_id &&
+        activeClaims[0]!.generation === originalLease.generation &&
+        sameCoordinationStrings([...activeClaims[0]!.resources].sort(), resources) &&
+        resources.length > 0;
+
+      requireState(matchesActiveCustody(), custodyMismatch);
+
+      const hasExclusiveCustody = () =>
+        !ledger.tickets.some(
+          (other) =>
+            other.ticket_id !== ticket.ticket_id &&
+            !sameQueuedOwner(other) &&
+            ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(other.status) &&
+            other.exclusive_resources.some(overlaps),
+        );
+
+      requireState(hasExclusiveCustody(), custodyMismatch);
 
       const releasedTicket = nextLedger.tickets.find((entry) => entry.ticket_id === ticket.ticket_id),
         releasedClaim = nextLedger.claims.find((entry) => entry.claim_id === activeClaims[0]!.claim_id),
@@ -25938,63 +26110,87 @@ export class HostStateStore {
         operations: releaseOperation ? [...ledger.operations, releaseOperation] : ledger.operations,
       };
 
-      requireState(
+      const releaseMismatch = 'historical synthesis custody release operation is incomplete';
+
+      const matchesReleasedLedger = () =>
         releasedTicket?.status === 'released' &&
-          releasedTicket.expires_at === null &&
-          releasedClaim?.status === 'released' &&
-          isStringValue(releasedClaim.renewed_at) &&
-          Number.isFinite(Date.parse(releasedClaim.renewed_at)) &&
-          nextLedger.operations.length === ledger.operations.length + 1 &&
-          coordinationLedgerDigest(nextLedger) === coordinationLedgerDigest(expectedNextLedger) &&
-          releaseOperation !== undefined &&
+        releasedTicket.expires_at === null &&
+        releasedClaim?.status === 'released' &&
+        isStringValue(releasedClaim.renewed_at) &&
+        Number.isFinite(Date.parse(releasedClaim.renewed_at)) &&
+        nextLedger.operations.length === ledger.operations.length + 1 &&
+        coordinationLedgerDigest(nextLedger) === coordinationLedgerDigest(expectedNextLedger);
+
+      requireState(matchesReleasedLedger(), releaseMismatch);
+      requireState(
+        releaseOperation !== undefined &&
           releaseOperation.schema === 'CoordinationOperation/v1' &&
           isStringValue(releaseOperation.operation_id) &&
-          isStringValue(releaseOperation.created_at) &&
-          Object.keys(releaseOperation).sort().join('|') ===
-            [
-              'created_at',
-              'decided_by',
-              'decision_pointer',
-              'from_ledger_revision',
-              'kind',
-              'operation_id',
-              'resources',
-              'schema',
-              'source_revision',
-              'thread_id',
-              'ticket_id',
-              'to_ledger_revision',
-              'work_id',
-            ]
-              .sort()
-              .join('|') &&
-          releaseOperation.operation_id.length > 0 &&
-          releaseOperation.kind === 'release' &&
-          releaseOperation.ticket_id === ticket.ticket_id &&
-          releaseOperation.work_id === input.identity.work_id &&
-          releaseOperation.thread_id === input.nativeSessionHandle &&
-          releaseOperation.source_revision === ticket.source_revision &&
-          Array.isArray(releaseOperation.resources) &&
-          sameCoordinationStrings(releaseOperation.resources, resources) &&
-          releaseOperation.decision_pointer === input.userRequestPointer &&
-          releaseOperation.decided_by === input.nativeSessionHandle &&
-          releaseOperation.from_ledger_revision === ledger.revision &&
-          releaseOperation.to_ledger_revision === ledger.revision + 1 &&
-          Number.isFinite(Date.parse(releaseOperation.created_at)) &&
-          sameJson(nextWork, {
-            ...work,
-            revision: work.revision + 1,
-            lease: null,
-            execution: { ...work.execution, phase: 'awaiting_followup', status: 'suspended' },
-            lifecycle: {
-              ...work.lifecycle,
-              revision: work.revision + 1,
-              next_action:
-                'The synthesis body is known terminal but unaccepted; the task remains unfinished and continuation needs normal admission.',
-            },
-          }),
-        'historical synthesis custody release operation is incomplete',
+          isStringValue(releaseOperation.created_at),
+        releaseMismatch,
       );
+
+      const operationId = releaseOperation.operation_id,
+        createdAt = releaseOperation.created_at;
+
+      const matchesReleaseSchema = () =>
+        Object.keys(releaseOperation).sort().join('|') ===
+        [
+          'created_at',
+          'decided_by',
+          'decision_pointer',
+          'from_ledger_revision',
+          'kind',
+          'operation_id',
+          'resources',
+          'schema',
+          'source_revision',
+          'thread_id',
+          'ticket_id',
+          'to_ledger_revision',
+          'work_id',
+        ]
+          .sort()
+          .join('|');
+
+      requireState(matchesReleaseSchema(), releaseMismatch);
+
+      const matchesReleaseResources = () =>
+        operationId.length > 0 &&
+        releaseOperation.kind === 'release' &&
+        releaseOperation.ticket_id === ticket.ticket_id &&
+        releaseOperation.work_id === input.identity.work_id &&
+        releaseOperation.thread_id === input.nativeSessionHandle &&
+        releaseOperation.source_revision === ticket.source_revision &&
+        Array.isArray(releaseOperation.resources) &&
+        sameCoordinationStrings(releaseOperation.resources, resources);
+
+      requireState(matchesReleaseResources(), releaseMismatch);
+
+      const matchesReleaseDecision = () =>
+        releaseOperation.decision_pointer === input.userRequestPointer &&
+        releaseOperation.decided_by === input.nativeSessionHandle &&
+        releaseOperation.from_ledger_revision === ledger.revision &&
+        releaseOperation.to_ledger_revision === ledger.revision + 1 &&
+        Number.isFinite(Date.parse(createdAt));
+
+      requireState(matchesReleaseDecision(), releaseMismatch);
+
+      const matchesReleasedWork = () =>
+        sameJson(nextWork, {
+          ...work,
+          revision: work.revision + 1,
+          lease: null,
+          execution: { ...work.execution, phase: 'awaiting_followup', status: 'suspended' },
+          lifecycle: {
+            ...work.lifecycle,
+            revision: work.revision + 1,
+            next_action:
+              'The synthesis body is known terminal but unaccepted; the task remains unfinished and continuation needs normal admission.',
+          },
+        });
+
+      requireState(matchesReleasedWork(), releaseMismatch);
 
       const journal = readWorkspaceMastraSqlRow(
         this.#database,
@@ -26003,14 +26199,12 @@ export class HostStateStore {
         input.attempt,
       );
 
-      if (
-        !(
-          journal &&
-          journal.revision === input.expectedJournal.revision &&
-          journal.digest === input.expectedJournal.digest
-        )
-      )
-        throw new HostStateError('historical synthesis custody Journal CAS differs');
+      const matchesSynthesisJournal = () =>
+        journal &&
+        journal.revision === input.expectedJournal.revision &&
+        journal.digest === input.expectedJournal.digest;
+
+      if (!matchesSynthesisJournal()) throw new HostStateError('historical synthesis custody Journal CAS differs');
 
       const after = this.#commitHostState(
         {

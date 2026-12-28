@@ -423,6 +423,8 @@ export function queueTicket(f: Fixture, ownerKind: 'same' | 'overlap') {
     owner = ownerTicket(before.ledger),
     now = new Date().toISOString();
 
+  const resources = ownerKind === 'same' ? [...owner.exclusive_resources] : ['file:SRC/TASK.TS'];
+
   const work: WorkState = {
       ...before.work,
       revision: before.work.revision + 1,
@@ -436,12 +438,12 @@ export function queueTicket(f: Fixture, ownerKind: 'same' | 'overlap') {
       sequence: before.ledger.next_sequence,
       project_ids: [...owner.project_ids],
       contour_keys: [...owner.contour_keys],
-      exclusive_resources: [...owner.exclusive_resources],
+      exclusive_resources: resources,
       status: 'queued',
       claim_ids: [],
       expires_at: null,
       active_resources: [],
-      blocked_resources: [...owner.exclusive_resources],
+      blocked_resources: ownerKind === 'same' ? resources : [],
       created_at: now,
     },
     ledger: CoordinationLedger = {

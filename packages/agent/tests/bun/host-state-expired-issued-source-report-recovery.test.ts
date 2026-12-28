@@ -228,19 +228,17 @@ test(
 
 function foreignLedgers({ state, lease }: Seed) {
   const writerTicket = requiredValue(
-    state.ledger.tickets.find((ticket) => ticket.ticket_id === lease.ticket_id),
-    'expired writer ticket',
-  );
-
-  const owner = { work_id: 'foreign-expired-work', thread_id: 'foreign-expired-thread' };
-
-  const foreignTicket = {
-    ...writerTicket,
-    ...owner,
-    contour_keys: [...writerTicket.contour_keys],
-    exclusive_resources: [...writerTicket.exclusive_resources],
-    project_ids: [...writerTicket.project_ids],
-  };
+      state.ledger.tickets.find((ticket) => ticket.ticket_id === lease.ticket_id),
+      'expired writer ticket',
+    ),
+    owner = { work_id: 'foreign-expired-work', thread_id: 'foreign-expired-thread' },
+    foreignTicket = {
+      ...writerTicket,
+      ...owner,
+      contour_keys: [...writerTicket.contour_keys],
+      exclusive_resources: [...writerTicket.exclusive_resources],
+      project_ids: [...writerTicket.project_ids],
+    };
 
   const queued = mutableCoordinationLedger(state.ledger);
   const conflicting = mutableCoordinationLedger(state.ledger);
@@ -249,12 +247,21 @@ function foreignLedgers({ state, lease }: Seed) {
     ledger.revision++;
     ledger.next_sequence++;
   }
-  // Move all existing tickets behind the foreign owner in the FIFO.
 
   for (const ticket of queued.tickets) ticket.sequence++;
+
+  const file = requiredValue(
+      writerTicket.exclusive_resources.find((key) => key.startsWith('file:')),
+      'issued file',
+    ),
+    alias = 'file:' + file.slice(5).toUpperCase();
+
+  expect(alias).not.toBe(file);
   queued.tickets.push({
     ...foreignTicket,
     ticket_id: 'foreign-expired-queued-ticket',
+    contour_keys: [alias],
+    exclusive_resources: [alias],
     sequence: 1,
     status: 'queued',
     claim_ids: [],

@@ -575,6 +575,7 @@ export function expectFifoIntentVariantsDenied(stage: IssuedRepairStage, baselin
   for (const variant of [
     { kind: 'earlier-disjoint', earlier: true, resource: disjoint, denied: false },
     { kind: 'earlier-overlap', earlier: true, resource: ownedFile, denied: true },
+    { kind: 'earlier-case', earlier: true, resource: 'file:' + ownedFile.slice(5).toUpperCase(), denied: true },
     { kind: 'later-overlap', earlier: false, resource: ownedFile, denied: false },
   ]) {
     // Unactivated exclusive intent is valid; repair applies its stricter queued-intent FIFO guard.
