@@ -481,12 +481,7 @@ import {
 import { z } from 'zod';
 import { sha256Hex, SHA256_HEX, hasPositiveStateVersionFields } from './contracts/check-primitives.js';
 
-function stoppedSourceRelease(
-  ledger: CoordinationLedger,
-  record: StoppedSourceCaptureReceiptRecord,
-  actionId: string,
-  publishing = false,
-) {
+function stoppedReleaseSegment(ledger: CoordinationLedger, record: StoppedSourceCaptureReceiptRecord) {
   const original = validateCoordinationLedgerV1(record.original_ledger);
   requireState(original.ok, 'stopped-source capture original release scope is invalid');
   const before = original.ledger;
@@ -501,6 +496,39 @@ function stoppedSourceRelease(
       before.claims.every((entry, i) => ledger.claims[i]?.claim_id === entry.claim_id),
     'stopped-source capture release segment differs',
   );
+
+  return before;
+}
+
+function requireUniqueStoppedRelease(
+  ledger: CoordinationLedger,
+  before: CoordinationLedger,
+  ticket: CoordinationTicket,
+  operation: CoordinationLedger['operations'][number],
+) {
+  requireState(
+    ledger.operations.every(
+      (entry, index) =>
+        entry.kind !== 'release' ||
+        entry.work_id !== ticket.work_id ||
+        entry === operation ||
+        (entry.operation_id === 'writer-admission-release-' + ticket.ticket_id &&
+          index < before.operations.length &&
+          sameJson(entry, before.operations[index], coordinationComponentJson)),
+    ) &&
+      ledger.operations.filter((entry) => entry.kind === 'release' && entry.ticket_id === ticket.ticket_id).length ===
+        1,
+    'Ledger rollover needs a unique stopped release',
+  );
+}
+
+function stoppedSourceRelease(
+  ledger: CoordinationLedger,
+  record: StoppedSourceCaptureReceiptRecord,
+  actionId: string,
+  publishing = false,
+) {
+  const before = stoppedReleaseSegment(ledger, record);
   const operation = ledger.operations.find((entry) => entry.operation_id === 'stopped-source-release-' + actionId);
   const ticket = ledger.tickets.find((entry) => entry.ticket_id === operation?.ticket_id);
 
@@ -515,22 +543,7 @@ function stoppedSourceRelease(
   );
   const claims = ledger.claims.filter((entry) => entry.ticket_id === ticket.ticket_id);
 
-  if (publishing) {
-    requireState(
-      ledger.operations.every(
-        (entry, index) =>
-          entry.kind !== 'release' ||
-          entry.work_id !== ticket.work_id ||
-          entry === operation ||
-          (entry.operation_id === 'writer-admission-release-' + ticket.ticket_id &&
-            index < before.operations.length &&
-            sameJson(entry, before.operations[index], coordinationComponentJson)),
-      ) &&
-        ledger.operations.filter((entry) => entry.kind === 'release' && entry.ticket_id === ticket.ticket_id).length ===
-          1,
-      'Ledger rollover needs a unique stopped release',
-    );
-  }
+  if (publishing) requireUniqueStoppedRelease(ledger, before, ticket, operation);
 
   requireState(
     Array.isArray(record.released_claims) && sameJson(claims, record.released_claims, coordinationComponentJson),
@@ -7000,9 +7013,8 @@ function validateBatchHistory(
   }
 }
 
-function interruptedSourceRetirementProgress(
+function uncertainRetirementOwner(
   before: HostStateSnapshot,
-  work: WorkState,
   ledger: CoordinationLedger,
   request: InterruptedSourceRetirementRequest,
 ) {
@@ -7036,6 +7048,17 @@ function interruptedSourceRetirementProgress(
   )
     throw new HostStateError('retirement progress does not retain the exact uncertain attempt and ownership');
   const claim = claims[0]!;
+
+  return { priorWork, priorLedger, lease, ticket, claim, operation };
+}
+
+function interruptedSourceRetirementProgress(
+  before: HostStateSnapshot,
+  work: WorkState,
+  ledger: CoordinationLedger,
+  request: InterruptedSourceRetirementRequest,
+) {
+  const { priorWork, priorLedger, lease, ticket, claim, operation } = uncertainRetirementOwner(before, ledger, request);
   requireState(
     sameJson(operation, {
       schema: 'CoordinationOperation/v1',

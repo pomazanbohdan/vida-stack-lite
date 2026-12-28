@@ -11,6 +11,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
+  type BigIntStats,
   closeSync,
   fsyncSync,
   lstatSync,
@@ -2011,29 +2012,16 @@ export function retiredSourceEffects(root: string, items: RetiredSourceItem[], s
   return { effects, retained };
 }
 
-/**
- * Legacy bin inline evidence-file identity guards, extracted from the
- * readRetiredSourceNativeTurn assembly in anti-slop campaign B-E20o (the
- * B-E20n residual inventory): the evidence-reference path resolution with
- * the escape/realpath/isFile/symlink/nlink pre-read guards and the pre-read
- * size bound, the evidence-byte read and the post-read re-stat
- * dev/ino/size comparison, in legacy stat-call order. The helper keeps its
- * byte-exact accept/reject behavior: the path gate rejects with 'Retired-
- * source native evidence path differs' and both bound gates with 'Retired-
- * source native evidence changed or exceeds its bound'; the fs and path
- * dependencies reuse the module single owners (byte-identical to the legacy
- * bin module imports) and the stat-guard shape follows the migrated
- * patch-bytes reader readRetiredSourcePatchBytes (B-E20n). The reference-
- * shape guard stays in the assembly, which also still drags the issued-
- * packet binding check and the issue builder, so it does not reduce to pure
- * delegation (B-E20o residual inventory).
- *
- * Schema decision: schemas/ carries no retired-source evidence-file shape
- * schema, so the guards stay code-only per the B-E9/B-E4g/B-E11/B-E12/
- * B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
- */
+function isSingleEvidenceFile(stat: BigIntStats): boolean {
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n;
+}
 
-/** Legacy bin inline evidence-file identity guards and read, extracted verbatim in anti-slop campaign B-E20o: the reference path resolution, the escape/realpath/isFile/symlink/nlink pre-read guards, the pre-read size bound, the evidence-byte read and the post-read re-stat dev/ino/size comparison, in legacy stat-call order; returns the verified evidence bytes. */
+function sameEvidenceFile(before: BigIntStats, after: BigIntStats): boolean {
+  return (
+    isSingleEvidenceFile(after) && before.dev === after.dev && before.ino === after.ino && before.size === after.size
+  );
+}
+
 function readRetiredSourceNativeEvidenceBytes(root: string, reference: string): Buffer {
   const file = path.resolve(root, reference),
     relative = path.relative(root, file),
@@ -2043,9 +2031,7 @@ function readRetiredSourceNativeEvidenceBytes(root: string, reference: string): 
     relative.startsWith('..') ||
     path.isAbsolute(relative) ||
     realpathSync(file) !== file ||
-    !before.isFile() ||
-    before.isSymbolicLink() ||
-    before.nlink !== 1n
+    !isSingleEvidenceFile(before)
   )
     throw Error('Retired-source native evidence path differs');
 
@@ -2054,15 +2040,7 @@ function readRetiredSourceNativeEvidenceBytes(root: string, reference: string): 
   const bytes = readFileSync(file),
     after = lstatSync(file, { bigint: true });
 
-  if (
-    bytes.length > 5 * 1024 * 1024 ||
-    !after.isFile() ||
-    after.isSymbolicLink() ||
-    after.nlink !== 1n ||
-    before.dev !== after.dev ||
-    before.ino !== after.ino ||
-    before.size !== after.size
-  )
+  if (bytes.length > 5 * 1024 * 1024 || !sameEvidenceFile(before, after))
     throw Error('Retired-source native evidence changed or exceeds its bound');
 
   return bytes;
@@ -4273,35 +4251,39 @@ export function deriveInterruptedSourceRetirementPriorRelease(
   );
 }
 
-/**
- * Legacy bin inline interrupted Source retirement target and cooperative
- * evidence guard verbatim, extracted from the retireInterruptedSourceOwner
- * post-CAS assembly in anti-slop campaign B-E20az (the B-E20au/B-E20aw
- * residual inventory): the fixed disjunct gate over the selected journal
- * item, its reservation and authorization, and the asserted input record -
- * the target checks (item presence, the exact issue match, the null
- * observation, the reservation presence, the source.write approval action,
- * the started attempt and commit_unknown approval statuses), then the
- * cooperative evidence checks (the schema label, the interrupted status,
- * the three non-empty reference strings and the empty active-writer array),
- * then the input scalar rechecks (the attempt bounds, the maintenance
- * generation bound and the decision pointer string) - and the fixed message
- * 'Interrupted Source retirement target or cooperative evidence differs' in
- * legacy disjunct order. The guard is pure validation: it introduces no
- * message beyond the fixed one and no ordering risk, and the operand reads
- * keep the legacy left-to-right order. The bin consumer
- * retireInterruptedSourceOwner passes the selected item, the derived
- * reservation and authorization and the asserted input record at the
- * unchanged position inside its try block, after the CAS guard; the store
- * retirement call, the post-journal check, the lease guard, the database
- * open/close wiring and the argv derivations stay in bin/run.ts (the
- * B-E20az residual inventory).
- *
- * Schema decision: schemas/ carries no retirement evidence gate schema and
- * this guard stamps no schema label, so the guard stays code-only per the
- * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
- * schema is authored.
- */
+function hasRetirementText(value: string): boolean {
+  return isStringValue(value) && value.trim().length > 0;
+}
+
+function hasInterruptedSourceTarget(
+  item: MastraLedgerItem | null,
+  reservation: WorkflowSessionReservation | undefined,
+  authorization: WorkflowAttemptApprovalAuthorization | null | undefined,
+  input: InterruptedSourceRetirementInput,
+): boolean {
+  return (
+    !!item &&
+    item.issue_id === input.issueId &&
+    item.observation === null &&
+    !!reservation &&
+    reservation.approvalAction === 'source.write' &&
+    authorization?.receipt?.attempt?.status === 'started' &&
+    authorization.approval?.status === 'commit_unknown'
+  );
+}
+
+function hasCooperativeRetirementEvidence(evidence: InterruptedSourceRetirementEvidence): boolean {
+  return (
+    evidence.schema === 'InterruptedSourceRetirementEvidence/v1' &&
+    evidence.source_thread_status === 'interrupted' &&
+    hasRetirementText(evidence.source_thread_id) &&
+    hasRetirementText(evidence.read_thread_ref) &&
+    hasRetirementText(evidence.list_agents_ref) &&
+    Array.isArray(evidence.active_source_writer_ids) &&
+    evidence.active_source_writer_ids.length === 0
+  );
+}
+
 export function assertInterruptedSourceRetirementTargetAndCooperativeEvidence(
   item: MastraLedgerItem | null,
   reservation: WorkflowSessionReservation | undefined,
@@ -4309,28 +4291,12 @@ export function assertInterruptedSourceRetirementTargetAndCooperativeEvidence(
   input: InterruptedSourceRetirementInput,
 ): void {
   if (
-    !item ||
-    item.issue_id !== input.issueId ||
-    item.observation !== null ||
-    !reservation ||
-    reservation.approvalAction !== 'source.write' ||
-    authorization?.receipt?.attempt?.status !== 'started' ||
-    authorization.approval?.status !== 'commit_unknown' ||
-    input.evidence.schema !== 'InterruptedSourceRetirementEvidence/v1' ||
-    input.evidence.source_thread_status !== 'interrupted' ||
-    !isStringValue(input.evidence.source_thread_id) ||
-    !input.evidence.source_thread_id.trim() ||
-    !isStringValue(input.evidence.read_thread_ref) ||
-    !input.evidence.read_thread_ref.trim() ||
-    !isStringValue(input.evidence.list_agents_ref) ||
-    !input.evidence.list_agents_ref.trim() ||
-    !Array.isArray(input.evidence.active_source_writer_ids) ||
-    input.evidence.active_source_writer_ids.length !== 0 ||
+    !hasInterruptedSourceTarget(item, reservation, authorization, input) ||
+    !hasCooperativeRetirementEvidence(input.evidence) ||
     !Number.isSafeInteger(input.attempt) ||
     input.attempt < 1 ||
     !Number.isSafeInteger(input.expectedMaintenanceGeneration) ||
-    !isStringValue(input.decisionPointer) ||
-    !input.decisionPointer.trim()
+    !hasRetirementText(input.decisionPointer)
   )
     throw Error('Interrupted Source retirement target or cooperative evidence differs');
 }
