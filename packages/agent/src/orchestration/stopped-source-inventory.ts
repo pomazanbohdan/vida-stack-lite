@@ -1,10 +1,6 @@
 import { exactKeys } from './mastra-session-ledger-codec-primitives.js';
 import { isPlainRecord } from '../contracts/public-ingress.js';
-import {
-  isStringValue,
-  isNumberValue,
-  isStringArrayValue as isStringArray,
-} from '../contracts/predicate-primitives.js';
+import { isStringValue, isNumberValue } from '../contracts/predicate-primitives.js';
 import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export type StoppedSourceCandidatePresenceEntry =
@@ -73,8 +69,8 @@ function validStoppedActor(actor: unknown): actor is StoppedTerminalInventory['a
   return (
     exactKeys(actor, ['actor_id', 'changed_paths', 'in_scope_paths']) &&
     isStringValue(actor.actor_id) &&
-    isStringArray(actor.changed_paths) &&
-    isStringArray(actor.in_scope_paths)
+    allEntries(actor.changed_paths, isStringValue) &&
+    allEntries(actor.in_scope_paths, isStringValue)
   );
 }
 

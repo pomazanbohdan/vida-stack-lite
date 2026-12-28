@@ -33,6 +33,8 @@ function checkWriterInventory(
   expect(verify({ terminal_inventory: { ...terminal, actors: [...terminal.actors, terminal.actors[0]!] } })).toBeNull();
 
   expect(verify({ entries: new Array(candidate.entries.length) })).toBeNull();
+  const actors = terminal.actors.map((actor) => ({ ...actor, in_scope_paths: new Array<string>(paths.length) }));
+  expect(verify({ terminal_inventory: { ...terminal, actors } })).toBeNull();
 
   if (kind === 'capture_created_partial') {
     const changes = candidate.external_changes;
