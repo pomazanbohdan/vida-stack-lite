@@ -2384,7 +2384,7 @@ function matchesTerminalReadonlyBrief(
 
   if (match?.[1] !== String(attempt) || attempts.test(text)) return false;
 
-  const tokens = new Set(text.match(/[\w-]+(?:\.[\w-]+)*/g));
+  const tokens = new Set(text.match(/[\w.-]+/g));
 
   return tokens.has(issueId) && tokens.has(actionId) && tokens.has(workId);
 }

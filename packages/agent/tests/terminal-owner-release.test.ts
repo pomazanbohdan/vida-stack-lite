@@ -152,6 +152,26 @@ test('readonly terminal refuses matching empty dispatch identifiers', async () =
   expect(subject.snapshot()).toEqual(before);
 });
 
+test('readonly terminal refuses missing models even when all observations agree', async () => {
+  const subject = readonlyFixture(),
+    before = subject.snapshot(),
+    issue = record<unknown>(
+      JSON.parse(readFileSync(path.join(subject.f.root, subject.base.evidence.originalIssue.path), 'utf8')),
+    );
+
+  subject.rewrite('originalIssue', json({ ...issue, action: { ...record(issue.action), model: undefined } }));
+  subject.rewrite('currentTask', json({ ...subject.task, model: undefined }));
+  subject.rewrite(
+    'currentThread',
+    json({
+      ...subject.threadRead,
+      thread: { ...subject.threadRead.thread, model: undefined },
+    }),
+  );
+  await assert.rejects(run(subject.args('inspect')), /provenance/);
+  expect(subject.snapshot()).toEqual(before);
+});
+
 test('readonly terminal refuses truncated final content', async () => {
   const subject = readonlyFixture(),
     before = subject.snapshot();
