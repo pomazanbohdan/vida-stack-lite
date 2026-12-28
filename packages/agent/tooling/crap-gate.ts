@@ -12,7 +12,7 @@ import type { BaselineFunctionEvidence } from './coverage-math.js';
 import { QUALITY_BUDGET_FILE, QUALITY_BASELINE_COMMIT, readQualityGitSnapshot } from './quality-git-snapshot.js';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import {
   assertBaselineEvidenceFunctions,
   assertBaselineEvidenceRow,
@@ -428,17 +428,45 @@ export function verifyScopedBudget(
         )
       : [];
 
-  if (report.functions.length !== retained.length + added.length + removed.length)
+  assertScopedFunctionInventory(report.functions, { retained, added, removed }, legacy);
+}
+
+function indexBudgetRows(rows: readonly CanonicalJsonValue[]) {
+  const index = new Map<string, CanonicalJsonObject>();
+
+  for (const row of rows) {
+    if (!isRecord(row) || !isStringValue(row.identity) || index.has(row.identity))
+      throw new Error('Scoped function rationale or identity differs from Git.');
+    index.set(row.identity, row);
+  }
+
+  return index;
+}
+
+export function assertScopedFunctionInventory(
+  functions: readonly CanonicalJsonValue[],
+  { retained, added, removed }: Record<'retained' | 'added' | 'removed', readonly CanonicalJsonValue[]>,
+  legacy: boolean,
+) {
+  if (functions.length !== retained.length + added.length + removed.length)
     throw new Error('Scoped function inventory differs from Git.');
 
-  for (const row of report.functions) {
-    if (!isRecord(row)) throw new Error('Invalid function disposition.');
+  // V1 omits kind. Later reviews may reuse an identity in another role.
+  const groups = new Map<CanonicalJsonValue | undefined, Map<string, CanonicalJsonObject>>([
+    [legacy ? undefined : 'retained', indexBudgetRows(retained)],
+    ['new', indexBudgetRows(added)],
+    ['removed', indexBudgetRows(removed)],
+  ]);
 
-    const group = row.kind === 'removed' ? removed : row.kind === 'new' ? added : retained;
-    const matches = group.filter((item: CanonicalJsonValue) => isRecord(item) && item.identity === row.identity);
-    const expected = matches[0];
+  for (const row of functions) {
+    if (!isRecord(row) || !isStringValue(row.identity)) throw new Error('Invalid function disposition.');
 
-    if (matches.length !== 1 || !isRecord(expected) || expected.rationale !== row.rationale)
+    const group = groups.get(row.kind);
+
+    if (!group) throw new Error('Invalid function disposition.');
+    const expected = group.get(row.identity);
+
+    if (!expected || expected.rationale !== row.rationale)
       throw new Error('Scoped function rationale or identity differs from Git.');
 
     if (
@@ -448,6 +476,8 @@ export function verifyScopedBudget(
         row.maximum_crap !== expected.max_crap)
     )
       throw new Error('Scoped function ceilings or correspondence differ from Git.');
+
+    group.delete(row.identity);
   }
 }
 

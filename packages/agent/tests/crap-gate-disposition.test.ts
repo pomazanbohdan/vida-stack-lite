@@ -1,5 +1,28 @@
 import { expect, test } from 'bun:test';
-import { scopedCrapDispositionProof, type ScopedFunctionDisposition } from '../tooling/crap-gate.ts';
+import { reuseProofInputs } from './helpers/crap-correspondence-proofs.ts';
+import {
+  assertScopedFunctionInventory,
+  scopedCrapDispositionProof,
+  type ScopedFunctionDisposition,
+} from '../tooling/crap-gate.ts';
+
+test('Git correspondence consumes each reviewed identity once per role', () => {
+  const inputs = reuseProofInputs();
+  const [first, second, adapter] = scopedCrapDispositionProof(...inputs).map((row) => ({ ...row }));
+  const budget = { retained: inputs[2].slice(0, 2), added: inputs[2].slice(2), removed: [] };
+
+  assertScopedFunctionInventory([adapter!, second!, first!], budget, false);
+  expect(() => assertScopedFunctionInventory([first!, first!, adapter!], budget, false)).toThrow(/identity/);
+  expect(() => assertScopedFunctionInventory([{ ...first, kind: 'other' }, second!, adapter!], budget, false)).toThrow(
+    /disposition/,
+  );
+  const legacy = { retained: budget.retained, added: [], removed: [] };
+  const untagged = [first!, second!].map(({ kind: _kind, ...row }) => row);
+  assertScopedFunctionInventory(untagged, legacy, true);
+  expect(() => assertScopedFunctionInventory(untagged, legacy, false)).toThrow(/disposition/);
+  const duplicate = { ...legacy, retained: [...legacy.retained, legacy.retained[0]!] };
+  expect(() => assertScopedFunctionInventory([...untagged, untagged[0]!], duplicate, true)).toThrow(/identity/);
+});
 
 const v2Original = [{ identity: 'src/a.ts#old', file: 'src/a.ts', complexity: 2 }];
 
