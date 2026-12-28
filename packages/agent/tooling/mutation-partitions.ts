@@ -663,6 +663,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       ],
       tests: [
         'tests/admitted-development-packet.test.ts',
+        'tests/admitted-packet-stages.test.ts',
         'tests/acceptance-manifest-schema.test.ts',
         'tests/observed-validation.test.ts',
         'tests/observed-testing.test.ts',
