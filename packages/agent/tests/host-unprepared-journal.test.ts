@@ -2,14 +2,76 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { run } from '../bin/run.ts';
 import { sessionBridgeDatabaseRelativePath } from '../src/config/project-paths.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
-import { admitLocalSessionWork } from '../src/orchestration/local-work-admission.ts';
+import { admitLocalSessionWork, type LocalWorkAdmissionInput } from '../src/orchestration/local-work-admission.ts';
 import { withAutomaticWorkAdmissionCase } from './helpers/automatic-work-admission-fixture.ts';
+import { bindControlledRuntimeInitialization } from './helpers/controlled-runtime-initialization-fixture.ts';
+
+function createEmptyEngine(engineFile: string) {
+  mkdirSync(path.dirname(engineFile), { recursive: true });
+
+  const db = new Database(engineFile);
+
+  try {
+    db.exec('CREATE TABLE mastra_workflow_snapshot (workflow_name TEXT,run_id TEXT,snapshot TEXT)');
+  } finally {
+    db.close();
+  }
+
+  return readFileSync(engineFile);
+}
+
+async function checkPreparationReplay(
+  admission: LocalWorkAdmissionInput,
+  workflowId: string,
+  inputFile: string,
+  version: import('../src/host-state.ts').StateVersion,
+  expectUnchanged: () => void,
+) {
+  const args = (scopeDigest: string) => [
+    '--project-root',
+    admission.repositoryRoot,
+    '--repository',
+    admission.config.repository.repository_id,
+    '--project',
+    admission.selection.project,
+    '--work-path',
+    'AGENT.sidecar.md',
+    '--work-id',
+    admission.context.work_id,
+    '--attempt',
+    String(admission.context.attempt),
+    '--team',
+    admission.selection.team,
+    '--kind',
+    admission.selection.kind,
+    '--intent',
+    admission.selection.intent,
+    '--workflow',
+    workflowId,
+    '--intake',
+    inputFile,
+    '--scope-digest',
+    scopeDigest,
+  ];
+
+  expect(await run(args(admission.context.scope_digest))).toMatchObject({
+    status: 'prepared',
+    state_version: version,
+    issued_actions: [],
+    next_actions: [],
+  });
+  expectUnchanged();
+  await expect(run(args('b'.repeat(64)))).rejects.toThrow('Existing preparation selection, project or scope differs.');
+  expectUnchanged();
+}
 
 test('Host prepares one Journal and repeats the original request without new effects', async () => {
-  await withAutomaticWorkAdmissionCase(({ createFixture }) => {
+  await withAutomaticWorkAdmissionCase(async ({ createFixture }) => {
     const f = createFixture(false, true);
+    await bindControlledRuntimeInitialization(f.root, f.config, f.store);
     const admission = f.prepare('unprepared-journal', 'fixture:preparation-owner');
     const intakePath = '.agent/work/unprepared-journal/intake.json';
 
@@ -17,6 +79,12 @@ test('Host prepares one Journal and repeats the original request without new eff
       schema: 'VidaLocalSessionIntake/v1',
       work_item: admission.workItem,
       native_session_handle: admission.nativeSessionHandle,
+      scope_path: admission.scopePath,
+      acceptance_path: admission.acceptancePath,
+      runtime_code_paths: admission.runtimeCodePaths,
+      route: admission.route,
+      risk: admission.risk,
+      change_kind: admission.changeKind,
     };
 
     const inputFile = path.join(f.root, intakePath);
@@ -46,17 +114,7 @@ test('Host prepares one Journal and repeats the original request without new eff
     expect(existsSync(engineFile)).toBe(false);
     expect(f.store.readWorkSessionJournal(identity)).toBeNull();
     expect(f.store.readHostStateSnapshot(identity)).toEqual(host);
-    mkdirSync(path.dirname(engineFile), { recursive: true });
-
-    const db = new Database(engineFile);
-
-    try {
-      db.exec('CREATE TABLE mastra_workflow_snapshot (workflow_name TEXT,run_id TEXT,snapshot TEXT)');
-    } finally {
-      db.close();
-    }
-
-    const engine = readFileSync(engineFile);
+    const engine = createEmptyEngine(engineFile);
     const prepared = f.store.prepareUnpreparedWork(request);
     expect(prepared.host).toEqual(host);
     expect(prepared.journal.state).toMatchObject({
@@ -79,6 +137,14 @@ test('Host prepares one Journal and repeats the original request without new eff
     }
 
     expectUnchanged();
+
+    await checkPreparationReplay(
+      admission,
+      work.binding.workflow_id,
+      inputFile,
+      prepared.journal.version,
+      expectUnchanged,
+    );
 
     for (const [invalid, message] of [
       [{ operatorHandle: 'foreign-owner' }, /original unstarted same-owner intake/u],

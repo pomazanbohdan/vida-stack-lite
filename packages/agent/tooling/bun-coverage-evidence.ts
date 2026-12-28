@@ -1197,6 +1197,7 @@ const sdkArtifactTestPaths = [
   'tests/development-controller-observation.test.ts',
   'tests/execution-catalog-contract.test.ts',
   'tests/final-assurance-public.test.ts',
+  'tests/host-unprepared-journal.test.ts',
   'tests/initial-source-continuation-denials.test.ts',
   'tests/initial-source-continuation-recovery-guards.test.ts',
   'tests/initial-source-continuation-recovery-none.test.ts',

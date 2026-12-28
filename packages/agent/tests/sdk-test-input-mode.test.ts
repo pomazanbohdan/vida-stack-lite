@@ -158,6 +158,7 @@ test('SDK readiness skips non-SDK selections before package access', async () =>
     'tests/bun/terminal-assurance-authorized.test.ts',
     'tests/bun/terminal-assurance-evidence.test.ts',
     'tests/execution-catalog-contract.test.ts',
+    'tests/host-unprepared-journal.test.ts',
     'tests/run-entrypoint-mutation.test.ts',
     'tests/run-entrypoint-unprepared-recovery.test.ts',
     'tests/terminal-owner-release.test.ts',
