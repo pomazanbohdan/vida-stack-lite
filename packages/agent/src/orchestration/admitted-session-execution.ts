@@ -30,12 +30,6 @@ import { validateCompletedSourceReportRecoveryCurrentWorkJoin } from './complete
 import { isObjectValue } from '../contracts/predicate-primitives.js';
 import { sha256Hex } from '../contracts/check-primitives.js';
 
-// Admitted session intake reader: definition moved verbatim to the intake
-// payload boundary (B-E18al) so the migrated gates live with the intake
-// payload domain without a host-state value edge; this module re-exports the
-// name for its existing consumers (the admitted session execution wrappers
-// below and terminal-assurance-evidence) to keep identical identity, following
-// the mastra-session-ledger moved-definition re-export precedent.
 export { readAdmittedSessionIntakeForWork };
 
 function requireExecution(condition: unknown, message: string): asserts condition {
@@ -54,7 +48,6 @@ export function readAdmittedSessionIntake(
   return readAdmittedSessionIntakeForWork(repositoryRoot, work);
 }
 
-/** Check the canonical package closure before issuing any native action. */
 function intakeReference(work: WorkState) {
   return work.artifacts.find(
     (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
@@ -111,6 +104,7 @@ function assertHistoricalSuccessor(input: HistoricalAdmission) {
   );
 }
 
+/** Check the canonical package closure before issuing any native action. */
 export function assertAdmittedRuntimeCodeCurrent(
   repositoryRoot: string,
   store: HostStateStore,
