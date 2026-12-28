@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { configuredTestContextRoot } from './configured-context.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import {
   compileDevelopmentWorkflow,
@@ -14,7 +14,7 @@ import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
 import type { WorkItemSelection, WorkflowStage } from '../src/config/runtime-config.ts';
 import type { CompiledDevelopmentWorkflow as CompiledPlan } from '../src/orchestration/workflow-plan.ts';
 
-const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const repositoryRoot = configuredTestContextRoot();
 const config = loadRuntimeConfig(repositoryRoot);
 const scratchRoots = new Set<string>();
 
@@ -37,7 +37,7 @@ function filteredConfig(name: string, select: (stage: WorkflowStage, index: numb
   copyFileSync(path.join(repositoryRoot, 'AGENT.sidecar.md'), path.join(root, 'AGENT.sidecar.md'));
   const packageDocs = path.join(root, 'packages/agent');
   mkdirSync(packageDocs, { recursive: true });
-  copyFileSync(path.join(repositoryRoot, 'packages/agent/TESTING.md'), path.join(packageDocs, 'TESTING.md'));
+  copyFileSync(new URL('../TESTING.md', import.meta.url), path.join(packageDocs, 'TESTING.md'));
 
   return loadRuntimeConfig(root);
 }

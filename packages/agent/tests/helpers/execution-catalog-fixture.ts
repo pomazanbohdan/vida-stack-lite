@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { configuredTestContextRoot } from '../configured-context.ts';
 import { parseRuntimeConfigDocument } from '../../src/config/runtime-config.ts';
 import type { ValidatedRoutingInput } from '../../src/config/execution-routing.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
@@ -370,7 +372,7 @@ let seed: CatalogInput | undefined;
 
 export function makeInput(): CatalogInput {
   if (!seed) {
-    const raw = readFileSync(new URL('../../../../agent-runtime.config.v1.yaml', import.meta.url), 'utf8');
+    const raw = readFileSync(path.join(configuredTestContextRoot(), 'agent-runtime.config.v1.yaml'), 'utf8');
     seed = buildCatalog(parseRuntimeConfigDocument(raw));
   }
 
