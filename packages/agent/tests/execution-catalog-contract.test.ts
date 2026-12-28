@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import {
   assignRoute,
@@ -24,8 +23,7 @@ import { deriveWorkflowObligations } from '../src/orchestration/workflow-obligat
 import { sdkCompatibilityManifest } from '../tooling/pack-sdk.ts';
 import { standaloneBuildInputInventory } from '../tooling/maintained-source-inventory.ts';
 
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const levels = ['compact', 'standard', 'extended'] as const;
+const packageRoot = path.resolve(import.meta.dirname, '..');
 
 function parsed(input?: CatalogInput) {
   if (input) refreshDigests(input);
@@ -36,11 +34,15 @@ function parsed(input?: CatalogInput) {
 test('catalog-t01-parse-all-three-levels', () => {
   const base = routeInput(parsed());
 
-  for (const level of levels) {
+  for (const level of ['compact', 'standard', 'extended'] as const) {
     const input = makeInput();
     input.routing.routes.standard!.default_level = level;
     expect(parsed(input).routing.routes.standard?.default_level).toBe(level);
-    expect(resolveExecutionRoute({ ...base, requested_level: level }).level).toBe(level);
+    let selected: string | undefined;
+    expect(() => {
+      selected = resolveExecutionRoute({ ...base, requested_level: level }).level;
+    }).not.toThrow();
+    expect(selected).toBe(level);
   }
 
   const incomplete = makeInput();
