@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import path from 'node:path';
 import {
+  type GateUnit,
   gateReportCases,
   jobCount,
   parallelPlan,
@@ -11,9 +12,11 @@ import {
 } from './gate-parallel.js';
 
 const retargetSuite = 'tests/release-retarget-state.test.ts';
+const rebindSuite = 'tests/runtime-config-rebind.test.ts';
 
 const stagedSuites = [
   retargetSuite,
+  rebindSuite,
   'tests/stopped-source-capture.test.ts',
   'tests/automatic-work-correction.test.ts',
   'tests/bun/historical-corrective-rebind.test.ts',
@@ -33,11 +36,30 @@ export function taskShardJobs(file: string, requested?: string, retainedPair?: s
 
   if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
 
-  return Math.min(3, jobCount(freemem(), availableParallelism(), requested));
+  const limit = file === 'packages/agent/' + rebindSuite ? 2 : 3;
+
+  return Math.min(limit, jobCount(freemem(), availableParallelism(), requested));
 }
 
-function taskUnits(root: string, file: string) {
-  const units = parallelPlan([file], readShardPlan(root));
+export function taskUnits(root: string, file: string): readonly GateUnit[] {
+  const plan = readShardPlan(root);
+
+  // Only staged proof runs this file alone. Full gates keep the ordered delivery canary.
+  if (file === rebindSuite) {
+    const prefix = '(?:profile|public|a normal profile) ';
+    const patterns = ['^' + prefix, '^(?!' + prefix + ')'];
+
+    return patterns.map((pattern, index) => ({
+      files: [file],
+      ordered: false,
+      phase: 'pool',
+      seconds: (plan.seconds[file] ?? 1) / patterns.length,
+      pattern,
+      shard: `${index + 1}/${patterns.length}`,
+    }));
+  }
+
+  const units = parallelPlan([file], plan);
 
   if (!stagedSuites.includes(file) || units.length < 2 || units.some((unit) => !unit.pattern || unit.phase !== 'pool'))
     throw new Error('Expected pool shards for staged suite ' + file);

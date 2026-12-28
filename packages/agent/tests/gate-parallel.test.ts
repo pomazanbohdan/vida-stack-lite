@@ -4,7 +4,13 @@ import path from 'node:path';
 import { interferenceCanaryPair, selectedGateFiles, targetedIsolationPlan } from '../tooling/gate-isolation.js';
 import { focusedGateFiles } from '../tooling/gate-focused.js';
 import { requireReusedCases } from '../tooling/task-proof.js';
-import { isolatedTaskSuite, runTaskQueue, taskShardJobs, validateTaskShards } from '../tooling/task-shards.js';
+import {
+  isolatedTaskSuite,
+  runTaskQueue,
+  taskShardJobs,
+  taskUnits,
+  validateTaskShards,
+} from '../tooling/task-shards.js';
 import { selectedTestsRequireSdkArtifacts } from '../tooling/bun-coverage-evidence.ts';
 import {
   discoverTestFiles,
@@ -236,6 +242,27 @@ test('failed staged worker stops dispatch and waits for active peers', async () 
 
   await expect(run).rejects.toThrow('shard failed');
   expect(events).toEqual(['failure', 'ready', 'peer', 'finished']);
+});
+
+test('staged rebind splits profile cases from the complement without splitting the delivery canary', () => {
+  const file = 'tests/runtime-config-rebind.test.ts';
+  const suite = 'packages/agent/' + file;
+  expect(taskShardJobs(suite, '1')).toBe(1);
+  expect(taskShardJobs(suite, '8')).toBe(2);
+  const units = taskUnits(path.resolve(import.meta.dirname, '..'), file);
+  expect(units).toHaveLength(2);
+
+  const patterns = units.map((unit) => new RegExp(unit.pattern!));
+  const selection = (title: string) => patterns.map((pattern) => pattern.test(title));
+
+  for (const title of ['profile configure', 'public review', 'a normal profile rebind'])
+    expect(selection(title)).toEqual([true, false]);
+
+  for (const title of ['new case', 'profiled']) expect(selection(title)).toEqual([false, true]);
+
+  expect(parallelPlan(interferenceCanaryPair, readShardPlan())).toMatchObject([
+    { files: interferenceCanaryPair, ordered: true },
+  ]);
 });
 
 test('staged capture counts each passed case once and requires the reused case across reports', () => {
