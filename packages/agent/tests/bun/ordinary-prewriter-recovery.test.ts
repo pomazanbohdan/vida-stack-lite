@@ -4,7 +4,8 @@ import { validateFailedPrewriterRecoveryBasis } from '../../src/orchestration/fa
 import { expect, test } from 'bun:test';
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { recoverFailedPrewriterOwner } from '../../bin/recover-failed-prewriter-owner.ts';
+import { recoverFailedPrewriterOwner, verifyFailedPrewriterCurrent } from '../../bin/recover-failed-prewriter-owner.ts';
+import { loadProjectSetContext } from '../../src/config/project-context.ts';
 import { transitionFailedPrewriter } from '../../bin/transition-failed-prewriter.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import {
@@ -81,6 +82,38 @@ async function failReview(f: Fixture) {
   const stopped = ledger.report(id, 1, issued.version, failed, f.originalSource);
 
   return { host, ledger, db, identity, id, owner, transition, args, item, inspect, failed, stopped };
+}
+
+function checkApprovalBinding(f: Fixture, review: Awaited<ReturnType<typeof failReview>>) {
+  const { work, journal } = continuationState(f);
+  const { repository_id, project_ids } = review.identity;
+  const project = loadProjectSetContext(f.root, f.config, repository_id, project_ids);
+  const { references } = work.lifecycle;
+  const approval = references.find((item) => item.kind === 'execution_approval' && item.disposition === 'current');
+
+  if (!approval) throw Error('missing fixture approval');
+
+  const verify = (items: typeof references) =>
+    verifyFailedPrewriterCurrent(
+      f.root,
+      review.owner,
+      project.project_context_digest,
+      { ...work, lifecycle: { ...work.lifecycle, references: items } },
+      journal,
+    );
+
+  const other = { ...approval, record_id: 'other', path: 'other.json' };
+  const mismatch = 'retained human Source authority differs from the protected intake';
+
+  expect(() => verify([...references, other])).toThrow(mismatch);
+
+  for (const change of [{ scope_id: 'foreign' }, { source_revision: 'foreign' }]) {
+    expect(() => verify(references.map((item) => (item === approval ? { ...approval, ...change } : item)))).toThrow(
+      mismatch,
+    );
+  }
+
+  verify([{ ...other, disposition: 'retired' }, ...references]);
 }
 
 function renewOwner(f: Fixture, review: Awaited<ReturnType<typeof failReview>>) {
@@ -177,6 +210,7 @@ test('ordinary failed prewriter renews execution only and archives one wave befo
 
   try {
     const review = await failReview(f);
+    checkApprovalBinding(f, review);
     const renew = renewOwner(f, review);
     const { host, ledger, db, identity, id, transition, args, item, failed, stopped } = review;
 
