@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync } from 'node:fs';
+import { lstatSync, type BigIntStats } from 'node:fs';
 import type { Database } from 'bun:sqlite';
 import path from 'node:path';
 import { canonicalJsonDigest, freezeJsonValue } from '../src/contracts/public-ingress.js';
@@ -110,42 +110,39 @@ function requireOperation(condition: boolean, message: string): asserts conditio
   if (!condition) throw new Error(label + ': ' + message);
 }
 
+function canonicalRoot(root: string) {
+  return path.isAbsolute(root) && path.resolve(root) === root;
+}
+
 function isOperationIdTemplate(value: string): value is `${string}-${string}-${string}-${string}-${string}` {
   return operationIdPattern.test(value);
 }
 
 function captureRequest(value: unknown): CleanInitializationRequest {
   const image: unknown = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image;
-  const projectRootValue: unknown = isPlainRecord(image) ? image.projectRoot : undefined;
-  const repositoryValue: unknown = isPlainRecord(image) ? image.repository : undefined;
-  const projectMappingsValue: unknown = isPlainRecord(image) ? image.projectMappings : undefined;
-  const executorModelValue: unknown = isPlainRecord(image) ? image.executorModel : undefined;
+
+  const message = 'request shape is invalid';
+  requireOperation(isPlainRecord(image), message);
+  const { projectRoot, repository, projectMappings, executorModel } = image;
 
   requireOperation(
-    isPlainRecord(image) &&
-      Object.keys(image).every((key) =>
-        ['projectRoot', 'repository', 'projectMappings', 'executorModel'].includes(key),
-      ) &&
-      isStringValue(projectRootValue) &&
-      isStringValue(repositoryValue) &&
-      Array.isArray(projectMappingsValue) &&
-      projectMappingsValue.every((mapping) => isStringValue(mapping)) &&
-      (executorModelValue === undefined ||
-        (isStringValue(executorModelValue) && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(executorModelValue))),
-    'request shape is invalid',
+    Object.keys(image).every((key) =>
+      ['projectRoot', 'repository', 'projectMappings', 'executorModel'].includes(key),
+    ) &&
+      isStringValue(projectRoot) &&
+      isStringValue(repository) &&
+      Array.isArray(projectMappings) &&
+      projectMappings.every(isStringValue),
+    message,
   );
-
-  const request: CleanInitializationRequest = {
-    projectRoot: isStringValue(projectRootValue) ? projectRootValue : '',
-    repository: isStringValue(repositoryValue) ? repositoryValue : '',
-    projectMappings: Array.isArray(projectMappingsValue)
-      ? projectMappingsValue.filter((mapping): mapping is string => isStringValue(mapping))
-      : [],
-  };
-
-  return freezeJsonValue(
-    isStringValue(executorModelValue) ? { ...request, executorModel: executorModelValue } : request,
+  requireOperation(
+    executorModel === undefined ||
+      (isStringValue(executorModel) && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(executorModel)),
+    message,
   );
+  const request = { projectRoot, repository, projectMappings };
+
+  return freezeJsonValue(executorModel === undefined ? request : { ...request, executorModel });
 }
 
 function canonicalBytes(operation: ConsumerCleanInitializationOperationV2): Buffer {
@@ -184,66 +181,69 @@ function assertExactPending(root: string, expected: Uint8Array): ConsumerCleanIn
   return current.operation;
 }
 
-function assertFileObservation(root: string, entry: ConsumerCleanInitializationOperationV2['inventory'][number]): void {
-  const access = requireSafeRepositoryAccess(root);
-  const identify = access.observeFileIdentity;
-  const capture = access.readVerifiedCaptureBytes;
-  requireOperation(identify !== undefined && capture !== undefined, 'native file observation is unavailable');
-  const parent = path.posix.dirname(entry.path);
-  const parentIdentity = access.directoryIdentity(parent, 'clean initialization input parent');
-  const identity = identify(entry.path, 'clean initialization input');
-  const before = lstatSync(path.join(root, ...entry.path.split('/')), { bigint: true });
-  requireOperation(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n, 'input is not a private file');
-  const bytes = capture(entry.path, 'clean initialization input', maxPendingBytes);
-  const after = lstatSync(path.join(root, ...entry.path.split('/')), { bigint: true });
-  requireOperation(
-    after.isFile() &&
-      !after.isSymbolicLink() &&
-      after.nlink === 1n &&
-      identity === entry.identity &&
-      identify(entry.path, 'clean initialization input') === entry.identity &&
-      bytes.byteLength === entry.size &&
-      sha256Hex(bytes) === entry.sha256 &&
-      before.dev === after.dev &&
-      before.ino === after.ino &&
-      before.size === after.size &&
-      access.directoryIdentity(parent, 'clean initialization input parent') === parentIdentity,
-    'input file identity or bytes changed',
+type ObservedFile = ConsumerCleanInitializationOperationV2['inventory'][number];
+
+function privateFile(stat: BigIntStats) {
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n;
+}
+
+function unchangedFile(before: BigIntStats, after: BigIntStats, bytes: Buffer, expected: ObservedFile) {
+  return (
+    bytes.byteLength === expected.size &&
+    sha256Hex(bytes) === expected.sha256 &&
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.size === after.size
   );
 }
 
-function assertFileObservationAt(
-  root: string,
-  relative: string,
-  expected: ConsumerCleanInitializationOperationV2['inventory'][number],
-): Buffer {
-  const access = requireSafeRepositoryAccess(root);
-  const identify = access.observeReadOnlyFileIdentity ?? access.observeFileIdentity;
+function fileReader(access: ReturnType<typeof requireSafeRepositoryAccess>, input: boolean) {
+  const identify = input
+    ? access.observeFileIdentity
+    : (access.observeReadOnlyFileIdentity ?? access.observeFileIdentity);
+
   const capture = access.readVerifiedCaptureBytes;
   requireOperation(identify !== undefined && capture !== undefined, 'native file observation is unavailable');
+
+  return { identify, capture };
+}
+
+function verifyFile(root: string, expected: ObservedFile, at?: string): Buffer {
+  const access = requireSafeRepositoryAccess(root);
+  const input = at === undefined;
+  const relative = at ?? expected.path;
+  const description = input ? 'clean initialization input' : 'clean initialization file';
+  const parentLabel = description + ' parent';
+
+  const { identify, capture } = fileReader(access, input);
   const parent = path.posix.dirname(relative);
-  const parentIdentity = access.directoryIdentity(parent, 'clean initialization file parent');
-  const identity = identify(relative, 'clean initialization file');
-  const before = lstatSync(path.join(root, ...relative.split('/')), { bigint: true });
-  requireOperation(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n, 'file is not private');
-  const bytes = Buffer.from(capture(relative, 'clean initialization file', maxPendingBytes));
-  const after = lstatSync(path.join(root, ...relative.split('/')), { bigint: true });
+
+  const parentIdentity = access.directoryIdentity(parent, parentLabel);
+  const identity = identify(relative, description);
+  const absolute = path.join(root, ...relative.split('/'));
+  const before = lstatSync(absolute, { bigint: true });
+  requireOperation(privateFile(before), input ? 'input is not a private file' : 'file is not private');
+  const captured = capture(relative, description, maxPendingBytes);
+  const bytes = input ? captured : Buffer.from(captured);
+  const after = lstatSync(absolute, { bigint: true });
   requireOperation(
-    after.isFile() &&
-      !after.isSymbolicLink() &&
-      after.nlink === 1n &&
+    privateFile(after) &&
       identity === expected.identity &&
-      identify(relative, 'clean initialization file') === expected.identity &&
-      bytes.byteLength === expected.size &&
-      sha256Hex(bytes) === expected.sha256 &&
-      before.dev === after.dev &&
-      before.ino === after.ino &&
-      before.size === after.size &&
-      access.directoryIdentity(parent, 'clean initialization file parent') === parentIdentity,
-    'file identity or bytes changed',
+      identify(relative, description) === expected.identity &&
+      unchangedFile(before, after, bytes, expected) &&
+      access.directoryIdentity(parent, parentLabel) === parentIdentity,
+    input ? 'input file identity or bytes changed' : 'file identity or bytes changed',
   );
 
   return bytes;
+}
+
+function assertFileObservation(root: string, entry: ObservedFile): void {
+  verifyFile(root, entry);
+}
+
+function assertFileObservationAt(root: string, relative: string, expected: ObservedFile): Buffer {
+  return verifyFile(root, expected, relative);
 }
 
 function assertPublishableHostDatabase(
@@ -649,10 +649,7 @@ export function planConsumerCleanInitialization(
 
 /** Current native pending bytes and immutable binding; no recovery or Host mutation. */
 export function inspectConsumerCleanInitialization(repositoryRoot: string): ConsumerCleanInitializationInspection {
-  requireOperation(
-    isStringValue(repositoryRoot) && path.isAbsolute(repositoryRoot) && path.resolve(repositoryRoot) === repositoryRoot,
-    'inspection root must be canonical',
-  );
+  requireOperation(isStringValue(repositoryRoot) && canonicalRoot(repositoryRoot), 'inspection root must be canonical');
   const pending = readPending(repositoryRoot);
 
   if (pending === null)
@@ -687,32 +684,43 @@ export function inspectConsumerCleanInitialization(repositoryRoot: string): Cons
   });
 }
 
-/** Validate exact local intent and absence token before pending publication. */
-export async function publishReviewedConsumerCleanInitialization(input: {
+type ReviewedInput = {
   readonly operation: ConsumerCleanInitializationOperationV2;
   readonly expectedState: ConsumerCleanInitializationExpectedState;
   readonly authorization: ConsumerCleanInitializationAuthorization;
-}): Promise<ConsumerCleanInitializationInspection> {
-  const image: unknown = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image;
-  const operationValue: unknown = isPlainRecord(image) ? image.operation : undefined;
-  const expectedStateValue: unknown = isPlainRecord(image) ? image.expectedState : undefined;
-  const authorizationValue: unknown = isPlainRecord(image) ? image.authorization : undefined;
+};
 
+function reviewedOperation(input: ReviewedInput, publication: boolean) {
+  const message = publication
+    ? 'reviewed plan authorization or expected state is invalid'
+    : 'apply authorization or expected state is invalid';
+
+  const image: unknown = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image;
+  requireOperation(isPlainRecord(image) && Object.keys(image).length === 3, message);
+  const { operation, expectedState, authorization } = image;
   requireOperation(
-    isPlainRecord(image) &&
-      Object.keys(image).length === 3 &&
-      isPlainRecord(expectedStateValue) &&
-      Object.keys(expectedStateValue).length === 1 &&
-      expectedStateValue.pending_sha256 === null &&
-      isPlainRecord(authorizationValue) &&
-      Object.keys(authorizationValue).length === 3 &&
-      authorizationValue.action === 'apply' &&
-      isPlainRecord(operationValue) &&
-      operationValue.operation_id === authorizationValue.operation_id &&
-      operationValue.binding === authorizationValue.plan_binding,
-    'reviewed plan authorization or expected state is invalid',
+    isPlainRecord(expectedState) && Object.keys(expectedState).length === 1 && expectedState.pending_sha256 === null,
+    message,
   );
-  const operation = validateCleanInitializationOperationV2(operationValue);
+  requireOperation(
+    isPlainRecord(authorization) && Object.keys(authorization).length === 3 && authorization.action === 'apply',
+    message,
+  );
+  const plan = isPlainRecord(operation) ? operation : undefined;
+  requireOperation(!publication || plan !== undefined, message);
+  requireOperation(
+    authorization.operation_id === plan?.operation_id && authorization.plan_binding === plan?.binding,
+    message,
+  );
+
+  return validateCleanInitializationOperationV2(operation);
+}
+
+/** Validate exact local intent and absence token before pending publication. */
+export async function publishReviewedConsumerCleanInitialization(
+  input: ReviewedInput,
+): Promise<ConsumerCleanInitializationInspection> {
+  const operation = reviewedOperation(input, true);
   requireOperation(
     operationIdPattern.test(operation.operation_id) &&
       operation.phase === 'intent' &&
@@ -729,12 +737,9 @@ export async function publishReviewedConsumerCleanInitialization(input: {
       if (!isOperationIdTemplate(operation.operation_id)) throw new Error(label + ': operation identity is invalid');
       const current = captureConsumerCleanInitializationV2(operation.request, operation.operation_id);
 
-      requireOperation(
-        canonicalBytes(current).equals(canonicalBytes(operation)),
-        'reviewed plan no longer matches current inputs',
-      );
-      assertPublishableHostDatabase(root, current, sourceOwner);
       const next = canonicalBytes(operation);
+      requireOperation(canonicalBytes(current).equals(next), 'reviewed plan no longer matches current inputs');
+      assertPublishableHostDatabase(root, current, sourceOwner);
       const access = requireSafeRepositoryAccess(root);
       await access.writeExclusiveAsync(
         CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
@@ -762,24 +767,18 @@ export async function withAcquiredConsumerCleanInitialization<T>(
 ): Promise<T> {
   const startedAt = performance.now();
   const image: unknown = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image;
-  const repositoryRootValue: unknown = isPlainRecord(image) ? image.repositoryRoot : undefined;
-  const operationIdValue: unknown = isPlainRecord(image) ? image.operationId : undefined;
 
+  const message = 'acquisition request is invalid';
+  requireOperation(isPlainRecord(image) && Object.keys(image).length === 2, message);
+  const { repositoryRoot, operationId } = image;
   requireOperation(
-    isPlainRecord(image) &&
-      Object.keys(image).length === 2 &&
-      isStringValue(repositoryRootValue) &&
-      path.isAbsolute(repositoryRootValue) &&
-      path.resolve(repositoryRootValue) === repositoryRootValue &&
-      isStringValue(operationIdValue) &&
-      operationIdPattern.test(operationIdValue),
-    'acquisition request is invalid',
+    isStringValue(repositoryRoot) &&
+      canonicalRoot(repositoryRoot) &&
+      isStringValue(operationId) &&
+      operationIdPattern.test(operationId),
+    message,
   );
-
-  const request: AcquiredOperationInput = {
-    repositoryRoot: isStringValue(repositoryRootValue) ? repositoryRootValue : '',
-    operationId: isStringValue(operationIdValue) ? operationIdValue : '',
-  };
+  const request = { repositoryRoot, operationId };
 
   requireOperation(typeof operationCallback === 'function', 'callback is required');
   const pending = readPending(request.repositoryRoot);
@@ -1031,6 +1030,81 @@ function exactMoveObservation(
   return { source, target };
 }
 
+function recordMove(root: string, owner: PendingOwner, source: string, state: 'issued' | 'completed') {
+  return compareAndSwapPending(root, owner, {
+    ...owner.operation,
+    moves: owner.operation.moves.map((entry) => (entry.source === source ? { ...entry, state } : entry)),
+  });
+}
+
+async function archiveFile(
+  root: string,
+  owner: PendingOwner,
+  source: string,
+  startedAt: number,
+): Promise<PendingOwner> {
+  let move = owner.operation.moves.find((entry) => entry.source === source)!;
+  const inventory = owner.operation.inventory.find((entry) => entry.path === move.source);
+  requireOperation(inventory !== undefined, 'archive move inventory is missing');
+  const access = requireSafeRepositoryAccess(root);
+  const targetParent = path.posix.dirname(move.target);
+  const container = owner.operation.containers.find((entry) => entry.path === targetParent);
+  requireOperation(
+    container?.state === 'completed' && container.identity !== null,
+    'archive target parent is not journaled',
+  );
+  assertDirectoryIdentity(root, targetParent, container.identity);
+  const observation = exactMoveObservation(root, owner.operation, move);
+  reportCleanInitializationPhase(`archive-observe-${move.source}`, startedAt);
+
+  if (move.state === 'completed') {
+    requireOperation(
+      !observation.source && observation.target,
+      'completed archive move does not match exact target-only state',
+    );
+
+    return owner;
+  }
+
+  requireOperation(move.state === 'not-started' || move.state === 'issued', 'archive move state is invalid');
+
+  if (!observation.source && observation.target) {
+    requireOperation(move.state === 'issued', 'unrecorded archive target cannot be adopted');
+
+    return recordMove(root, owner, move.source, 'completed');
+  }
+
+  requireOperation(
+    observation.source && !observation.target,
+    'archive move has both, neither, or foreign path outcomes',
+  );
+  const sourceParent = path.posix.dirname(move.source);
+  const sourceParentBefore = access.directoryIdentity(sourceParent, 'clean initialization source parent');
+  assertFileObservation(root, inventory);
+  reportCleanInitializationPhase(`archive-source-capture-${move.source}`, startedAt);
+
+  if (move.state === 'not-started') {
+    owner = await recordMove(root, owner, move.source, 'issued');
+    move = owner.operation.moves.find((entry) => entry.source === move.source)!;
+  }
+
+  assertDirectoryIdentity(root, targetParent, container.identity);
+  assertFileObservation(root, inventory);
+  await access.moveNoReplaceAsync(move.source, move.target, inventory.sha256, 'clean initialization file archive');
+  reportCleanInitializationPhase(`archive-native-move-${move.source}`, startedAt);
+  requireOperation(
+    access.directoryIdentity(sourceParent, 'clean initialization source parent') === sourceParentBefore,
+    'source parent identity changed during archive move',
+  );
+  const after = exactMoveObservation(root, owner.operation, move);
+  requireOperation(!after.source && after.target, 'native archive move did not produce exact target-only custody');
+  owner = await recordMove(root, owner, move.source, 'completed');
+  reportCleanInitializationPhase(`archive-complete-cas-${move.source}`, startedAt);
+  reportCleanInitializationPhase(`archive-move-${move.source}`, startedAt);
+
+  return owner;
+}
+
 async function archiveManagedFiles(root: string, initial: PendingOwner): Promise<PendingOwner> {
   const startedAt = performance.now();
   let owner = initial;
@@ -1043,80 +1117,7 @@ async function archiveManagedFiles(root: string, initial: PendingOwner): Promise
     owner = await createArchiveContainers(root, owner);
     reportCleanInitializationPhase('archive-containers', startedAt);
 
-    for (const original of owner.operation.moves) {
-      let move = owner.operation.moves.find((entry) => entry.source === original.source)!;
-      const inventory = owner.operation.inventory.find((entry) => entry.path === move.source);
-      requireOperation(inventory !== undefined, 'archive move inventory is missing');
-      const access = requireSafeRepositoryAccess(root);
-      const targetParent = path.posix.dirname(move.target);
-      const container = owner.operation.containers.find((entry) => entry.path === targetParent);
-      requireOperation(
-        container?.state === 'completed' && container.identity !== null,
-        'archive target parent is not journaled',
-      );
-      assertDirectoryIdentity(root, targetParent, container.identity);
-      const observation = exactMoveObservation(root, owner.operation, move);
-      reportCleanInitializationPhase(`archive-observe-${move.source}`, startedAt);
-
-      if (move.state === 'completed') {
-        requireOperation(
-          !observation.source && observation.target,
-          'completed archive move does not match exact target-only state',
-        );
-        continue;
-      }
-
-      requireOperation(move.state === 'not-started' || move.state === 'issued', 'archive move state is invalid');
-
-      if (!observation.source && observation.target) {
-        requireOperation(move.state === 'issued', 'unrecorded archive target cannot be adopted');
-        owner = await compareAndSwapPending(root, owner, {
-          ...owner.operation,
-          moves: owner.operation.moves.map((entry) =>
-            entry.source === move.source ? { ...entry, state: 'completed' as const } : entry,
-          ),
-        });
-        continue;
-      }
-
-      requireOperation(
-        observation.source && !observation.target,
-        'archive move has both, neither, or foreign path outcomes',
-      );
-      const sourceParent = path.posix.dirname(move.source);
-      const sourceParentBefore = access.directoryIdentity(sourceParent, 'clean initialization source parent');
-      assertFileObservation(root, inventory);
-      reportCleanInitializationPhase(`archive-source-capture-${move.source}`, startedAt);
-
-      if (move.state === 'not-started') {
-        owner = await compareAndSwapPending(root, owner, {
-          ...owner.operation,
-          moves: owner.operation.moves.map((entry) =>
-            entry.source === move.source ? { ...entry, state: 'issued' as const } : entry,
-          ),
-        });
-        move = owner.operation.moves.find((entry) => entry.source === move.source)!;
-      }
-
-      assertDirectoryIdentity(root, targetParent, container.identity);
-      assertFileObservation(root, inventory);
-      await access.moveNoReplaceAsync(move.source, move.target, inventory.sha256, 'clean initialization file archive');
-      reportCleanInitializationPhase(`archive-native-move-${move.source}`, startedAt);
-      requireOperation(
-        access.directoryIdentity(sourceParent, 'clean initialization source parent') === sourceParentBefore,
-        'source parent identity changed during archive move',
-      );
-      const after = exactMoveObservation(root, owner.operation, move);
-      requireOperation(!after.source && after.target, 'native archive move did not produce exact target-only custody');
-      owner = await compareAndSwapPending(root, owner, {
-        ...owner.operation,
-        moves: owner.operation.moves.map((entry) =>
-          entry.source === move.source ? { ...entry, state: 'completed' as const } : entry,
-        ),
-      });
-      reportCleanInitializationPhase(`archive-complete-cas-${move.source}`, startedAt);
-      reportCleanInitializationPhase(`archive-move-${move.source}`, startedAt);
-    }
+    for (const original of owner.operation.moves) owner = await archiveFile(root, owner, original.source, startedAt);
 
     requireOperation(
       owner.operation.moves.every((entry) => entry.state === 'completed') &&
@@ -1346,54 +1347,37 @@ async function releaseCompletedFence(
   );
 }
 
-function strictMutationRequest(
-  value: unknown,
-  action: ConsumerCleanInitializationAuthorization['action'],
-): MutationInput {
-  const image: unknown = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image;
-  const repositoryRootValue: unknown = isPlainRecord(image) ? image.repositoryRoot : undefined;
-  const operationIdValue: unknown = isPlainRecord(image) ? image.operationId : undefined;
-  const planBindingValue: unknown = isPlainRecord(image) ? image.planBinding : undefined;
-  const expectedStateValue: unknown = isPlainRecord(image) ? image.expectedState : undefined;
-  const pendingSha256Value: unknown = isPlainRecord(expectedStateValue) ? expectedStateValue.pending_sha256 : undefined;
-  const authorizationValue: unknown = isPlainRecord(image) ? image.authorization : undefined;
+function validDigest(value: unknown): value is string {
+  return isStringValue(value) && SHA256_HEX.test(value);
+}
 
+function strictMutationRequest(value: unknown, action: 'resume' | 'retire'): MutationInput {
+  const image: unknown = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image;
+
+  const message = 'mutation request, exact pending-byte token, or local consent is invalid';
+  requireOperation(isPlainRecord(image) && Object.keys(image).length === 5, message);
+  const { repositoryRoot, operationId, planBinding, expectedState, authorization } = image;
+  requireOperation(isStringValue(repositoryRoot) && canonicalRoot(repositoryRoot), message);
+  requireOperation(isStringValue(operationId) && validDigest(planBinding), message);
+  requireOperation(isPlainRecord(expectedState) && Object.keys(expectedState).length === 1, message);
+  const pending_sha256 = expectedState.pending_sha256;
+  requireOperation(validDigest(pending_sha256), message);
   requireOperation(
-    isPlainRecord(image) &&
-      Object.keys(image).length === 5 &&
-      isStringValue(repositoryRootValue) &&
-      path.isAbsolute(repositoryRootValue) &&
-      path.resolve(repositoryRootValue) === repositoryRootValue &&
-      isStringValue(operationIdValue) &&
-      isStringValue(planBindingValue) &&
-      SHA256_HEX.test(planBindingValue) &&
-      isPlainRecord(expectedStateValue) &&
-      Object.keys(expectedStateValue).length === 1 &&
-      (pendingSha256Value === null || (isStringValue(pendingSha256Value) && SHA256_HEX.test(pendingSha256Value))) &&
-      ((action !== 'resume' && action !== 'retire') || pendingSha256Value !== null) &&
-      isPlainRecord(authorizationValue) &&
-      Object.keys(authorizationValue).length === 3 &&
-      authorizationValue.action === action &&
-      authorizationValue.operation_id === operationIdValue &&
-      authorizationValue.plan_binding === planBindingValue,
-    'mutation request, exact pending-byte token, or local consent is invalid',
+    isPlainRecord(authorization) &&
+      Object.keys(authorization).length === 3 &&
+      authorization.action === action &&
+      authorization.operation_id === operationId &&
+      authorization.plan_binding === planBinding,
+    message,
   );
 
-  const mutationInput: MutationInput = {
-    repositoryRoot: isStringValue(repositoryRootValue) ? repositoryRootValue : '',
-    operationId: isStringValue(operationIdValue) ? operationIdValue : '',
-    planBinding: isStringValue(planBindingValue) ? planBindingValue : '',
-    expectedState: {
-      pending_sha256: isStringValue(pendingSha256Value) ? pendingSha256Value : null,
-    },
-    authorization: {
-      action,
-      operation_id: isStringValue(operationIdValue) ? operationIdValue : '',
-      plan_binding: isStringValue(planBindingValue) ? planBindingValue : '',
-    },
+  return {
+    repositoryRoot,
+    operationId,
+    planBinding,
+    expectedState: { pending_sha256 },
+    authorization: { action, operation_id: operationId, plan_binding: planBinding },
   };
-
-  return mutationInput;
 }
 
 async function runHeldEffects(input: MutationInput): Promise<ConsumerCleanInitializationInspection> {
@@ -1505,43 +1489,15 @@ function observeReleasedFence(
 }
 
 /** Apply a reviewed plan only after exact local consent and absent pending-state CAS. */
-export async function applyConsumerCleanInitialization(input: {
-  readonly operation: ConsumerCleanInitializationOperationV2;
-  readonly expectedState: ConsumerCleanInitializationExpectedState;
-  readonly authorization: ConsumerCleanInitializationAuthorization;
-}): Promise<ConsumerCleanInitializationInspection> {
-  const image: unknown = canonicalJsonImageWithNodeLimit(input, 0, MAX_CANONICAL_NODES).image;
-  const operationValue: unknown = isPlainRecord(image) ? image.operation : undefined;
-  const expectedStateValue: unknown = isPlainRecord(image) ? image.expectedState : undefined;
-  const authorizationValue: unknown = isPlainRecord(image) ? image.authorization : undefined;
-
-  requireOperation(
-    isPlainRecord(image) &&
-      Object.keys(image).length === 3 &&
-      isPlainRecord(expectedStateValue) &&
-      Object.keys(expectedStateValue).length === 1 &&
-      expectedStateValue.pending_sha256 === null &&
-      isPlainRecord(authorizationValue) &&
-      Object.keys(authorizationValue).length === 3 &&
-      authorizationValue.action === 'apply' &&
-      authorizationValue.operation_id === (isPlainRecord(operationValue) ? operationValue.operation_id : undefined) &&
-      authorizationValue.plan_binding === (isPlainRecord(operationValue) ? operationValue.binding : undefined),
-    'apply authorization or expected state is invalid',
-  );
-  const operation = validateCleanInitializationOperationV2(operationValue);
-
-  const authorizationOperationIdValue: unknown = isPlainRecord(authorizationValue)
-    ? authorizationValue.operation_id
-    : undefined;
-
-  const authorizationPlanBindingValue: unknown = isPlainRecord(authorizationValue)
-    ? authorizationValue.plan_binding
-    : undefined;
+export async function applyConsumerCleanInitialization(
+  input: ReviewedInput,
+): Promise<ConsumerCleanInitializationInspection> {
+  const operation = reviewedOperation(input, false);
 
   const authorization: ConsumerCleanInitializationAuthorization = {
     action: 'apply',
-    operation_id: isStringValue(authorizationOperationIdValue) ? authorizationOperationIdValue : '',
-    plan_binding: isStringValue(authorizationPlanBindingValue) ? authorizationPlanBindingValue : '',
+    operation_id: operation.operation_id,
+    plan_binding: operation.binding,
   };
 
   const repositoryRoot = operation.root;
@@ -1604,6 +1560,24 @@ export async function resumeConsumerCleanInitialization(
   return runHeldEffects(request);
 }
 
+function checkRetiredMetadata(request: MutationInput, bytes: Buffer) {
+  requireOperation(
+    pendingDigest(bytes) === request.expectedState.pending_sha256,
+    'retired metadata does not match the expected pending bytes',
+  );
+  const operation = decodeCleanInitializationOperationV2(bytes);
+  requireOperation(
+    operation.operation_id === request.operationId &&
+      operation.binding === request.planBinding &&
+      operation.phase === 'complete' &&
+      operation.initialization === 'completed' &&
+      observeReleasedFence(request.repositoryRoot, operation, bytes, true),
+    'retired metadata is not exact verified terminal state',
+  );
+
+  return operation;
+}
+
 /** Retire only exact completed metadata after read-only terminal release proof; archive payload remains in place. */
 export async function retireConsumerCleanInitialization(input: MutationInput): Promise<{
   readonly status: 'retired';
@@ -1625,19 +1599,7 @@ export async function retireConsumerCleanInitialization(input: MutationInput): P
       readVerifiedCaptureBytes(target, 'retired clean initialization metadata', maxPendingBytes),
     );
 
-    requireOperation(
-      pendingDigest(bytes) === request.expectedState.pending_sha256,
-      'retired metadata does not match the expected pending bytes',
-    );
-    const operation = decodeCleanInitializationOperationV2(bytes);
-    requireOperation(
-      operation.operation_id === request.operationId &&
-        operation.binding === request.planBinding &&
-        operation.phase === 'complete' &&
-        operation.initialization === 'completed' &&
-        observeReleasedFence(request.repositoryRoot, operation, bytes, true),
-      'retired metadata is not exact verified terminal state',
-    );
+    const operation = checkRetiredMetadata(request, bytes);
 
     return { status: 'retired', operation, archive_root: operation.archive_root };
   }
