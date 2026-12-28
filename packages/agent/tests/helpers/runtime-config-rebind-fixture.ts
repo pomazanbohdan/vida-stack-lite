@@ -4391,9 +4391,14 @@ export const originalContextTamperCases: readonly [
       const first = firstOriginalContext(contexts),
         entry = firstConfiguredEntry(first.context);
 
-      entry.content = `${entry.content ?? ''}\nForged body.\n`;
+      if (!entry.content || entry.truncated) throw Error('Expected a complete configured excerpt');
+
+      const forged = entry.content.replace(/[a-zA-Z]/, (letter) => (letter === 'X' ? 'Y' : 'X'));
+
+      if (forged === entry.content) throw Error('Expected an ASCII letter in the configured excerpt');
+      entry.content = forged;
     },
-    null,
+    'original configured context complete source binding differs',
   ],
   [
     'stale context self digest',

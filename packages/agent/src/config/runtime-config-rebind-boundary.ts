@@ -1335,7 +1335,73 @@ export function isRebindConfiguredContext(value: unknown): value is ConfiguredCo
   );
 }
 
-/** The legacy bin configured-context validator verbatim: the body-shape and identity gate, the selection projection comparison, the per-entry official-reference and local-excerpt gates, the aggregate byte bound, the UTF-8 round trip, the complete-source digest binding, the self-binding digest check and the validated clone return, in legacy declaration order. */
+function selectedContextEntry({ entry, selected }: ReturnType<typeof originalContextEntryPair>) {
+  requireRebind(
+    hasExactKeys(entry, ['id', 'kind', 'location', 'title', 'status', 'sha256', 'bytes', 'content', 'truncated']) &&
+      entry.id === selected.id &&
+      entry.kind === selected.kind &&
+      entry.location === selected.location &&
+      entry.title === selected.title,
+    'original configured context entry selection differs',
+  );
+
+  return entry;
+}
+
+function validateExcerptEncoding(content: string, truncated: boolean, bytes: number, digest: string): void {
+  const encoded = Buffer.from(content, 'utf8');
+  requireRebind(encoded.toString('utf8') === content, 'original configured context text is invalid UTF-8');
+
+  if (!truncated) {
+    requireRebind(
+      encoded.length === bytes && sha(encoded) === digest,
+      'original configured context complete source binding differs',
+    );
+  }
+}
+
+function validateLocalExcerpt(entry: ReturnType<typeof selectedContextEntry>, priorBytes: number): number {
+  requireRebind(
+    entry.status === 'local_excerpt' &&
+      isStringValue(entry.sha256) &&
+      SHA256_HEX.test(entry.sha256) &&
+      isConfiguredContextByteCount(entry.bytes) &&
+      entry.bytes >= 0 &&
+      entry.bytes <= MAX_CONFIGURED_CONTEXT_FILE_BYTES &&
+      isStringValue(entry.content) &&
+      entry.content.length <= MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS &&
+      isBooleanValue(entry.truncated),
+    'original configured context local entry is invalid',
+  );
+  const totalBytes = priorBytes + entry.bytes;
+  requireRebind(
+    totalBytes <= MAX_CONFIGURED_CONTEXT_TOTAL_BYTES,
+    'original configured context exceeds aggregate limit',
+  );
+  validateExcerptEncoding(entry.content, entry.truncated, entry.bytes, entry.sha256);
+
+  return totalBytes;
+}
+
+function validateSelectedContextEntry(pair: ReturnType<typeof originalContextEntryPair>, totalBytes: number): number {
+  const entry = selectedContextEntry(pair);
+
+  if (pair.selected.kind === 'official') {
+    requireRebind(
+      entry.status === 'unfetched_reference' &&
+        entry.sha256 === null &&
+        entry.bytes === null &&
+        entry.content === null &&
+        entry.truncated === false,
+      'original configured context official reference differs',
+    );
+
+    return totalBytes;
+  }
+
+  return validateLocalExcerpt(entry, totalBytes);
+}
+
 export function validateOriginalConfiguredContext(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the retained configured-context body arrives as an unvalidated unknown from the retained action slot; the body-shape gate, the selection projection comparison and the digest binding validate it before typed field use.
   value: unknown,
@@ -1361,54 +1427,7 @@ export function validateOriginalConfiguredContext(
   let totalBytes = 0;
 
   for (let index = 0; index < expected.length; index++) {
-    const { entry, selected } = originalContextEntryPair(entries, expected, index);
-    requireRebind(
-      hasExactKeys(entry, ['id', 'kind', 'location', 'title', 'status', 'sha256', 'bytes', 'content', 'truncated']) &&
-        entry.id === selected.id &&
-        entry.kind === selected.kind &&
-        entry.location === selected.location &&
-        entry.title === selected.title,
-      'original configured context entry selection differs',
-    );
-
-    if (selected.kind === 'official') {
-      requireRebind(
-        entry.status === 'unfetched_reference' &&
-          entry.sha256 === null &&
-          entry.bytes === null &&
-          entry.content === null &&
-          entry.truncated === false,
-        'original configured context official reference differs',
-      );
-      continue;
-    }
-
-    requireRebind(
-      entry.status === 'local_excerpt' &&
-        isStringValue(entry.sha256) &&
-        SHA256_HEX.test(entry.sha256) &&
-        isConfiguredContextByteCount(entry.bytes) &&
-        entry.bytes >= 0 &&
-        entry.bytes <= MAX_CONFIGURED_CONTEXT_FILE_BYTES &&
-        isStringValue(entry.content) &&
-        entry.content.length <= MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS &&
-        isBooleanValue(entry.truncated),
-      'original configured context local entry is invalid',
-    );
-    totalBytes += entry.bytes;
-    requireRebind(
-      totalBytes <= MAX_CONFIGURED_CONTEXT_TOTAL_BYTES,
-      'original configured context exceeds aggregate limit',
-    );
-    const encoded = Buffer.from(entry.content, 'utf8');
-    requireRebind(encoded.toString('utf8') === entry.content, 'original configured context text is invalid UTF-8');
-
-    if (!entry.truncated) {
-      requireRebind(
-        encoded.length === entry.bytes && sha(encoded) === entry.sha256,
-        'original configured context complete source binding differs',
-      );
-    }
+    totalBytes = validateSelectedContextEntry(originalContextEntryPair(entries, expected, index), totalBytes);
   }
 
   const { digest, ...body } = value;
