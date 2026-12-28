@@ -9,6 +9,7 @@ import {
   contourStagePublicationFailure,
   classifyTrustedCoverageSelectionCandidate as classify,
   trustedCoverageCommandMode,
+  stageTini,
   assertTrustedFreshDirectories,
 } from '../tooling/contour-stage.ts';
 import { contourStageInputOutcome } from '../tooling/contour-progress.ts';
@@ -25,6 +26,14 @@ import {
   trustedRequest,
 } from './helpers/contour-stage-fixture.ts';
 import * as projection from './helpers/contour-stage-projection.ts';
+
+test('isolated stages prefer explicit Tini and require a fallback on PATH', () => {
+  const missing = () => null;
+  expect(stageTini('isolated', '/custom/tini', missing)).toBe('/custom/tini');
+  expect(stageTini('isolated', null, () => '/bin/tini')).toBe('/bin/tini');
+  expect(() => stageTini('isolated', null, missing)).toThrow(/VIDA_QUALITY_TINI/u);
+  expect(stageTini('trusted-coverage', null, missing)).toBe('tini');
+});
 
 test('contour output awaits its writer and rejects short or failed writes', async () => {
   let finished = false;

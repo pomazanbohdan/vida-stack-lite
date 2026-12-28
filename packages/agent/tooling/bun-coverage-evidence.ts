@@ -1624,6 +1624,7 @@ function captureConfiguredTestContextInputs(
     'tests/helpers/initialization-fixture.ts',
     'tests/audit-partial-init.test.ts',
     'tests/session-handoff.test.ts',
+    'tests/workflow-plan-contract.test.ts',
     'tests/paused-replacement-entrypoint.test.ts',
     'tests/run-entrypoint.test.ts',
   ]) {

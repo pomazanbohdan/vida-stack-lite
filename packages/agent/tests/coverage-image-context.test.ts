@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {
   repositoryTestContextFiles,
+  captureRuntimeInputClosure,
   repositoryTestContextInputPrefix,
   sha256,
 } from '../tooling/bun-coverage-evidence.ts';
@@ -41,6 +42,18 @@ function inputs() {
 
 afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+test('workflow plan closure binds the package testing guide without leaking it to unrelated suites', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'workflow-guide-'));
+  roots.push(root);
+  await writeFile(path.join(root, 'TESTING.md'), 'fixture guide');
+
+  for (const file of ['tests/other.test.ts', 'tests/workflow-plan-contract.test.ts']) {
+    const bytes = new Map([[file, Buffer.from('')]]);
+    const tools = await captureRuntimeInputClosure(root, [file], [], [file], bytes);
+    expect(tools).toEqual(file === 'tests/other.test.ts' ? [] : ['TESTING.md']);
+  }
 });
 
 test('image caller context supports native CAS reads and stays bound to captured bytes', async () => {

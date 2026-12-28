@@ -399,6 +399,19 @@ export function trustedCoverageCommandMode(
   return candidate.kind === 'candidate' && !hasRuntimeRoot ? 'trusted-coverage' : 'isolated';
 }
 
+export function stageTini(
+  mode: 'trusted-coverage' | 'isolated',
+  override: string | null | undefined = process.env.VIDA_QUALITY_TINI,
+  locate = () => Bun.which('tini'),
+): string {
+  if (mode === 'trusted-coverage') return 'tini';
+  const executable = override ?? locate();
+
+  if (!executable) throw new Error('Linux tini is required. Set VIDA_QUALITY_TINI or install tini on PATH.');
+
+  return executable;
+}
+
 export function assertTrustedFreshDirectories(directories: readonly string[]): void {
   for (const directory of directories)
     if (readdirSync(directory).length !== 0) throw new Error('Trusted writable directories must be fresh and empty.');
@@ -795,7 +808,7 @@ async function main(): Promise<void> {
       directory,
       args,
       {
-        tini: process.env.VIDA_QUALITY_TINI ?? '/home/agent/.local/bin/tini',
+        tini: stageTini(commandMode),
         bwrap: 'bwrap',
       },
       process.env.VIDA_QUALITY_RETAINED_SCRATCH_ROOT,
