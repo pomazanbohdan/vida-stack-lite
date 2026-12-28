@@ -485,7 +485,7 @@ function attestFsSafeRepositoryAccessSync(): void {
   }
 }
 
-async function readFsSafePackageFileAsync(root: string, relative: string): Promise<Buffer> {
+function openPackageFile(root: string, relative: string) {
   const opened = openRootFileSync({
     absolutePath: path.join(root, relative),
     rootPath: root,
@@ -498,6 +498,40 @@ async function readFsSafePackageFileAsync(root: string, relative: string): Promi
   });
 
   if (!opened.ok) fail('fs-safe package file is unsafe: ' + relative);
+
+  return opened;
+}
+
+async function digestPackageFile(root: string, relative: string, buffer: Buffer) {
+  const opened = openPackageFile(root, relative);
+
+  try {
+    return await digestPackageDescriptor(opened.fd, buffer, fsSafePackageMaxBytes);
+  } finally {
+    closeSync(opened.fd);
+  }
+}
+
+async function digestPackageDescriptor(fd: number, buffer: Buffer, limit: number) {
+  const hash = createHash('sha256');
+  let byteLength = 0;
+
+  while (true) {
+    const length = Math.min(buffer.length, limit - byteLength + 1);
+    const count = asyncIoCount(await readAsync(fd, buffer, 0, length, null), 'fs-safe package attestation');
+
+    if (count === 0) return { byteLength, fileHash: hash.digest('hex') };
+    byteLength += count;
+    reject(
+      exceedsBoundedByteBudget(byteLength, limit),
+      'fs-safe package attestation exceeds the bounded repository read size',
+    );
+    hash.update(buffer.subarray(0, count));
+  }
+}
+
+async function readFsSafePackageFileAsync(root: string): Promise<Buffer> {
+  const opened = openPackageFile(root, 'package.json');
 
   try {
     // G2 async fd IO family: same bounded-read semantics as the sync reader
@@ -513,9 +547,7 @@ async function resolveFsSafePackageRootAsync(): Promise<string> {
   const entry = realpathSync(moduleRequire.resolve('@openclaw/fs-safe'));
   const root = path.resolve(path.dirname(entry), '..');
 
-  const metadataValue: unknown = decodePackageMetadata(
-    (await readFsSafePackageFileAsync(root, 'package.json')).toString('utf8'),
-  );
+  const metadataValue: unknown = decodePackageMetadata((await readFsSafePackageFileAsync(root)).toString('utf8'));
 
   if (!isRecordValue(metadataValue)) fail('fs-safe package identity is invalid');
   const metadata = metadataValue;
@@ -534,9 +566,7 @@ async function resolveFsSafeNativePackageRootAsync(root: string, nativeTarget: s
   const entry = realpathSync(packageRequire.resolve(name));
   const nativeRoot = path.dirname(entry);
 
-  const metadataValue: unknown = decodePackageMetadata(
-    (await readFsSafePackageFileAsync(nativeRoot, 'package.json')).toString('utf8'),
-  );
+  const metadataValue: unknown = decodePackageMetadata((await readFsSafePackageFileAsync(nativeRoot)).toString('utf8'));
 
   if (!isRecordValue(metadataValue)) fail('fs-safe native package identity is invalid');
   const metadata = metadataValue;
@@ -550,12 +580,7 @@ async function resolveFsSafeNativePackageRootAsync(root: string, nativeTarget: s
   return nativeRoot;
 }
 
-/**
- * Async mirror of fsSafePackageTreeHash. The unbound branch reads through
- * readFsSafePackageFileAsync (BIA-clear); the bound branch keeps the recipe-pinned
- * sync native reader — a binding-mediated read deeper than the scanner's synchronous
- * chain horizon, unchanged from the pre-conversion async exposure.
- */
+// Each unbound traversal owns its read buffer. Only package metadata needs the full bytes.
 async function fsSafePackageTreeHashAsync(
   root: string,
   nativeTarget: string,
@@ -586,14 +611,16 @@ async function fsSafePackageTreeHashAsync(
       nativeFd = windowsOpenRoot(nativeRoot, label).fd;
     }
 
+    const scratch = binding ? undefined : Buffer.allocUnsafe(boundedReadChunkBytes);
+
     for (const file of files) {
-      let bytes: Buffer;
+      let content: Buffer | { byteLength: number; fileHash: string };
 
       if (!binding) {
-        bytes = await readFsSafePackageFileAsync(file.root, file.relative);
+        content = await digestPackageFile(file.root, file.relative, scratch!);
       } else {
         const rootFd = file.root === root ? packageFd! : nativeFd!;
-        bytes = await windowsReadPinnedFileAsync(
+        content = await windowsReadPinnedFileAsync(
           file.root,
           rootFd,
           file.relative,
@@ -604,10 +631,10 @@ async function fsSafePackageTreeHashAsync(
         );
       }
 
-      totalBytes += bytes.byteLength;
+      totalBytes += content.byteLength;
       reject(totalBytes > fsSafePackageMaxBytes, 'fs-safe package size bound exceeded');
-      const fileHash = createHash('sha256').update(bytes).digest('hex');
-      digest.update('file\0' + file.logical + '\0' + bytes.byteLength + '\0' + fileHash + '\0');
+      const fileHash = Buffer.isBuffer(content) ? createHash('sha256').update(content).digest('hex') : content.fileHash;
+      digest.update('file\0' + file.logical + '\0' + content.byteLength + '\0' + fileHash + '\0');
     }
 
     if (binding) {
