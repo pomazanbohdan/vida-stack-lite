@@ -2066,6 +2066,155 @@ function isThenCarrier(value: unknown): value is { readonly then?: unknown } {
   return value !== null && (isObjectValue(value) || isFunctionValue(value));
 }
 
+type ProducerJournal = ReturnType<MastraSessionLedger['resume']>;
+
+function hasCompleteProducerReports(state: MastraSessionLedgerState): boolean {
+  return state.items.every(
+    (item) =>
+      item.issue_id !== null &&
+      item.observation?.status === 'reported_complete' &&
+      item.observation.issue_id === item.issue_id &&
+      item.observation.action_id === item.request.action_id &&
+      item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
+  );
+}
+
+function requireInitialProducerReports(input: SessionProducerInput, journal: ProducerJournal) {
+  requireState(
+    !!(
+      journal &&
+      journal.state.step_id === input.resumeIntent?.stepId &&
+      journal.state.items.length > 0 &&
+      hasCompleteProducerReports(journal.state)
+    ),
+    'initial-source producer requires complete reported observations before resume',
+  );
+}
+
+function requireConfiguredProducerReports(
+  input: SessionProducerInput,
+  journal: ProducerJournal,
+  engine: SessionBridgeSnapshot | null,
+  continuation: DeliveredWorkContinuationReceipt | undefined,
+) {
+  if (continuation?.request.action.kind !== 'configured_frontier') return;
+
+  const atOldFrontier =
+    engine?.status === 'suspended' &&
+    engine.step_id === 'wave-' + continuation.request.action.request.wave_index &&
+    journal?.state.step_id === engine.step_id;
+
+  if (atOldFrontier) {
+    requireState(
+      journal &&
+        sameJson(journal.state.completed, continuation.prior_journal.completed) &&
+        sameJson(
+          journal.state.items.map((item) => item.request),
+          engine.requests,
+        ),
+      'configured producer current reviewer wave differs from retained receipt',
+    );
+
+    if (input.phase === 'resume')
+      requireState(
+        hasCompleteProducerReports(journal.state),
+        'configured producer requires the complete successful current prewriter reports',
+      );
+  }
+}
+
+function emptyCorrectiveJournal(state: MastraSessionLedgerState): boolean {
+  return (
+    Boolean(state.corrective_execution) &&
+    state.step_id === null &&
+    state.items.length === 0 &&
+    state.completed.length === 0
+  );
+}
+
+function producerEngineMatchesJournal(engine: SessionBridgeSnapshot, journal: ProducerJournal): boolean {
+  return !!(
+    journal &&
+    !journal.state.pre_engine_preparation &&
+    engine.run_id === journal.state.run_id &&
+    engine.step_id === journal.state.step_id &&
+    sameJson(
+      engine.requests,
+      journal.state.items.map((item) => item.request),
+    ) &&
+    sameJson(
+      engine.observations,
+      journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
+    ) &&
+    ['success', 'suspended'].includes(engine.status)
+  );
+}
+
+function requireProducerResume(
+  input: SessionProducerInput,
+  engine: SessionBridgeSnapshot | null,
+  journal: ProducerJournal,
+) {
+  requireState(
+    engine?.status === 'suspended' &&
+      engine.step_id === input.resumeIntent?.stepId &&
+      journal?.resume_status === 'ready_to_resume' &&
+      engine.step_id === journal.state.step_id &&
+      engine.run_id === journal.state.run_id &&
+      sameJson(
+        engine.requests,
+        journal.state.items.map((item) => item.request),
+      ) &&
+      sameJson(
+        input.resumeIntent.observations,
+        journal.state.items.map((item) => item.observation),
+      ) &&
+      sameJson(
+        engine.observations,
+        journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
+      ),
+    'session producer resume intent is stale or unobserved',
+  );
+}
+
+function requireProducerPhase(
+  input: SessionProducerInput,
+  engine: SessionBridgeSnapshot | null,
+  journal: ProducerJournal,
+  initialContinuation: InitialSourceContinuationReceipt | null,
+) {
+  const mayStartWithoutEngine =
+    !journal || journal.state.pre_engine_preparation === true || emptyCorrectiveJournal(journal.state);
+
+  if (input.phase === 'start') {
+    requireState(!initialContinuation && !engine && mayStartWithoutEngine, 'session producer run already exists');
+  } else if (input.phase === 'resume') {
+    requireProducerResume(input, engine, journal);
+  } else {
+    requireState(!input.resumeIntent, 'initialization has no resume intent');
+    requireState(
+      engine ? producerEngineMatchesJournal(engine, journal) : mayStartWithoutEngine,
+      'session producer initialization lacks matching persisted journal',
+    );
+  }
+}
+
+function requireProducerSourceScope(input: SessionProducerInput, journal: ProducerJournal) {
+  if (input.phase !== 'initialize' && journal?.state.source_scope)
+    requireState(
+      input.sourceScope?.digest === journal.state.source_scope.digest,
+      'session producer source scope changed',
+    );
+
+  if (input.sourceScope)
+    requireState(
+      input.sourceScope.schema === 'ScopedSourceSnapshot/v1' &&
+        input.sourceScope.digest ===
+          canonicalJsonDigest({ schema: input.sourceScope.schema, entries: input.sourceScope.entries }),
+      'session producer source scope is invalid',
+    );
+}
+
 function requirePreparedEngineWave(engine: SessionBridgeSnapshot | null, next: MastraSessionLedgerState) {
   requireState(
     engine?.status === 'suspended' &&
@@ -10716,9 +10865,8 @@ export class HostStateStore {
     input: UnpreparedWorkRecoveryContext,
     supplied: UnpreparedWorkRecoveryRequest,
   ): HostStateSnapshot {
-    const requestJson = unpreparedRecoveryJson(supplied),
-      request = snapshotEncoded(supplied, unpreparedRecoveryJson),
-      operationId = 'unprepared-release-' + sha256Hex(requestJson);
+    const request = snapshotEncoded(supplied, unpreparedRecoveryJson);
+    const operationId = 'unprepared-release-' + sha256Hex(unpreparedRecoveryJson(request));
 
     requireState(
       !this.#database.inTransaction &&
@@ -10730,14 +10878,22 @@ export class HostStateStore {
       'unprepared recovery retained request differs',
     );
 
+    const context: UnpreparedWorkRecoveryContext = {
+      identity: request.identity,
+      attempt: request.attempt,
+      operatorHandle: request.operatorHandle,
+      decisionPointer: request.decisionPointer,
+      config: input.config,
+    };
+
     return this.#transactionWithProducerFence(() => {
       this.#assertMaintenanceAvailable();
       this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration);
 
-      const before = this.#read(input.identity),
+      const before = this.#read(request.identity),
         ledger = before.ledger;
 
-      if (!(before.work && ledger)) throw new HostStateError('unprepared recovery work unavailable');
+      requireState(!!(before.work && ledger), 'unprepared recovery work unavailable');
 
       const prior = ledger.operations.find((item) => item.operation_id === operationId),
         now = prior ? prior.created_at : new Date().toISOString();
@@ -10774,16 +10930,26 @@ export class HostStateStore {
         renewed_at: now,
       }));
 
+      const release: CoordinationLedger['operations'][number] = {
+        schema: 'CoordinationOperation/v1',
+        operation_id: operationId,
+        kind: 'release',
+        ticket_id: request.originalTicket.ticket_id,
+        work_id: request.identity.work_id,
+        thread_id: request.operatorHandle,
+        source_revision: request.originalTicket.source_revision,
+        resources: [...request.originalTicket.exclusive_resources],
+        from_ledger_revision: request.expectedLedger.revision,
+        to_ledger_revision: request.expectedLedger.revision + 1,
+        decided_by: request.operatorHandle,
+        decision_pointer: request.decisionPointer,
+        created_at: now,
+      };
+
       if (prior) {
-        this.#assertUnpreparedWorkContext(input, request.originalWork);
+        this.#assertUnpreparedWorkContext(context, request.originalWork);
         requireState(
-          prior.kind === 'release' &&
-            prior.ticket_id === request.originalTicket.ticket_id &&
-            prior.work_id === input.identity.work_id &&
-            prior.thread_id === input.operatorHandle &&
-            prior.decision_pointer === input.decisionPointer &&
-            prior.from_ledger_revision === request.expectedLedger.revision &&
-            prior.to_ledger_revision === request.expectedLedger.revision + 1 &&
+          sameJson(prior, release, coordinationComponentJson) &&
             sameJson(before.work, nextWork) &&
             sameJson(
               ledger.tickets.find((item) => item.ticket_id === prior.ticket_id),
@@ -10803,7 +10969,11 @@ export class HostStateStore {
 
       matchesExpected(before.workVersion, request.expectedWork);
       matchesExpected(before.ledgerVersion, request.expectedLedger);
-      const owned = this.#unpreparedWorkOwner(input, before, (work) => this.#assertUnpreparedWorkContext(input, work));
+
+      const owned = this.#unpreparedWorkOwner(context, before, (work) =>
+        this.#assertUnpreparedWorkContext(context, work),
+      );
+
       requireState(
         sameJson(owned.work, request.originalWork) &&
           sameJson(owned.ticket, request.originalTicket, coordinationComponentJson) &&
@@ -10820,24 +10990,7 @@ export class HostStateStore {
         claims: ledger.claims.map(
           (claim) => releasedClaims.find((released) => released.claim_id === claim.claim_id) ?? claim,
         ),
-        operations: [
-          ...ledger.operations,
-          {
-            schema: 'CoordinationOperation/v1',
-            operation_id: operationId,
-            kind: 'release',
-            ticket_id: owned.ticket.ticket_id,
-            work_id: input.identity.work_id,
-            thread_id: input.operatorHandle,
-            source_revision: owned.ticket.source_revision,
-            resources: [...owned.ticket.exclusive_resources],
-            from_ledger_revision: ledger.revision,
-            to_ledger_revision: ledger.revision + 1,
-            decided_by: input.operatorHandle,
-            decision_pointer: input.decisionPointer,
-            created_at: now,
-          },
-        ],
+        operations: [...ledger.operations, release],
       };
 
       return this.#commitHostState(
@@ -11207,6 +11360,55 @@ export class HostStateStore {
     return readSessionEngineSnapshot(engineSnapshotBinding);
   }
 
+  #readProducerCheckpoint(
+    ledger: MastraSessionLedger,
+    input: SessionProducerInput,
+    expectedJournal: StateVersion | null,
+  ) {
+    const {
+      config,
+      journal,
+      host,
+      identity: validatedIdentity,
+      continuation,
+      initialContinuation,
+    } = this.#assertSessionProducerContext(ledger, input, expectedJournal);
+
+    const project = loadProjectSetContext(
+        input.repositoryRoot,
+        config,
+        config.repository.repository_id,
+        input.projectIds,
+      ),
+      identity: WorkIdentity = {
+        repository_id: project.repository_id,
+        project_ids: project.project_ids,
+        integrations_digest: project.integrations_digest,
+        work_id: input.context.work_id,
+      };
+    // Reuse only before this transaction's first write. Project files still
+    // require the fresh load above even while the database is isolated.
+
+    requireState(sameJson(identity, validatedIdentity), 'session producer project identity changed');
+
+    const engineBinding = {
+      ...input,
+      config,
+      correctiveExecution: journal?.state.corrective_execution ?? undefined,
+    };
+
+    const engine = this.#readSessionProducerEngineSnapshot(
+      engineBinding,
+      journal,
+      identity,
+      continuation,
+      initialContinuation,
+      host,
+    );
+
+    return { config, journal, host, continuation, initialContinuation, engine };
+  }
+
   beginSessionProducer(ledger: MastraSessionLedger, supplied: SessionProducerInput): SessionProducerHandle {
     requireState(
       ledger instanceof MastraSessionLedger && !this.#database.inTransaction,
@@ -11219,100 +11421,11 @@ export class HostStateStore {
         this.#assertReconciliationWritesAllowed();
         this.assertSessionProducerWriteAllowed();
 
-        const {
-          config,
-          journal,
-          host,
-          identity: validatedIdentity,
-          continuation,
-          initialContinuation,
-        } = this.#assertSessionProducerContext(ledger, input, input.expectedJournal);
+        const checkpoint = this.#readProducerCheckpoint(ledger, input, input.expectedJournal);
+        const { journal, initialContinuation, continuation, engine, config, host } = checkpoint;
 
-        const project = loadProjectSetContext(
-            input.repositoryRoot,
-            config,
-            config.repository.repository_id,
-            input.projectIds,
-          ),
-          identity: WorkIdentity = {
-            repository_id: project.repository_id,
-            project_ids: project.project_ids,
-            integrations_digest: project.integrations_digest,
-            work_id: input.context.work_id,
-          },
-          configuredContinuation = continuation?.request.action.kind === 'configured_frontier' ? continuation : null;
-        // Reuse only before this transaction's first write. Project files still
-        // require the fresh load above even while the database is isolated.
-
-        requireState(sameJson(identity, validatedIdentity), 'session producer project identity changed');
-
-        const engineBinding = {
-          ...input,
-          config,
-          correctiveExecution: journal?.state.corrective_execution ?? undefined,
-        };
-
-        const engine = this.#readSessionProducerEngineSnapshot(
-          engineBinding,
-          journal,
-          identity,
-          continuation,
-          initialContinuation,
-          host,
-        );
-
-        if (initialContinuation && input.phase === 'resume')
-          if (
-            !(
-              journal &&
-              journal.state.step_id === input.resumeIntent?.stepId &&
-              journal.state.items.length > 0 &&
-              journal.state.items.every(
-                (item) =>
-                  item.issue_id !== null &&
-                  item.observation?.status === 'reported_complete' &&
-                  item.observation.issue_id === item.issue_id &&
-                  item.observation.action_id === item.request.action_id &&
-                  item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
-              )
-            )
-          )
-            throw new HostStateError('initial-source producer requires complete reported observations before resume');
-
-        const atOldFrontier =
-          configuredContinuation !== null &&
-          engine?.status === 'suspended' &&
-          engine.step_id === 'wave-' + configuredContinuation.request.action.request.wave_index &&
-          journal?.state.step_id === engine.step_id;
-
-        const expectedRequests = engine?.requests;
-
-        if (atOldFrontier) {
-          requireState(
-            journal &&
-              configuredContinuation &&
-              journal.state.step_id === 'wave-' + configuredContinuation.request.action.request.wave_index &&
-              sameJson(journal.state.completed, configuredContinuation.prior_journal.completed) &&
-              sameJson(
-                journal.state.items.map((item) => item.request),
-                expectedRequests,
-              ),
-            'configured producer current reviewer wave differs from retained receipt',
-          );
-
-          if (input.phase === 'resume')
-            requireState(
-              journal.state.items.every(
-                (item) =>
-                  item.issue_id !== null &&
-                  item.observation?.status === 'reported_complete' &&
-                  item.observation.issue_id === item.issue_id &&
-                  item.observation.action_id === item.request.action_id &&
-                  item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
-              ),
-              'configured producer requires the complete successful current prewriter reports',
-            );
-        }
+        if (initialContinuation && input.phase === 'resume') requireInitialProducerReports(input, journal);
+        requireConfiguredProducerReports(input, journal, engine, continuation);
 
         if (journal?.state.pre_engine_preparation) {
           requireState(
@@ -11334,73 +11447,9 @@ export class HostStateStore {
           });
         }
 
-        const mayStartWithoutEngine =
-          !journal ||
-          journal.state.pre_engine_preparation === true ||
-          (Boolean(journal.state.corrective_execution) &&
-            journal.state.step_id === null &&
-            journal.state.items.length === 0 &&
-            journal.state.completed.length === 0);
+        requireProducerPhase(input, engine, journal, initialContinuation);
+        requireProducerSourceScope(input, journal);
 
-        if (input.phase === 'start') {
-          requireState(!initialContinuation && !engine && mayStartWithoutEngine, 'session producer run already exists');
-        } else if (input.phase === 'resume') {
-          requireState(
-            engine?.status === 'suspended' &&
-              engine.step_id === input.resumeIntent?.stepId &&
-              journal?.resume_status === 'ready_to_resume' &&
-              engine.step_id === journal.state.step_id &&
-              engine.run_id === journal.state.run_id &&
-              sameJson(
-                expectedRequests,
-                journal.state.items.map((item) => item.request),
-              ) &&
-              sameJson(
-                input.resumeIntent.observations,
-                journal.state.items.map((item) => item.observation),
-              ) &&
-              sameJson(
-                engine.observations,
-                journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
-              ),
-            'session producer resume intent is stale or unobserved',
-          );
-        } else {
-          requireState(!input.resumeIntent, 'initialization has no resume intent');
-
-          if (
-            !(!engine
-              ? mayStartWithoutEngine
-              : journal &&
-                !journal.state.pre_engine_preparation &&
-                engine.run_id === journal.state.run_id &&
-                engine.step_id === journal.state.step_id &&
-                sameJson(
-                  expectedRequests,
-                  journal.state.items.map((item) => item.request),
-                ) &&
-                sameJson(
-                  engine.observations,
-                  journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
-                ) &&
-                ['success', 'suspended'].includes(engine.status))
-          )
-            throw new HostStateError('session producer initialization lacks matching persisted journal');
-        }
-
-        if (input.phase !== 'initialize' && journal?.state.source_scope)
-          requireState(
-            input.sourceScope?.digest === journal.state.source_scope.digest,
-            'session producer source scope changed',
-          );
-
-        if (input.sourceScope)
-          requireState(
-            input.sourceScope.schema === 'ScopedSourceSnapshot/v1' &&
-              input.sourceScope.digest ===
-                canonicalJsonDigest({ schema: input.sourceScope.schema, entries: input.sourceScope.entries }),
-            'session producer source scope is invalid',
-          );
         this.#governanceGeneration(sessionProducerStore, true);
 
         const record: OperationReservation = {
@@ -11460,43 +11509,10 @@ export class HostStateStore {
         this.assertSessionProducerWriteAllowed(handle);
         const entry = this.#sessionProducers.get(handle)!;
 
-        const {
-          config,
-          journal,
-          host,
-          identity: validatedIdentity,
-          continuation,
-          initialContinuation,
-        } = this.#assertSessionProducerContext(entry.ledger, entry.input, expectedJournal);
-
-        const project = loadProjectSetContext(
-            entry.input.repositoryRoot,
-            config,
-            config.repository.repository_id,
-            entry.input.projectIds,
-          ),
-          identity: WorkIdentity = {
-            repository_id: project.repository_id,
-            project_ids: project.project_ids,
-            integrations_digest: project.integrations_digest,
-            work_id: entry.input.context.work_id,
-          };
-
-        requireState(sameJson(identity, validatedIdentity), 'session producer project identity changed');
-
-        const binding = {
-          ...entry.input,
-          config,
-          correctiveExecution: journal?.state.corrective_execution ?? undefined,
-        };
-
-        const engine = this.#readSessionProducerEngineSnapshot(
-          binding,
-          journal,
-          identity,
-          continuation,
-          initialContinuation,
-          host,
+        const { journal, engine, initialContinuation, host } = this.#readProducerCheckpoint(
+          entry.ledger,
+          entry.input,
+          expectedJournal,
         );
 
         if (!engine) {
@@ -11505,38 +11521,17 @@ export class HostStateStore {
             host.work !== null &&
             this.#isPreparedSessionJournal(journal, host.work);
 
-          if (
-            !(
-              entry.input.phase === 'initialize' &&
+          requireState(
+            entry.input.phase === 'initialize' &&
               !initialContinuation &&
-              (!journal ||
-                (journal.state.corrective_execution &&
-                  journal.state.step_id === null &&
-                  journal.state.completed.length === 0 &&
-                  journal.state.items.length === 0) ||
-                settledPreparedJournal)
-            )
-          )
-            throw new HostStateError('producer engine absence differs from journal');
+              (!journal || emptyCorrectiveJournal(journal.state) || settledPreparedJournal),
+            'producer engine absence differs from journal',
+          );
         } else {
-          if (
-            !(
-              journal &&
-              !journal.state.pre_engine_preparation &&
-              engine.run_id === journal.state.run_id &&
-              engine.step_id === journal.state.step_id &&
-              sameJson(
-                engine.requests,
-                journal.state.items.map((item) => item.request),
-              ) &&
-              sameJson(
-                engine.observations,
-                journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
-              ) &&
-              ['success', 'suspended'].includes(engine.status)
-            )
-          )
-            throw new HostStateError('actual engine and journal do not settle producer');
+          requireState(
+            producerEngineMatchesJournal(engine, journal),
+            'actual engine and journal do not settle producer',
+          );
         }
 
         const stored = this.#governanceReadOperation(sessionProducerStore, handle.operation.operation_key)!;

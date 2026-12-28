@@ -253,7 +253,11 @@ describe('unprepared recovery', () => {
 
     await withRecovery((f) => cli.release(f, phase), deadlineAt);
   }, 8000);
-  test('shape-valid impossible retained timestamp denies exact retry without effects', () =>
+  test.each([
+    ['created_at', '2026-02-31T00:00:00Z', 'unprepared recovery operation timestamp invalid'],
+    ['decided_by', 'foreign-owner', 'unprepared recovery retry postcondition differs'],
+    ['resources', ['execution:foreign'], 'unprepared recovery retry postcondition differs'],
+  ] as const)('changed release %s denies exact retry without effects', (field, value, reason) =>
     withRecovery((f) => {
       const request = f.store.inspectUnpreparedWorkRecovery(f.input);
       f.store.releaseUnpreparedWork(f.input, request);
@@ -267,18 +271,32 @@ describe('unprepared recovery', () => {
         .find((item) => item.kind === 'release' && item.ticket_id === request.originalTicket.ticket_id);
 
       if (!operation) throw Error('release operation is missing');
-      expect(operation).toBeDefined();
-      operation.created_at = '2026-02-31T00:00:00Z';
+      operation[field] = value;
       f.db
         .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'")
         .run(JSON.stringify(ledger), canonicalJsonDigest(ledger));
       f.reopen();
       const before = f.observed();
-      expect(() => f.store.releaseUnpreparedWork(f.input, request)).toThrow(
-        'unprepared recovery operation timestamp invalid',
-      );
+      expect(() => f.store.releaseUnpreparedWork(f.input, request)).toThrow(reason);
+
+      if (field === 'decided_by') {
+        let reads = 0;
+
+        const changingCaller = {
+          ...f.input,
+          get operatorHandle() {
+            reads += 1;
+
+            return reads === 3 ? 'foreign-owner' : request.operatorHandle;
+          },
+        };
+
+        expect(() => f.store.releaseUnpreparedWork(changingCaller, request)).toThrow(reason);
+      }
+
       expect(f.observed()).toEqual(before);
-    }));
+    }),
+  );
   test.each([
     ['project', 'project identity'],
     ['integration', 'integration identity'],
