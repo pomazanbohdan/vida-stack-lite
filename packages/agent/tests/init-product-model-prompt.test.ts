@@ -254,6 +254,15 @@ test('invalid input and malformed prompt responses stop before further prompt ca
   ).toMatchObject({ status: 'refused', reason: 'invalid_legacy_project_id_map' });
   expect(invalidMapPort.requests).toEqual([]);
 
+  const afterModel = new ScriptedPromptPort(true, [{ kind: 'value', value: model }]);
+  expect(
+    await resolveSetupInput(
+      { projectRoot: path.resolve('.'), legacyProjectIdMap: { 'old-agent': 'unknown' } },
+      afterModel,
+    ),
+  ).toMatchObject({ status: 'refused', reason: 'invalid_legacy_project_id_map' });
+  expect(afterModel.requests.map(({ field }) => field)).toEqual(['model']);
+
   for (const [reply, message] of [
     [{ kind: 'unexpected' }, 'prompt returned an invalid response'],
     [null, 'prompt returned an invalid response'],

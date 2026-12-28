@@ -4,6 +4,7 @@ import {
   type CompleteInitInput,
   type SetupInputDraft,
   type SetupInputIssue,
+  type SetupInputValidation,
 } from './init-product-input.js';
 
 export type SetupPromptRequest =
@@ -107,26 +108,59 @@ function promptRequest(
   return request;
 }
 
+function acceptPromptResponse(
+  field: SetupPromptRequest['field'],
+  current: SetupInputDraft,
+  response: { readonly kind?: unknown; readonly value?: unknown } | null,
+): ResolveSetupInputResult | { status: 'accepted'; value: unknown } {
+  if (!response || (response.kind !== 'value' && response.kind !== 'cancelled')) {
+    return {
+      status: 'refused',
+      reason: 'invalid_prompt_response',
+      issues: [{ pointer: `/${field}`, message: 'prompt returned an invalid response' }],
+    };
+  }
+
+  if (response.kind === 'cancelled') return { status: 'cancelled' };
+
+  if (!Object.hasOwn(response, 'value')) {
+    return {
+      status: 'refused',
+      reason: 'invalid_prompt_response',
+      issues: [{ pointer: `/${field}`, message: 'prompt value response must include a value' }],
+    };
+  }
+
+  if (field === 'model' && !preservesExplicitValues(current.model, response.value)) {
+    return {
+      status: 'refused',
+      reason: 'explicit_value_changed',
+      issues: [{ pointer: '/model', message: 'prompt completion changed an explicit model value' }],
+    };
+  }
+
+  return { status: 'accepted', value: response.value };
+}
+
+function setupResult(validation: SetupInputValidation): ResolveSetupInputResult {
+  return validation.status === 'missing' ? { status: 'input_required', missing: validation.pointers } : validation;
+}
+
 export async function resolveSetupInput(
   draft: SetupInputDraft,
   port?: SetupPromptPort,
 ): Promise<ResolveSetupInputResult> {
-  let validation = validateSetupInput(draft);
+  const initial = validateSetupInput(draft);
 
-  if (validation.status === 'ready') return validation;
+  if (initial.status !== 'missing') return initial;
 
-  if (validation.status === 'refused') return validation;
-
-  if (!port?.interactive) return { status: 'input_required', missing: validation.pointers };
+  if (!port?.interactive) return setupResult(initial);
 
   const current = { ...draft };
+  let validation = validateSetupInput(current);
 
   for (const field of ['projectRoot', 'model', 'reconcile'] as const) {
-    validation = validateSetupInput(current);
-
-    if (validation.status === 'ready') return validation;
-
-    if (validation.status === 'refused') return validation;
+    if (validation.status !== 'missing') return validation;
 
     if (missingForField(field, validation.pointers).length === 0) continue;
 
@@ -142,40 +176,12 @@ export async function resolveSetupInput(
       };
     }
 
-    if (!isRecord(response) || (response.kind !== 'value' && response.kind !== 'cancelled')) {
-      return {
-        status: 'refused',
-        reason: 'invalid_prompt_response',
-        issues: [{ pointer: `/${field}`, message: 'prompt returned an invalid response' }],
-      };
-    }
+    const result = acceptPromptResponse(field, current, isRecord(response) ? response : null);
 
-    if (response.kind === 'cancelled') return { status: 'cancelled' };
-
-    if (!Object.hasOwn(response, 'value')) {
-      return {
-        status: 'refused',
-        reason: 'invalid_prompt_response',
-        issues: [{ pointer: `/${field}`, message: 'prompt value response must include a value' }],
-      };
-    }
-
-    if (field === 'model' && !preservesExplicitValues(current.model, response.value)) {
-      return {
-        status: 'refused',
-        reason: 'explicit_value_changed',
-        issues: [{ pointer: '/model', message: 'prompt completion changed an explicit model value' }],
-      };
-    }
-
-    current[field] = response.value;
+    if (result.status !== 'accepted') return result;
+    current[field] = result.value;
+    validation = validateSetupInput(current);
   }
 
-  validation = validateSetupInput(current);
-
-  if (validation.status === 'ready') return validation;
-
-  if (validation.status === 'refused') return validation;
-
-  return { status: 'input_required', missing: validation.pointers };
+  return setupResult(validation);
 }

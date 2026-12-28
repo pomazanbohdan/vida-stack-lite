@@ -103,84 +103,108 @@ function validateLegacyProjectIdMap(
   return issues.length > 0 ? { issues } : { value: normalized, issues };
 }
 
-export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation {
-  const missing = new Set<string>();
-  const issues: SetupInputIssue[] = [];
-  let projectRoot: string | undefined;
-  let model: ProductModelDefinition | undefined;
-  let reconcile: boolean | undefined;
-  let legacyProjectIdMap: LegacyProjectIdMap | undefined;
+type SetupRefusal = Extract<SetupInputValidation, { status: 'refused' }>;
 
+type CheckedField<T> = { status: 'checked'; value: T | undefined } | SetupRefusal;
+
+function setupRoot(draft: SetupInputDraft, missing: Set<string>): CheckedField<string> {
   if (draft.projectRoot === undefined) {
     missing.add('/projectRoot');
-  } else if (!isStringValue(draft.projectRoot) || !isAbsolute(draft.projectRoot) || /\p{Cc}/u.test(draft.projectRoot)) {
+
+    return { status: 'checked', value: undefined };
+  }
+
+  if (!isStringValue(draft.projectRoot) || !isAbsolute(draft.projectRoot) || /\p{Cc}/u.test(draft.projectRoot)) {
     return {
       status: 'refused',
       reason: 'invalid_project_root',
       issues: [{ pointer: '/projectRoot', message: 'must be an explicit absolute path without control characters' }],
     };
-  } else {
-    projectRoot = draft.projectRoot;
   }
 
+  return { status: 'checked', value: draft.projectRoot };
+}
+
+function isEmptyProjectList(issue: ZodIssue, draft: SetupInputDraft): boolean {
+  return (
+    issue.code === 'too_small' &&
+    issue.path.length === 1 &&
+    issue.path[0] === 'projects' &&
+    isRecord(draft.model) &&
+    Array.isArray(draft.model.projects) &&
+    draft.model.projects.length === 0
+  );
+}
+
+function setupModel(draft: SetupInputDraft, missing: Set<string>): CheckedField<ProductModelDefinition> {
   if (draft.model === undefined) {
     missing.add('/model');
-  } else {
-    const parsed = productModelSchema.safeParse(draft.model, { reportInput: true });
 
-    if (parsed.success) {
-      model = parsed.data;
-    } else {
-      let hasInvalidModelIssue = false;
-
-      for (const issue of parsed.error.issues) {
-        const pointers = missingModelPointers(issue);
-
-        if (pointers.length > 0) {
-          pointers.forEach((pointer) => missing.add(pointer));
-        } else if (
-          issue.code === 'too_small' &&
-          issue.path.length === 1 &&
-          issue.path[0] === 'projects' &&
-          isRecord(draft.model) &&
-          Array.isArray(draft.model.projects) &&
-          draft.model.projects.length === 0
-        ) {
-          missing.add('/model/projects');
-        } else {
-          hasInvalidModelIssue = true;
-          issues.push({ pointer: jsonPointer(issue.path), message: issue.message });
-        }
-      }
-
-      if (hasInvalidModelIssue) return { status: 'refused', reason: 'invalid_model', issues };
-    }
+    return { status: 'checked', value: undefined };
   }
 
+  const parsed = productModelSchema.safeParse(draft.model, { reportInput: true });
+
+  if (parsed.success) return { status: 'checked', value: parsed.data };
+  const issues: SetupInputIssue[] = [];
+
+  for (const issue of parsed.error.issues) {
+    const pointers = missingModelPointers(issue);
+
+    if (pointers.length > 0) pointers.forEach((pointer) => missing.add(pointer));
+    else if (isEmptyProjectList(issue, draft)) missing.add('/model/projects');
+    else issues.push({ pointer: jsonPointer(issue.path), message: issue.message });
+  }
+
+  return issues.length
+    ? { status: 'refused', reason: 'invalid_model', issues }
+    : { status: 'checked', value: undefined };
+}
+
+function setupReconcile(draft: SetupInputDraft, missing: Set<string>): CheckedField<boolean> {
   if (draft.reconcile === undefined) {
     missing.add('/reconcile');
-  } else if (!isBooleanValue(draft.reconcile)) {
+
+    return { status: 'checked', value: undefined };
+  }
+
+  if (!isBooleanValue(draft.reconcile)) {
     return {
       status: 'refused',
       reason: 'invalid_model',
       issues: [{ pointer: '/reconcile', message: 'must be a boolean' }],
     };
-  } else {
-    reconcile = draft.reconcile;
   }
 
-  if (draft.legacyProjectIdMap !== undefined) {
-    const checkedMap = validateLegacyProjectIdMap(
-      draft.legacyProjectIdMap,
-      model ? new Set(model.projects.map((project) => project.project_id)) : undefined,
-    );
+  return { status: 'checked', value: draft.reconcile };
+}
 
-    if (checkedMap.issues.length > 0) {
-      return { status: 'refused', reason: 'invalid_legacy_project_id_map', issues: checkedMap.issues };
-    }
+function setupMapping(draft: SetupInputDraft, model: ProductModelDefinition | undefined): LegacyProjectIdMapValidation {
+  if (draft.legacyProjectIdMap === undefined) return { issues: [] };
 
-    legacyProjectIdMap = checkedMap.value;
-  }
+  return validateLegacyProjectIdMap(
+    draft.legacyProjectIdMap,
+    model ? new Set(model.projects.map((project) => project.project_id)) : undefined,
+  );
+}
+
+export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation {
+  const missing = new Set<string>();
+  const checkedRoot = setupRoot(draft, missing);
+
+  if (checkedRoot.status === 'refused') return checkedRoot;
+  const projectRoot = checkedRoot.value;
+  const checkedModel = setupModel(draft, missing);
+
+  if (checkedModel.status === 'refused') return checkedModel;
+  const model = checkedModel.value;
+  const checkedReconcile = setupReconcile(draft, missing);
+
+  if (checkedReconcile.status === 'refused') return checkedReconcile;
+  const reconcile = checkedReconcile.value;
+  const { value: legacyProjectIdMap, issues } = setupMapping(draft, model);
+
+  if (issues.length) return { status: 'refused', reason: 'invalid_legacy_project_id_map', issues };
 
   if (projectRoot === undefined || model === undefined || reconcile === undefined) {
     return { status: 'missing', pointers: [...missing] };

@@ -88,11 +88,12 @@ export async function resolveCliSetup(
   draft: SetupInputDraft,
   port?: SetupPromptPort,
 ): Promise<ResolveSetupInputResult> {
+  if (port) return resolveSetupInput(draft, port);
   const validation: SetupInputValidation = validateSetupInput(draft);
 
   if (validation.status !== 'missing') return validation;
 
-  if (port || !process.stdin.isTTY || !process.stderr.isTTY) return resolveSetupInput(draft, port);
+  if (!process.stdin.isTTY || !process.stderr.isTTY) return { status: 'input_required', missing: validation.pointers };
   const terminal = createTerminalSetupPort();
 
   try {
