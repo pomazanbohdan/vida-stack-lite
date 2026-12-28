@@ -61,6 +61,15 @@ function walChecksum(bytes: Buffer, littleEndian: boolean): [number, number] {
 
 type WalCommit = { frames: number; identity: Buffer };
 
+function requireWalCommitPages(prefix: Buffer): void {
+  const encodedPageSize = nativeLittleEndian ? prefix.readUInt16LE(14) : prefix.readUInt16BE(14);
+  const pageSize = encodedPageSize === 1 ? 65536 : encodedPageSize;
+  requireSnapshot(
+    pageSize >= 512 && (pageSize & (pageSize - 1)) === 0 && u32(prefix, 20) > 0,
+    'WAL index commit shape differs',
+  );
+}
+
 function walCommit(prefix: Buffer | null): WalCommit | null {
   if (prefix === null) return null;
   requireSnapshot(prefix.length === indexPrefixLength, 'WAL index prefix length differs');
@@ -75,14 +84,7 @@ function walCommit(prefix: Buffer | null): WalCommit | null {
   requireSnapshot(first === u32(prefix, 40) && second === u32(prefix, 44), 'WAL index checksum differs');
   const frames = u32(prefix, 16);
 
-  if (frames !== 0) {
-    const encodedPageSize = nativeLittleEndian ? prefix.readUInt16LE(14) : prefix.readUInt16BE(14);
-    const pageSize = encodedPageSize === 1 ? 65536 : encodedPageSize;
-    requireSnapshot(
-      pageSize >= 512 && (pageSize & (pageSize - 1)) === 0 && u32(prefix, 20) > 0,
-      'WAL index commit shape differs',
-    );
-  }
+  if (frames !== 0) requireWalCommitPages(prefix);
   // Scratch recovery has its own change counter. The committed extent, page
   // shape, checksum, and salt must still describe the captured WAL.
 
