@@ -402,6 +402,10 @@ function followsArchive(prior: CoordinationLedger, next: CoordinationLedger) {
   );
 }
 
+export function assertLedgerFollowsArchive(prior: CoordinationLedger, live: CoordinationLedger | null) {
+  if (!live || !followsArchive(prior, live)) throw new Error('Ledger rollover archive continuity differs');
+}
+
 /** Only detect gaps. Never use the preceding segment to select a release or confer rights. */
 export function assertRolloverContinuity(
   database: Database,
@@ -423,7 +427,7 @@ export function assertRolloverContinuity(
     digest: row.archived_digest,
   });
 
-  if (!live || !followsArchive(prior.ledger, live)) throw new Error('Ledger rollover archive continuity differs');
+  assertLedgerFollowsArchive(prior.ledger, live);
 
   return prior;
 }
@@ -622,7 +626,8 @@ export function openRolloverReader(database: Database, workspaceId: string) {
     hasPending: () => hasPendingRollover(database, workspaceId),
     assertNoOrphanLocator: (operationId: string) => assertNoOrphanLocator(database, workspaceId, operationId),
     assertNoPending: () => assertNoInstalledPending(database, workspaceId),
-    readReceipt: (operationId: string) => readWorkspaceLedgerRollover(database, workspaceId, operationId),
+    readArchive: (operationId: string) => readWorkspaceLedgerRollover(database, workspaceId, operationId),
+    readReceipt: (operationId: string) => readWorkspaceLedgerRollover(database, workspaceId, operationId)?.receipt,
   };
 }
 
@@ -658,7 +663,7 @@ export function bindPendingRollover(
   }
 }
 
-/** The committed receipt of this rollover operation, verified against its archive row. */
+/** The committed receipt and Ledger verified together against the operation's archive row. */
 function readWorkspaceLedgerRollover(database: Database, workspaceId: string, operationId: string) {
   const row = database
     .query<{ archived_revision: number; archived_digest: string }, [string, string]>(
@@ -676,7 +681,7 @@ function readWorkspaceLedgerRollover(database: Database, workspaceId: string, op
     workspace_id: workspaceId,
     revision: row.archived_revision,
     digest: row.archived_digest,
-  }).receipt;
+  });
 }
 
 /** Inserts are exclusive: an existing row for the same archive or pause fails the caller's transaction. */

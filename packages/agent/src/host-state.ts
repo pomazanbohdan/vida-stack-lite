@@ -16,10 +16,11 @@ import {
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
 import { rolloverReleaseSelector } from './orchestration/resume-paused-local-work.js';
-import { hasLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
+import { assertLedgerRolloverSchema, hasLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
 import { terminalRolloverRequests } from './contracts/terminal-owner-release-request.js';
 import {
   assertNoPendingRollover,
+  assertLedgerFollowsArchive,
   assertRolloverContinuity,
   assertRolloverPublication,
   assertStoppedReleaseContinuity,
@@ -2918,6 +2919,14 @@ function planLedgerRollover(fence: MaintenanceFence, ledger: CoordinationLedger,
   };
 
   return { successor, rollover };
+}
+
+function rolloverStorageVersion(database: Database) {
+  const writes = database.query('SELECT total_changes() AS writes').get();
+  const schema = database.query('PRAGMA main.schema_version').get();
+  requireState(writes !== null && schema !== null, 'Ledger rollover storage version unavailable');
+
+  return { writes, schema };
 }
 
 function assertCommittedRollover(receipt: MaintenanceFenceReceipt, committed: LedgerRolloverReceipt): void {
@@ -11007,11 +11016,11 @@ export class HostStateStore {
     return this.#acquireMaintenanceFenceWithRecordedToken(binding, token);
   }
 
-  #ledgerRolloverPriorDigest(
+  #ledgerRolloverPrior(
     binding: MaintenanceFenceBinding,
     prior: MaintenanceFence | null,
     previous?: MaintenanceFenceReceipt,
-  ): string | null {
+  ) {
     const archive = openRolloverReader(this.#database, this.#workspaceId);
     requireState(
       this.#verifyMaintenanceAcquisition !== undefined,
@@ -11033,7 +11042,7 @@ export class HostStateStore {
         bindPendingRollover(this.#database, rollover, 'recover');
       }
 
-      return canonicalJsonDigest(prior);
+      return { digest: canonicalJsonDigest(prior) };
     }
 
     archive.assertNoPending();
@@ -11051,9 +11060,10 @@ export class HostStateStore {
         throw new HostStateError(stored ? refusal + ' (previous held receipt and token required)' : missingRollover);
       }
 
-      const committed = archive.readReceipt(prior.binding.operation_id);
+      const verified = archive.readArchive(prior.binding.operation_id);
 
-      requireState(committed !== undefined, missingRollover);
+      requireState(verified !== undefined, missingRollover);
+      const committed = verified.receipt;
       assertCommittedRollover(previous, committed);
       requireState(
         this.#database
@@ -11066,15 +11076,14 @@ export class HostStateStore {
           sameJson(prior.binding.project_ids, binding.project_ids),
         'Ledger rollover prior release differs',
       );
-    } else {
-      requireState(previous === undefined && !archive.hasHistory(), 'Ledger rollover prior maintenance fence missing');
+      requireState(!archive.readReceipt(binding.operation_id), 'Ledger rollover operation already committed');
 
-      return null;
+      return { digest: canonicalJsonDigest(prior), predecessor: verified.ledger };
     }
 
-    requireState(!archive.readReceipt(binding.operation_id), 'Ledger rollover operation already committed');
+    requireState(previous === undefined && !archive.hasHistory(), 'Ledger rollover prior maintenance fence missing');
 
-    return canonicalJsonDigest(prior);
+    return { digest: null };
   }
 
   /** Consume the approved grant once. A retry reconstructs only the original receipt. */
@@ -11111,7 +11120,7 @@ export class HostStateStore {
 
     if (prior?.status === 'held') {
       requireState(sameJson(prior, receipt.fence), 'first rollover held fence differs');
-      this.#ledgerRolloverPriorDigest(input, prior);
+      this.#ledgerRolloverPrior(input, prior);
 
       return 'recover';
     }
@@ -11140,7 +11149,13 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#database
-      .transaction(() => this.#ledgerRolloverPriorDigest(input, this.#readMaintenanceFence(), proof))
+      .transaction(() => {
+        const { digest, predecessor } = this.#ledgerRolloverPrior(input, this.#readMaintenanceFence(), proof);
+
+        if (predecessor) assertLedgerFollowsArchive(predecessor, this.#readLedgerState().ledger);
+
+        return digest;
+      })
       .deferred();
   }
 
@@ -11177,14 +11192,25 @@ export class HostStateStore {
     return this.#transactionWithProducerFence(() => {
       const prior = this.#readMaintenanceFence();
 
-      if (expectedRolloverPriorDigest !== undefined) {
+      const rollover =
+        expectedRolloverPriorDigest === undefined ? undefined : this.#ledgerRolloverPrior(input, prior, previous);
+
+      requireState(
+        rollover?.digest === expectedRolloverPriorDigest,
+        'Ledger rollover preflight maintenance fence changed',
+      );
+
+      // The immediate transaction excludes other writers. Reject writes by the verifier on this connection.
+      const before = rollover && rolloverStorageVersion(this.#database);
+      this.#assertMaintenanceAcquisition(input, prior);
+
+      if (before) {
+        assertLedgerRolloverSchema(this.#database);
         requireState(
-          this.#ledgerRolloverPriorDigest(input, prior, previous) === expectedRolloverPriorDigest,
-          'Ledger rollover preflight maintenance fence changed',
+          sameJson(before, rolloverStorageVersion(this.#database)),
+          'Ledger rollover acquisition verifier changed storage',
         );
       }
-
-      this.#assertMaintenanceAcquisition(input, prior);
 
       if (prior?.status === 'held') {
         const receipt = { fence: prior, token };
@@ -11198,7 +11224,9 @@ export class HostStateStore {
       }
 
       const works = this.#assertMaintenanceProjects(input);
-      const { version } = this.#assertMaintenanceQuiescent(works);
+      const { ledger, version } = this.#assertMaintenanceQuiescent(works);
+
+      if (rollover?.predecessor) assertLedgerFollowsArchive(rollover.predecessor, ledger);
 
       const draft: MaintenanceFence = {
         schema: 'MaintenanceFence/v1',

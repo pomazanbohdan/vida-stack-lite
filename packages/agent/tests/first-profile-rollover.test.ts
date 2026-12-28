@@ -12,8 +12,11 @@ import { registerHostStateFixture } from './helpers/host-state-fixture.ts';
 
 const suite = registerHostStateFixture();
 
-function host(verifyFirstProfileRollover?: MaintenanceReleaseVerifier['verifyFirstProfileRollover']) {
-  const base = { ...maintenanceVerifier, verifyAcquisition: () => {} };
+function host(
+  verifyFirstProfileRollover?: MaintenanceReleaseVerifier['verifyFirstProfileRollover'],
+  verifyAcquisition = () => {},
+) {
+  const base = { ...maintenanceVerifier, verifyAcquisition };
   const verifier = verifyFirstProfileRollover ? { ...base, verifyFirstProfileRollover } : base;
 
   return new HostStateStore(suite.database, workspace, undefined, undefined, undefined, verifier);
@@ -147,6 +150,27 @@ test('first archive consumes one grant and authenticated retries return the orig
 
   const unused = { ...maintenanceBinding(), operation_id: 'unpublished' };
   const prior = store.preflightLedgerRolloverFence(unused, second);
+  const archived = rolloverSuccessor(nextLedger);
+  writeFixtureLedger(db, archived);
+  const disconnected = sha256Hex(db.serialize());
+  expect(() => store.preflightLedgerRolloverFence(unused, second)).toThrow(/archive continuity differs/);
+  expect(() => store.acquireLedgerRolloverFence(unused, randomUUID(), prior, second)).toThrow(
+    /archive continuity differs/,
+  );
+  expect(sha256Hex(db.serialize())).toBe(disconnected);
+  writeFixtureLedger(db, rolloverSuccessor(archived));
+  db.exec('CREATE TABLE main.pragma_schema_version(schema_version INTEGER)');
+  const restored = sha256Hex(db.serialize());
+
+  const drift = host(undefined, () => {
+    db.exec("DELETE FROM main.agent_host_ledger_archive WHERE operation_id='second-archive'");
+  });
+
+  expect(() => drift.acquireLedgerRolloverFence(unused, randomUUID(), prior, second)).toThrow(
+    /verifier changed storage/,
+  );
+  expect(sha256Hex(db.serialize())).toBe(restored);
+  db.exec('DROP TABLE main.pragma_schema_version');
   const abandoned = store.acquireLedgerRolloverFence(unused, randomUUID(), prior, second);
   db.exec("DELETE FROM main.agent_host_ledger_archive WHERE operation_id='second-archive'");
   const gap = sha256Hex(db.serialize());
