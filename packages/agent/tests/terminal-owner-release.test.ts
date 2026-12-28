@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { run } from '../bin/run.ts';
 import { archiveTerminalOwner } from './helpers/terminal-owner-rollover.ts';
+import { writeFixtureLedger } from './helpers/ledger-rollover-fixture.ts';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
 import {
   inspectTerminalOwnerWork,
@@ -38,6 +39,20 @@ async function replay(subject: Pick<OrdinaryOwner, 'args' | 'snapshot'>, expecte
   expect(result.rights_granted).toBe(false);
   expect(subject.snapshot()).toEqual(expected);
 }
+
+async function refused(subject: ReturnType<typeof readonlyFixture>, before: Snapshot, reason = /./) {
+  await assert.rejects(run(subject.args('inspect')), reason);
+  expect(subject.snapshot()).toEqual(before);
+}
+
+test('terminal inspection refuses an unrepresentable next ledger revision without writing', async () => {
+  const subject = readonlyFixture();
+  const ledger = subject.snapshot().host.ledger;
+  assert.ok(ledger);
+  withDatabase(subject.f, (database) => writeFixtureLedger(database, { ...ledger, revision: Number.MAX_SAFE_INTEGER }));
+  const before = subject.snapshot();
+  await refused(subject, before, /non-canonical JSON number.*revision/);
+});
 
 for (const [status, history] of [
   ['completed', false],
@@ -100,8 +115,7 @@ for (const [name, patch] of taskDenials) {
       before = subject.snapshot();
 
     subject.rewrite('currentTask', json({ ...subject.task, ...patch }));
-    await assert.rejects(run(subject.args('inspect')));
-    expect(subject.snapshot()).toEqual(before);
+    await refused(subject, before);
   });
 }
 
@@ -119,14 +133,12 @@ test('readonly terminal refuses foreign parent, active thread and unrelated brie
       'currentThread',
       json({ ...subject.threadRead, thread: { ...subject.threadRead.thread, ...patch } }),
     );
-    await assert.rejects(run(subject.args('inspect')));
-    expect(subject.snapshot()).toEqual(before);
+    await refused(subject, before);
   }
 
   subject.rewrite('currentThread', json(subject.threadRead));
   subject.rewrite('frozenBrief', '# Unrelated substituted brief\n');
-  await assert.rejects(run(subject.args('inspect')), /brief/);
-  expect(subject.snapshot()).toEqual(before);
+  await refused(subject, before, /brief/);
 });
 
 for (const [name, historyInput, pattern, replacement] of [
@@ -141,8 +153,7 @@ for (const [name, historyInput, pattern, replacement] of [
       history = readFileSync(path.join(subject.f.root, subject.base.evidence.frozenBrief.path), 'utf8');
 
     subject.rewrite('frozenBrief', history.replace(pattern, replacement));
-    await assert.rejects(run(subject.args('inspect')), /brief/);
-    expect(subject.snapshot()).toEqual(before);
+    await refused(subject, before, /brief/);
   });
 }
 
@@ -169,8 +180,7 @@ test('readonly terminal refuses substituted rights, native action, pending issue
     [{ action: { ...action, resolved_profile: foreign } }, /egress policy/],
   ] as const) {
     subject.rewrite('originalIssue', json({ ...issue, ...patch }));
-    await assert.rejects(run(subject.args('inspect')), reason);
-    expect(subject.snapshot()).toEqual(before);
+    await refused(subject, before, reason);
   }
 });
 
@@ -184,8 +194,7 @@ test('readonly terminal refuses duplicate originating messages before choosing a
   const items: unknown[] = history.items;
 
   subject.rewrite('frozenBrief', json({ ...history, items: [...items, { ...record(items[0]), text: 'foreign' }] }));
-  await assert.rejects(run(subject.args('inspect')), /complete issued thread input/);
-  expect(subject.snapshot()).toEqual(before);
+  await refused(subject, before, /complete issued thread input/);
 });
 
 test('readonly terminal refuses matching empty dispatch identifiers', async () => {
@@ -195,8 +204,7 @@ test('readonly terminal refuses matching empty dispatch identifiers', async () =
 
   subject.rewrite('originalDispatch', json({ ...dispatch, taskId: '' }));
   subject.rewrite('currentTask', json({ ...subject.task, taskId: '' }));
-  await assert.rejects(run(subject.args('inspect')), /provenance/);
-  expect(subject.snapshot()).toEqual(before);
+  await refused(subject, before, /provenance/);
 });
 
 test('readonly terminal refuses missing models even when all observations agree', async () => {
@@ -213,8 +221,7 @@ test('readonly terminal refuses missing models even when all observations agree'
       thread: { ...subject.threadRead.thread, model: undefined },
     }),
   );
-  await assert.rejects(run(subject.args('inspect')), /provenance/);
-  expect(subject.snapshot()).toEqual(before);
+  await refused(subject, before, /provenance/);
 });
 
 test('readonly terminal refuses truncated final content', async () => {
@@ -228,8 +235,7 @@ test('readonly terminal refuses truncated final content', async () => {
       items: subject.threadRead.items.map((item) => ({ ...item, textTruncated: true })),
     }),
   );
-  await assert.rejects(run(subject.args('inspect')), /final content/);
-  expect(subject.snapshot()).toEqual(before);
+  await refused(subject, before, /final content/);
 
   subject.rewrite(
     'currentThread',
@@ -238,8 +244,7 @@ test('readonly terminal refuses truncated final content', async () => {
       items: [...subject.threadRead.items, { ...subject.threadRead.items[0], text: 'later result' }],
     }),
   );
-  await assert.rejects(run(subject.args('inspect')), /final content/);
-  expect(subject.snapshot()).toEqual(before);
+  await refused(subject, before, /final content/);
 });
 
 test('readonly terminal binds evidence bytes, owner generation and fresh CAS before apply', async () => {
@@ -274,8 +279,7 @@ test('terminal request rejects oversized, invalid UTF-8, unknown-key and unsafe-
     Buffer.from(json({ ...subject.base, extra: true })),
   ]) {
     subject.f.put('terminal-release.json', bytes);
-    await assert.rejects(run(subject.args('inspect')));
-    expect(subject.snapshot()).toEqual(before);
+    await refused(subject, before);
   }
 
   subject.f.put('terminal-release.json', json(subject.base));
@@ -307,8 +311,7 @@ test('terminal evidence rejects oversized, invalid UTF-8 and malformed JSON befo
 
   for (const bytes of [Buffer.alloc(1024 * 1024 + 1, 32), Buffer.from([0xff]), Buffer.from('{not-json')]) {
     subject.rewrite('currentTask', bytes);
-    await assert.rejects(run(subject.args('inspect')));
-    expect(subject.snapshot()).toEqual(before);
+    await refused(subject, before);
   }
 
   expect(readFileSync(path.join(subject.f.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(subject.f.oldYaml);

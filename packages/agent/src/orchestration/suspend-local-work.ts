@@ -1,4 +1,9 @@
-import { type CoordinationLedger, type CoordinationTicket, sameCoordinationStrings } from '../contracts/envelopes.js';
+import {
+  type CoordinationLedger,
+  coordinationLedgerJson,
+  type CoordinationTicket,
+  sameCoordinationStrings,
+} from '../contracts/envelopes.js';
 import type {
   HistoricalTerminalSynthesisProvenance,
   HostStateSnapshot,
@@ -2078,7 +2083,12 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     ],
   };
 
-  if (inspectOnly) return host;
+  if (inspectOnly) {
+    // Match the nextLedger depth in the Host commit envelope.
+    coordinationLedgerJson(nextLedger, 1);
+
+    return host;
+  }
 
   const stateChange = {
     expectedWork,
