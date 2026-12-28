@@ -3060,11 +3060,7 @@ export function activationHistoryRelative(feature: ResearchDecisionConfig, workI
   );
 }
 
-export function readActivationHistory(
-  root: string,
-  feature: ResearchDecisionConfig,
-  workItemId: string,
-): ActivationUse[] {
+function readActivationHistory(root: string, feature: ResearchDecisionConfig, workItemId: string): ActivationUse[] {
   const relative = activationHistoryRelative(feature, workItemId);
   const access = repositoryAccess(root);
 

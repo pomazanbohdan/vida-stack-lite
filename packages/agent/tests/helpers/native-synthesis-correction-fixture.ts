@@ -54,8 +54,12 @@ export async function prepareNativeUnnormalizedSynthesis(
   {
     stopBeforeSynthesisReport = false,
     normalizeResearch,
+    inspectSynthesisActivation,
   }: {
     readonly stopBeforeSynthesisReport?: boolean;
+    readonly inspectSynthesisActivation?: (
+      input: Parameters<typeof issueObservedResearchActivation>[0],
+    ) => Promise<void>;
     readonly normalizeResearch?: (input: {
       readonly journal: ReturnType<typeof currentJournal>;
       readonly request: SessionBridgeRequest;
@@ -271,14 +275,17 @@ export async function prepareNativeUnnormalizedSynthesis(
   )
     throw new Error('Native synthesis fixture did not advance to synthesis');
 
-  const synthesisActivation = await issueObservedResearchActivation({
+  const activationRequest = {
     repositoryRoot: f.root,
     config: f.config,
     ledger,
     identity: f.identity,
     journal: synthesisIssue,
     actionId: synthesis.request.action_id,
-  });
+  };
+
+  const synthesisActivation = await issueObservedResearchActivation(activationRequest);
+  await inspectSynthesisActivation?.({ ...activationRequest, journal: synthesisActivation.journal });
 
   journal = ledger.markResearchWaveExposurePossible(f.identity.work_id, 1, synthesisActivation.journal.version);
   const work = store.readHostStateSnapshot(f.identity).work;

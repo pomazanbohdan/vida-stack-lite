@@ -63,7 +63,6 @@ import {
   parseActivationHistory,
   parseResearchJson,
   rawSha256,
-  readActivationHistory,
   readJson,
   repositoryAccess,
   requireResearchWriteGate,
@@ -1408,35 +1407,44 @@ function activationWriteContext(input: ObservedActivationUseWriteInput) {
     fail('observed activation use differs from current instruction resolution', 'GAP-INSTRUCTION-USE-REGISTRY-001');
 
   return {
-    root,
-    feature: snapshot.feature,
     use,
     relative: activationHistoryRelative(snapshot.feature, use.work_item_id),
     access: repositoryAccess(root),
   };
 }
 
+function framedActivationHistory(content: string) {
+  const history = parseActivationHistory(content);
+  const lines = content.split('\n');
+
+  if (lines.at(-1) !== '' || lines.length - 1 !== history.length) return null;
+
+  return { history, lines };
+}
+
+function appendActivationUse(previous: string | null, use: ActivationUse): string {
+  const history = previous ?? '';
+  const framed = framedActivationHistory(history);
+
+  if (!framed) fail('activation history framing changed', 'GAP-INSTRUCTION-USE-HISTORY-001');
+
+  if (framed.history.some((candidate) => candidate.use_id === use.use_id))
+    fail('activation use already exists; prior durable reservation required', 'GAP-INSTRUCTION-USE-REPLAY-001');
+  const next = history + canonicalJson(use) + '\n';
+
+  if (Buffer.byteLength(next, 'utf8') > MAX_JSON_BYTES)
+    fail('activation history exceeds bound', 'GAP-INSTRUCTION-USE-BOUND-001');
+
+  return next;
+}
+
 /** Read-only plan for the issued instruction set; the host must CAS-persist it before dispatch. */
 export async function prepareInstructionActivationUseWrite(
   input: ObservedActivationUseWriteInput,
 ): Promise<ObservedActivationUseWritePlan> {
-  const context = activationWriteContext(input);
-  const { access, relative, use } = context;
-
-  const previous = access.fileExists(relative, 'activation history')
-    ? access.readText(relative, 'activation history')
-    : null;
-
-  if (
-    readActivationHistory(context.root, context.feature, use.work_item_id).some(
-      (candidate) => candidate.use_id === use.use_id,
-    )
-  )
-    fail('activation use already exists; prior durable reservation required', 'GAP-INSTRUCTION-USE-REPLAY-001');
-  const next = (previous ?? '') + canonicalJson(use) + '\n';
-
-  if (Buffer.byteLength(next, 'utf8') > MAX_JSON_BYTES)
-    fail('activation history exceeds bound', 'GAP-INSTRUCTION-USE-BOUND-001');
+  const { access, relative, use } = activationWriteContext(input);
+  const previous = readObservedText(access, relative, 'activation history');
+  const next = appendActivationUse(previous, use);
 
   const body = {
     schema: 'ObservedActivationUseWritePlan/v1' as const,
@@ -1448,6 +1456,19 @@ export async function prepareInstructionActivationUseWrite(
   };
 
   return validateObservedActivationUseWritePlan(freezeJsonValue({ ...body, digest: canonicalJsonDigest(body) }));
+}
+
+function assertActivationReplay(
+  history: string | null,
+  plan: ObservedActivationUseWritePlan,
+  use: ActivationUse,
+): void {
+  if (
+    history === null ||
+    !history.endsWith(canonicalJson(use) + '\n') ||
+    activationPrefixStatus(history, plan, use) !== 'matched'
+  )
+    fail('activation history does not match reservation', 'GAP-INSTRUCTION-USE-CAS-001');
 }
 
 /** Persist an already-CAS-reserved use, or replay its exact completed history bytes. */
@@ -1471,28 +1492,26 @@ export async function applyInstructionActivationUseWriteAsync(
     )
       fail('activation write plan is foreign or stale', 'GAP-INSTRUCTION-USE-CAS-001');
 
-    const before = access.fileExists(plan.history_path, 'activation history')
-      ? access.readText(plan.history_path, 'activation history')
-      : null;
-
+    const before = readObservedText(access, plan.history_path, 'activation history');
     const currentHash = before === null ? null : rawSha256(before);
     const replay = currentHash === plan.history_sha256;
 
-    if (!replay) {
+    if (replay) {
+      assertActivationReplay(before, plan, context.use);
+    } else {
       if (currentHash !== plan.history_pre_sha256)
         fail('activation history changed after reservation', 'GAP-INSTRUCTION-USE-CAS-001');
-      const next = (before ?? '') + canonicalJson(context.use) + '\n';
+      const next = appendActivationUse(before, context.use);
 
-      if (rawSha256(next) !== plan.history_sha256 || Buffer.byteLength(next, 'utf8') > MAX_JSON_BYTES)
+      if (rawSha256(next) !== plan.history_sha256)
         fail('activation write plan does not match current history', 'GAP-INSTRUCTION-USE-CAS-001');
 
-      if (before === null) await access.writeExclusiveAsync(plan.history_path, next, 'activation history');
-      else await access.replaceAtomicAsync(plan.history_path, plan.history_pre_sha256!, next, 'activation history');
+      await writeObservedText(access, plan.history_path, currentHash, next, 'activation history');
     }
 
     activationWriteContext(input);
 
-    if (rawSha256(access.readText(plan.history_path, 'activation history')) !== plan.history_sha256)
+    if (rawSha256(access.readBytes(plan.history_path, 'activation history')) !== plan.history_sha256)
       fail('activation history changed after persistence', 'GAP-INSTRUCTION-USE-CAS-001');
 
     return { path: plan.history_path, sha256: plan.history_sha256, replay };
@@ -1743,10 +1762,10 @@ function activationPrefixStatus(
   plan: ObservedActivationUseWritePlan,
   use: ActivationUse,
 ): 'framing' | 'missing' | 'different' | 'matched' {
-  const history = parseActivationHistory(content);
-  const lines = content.split('\n');
+  const framed = framedActivationHistory(content);
 
-  if (lines.at(-1) !== '' || lines.length - 1 !== history.length) return 'framing';
+  if (!framed) return 'framing';
+  const { history, lines } = framed;
   const index = history.findIndex((entry) => entry.use_id === use.use_id);
 
   if (index < 0) return 'missing';

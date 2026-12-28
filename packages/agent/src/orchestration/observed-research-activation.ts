@@ -1,13 +1,12 @@
 import type { AgentRuntimeConfig } from '../config/runtime-config.js';
 import { sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
-import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import path from 'node:path';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import type { WorkIdentity } from '../host-state.js';
 import {
   applyInstructionActivationUseWriteAsync,
   prepareInstructionActivationUseWrite,
+  readHistoricalObservedActivationUse,
   resolveInstructionActivation,
   validateActivationUse,
   validateObservedActivationUseWritePlan,
@@ -15,26 +14,22 @@ import {
 } from '../research-decision.js';
 import type { MastraSessionLedger, MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { currentObservedResearchBinding } from './observed-research-binding.js';
-import { sha256Hex } from '../contracts/check-primitives.js';
 
 function requireActivation(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`observed research activation: ${message}`);
 }
 
-/** Reserve and persist the selected instruction set before a canonical research output is exposed. */
-export async function issueObservedResearchActivation(input: {
+interface ActivationRequest {
   readonly repositoryRoot: string;
   readonly config: AgentRuntimeConfig;
   readonly ledger: MastraSessionLedger;
   readonly identity: WorkIdentity;
   readonly journal: MastraSessionLedgerSnapshot;
   readonly actionId: string;
-}): Promise<{
-  readonly journal: MastraSessionLedgerSnapshot;
-  readonly use: ActivationUse;
-  readonly bindings: ReturnType<typeof resolveInstructionActivation>['bindings'];
-}> {
-  const { repositoryRoot, ledger, identity, actionId } = input;
+}
+
+function admittedActivation(input: ActivationRequest) {
+  const { ledger, identity, actionId } = input;
   const item = input.journal.state.items.find((entry) => entry.request.action_id === actionId);
 
   const stage =
@@ -49,6 +44,34 @@ export async function issueObservedResearchActivation(input: {
     'canonical research output action must be issued, unobserved and admitted',
   );
 
+  const profile = synthesis
+    ? ({ phase: 'plan', lane: 'synthesizer', artifactKind: 'synthesis', output: 'ResearchSynthesis/v1' } as const)
+    : ({ phase: 'trace', lane: 'researcher', artifactKind: 'research', output: 'ResearchResult/v1' } as const);
+
+  return { item, work: host.work, profile };
+}
+
+function assertActivationProfile(
+  use: ActivationUse,
+  profile: ReturnType<typeof admittedActivation>['profile'],
+  risk: ActivationUse['risk'],
+): void {
+  requireActivation(
+    use.phase === profile.phase && use.lane === profile.lane && use.trigger === 'research_intent' && use.risk === risk,
+    'existing research activation profile differs from the admitted stage',
+  );
+}
+
+/** Reserve and persist the selected instruction set before a canonical research output is exposed. */
+export async function issueObservedResearchActivation(input: ActivationRequest): Promise<{
+  readonly journal: MastraSessionLedgerSnapshot;
+  readonly use: ActivationUse;
+  readonly bindings: ReturnType<typeof resolveInstructionActivation>['bindings'];
+}> {
+  const { repositoryRoot, ledger, identity, actionId } = input;
+  const { item, work, profile } = admittedActivation(input);
+  const { phase, lane, artifactKind } = profile;
+
   const current = () =>
     currentObservedResearchBinding({
       repositoryRoot,
@@ -60,15 +83,13 @@ export async function issueObservedResearchActivation(input: {
     });
 
   const binding = current();
-  const risk = host.work.lifecycle.risk;
-  const phase = synthesis ? 'plan' : 'trace';
-  const artifactKind = synthesis ? 'synthesis' : 'research';
+  const risk = work.lifecycle.risk;
 
   const resolution = resolveInstructionActivation(
     {
       intent: 'research_intent',
       risk,
-      lane: synthesis ? 'synthesizer' : 'researcher',
+      lane,
       phase,
       lifecycle_phase: phase,
       contour: binding.scope_id,
@@ -87,9 +108,7 @@ export async function issueObservedResearchActivation(input: {
     'current instruction resolver has a blocking gap',
   );
   requireActivation(
-    resolution.bindings.some(
-      (entry) => entry.output_schema === (synthesis ? 'ResearchSynthesis/v1' : 'ResearchResult/v1'),
-    ),
+    resolution.bindings.some((entry) => entry.output_schema === profile.output),
     'selected instructions do not support the configured output',
   );
 
@@ -110,32 +129,8 @@ export async function issueObservedResearchActivation(input: {
       'existing research activation differs from current binding',
     );
 
-    const history = requireSafeRepositoryAccess(repositoryRoot).readText(
-      plan.history_path,
-      'research activation replay',
-    );
-
-    const lines = history.split('\n');
-    requireActivation(lines.at(-1) === '', 'existing research activation history is not framed');
-    let offset = 0;
-    let committed = false;
-
-    for (const line of lines.slice(0, -1)) {
-      const before = history.slice(0, offset);
-      offset += line.length + 1;
-      // SAFETY: JSON.parse output is a JSON value by construction; validateActivationUse rechecks shape and canonical membership.
-      const entry = validateActivationUse(JSON.parse(line) as CanonicalJsonValue);
-
-      if (entry.use_id !== use.use_id) continue;
-      const sha = (text: string) => sha256Hex(text);
-      committed =
-        entry.digest === use.digest &&
-        (plan.history_pre_sha256 === null ? before === '' : sha(before) === plan.history_pre_sha256) &&
-        sha(history.slice(0, offset)) === plan.history_sha256;
-      break;
-    }
-
-    requireActivation(committed, 'existing research activation write is not committed');
+    assertActivationProfile(use, profile, risk);
+    readHistoricalObservedActivationUse({ root: repositoryRoot, feature: input.config.research_decision, plan, use });
 
     return { journal: input.journal, use, bindings: resolution.bindings };
   }
@@ -152,7 +147,7 @@ export async function issueObservedResearchActivation(input: {
     scope_id: binding.scope_id,
     risk,
     phase,
-    lane: synthesis ? 'synthesizer' : 'researcher',
+    lane,
     trigger: 'research_intent',
     required_instruction_ids: [],
     instruction_ids: resolution.deterministic_order,

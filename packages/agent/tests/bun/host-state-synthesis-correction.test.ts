@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
-import { rm } from 'node:fs/promises';
-import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
+import { issueObservedResearchActivation } from '../../src/orchestration/observed-research-activation.ts';
 import { admittedResearchResultsForSynthesis } from '../../src/orchestration/observed-synthesis-result.ts';
 import { HostStateStore, type RuntimeCodeRebindRequest } from '../../src/host-state.ts';
 import type { SynthesisObservationCorrectionPlan } from '../../src/orchestration/persistent-session-handoff.ts';
@@ -24,6 +27,43 @@ import {
   type PresentHostSnapshot,
 } from '../helpers/host-state-test-shared.ts';
 import { prepareNativeUnnormalizedSynthesis } from '../helpers/native-synthesis-correction-fixture.ts';
+
+async function inspectSynthesisActivation(input: Parameters<typeof issueObservedResearchActivation>[0]) {
+  const { journal, actionId } = input;
+  const item = journal.state.items.find((entry) => entry.request.action_id === actionId);
+  const activation = requiredValue(item?.research_activation, 'Issued synthesis activation');
+  const replay = await issueObservedResearchActivation(input);
+  expect(replay.use).toEqual(activation.use);
+  expect(replay.journal).toBe(journal);
+
+  const { digest: _use, ...body } = { ...activation.use, lane: 'researcher' };
+  const use = { ...body, digest: canonicalJsonDigest(body) };
+  const file = path.join(input.repositoryRoot, activation.plan.history_path);
+  const original = await readFile(file, 'utf8');
+  const history = original.replace(canonicalJson(activation.use), () => canonicalJson(use));
+  expect(history).not.toBe(original);
+
+  const { digest: _plan, ...planBody } = {
+    ...activation.plan,
+    use_digest: use.digest,
+    history_sha256: createHash('sha256').update(history).digest('hex'),
+  };
+
+  const plan = { ...planBody, digest: canonicalJsonDigest(planBody) };
+
+  const items = journal.state.items.map((entry) =>
+    entry === item ? { ...entry, research_activation: { ...activation, use, plan } } : entry,
+  );
+
+  const changed = { ...journal, state: { ...journal.state, items } };
+
+  try {
+    await writeFile(file, history);
+    await expect(issueObservedResearchActivation({ ...input, journal: changed })).rejects.toThrow('activation profile');
+  } finally {
+    await writeFile(file, original);
+  }
+}
 
 type SynthesisStage = {
   current: InitialWorkFixture;
@@ -52,7 +92,7 @@ async function withSynthesisStage(run: (stage: SynthesisStage) => Promise<void> 
       });
 
       fixture = current;
-      const prepared = await prepareNativeUnnormalizedSynthesis(current);
+      const prepared = await prepareNativeUnnormalizedSynthesis(current, { inspectSynthesisActivation });
       const host = initialSourceHostStore(current);
       const ledger = initialSourceHostLedger(current);
       const admitted = requiredValue(current.input, 'Native synthesis admission');
