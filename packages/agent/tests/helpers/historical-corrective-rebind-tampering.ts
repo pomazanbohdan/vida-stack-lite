@@ -1,7 +1,11 @@
+import { expect } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
-import { type HistoricalCorrectiveSuccessorRequest } from '../../src/orchestration/historical-corrective-rebind.ts';
+import {
+  historicalBaselineAssignments,
+  type HistoricalCorrectiveSuccessorRequest,
+} from '../../src/orchestration/historical-corrective-rebind.ts';
 import type { DeliveredContinuationProof } from '../../src/orchestration/delivered-work-continuation.ts';
 import { createFailedFinalCorrectionFixture } from './failed-final-correction-fixture.ts';
 import { rebindPlanSubstitutions } from './rebind-plan-substitutions.ts';
@@ -15,6 +19,38 @@ import {
   type TransitionEdits,
 } from './historical-corrective-rebind-support.ts';
 
+function verifyBaselineSelection(
+  root: string,
+  proof: DeliveredContinuationProof,
+  operationPath: string,
+  original: Buffer,
+) {
+  const workflow = (stages: readonly { id: string; assignments: { role: string; profile?: string }[] }[]) =>
+    JSON.stringify({ workflows: { review: { stages } } });
+
+  const selected = { role: 'reviewer', profile: 'local' };
+
+  const fallback = workflow([
+    { id: 'check', assignments: [] },
+    { id: 'check', assignments: [selected] },
+  ]);
+
+  const read = (text: string) => {
+    const plan = { baseline_yaml: text, baseline_inputs: { flows: { text: fallback } } };
+    writeFileSync(operationPath, JSON.stringify({ plan }));
+
+    return historicalBaselineAssignments(root, proof, 'review');
+  };
+
+  try {
+    expect(read('{}')?.get('check')).toEqual([selected]);
+    expect(read(workflow([{ id: 'check', assignments: [{ role: 'missing-profile' }] }]))).toBeUndefined();
+    expect(read('workflows: [')).toBeUndefined();
+  } finally {
+    writeFileSync(operationPath, original);
+  }
+}
+
 export function verifyTampering(
   f: Omit<Awaited<ReturnType<typeof createFailedFinalCorrectionFixture>>, 'preparationPath'>,
   proof: Extract<DeliveredContinuationProof, { status: 'closed_config_transition_proven' }>,
@@ -27,6 +63,7 @@ export function verifyTampering(
   // the trusted D-3 verifier itself denies; deniedSuccessor asserts rows
   // unchanged, successor table included.
   const goodOperationBytes = readFileSync(operationPath);
+  verifyBaselineSelection(f.root, proof, operationPath, goodOperationBytes);
   const receiptAbsPath = path.join(f.root, proof.transition.receipt_path);
   const goodReceiptBytes = readFileSync(receiptAbsPath);
 

@@ -27,6 +27,7 @@ import type { MaintenanceFence } from './maintenance-fence.js';
 import { fenceBinding, type RebindFenceBindingPlan } from './rebind-fence-binding.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { SHA256_HEX, sha256Hex, hasPositiveStateVersionFields } from '../contracts/check-primitives.js';
+import { isNonEmptyString } from '../contracts/run-stage-predicates.js';
 
 /**
  * Historical corrective successor (spec "Historical corrective rebinding"):
@@ -100,31 +101,28 @@ function validVersion(value: unknown): value is StateVersion {
   return exactKeys(value, ['revision', 'digest']) && hasPositiveStateVersionFields(value);
 }
 
+function orderedProjectIds(projectIds: readonly unknown[]): boolean {
+  let previous = '';
+
+  for (let index = 0; index < projectIds.length; index++) {
+    const project = projectIds[index];
+
+    if (!isStringValue(project) || project <= previous) return false;
+    previous = project;
+  }
+
+  return projectIds.length > 0;
+}
+
 function isSuccessorIdentity(value: unknown): value is WorkIdentity {
   if (!exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return false;
 
-  if (!isStringValue(value.repository_id) || value.repository_id.length === 0) return false;
-
-  if (!Array.isArray(value.project_ids) || value.project_ids.length === 0) return false;
-  const projectIds: readonly unknown[] = value.project_ids;
-
-  for (let index = 0; index < projectIds.length; index++) {
-    const project: unknown = projectIds[index];
-
-    if (!isStringValue(project) || project.length === 0) return false;
-
-    if (index > 0) {
-      const previous: unknown = projectIds[index - 1];
-
-      if (!isStringValue(previous) || !(previous < project)) return false;
-    }
-  }
-
   return (
-    isStringValue(value.integrations_digest) &&
-    SHA256_HEX.test(value.integrations_digest) &&
-    isStringValue(value.work_id) &&
-    value.work_id.length > 0
+    isNonEmptyString(value.repository_id) &&
+    Array.isArray(value.project_ids) &&
+    orderedProjectIds(value.project_ids) &&
+    requireTransitionDigest(value.integrations_digest) &&
+    isNonEmptyString(value.work_id)
   );
 }
 
@@ -149,27 +147,30 @@ function isHistoricalCorrectiveSuccessorRequestFields(value: {}): value is Histo
   const targetRuntimeCodeDigest: unknown = value.targetRuntimeCodeDigest;
   const targetSchemaDigest: unknown = value.targetSchemaDigest;
 
-  return (
-    isSuccessorIdentity(identity) &&
-    isNumberValue(attempt) &&
-    Number.isSafeInteger(attempt) &&
-    attempt > 0 &&
+  const validOwner = () =>
+    isNonEmptyString(nativeSessionHandle) &&
+    nativeSessionHandle.length <= 256 &&
+    nativeSessionHandle.trim() === nativeSessionHandle &&
+    !/\p{Cc}/u.test(nativeSessionHandle);
+
+  const validVersions = () =>
     validVersion(expectedWork) &&
     validVersion(expectedLedger) &&
     validVersion(expectedJournal) &&
     isNumberValue(expectedMaintenanceGeneration) &&
     Number.isSafeInteger(expectedMaintenanceGeneration) &&
-    expectedMaintenanceGeneration >= 0 &&
-    isStringValue(nativeSessionHandle) &&
-    nativeSessionHandle.length > 0 &&
-    nativeSessionHandle.length <= 256 &&
-    nativeSessionHandle.trim() === nativeSessionHandle &&
-    !/\p{Cc}/u.test(nativeSessionHandle) &&
+    expectedMaintenanceGeneration >= 0;
+
+  return (
+    isSuccessorIdentity(identity) &&
+    isNumberValue(attempt) &&
+    Number.isSafeInteger(attempt) &&
+    attempt > 0 &&
+    validVersions() &&
+    validOwner() &&
     isSuccessorConfig(config) &&
-    isStringValue(targetRuntimeCodeDigest) &&
-    SHA256_HEX.test(targetRuntimeCodeDigest) &&
-    isStringValue(targetSchemaDigest) &&
-    SHA256_HEX.test(targetSchemaDigest)
+    requireTransitionDigest(targetRuntimeCodeDigest) &&
+    requireTransitionDigest(targetSchemaDigest)
   );
 }
 
@@ -277,16 +278,18 @@ function parseOperationPlan(
 
   const plan: unknown = record.plan;
 
+  const applied = () =>
+    isNumberValue(record.revision) &&
+    Number.isSafeInteger(record.revision) &&
+    record.revision >= 1 &&
+    record.phase === 'applied' &&
+    record.maintenance_released === true;
+
   requireTransition(
     isStringValue(record.schema) &&
       schemas.includes(record.schema) &&
-      isNumberValue(record.revision) &&
-      Number.isSafeInteger(record.revision) &&
-      record.revision >= 1 &&
-      record.phase === 'applied' &&
-      record.maintenance_released === true &&
-      isStringValue(record.plan_digest) &&
-      SHA256_HEX.test(record.plan_digest) &&
+      applied() &&
+      requireTransitionDigest(record.plan_digest) &&
       isPlainRecord(plan) &&
       record.plan_digest === expectedPlanDigest,
     'transition operation record content differs from its retained plan',
@@ -371,6 +374,14 @@ function checkOperationPlan(input: {
   const { plan } = input;
   const planProjectIds: readonly unknown[] = Array.isArray(plan.project_ids) ? plan.project_ids : [];
 
+  const validTarget = () =>
+    requireTransitionDigest(plan.initialization_schema_digest) &&
+    requireTransitionDigest(plan.selector_digest) &&
+    requireTransitionDigest(plan.state_digest) &&
+    requireTransitionDigest(plan.bundle_digest) &&
+    isNonEmptyString(plan.token) &&
+    (input.bundleDigest === undefined || plan.bundle_digest === input.bundleDigest);
+
   requireTransition(
     plan.operation_id === input.operationId &&
       plan.old_config_digest === input.baselineConfigDigest &&
@@ -381,13 +392,7 @@ function checkOperationPlan(input: {
       // subset of the transition's configured projects.
       Array.isArray(plan.project_ids) &&
       input.identity.project_ids.every((project) => planProjectIds.includes(project)) &&
-      requireTransitionDigest(plan.initialization_schema_digest) &&
-      requireTransitionDigest(plan.selector_digest) &&
-      requireTransitionDigest(plan.state_digest) &&
-      requireTransitionDigest(plan.bundle_digest) &&
-      isStringValue(plan.token) &&
-      plan.token.length > 0 &&
-      (input.bundleDigest === undefined || plan.bundle_digest === input.bundleDigest),
+      validTarget(),
     'transition operation record content differs from its retained plan',
   );
 }
@@ -480,47 +485,103 @@ function rebuildHistoricalTransitionProof(input: {
     workspaceId = work!.workspace_id,
     targetConfigDigest = runtimeConfigDigest(request.config);
 
-  requireTransition(binding.workspace_id === workspaceId, 'transition workspace differs from the Host workspace');
-  const bindingProjectIds: readonly unknown[] = Array.isArray(binding.project_ids) ? binding.project_ids : [];
+  const verifyTransitionTarget = () => {
+    requireTransition(binding.workspace_id === workspaceId, 'transition workspace differs from the Host workspace');
+    const bindingProjectIds: readonly unknown[] = Array.isArray(binding.project_ids) ? binding.project_ids : [];
 
-  requireTransition(
-    // A1 subset semantics: identity projects must be covered by the proof's
-    // configured projects (equality would false-deny subset identities).
-    Array.isArray(binding.project_ids) &&
-      request.identity.project_ids.every((project) => bindingProjectIds.includes(project)),
-    'transition projects differ from the work identity',
-  );
-  requireTransition(
-    sourceTransition.baseline_config_digest === priorBinding.config_digest,
-    'transition baseline differs from the retained A binding',
-  );
-  requireTransition(
-    sourceTransition.transition.target_config_digest === targetConfigDigest,
-    'transition target differs from the current configuration B',
-  );
-  requireTransition(
-    priorBinding.config_digest !== targetConfigDigest ||
-      priorBinding.runtime_code_digest !== request.targetRuntimeCodeDigest ||
-      priorBinding.schema_digest !== request.targetSchemaDigest,
-    'work is already bound to the transition target configuration and runtime planes',
-  );
-  let deliveredConfigDigest: string;
+    requireTransition(
+      // A1 subset semantics: identity projects must be covered by the proof's
+      // configured projects (equality would false-deny subset identities).
+      Array.isArray(binding.project_ids) &&
+        request.identity.project_ids.every((project) => bindingProjectIds.includes(project)),
+      'transition projects differ from the work identity',
+    );
+    requireTransition(
+      sourceTransition.baseline_config_digest === priorBinding.config_digest,
+      'transition baseline differs from the retained A binding',
+    );
+    requireTransition(
+      sourceTransition.transition.target_config_digest === targetConfigDigest,
+      'transition target differs from the current configuration B',
+    );
+    requireTransition(
+      priorBinding.config_digest !== targetConfigDigest ||
+        priorBinding.runtime_code_digest !== request.targetRuntimeCodeDigest ||
+        priorBinding.schema_digest !== request.targetSchemaDigest,
+      'work is already bound to the transition target configuration and runtime planes',
+    );
+    let deliveredConfigDigest: string;
 
-  try {
-    deliveredConfigDigest = runtimeConfigDigest(loadRuntimeConfig(input.root));
-  } catch {
-    return failTransition('transition target differs from the delivered configuration on disk');
-  }
+    try {
+      deliveredConfigDigest = runtimeConfigDigest(loadRuntimeConfig(input.root));
+    } catch {
+      return failTransition('transition target differs from the delivered configuration on disk');
+    }
 
-  requireTransition(
-    deliveredConfigDigest === targetConfigDigest,
-    'transition target differs from the delivered configuration on disk',
-  );
-  const live = liveBundlePlanes(request.config.runtime.bundle);
-  requireTransition(
-    request.targetRuntimeCodeDigest === live.codeDigest && request.targetSchemaDigest === live.schemaDigest,
-    'transition runtime-code or schema plane differs from the accepted current bundle',
-  );
+    requireTransition(
+      deliveredConfigDigest === targetConfigDigest,
+      'transition target differs from the delivered configuration on disk',
+    );
+    const live = liveBundlePlanes(request.config.runtime.bundle);
+    requireTransition(
+      request.targetRuntimeCodeDigest === live.codeDigest && request.targetSchemaDigest === live.schemaDigest,
+      'transition runtime-code or schema plane differs from the accepted current bundle',
+    );
+
+    return live;
+  };
+
+  const live = verifyTransitionTarget();
+
+  const readPlan = (schemas: readonly string[]) => {
+    const transition = sourceTransition.transition;
+
+    const operation = readRetainedJson({
+        root: input.root,
+        path: transition.operation_path,
+        expectedSha256: transition.operation_sha256,
+        hashCause: 'transition operation record differs from its retained bytes',
+        contentCause: 'transition operation record content differs from its retained plan',
+      }),
+      plan = parseOperationPlan(operation, schemas);
+
+    requireTransition(
+      transition.operation_plan_digest === operation.plan_digest,
+      'transition operation record content differs from its retained plan',
+    );
+
+    return plan;
+  };
+
+  const checkPlanAndReceipt = (plan: ReturnType<typeof readPlan>, bundleDigest: string | undefined) => {
+    const transition = sourceTransition.transition;
+    checkOperationPlan({
+      plan,
+      operationId: sourceTransition.operation_id,
+      baselineConfigDigest: sourceTransition.baseline_config_digest,
+      targetConfigDigest: transition.target_config_digest,
+      workspaceId,
+      identity: request.identity,
+      bundleDigest,
+    });
+
+    const receipt = readRetainedJson({
+      root: input.root,
+      path: transition.receipt_path,
+      expectedSha256: transition.receipt_sha256,
+      hashCause: 'transition receipt record differs from its retained bytes',
+      contentCause: 'transition receipt record content differs from the transition target',
+    });
+
+    checkInitializationReceipt({
+      receipt,
+      targetConfigDigest: transition.target_config_digest,
+      workspaceId,
+      identity: request.identity,
+      config: request.config,
+      initializationSchemaDigest: planInitializationSchemaDigest(plan),
+    });
+  };
 
   if (sourceTransition.status === 'closed_config_rebind_proven') {
     const transition = sourceTransition.transition;
@@ -532,19 +593,7 @@ function rebuildHistoricalTransitionProof(input: {
       'transition runtime-code or schema plane differs from the accepted current bundle',
     );
 
-    const operation = readRetainedJson({
-        root: input.root,
-        path: transition.operation_path,
-        expectedSha256: transition.operation_sha256,
-        hashCause: 'transition operation record differs from its retained bytes',
-        contentCause: 'transition operation record content differs from its retained plan',
-      }),
-      plan = parseOperationPlan(operation, ['ConfigRebindOperation/v1']);
-
-    requireTransition(
-      transition.operation_plan_digest === operation.plan_digest,
-      'transition operation record content differs from its retained plan',
-    );
+    const plan = readPlan(['ConfigRebindOperation/v1']);
     // A1 reader join (readAppliedRuntimeConfigRebind): the Host retained
     // fence must be released and carry exactly fenceBinding(plan, digest).
     const rebindHostFence = input.hostFence;
@@ -556,122 +605,106 @@ function rebuildHistoricalTransitionProof(input: {
           canonicalJsonDigest(fenceBinding(rebindFenceBindingPlan(plan), transition.operation_plan_digest)),
       'transition released fence differs from the retained operation plan',
     );
-    checkOperationPlan({
-      plan,
-      operationId: sourceTransition.operation_id,
-      baselineConfigDigest: sourceTransition.baseline_config_digest,
-      targetConfigDigest: transition.target_config_digest,
-      workspaceId,
-      identity: request.identity,
-      bundleDigest: undefined,
-    });
+    checkPlanAndReceipt(plan, undefined);
 
-    const receipt = readRetainedJson({
-      root: input.root,
-      path: transition.receipt_path,
-      expectedSha256: transition.receipt_sha256,
-      hashCause: 'transition receipt record differs from its retained bytes',
-      contentCause: 'transition receipt record content differs from the transition target',
-    });
+    const checkRuntimeManifests = () => {
+      const intakeRef = work!.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
+      assertHistoricalCorrectiveTransitionIntakeRefMatched(
+        intakeRef,
+        transition.original_intake_ref,
+        transition.original_intake_sha256,
+      );
 
-    checkInitializationReceipt({
-      receipt,
-      targetConfigDigest: transition.target_config_digest,
-      workspaceId,
-      identity: request.identity,
-      config: request.config,
-      initializationSchemaDigest: planInitializationSchemaDigest(plan),
-    });
-    const intakeRef = work!.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
-    assertHistoricalCorrectiveTransitionIntakeRefMatched(
-      intakeRef,
-      transition.original_intake_ref,
-      transition.original_intake_sha256,
-    );
+      const intakeBytes = readRetainedBytes(
+        input.root,
+        intakeRef!.path,
+        'transition intake record differs from the admitted work intake',
+      );
 
-    const intakeBytes = readRetainedBytes(
-      input.root,
-      intakeRef!.path,
-      'transition intake record differs from the admitted work intake',
-    );
+      assertHistoricalCorrectiveTransitionIntakeBytesUnchanged(intakeBytes, intakeRef!.sha256);
+      const intakePaths = deriveHistoricalCorrectiveTransitionIntakePaths(intakeBytes);
 
-    assertHistoricalCorrectiveTransitionIntakeBytesUnchanged(intakeBytes, intakeRef!.sha256);
-    const intakePaths = deriveHistoricalCorrectiveTransitionIntakePaths(intakeBytes);
+      const readManifestSnapshot = (
+        path: string,
+        sha256: string,
+        paths: readonly string[],
+        hashCause: string,
+        contentCause: string,
+      ) => {
+        const value = readRetainedJson({ root: input.root, path, expectedSha256: sha256, hashCause, contentCause });
 
-    const readManifestSnapshot = (
-      path: string,
-      sha256: string,
-      paths: readonly string[],
-      hashCause: string,
-      contentCause: string,
-    ) => {
-      const value = readRetainedJson({ root: input.root, path, expectedSha256: sha256, hashCause, contentCause });
+        try {
+          return snapshotRuntimeManifestSources(value, request.config.runtime.bundle, [...paths]);
+        } catch {
+          return failTransition(contentCause);
+        }
+      };
 
-      try {
-        return snapshotRuntimeManifestSources(value, request.config.runtime.bundle, [...paths]);
-      } catch {
-        return failTransition(contentCause);
-      }
+      const parentSnapshot = readManifestSnapshot(
+        transition.parent_manifest_ref,
+        transition.parent_manifest_digest,
+        intakePaths,
+        'transition parent manifest record differs from its retained bytes',
+        'transition parent manifest record content differs from the retained manifest',
+      );
+
+      requireTransition(
+        parentSnapshot.digest === transition.prior_runtime_code_digest,
+        'transition parent runtime-code plane differs from the retained manifest',
+      );
+
+      const successorSnapshot = readManifestSnapshot(
+        transition.successor_manifest_ref,
+        transition.successor_manifest_digest,
+        live.codePaths,
+        'transition successor manifest record differs from its retained bytes',
+        'transition successor manifest record content differs from the retained manifest',
+      );
+
+      requireTransition(
+        successorSnapshot.digest === transition.target_runtime_code_digest,
+        'transition successor runtime-code plane differs from the retained manifest',
+      );
     };
 
-    const parentSnapshot = readManifestSnapshot(
-      transition.parent_manifest_ref,
-      transition.parent_manifest_digest,
-      intakePaths,
-      'transition parent manifest record differs from its retained bytes',
-      'transition parent manifest record content differs from the retained manifest',
-    );
+    checkRuntimeManifests();
 
-    requireTransition(
-      parentSnapshot.digest === transition.prior_runtime_code_digest,
-      'transition parent runtime-code plane differs from the retained manifest',
-    );
+    const checkSourceCorrection = () => {
+      const systemUpdate = readRetainedJson({
+        root: input.root,
+        path: transition.system_update_ref,
+        expectedSha256: transition.system_update_sha256,
+        hashCause: 'transition system update record differs from its retained bytes',
+        contentCause: 'transition system update record content differs from its retained bytes',
+      });
 
-    const successorSnapshot = readManifestSnapshot(
-      transition.successor_manifest_ref,
-      transition.successor_manifest_digest,
-      live.codePaths,
-      'transition successor manifest record differs from its retained bytes',
-      'transition successor manifest record content differs from the retained manifest',
-    );
+      requireTransition(
+        systemUpdate.operation_id === transition.system_update_operation_id &&
+          systemUpdate.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED' &&
+          systemUpdate.runtime_accepted === false,
+        'transition system update record content differs from its retained bytes',
+      );
 
-    requireTransition(
-      successorSnapshot.digest === transition.target_runtime_code_digest,
-      'transition successor runtime-code plane differs from the retained manifest',
-    );
+      const sourceCorrection = readRetainedJson({
+        root: input.root,
+        path: transition.source_correction_ref,
+        expectedSha256: transition.source_correction_sha256,
+        hashCause: 'transition source correction record differs from its retained bytes',
+        contentCause: 'transition source correction record content differs from its retained bytes',
+      });
 
-    const systemUpdate = readRetainedJson({
-      root: input.root,
-      path: transition.system_update_ref,
-      expectedSha256: transition.system_update_sha256,
-      hashCause: 'transition system update record differs from its retained bytes',
-      contentCause: 'transition system update record content differs from its retained bytes',
-    });
+      requireTransition(
+        isPlainRecord(sourceCorrection.project) &&
+          sourceCorrection.project.repository_id === request.identity.repository_id &&
+          sourceCorrection.project.config_digest === transition.target_config_digest &&
+          isStringValue(sourceCorrection.commit) &&
+          /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceCorrection.commit) &&
+          isPlainRecord(sourceCorrection.source_inventory),
+        'transition source correction record content differs from its retained bytes',
+      );
+    };
 
-    requireTransition(
-      systemUpdate.operation_id === transition.system_update_operation_id &&
-        systemUpdate.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED' &&
-        systemUpdate.runtime_accepted === false,
-      'transition system update record content differs from its retained bytes',
-    );
-
-    const sourceCorrection = readRetainedJson({
-      root: input.root,
-      path: transition.source_correction_ref,
-      expectedSha256: transition.source_correction_sha256,
-      hashCause: 'transition source correction record differs from its retained bytes',
-      contentCause: 'transition source correction record content differs from its retained bytes',
-    });
-
-    requireTransition(
-      isPlainRecord(sourceCorrection.project) &&
-        sourceCorrection.project.repository_id === request.identity.repository_id &&
-        sourceCorrection.project.config_digest === transition.target_config_digest &&
-        isStringValue(sourceCorrection.commit) &&
-        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceCorrection.commit) &&
-        isPlainRecord(sourceCorrection.source_inventory),
-      'transition source correction record content differs from its retained bytes',
-    );
+    checkSourceCorrection();
   } else {
     const transition = sourceTransition.transition;
     requireTransition(
@@ -682,45 +715,8 @@ function rebuildHistoricalTransitionProof(input: {
       'transition operation path differs from its retained operation identity',
     );
 
-    const operation = readRetainedJson({
-        root: input.root,
-        path: transition.operation_path,
-        expectedSha256: transition.operation_sha256,
-        hashCause: 'transition operation record differs from its retained bytes',
-        contentCause: 'transition operation record content differs from its retained plan',
-      }),
-      plan = parseOperationPlan(operation, ['ConfigRebindOperation/v1', 'SourceDeliveryConfigRebindOperation/v1']);
-
-    requireTransition(
-      transition.operation_plan_digest === operation.plan_digest,
-      'transition operation record content differs from its retained plan',
-    );
-    checkOperationPlan({
-      plan,
-      operationId: sourceTransition.operation_id,
-      baselineConfigDigest: sourceTransition.baseline_config_digest,
-      targetConfigDigest: transition.target_config_digest,
-      workspaceId,
-      identity: request.identity,
-      bundleDigest: transition.fence.binding.bundle_digest,
-    });
-
-    const receipt = readRetainedJson({
-      root: input.root,
-      path: transition.receipt_path,
-      expectedSha256: transition.receipt_sha256,
-      hashCause: 'transition receipt record differs from its retained bytes',
-      contentCause: 'transition receipt record content differs from the transition target',
-    });
-
-    checkInitializationReceipt({
-      receipt,
-      targetConfigDigest: transition.target_config_digest,
-      workspaceId,
-      identity: request.identity,
-      config: request.config,
-      initializationSchemaDigest: planInitializationSchemaDigest(plan),
-    });
+    const plan = readPlan(['ConfigRebindOperation/v1', 'SourceDeliveryConfigRebindOperation/v1']);
+    checkPlanAndReceipt(plan, transition.fence.binding.bundle_digest);
     const hostFence = input.hostFence;
     requireTransition(
       hostFence !== null && canonicalJson(hostFence) === canonicalJson(transition.fence),
@@ -750,6 +746,25 @@ export function createHistoricalCorrectiveSuccessorVerifier(root: string): Histo
   };
 }
 
+function baselineStageAssignments(stages: readonly unknown[]) {
+  const assignments = new Map<string, { role: string; profile: string }[]>();
+
+  for (const stage of stages) {
+    if (!isPlainRecord(stage) || !isStringValue(stage.id) || !Array.isArray(stage.assignments)) return undefined;
+    const entries: { role: string; profile: string }[] = [];
+
+    for (const assignment of stage.assignments) {
+      if (!isPlainRecord(assignment) || !isStringValue(assignment.role) || !isStringValue(assignment.profile))
+        return undefined;
+      entries.push({ role: assignment.role, profile: assignment.profile });
+    }
+
+    assignments.set(stage.id, entries);
+  }
+
+  return assignments;
+}
+
 /**
  * A-side (stage -> assignment role/profile) map read from the retained
  * transition operation plan, for the assignment-index stability audit.
@@ -770,37 +785,36 @@ export function historicalBaselineAssignments(
 
     if (!isPlainRecord(record) || !isPlainRecord(record.plan)) return undefined;
 
-    const plan = record.plan,
-      inputs = isPlainRecord(plan.baseline_inputs) ? plan.baseline_inputs : null,
-      texts = [
-        isStringValue(plan.baseline_yaml) ? plan.baseline_yaml : '',
-        inputs && isPlainRecord(inputs.flows) && isStringValue(inputs.flows.text) ? inputs.flows.text : '',
-        inputs && isPlainRecord(inputs.agents) && isStringValue(inputs.agents.text) ? inputs.agents.text : '',
-      ].filter((text) => text.length > 0);
+    const plan = record.plan;
 
-    for (const text of texts) {
+    const baselineTexts = () => {
+      const inputs = isPlainRecord(plan.baseline_inputs) ? plan.baseline_inputs : null,
+        texts = [
+          isStringValue(plan.baseline_yaml) ? plan.baseline_yaml : '',
+          inputs && isPlainRecord(inputs.flows) && isStringValue(inputs.flows.text) ? inputs.flows.text : '',
+          inputs && isPlainRecord(inputs.agents) && isStringValue(inputs.agents.text) ? inputs.agents.text : '',
+        ].filter((text) => text.length > 0);
+
+      return texts;
+    };
+
+    const findStages = (text: string): readonly unknown[] | undefined => {
       const doc: unknown = parseYaml(text);
 
-      if (!isPlainRecord(doc) || !isPlainRecord(doc.workflows)) continue;
+      if (!isPlainRecord(doc) || !isPlainRecord(doc.workflows)) return undefined;
       const workflow: unknown = doc.workflows[workflowId];
 
-      if (!isPlainRecord(workflow) || !Array.isArray(workflow.stages)) continue;
-      const assignments = new Map<string, { role: string; profile: string }[]>();
+      if (!isPlainRecord(workflow) || !Array.isArray(workflow.stages)) return undefined;
 
-      for (const stage of workflow.stages) {
-        if (!isPlainRecord(stage) || !isStringValue(stage.id) || !Array.isArray(stage.assignments)) return undefined;
-        const entries: { role: string; profile: string }[] = [];
+      const stages: readonly unknown[] = workflow.stages;
 
-        for (const assignment of stage.assignments) {
-          if (!isPlainRecord(assignment) || !isStringValue(assignment.role) || !isStringValue(assignment.profile))
-            return undefined;
-          entries.push({ role: assignment.role, profile: assignment.profile });
-        }
+      return stages;
+    };
 
-        assignments.set(stage.id, entries);
-      }
+    for (const text of baselineTexts()) {
+      const stages = findStages(text);
 
-      return assignments;
+      if (stages) return baselineStageAssignments(stages);
     }
 
     return undefined;
@@ -830,34 +844,26 @@ const receiptKeys = [
   'runtime_acceptance',
 ] as const;
 
-function isHistoricalCorrectiveSuccessorReceipt(value: unknown): value is HistoricalCorrectiveSuccessorReceipt {
-  if (!isPlainRecord(value)) return false;
+function receiptTarget(value: Record<string, CanonicalJsonValue>) {
+  const targetConfigDigest = value.target_config_digest;
 
-  if (value.schema !== 'HistoricalCorrectiveSuccessorReceipt/v1') return false;
-  const operationId: unknown = value.operation_id;
+  if (!requireTransitionDigest(targetConfigDigest)) return null;
+  const targetRuntimeCodeDigest = value.target_runtime_code_digest;
 
-  if (!isStringValue(operationId) || operationId.length === 0) return false;
-  const transitionDigest: unknown = value.transition_digest;
+  if (!requireTransitionDigest(targetRuntimeCodeDigest)) return null;
+  const targetSchemaDigest = value.target_schema_digest;
 
-  if (!isStringValue(transitionDigest) || !SHA256_HEX.test(transitionDigest)) return false;
-  const priorConfigDigest: unknown = value.prior_config_digest;
+  if (!requireTransitionDigest(targetSchemaDigest)) return null;
 
-  if (!isStringValue(priorConfigDigest) || !SHA256_HEX.test(priorConfigDigest)) return false;
-  const targetConfigDigest: unknown = value.target_config_digest;
+  return { targetConfigDigest, targetRuntimeCodeDigest, targetSchemaDigest };
+}
 
-  if (!isStringValue(targetConfigDigest) || !SHA256_HEX.test(targetConfigDigest)) return false;
-  const targetRuntimeCodeDigest: unknown = value.target_runtime_code_digest;
-
-  if (!isStringValue(targetRuntimeCodeDigest) || !SHA256_HEX.test(targetRuntimeCodeDigest)) return false;
-  const targetSchemaDigest: unknown = value.target_schema_digest;
-
-  if (!isStringValue(targetSchemaDigest) || !SHA256_HEX.test(targetSchemaDigest)) return false;
-  const attempt: unknown = value.attempt;
-
-  if (!isNumberValue(attempt) || !Number.isSafeInteger(attempt) || attempt <= 0) return false;
-  const priorWork: unknown = value.prior_work;
-
-  if (!validateWorkState(priorWork)) return false;
+function matchesPriorWork(
+  value: Record<string, CanonicalJsonValue>,
+  priorWork: WorkState,
+  priorConfigDigest: string,
+  target: NonNullable<ReturnType<typeof receiptTarget>>,
+): boolean {
   const identity: unknown = value.identity;
 
   if (!isPlainRecord(identity)) return false;
@@ -874,17 +880,10 @@ function isHistoricalCorrectiveSuccessorReceipt(value: unknown): value is Histor
 
   if (priorWork.binding.config_digest !== priorConfigDigest) return false;
 
-  if (
-    !sameJsonValue(
-      value.successor_binding,
-      historicalCorrectiveSuccessorBinding(priorWork.binding, {
-        targetConfigDigest,
-        targetRuntimeCodeDigest,
-        targetSchemaDigest,
-      }),
-    )
-  )
-    return false;
+  return sameJsonValue(value.successor_binding, historicalCorrectiveSuccessorBinding(priorWork.binding, target));
+}
+
+function matchesReceiptVersions(value: Record<string, CanonicalJsonValue>, priorWork: WorkState): boolean {
   const priorVersion: unknown = value.prior_work_version;
 
   if (!validVersion(priorVersion)) return false;
@@ -897,14 +896,52 @@ function isHistoricalCorrectiveSuccessorReceipt(value: unknown): value is Histor
   if (!validVersion(workVersion)) return false;
 
   if (workVersion.revision !== priorVersion.revision + 1) return false;
+
+  return true;
+}
+
+function hasReceiptMetadata(value: Record<string, CanonicalJsonValue>): boolean {
   const nativeSessionHandle: unknown = value.native_session_handle;
 
-  if (!isStringValue(nativeSessionHandle) || nativeSessionHandle.length === 0) return false;
+  if (!isNonEmptyString(nativeSessionHandle)) return false;
   const createdAt: unknown = value.created_at;
 
   if (!isStringValue(createdAt) || !Number.isFinite(Date.parse(createdAt))) return false;
 
   return value.rights_granted === false && value.accepted_result === false && value.runtime_acceptance === false;
+}
+
+function isHistoricalCorrectiveSuccessorReceipt(
+  value: Record<string, CanonicalJsonValue>,
+): value is Record<string, CanonicalJsonValue> & HistoricalCorrectiveSuccessorReceipt {
+  if (
+    value.schema !== 'HistoricalCorrectiveSuccessorReceipt/v1' ||
+    !isNonEmptyString(value.operation_id) ||
+    !requireTransitionDigest(value.transition_digest)
+  )
+    return false;
+  const priorConfigDigest = value.prior_config_digest;
+
+  if (!requireTransitionDigest(priorConfigDigest)) return false;
+  const target = receiptTarget(value);
+
+  if (!target) return false;
+
+  const validAttempt = () => {
+    const attempt = value.attempt;
+
+    return isNumberValue(attempt) && Number.isSafeInteger(attempt) && attempt > 0;
+  };
+
+  if (!validAttempt()) return false;
+  const priorWork: unknown = value.prior_work;
+
+  return (
+    validateWorkState(priorWork) &&
+    matchesPriorWork(value, priorWork, priorConfigDigest, target) &&
+    matchesReceiptVersions(value, priorWork) &&
+    hasReceiptMetadata(value)
+  );
 }
 
 /** Structural receipt validation used by the stored-history loader and tests. */
@@ -936,17 +973,27 @@ function historicalCorrectiveSuccessorJoin(input: {
   if (!receipt) return null;
   const { identity, attempt, work } = input;
 
-  const joined =
-    canonicalJsonDigest(receipt.identity) === canonicalJsonDigest(identity) &&
-    receipt.attempt === attempt &&
-    receipt.prior_work.binding.lifecycle_work_id === identity.work_id &&
-    receipt.prior_work.execution.run_id === work.execution.run_id &&
-    canonicalJsonDigest(receipt.successor_binding) === canonicalJsonDigest(work.binding) &&
+  if (
+    !(
+      canonicalJsonDigest(receipt.identity) === canonicalJsonDigest(identity) &&
+      receipt.attempt === attempt &&
+      receipt.prior_work.binding.lifecycle_work_id === identity.work_id &&
+      receipt.prior_work.execution.run_id === work.execution.run_id
+    )
+  )
+    return null;
+  const bindingDigest = canonicalJsonDigest(receipt.successor_binding);
+
+  const matchesTarget = () =>
+    bindingDigest === canonicalJsonDigest(work.binding) &&
     receipt.target_config_digest === work.binding.config_digest &&
     receipt.target_runtime_code_digest === work.binding.runtime_code_digest &&
     receipt.target_schema_digest === work.binding.schema_digest &&
-    receipt.prior_config_digest === receipt.prior_work.binding.config_digest &&
-    canonicalJsonDigest(receipt.successor_binding) ===
+    receipt.prior_config_digest === receipt.prior_work.binding.config_digest;
+
+  const joined =
+    matchesTarget() &&
+    bindingDigest ===
       canonicalJsonDigest(
         historicalCorrectiveSuccessorBinding(receipt.prior_work.binding, {
           targetConfigDigest: receipt.target_config_digest,
