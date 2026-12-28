@@ -3435,6 +3435,44 @@ function requireEffectivePath(executable: string) {
   );
 }
 
+const sameAssetVersion = (left: import('node:fs').BigIntStats, right: import('node:fs').BigIntStats) =>
+  sameFileIdentity(left, right) &&
+  left.isFile() &&
+  right.isFile() &&
+  !left.isSymbolicLink() &&
+  !right.isSymbolicLink() &&
+  left.nlink === 1n &&
+  right.nlink === 1n &&
+  left.size === right.size &&
+  left.mtimeNs === right.mtimeNs &&
+  left.ctimeNs === right.ctimeNs;
+
+function initialAssetVersion(
+  opened: Extract<ReturnType<typeof openRootFileSync>, { ok: true }>,
+  absolutePath: string,
+  expectedBytes: number,
+) {
+  const openedMetadata = fstatSync(opened.fd),
+    initialDescriptor = fstatSync(opened.fd, { bigint: true }),
+    initialName = lstatSync(absolutePath, { bigint: true });
+
+  requireRebind(
+    sameFileIdentity(opened, initialDescriptor) &&
+      opened.stat.isFile() &&
+      !opened.stat.isSymbolicLink() &&
+      opened.stat.nlink === 1 &&
+      openedMetadata.nlink === 1 &&
+      opened.stat.size === openedMetadata.size &&
+      opened.stat.mtimeMs === openedMetadata.mtimeMs &&
+      opened.stat.ctimeMs === openedMetadata.ctimeMs &&
+      sameAssetVersion(initialDescriptor, initialName) &&
+      initialDescriptor.size === BigInt(expectedBytes),
+    'native installation source asset changed before read',
+  );
+
+  return initialDescriptor;
+}
+
 function streamedNativeAssetDigest(
   access: RebindSafeRepositoryAccess,
   relative: string,
@@ -3460,35 +3498,7 @@ function streamedNativeAssetDigest(
   let outcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
 
   try {
-    const openedMetadata = fstatSync(opened.fd),
-      initialDescriptor = fstatSync(opened.fd, { bigint: true }),
-      initialName = lstatSync(absolutePath, { bigint: true });
-
-    const sameVersion = (left: import('node:fs').BigIntStats, right: import('node:fs').BigIntStats) =>
-      sameFileIdentity(left, right) &&
-      left.isFile() &&
-      right.isFile() &&
-      !left.isSymbolicLink() &&
-      !right.isSymbolicLink() &&
-      left.nlink === 1n &&
-      right.nlink === 1n &&
-      left.size === right.size &&
-      left.mtimeNs === right.mtimeNs &&
-      left.ctimeNs === right.ctimeNs;
-
-    requireRebind(
-      sameFileIdentity(opened, initialDescriptor) &&
-        opened.stat.isFile() &&
-        !opened.stat.isSymbolicLink() &&
-        opened.stat.nlink === 1 &&
-        openedMetadata.nlink === 1 &&
-        opened.stat.size === openedMetadata.size &&
-        opened.stat.mtimeMs === openedMetadata.mtimeMs &&
-        opened.stat.ctimeMs === openedMetadata.ctimeMs &&
-        sameVersion(initialDescriptor, initialName) &&
-        initialDescriptor.size === BigInt(expectedBytes),
-      'native installation source asset changed before read',
-    );
+    const initialDescriptor = initialAssetVersion(opened, absolutePath, expectedBytes);
 
     const hash = createHash('sha256'),
       chunk = Buffer.alloc(1024 * 1024);
@@ -3510,8 +3520,8 @@ function streamedNativeAssetDigest(
 
     requireRebind(
       bytesRead === expectedBytes &&
-        sameVersion(initialDescriptor, finalDescriptor) &&
-        sameVersion(finalDescriptor, finalName),
+        sameAssetVersion(initialDescriptor, finalDescriptor) &&
+        sameAssetVersion(finalDescriptor, finalName),
       'native installation source asset changed during read',
     );
 

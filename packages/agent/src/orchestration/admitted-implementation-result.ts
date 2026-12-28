@@ -13,8 +13,7 @@ function requireResult(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('admitted implementation result: ' + message);
 }
 
-/** The result binds the observed native write to current scoped bytes; tests are proved later. */
-export function buildAdmittedImplementationResult(input: {
+interface AdmittedImplementationInput {
   repositoryRoot: string;
   config: AgentRuntimeConfig;
   packet: DevelopmentTaskPacket;
@@ -22,7 +21,9 @@ export function buildAdmittedImplementationResult(input: {
   sourceStore?: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'>;
   ledger: MastraSessionLedgerSnapshot;
   retainedWriter?: RetainedCorrectiveObservation;
-}): ImplementationResult {
+}
+
+function currentImplementationSource(input: AdmittedImplementationInput) {
   const { repositoryRoot, config, packet, host, ledger } = input;
   const work = host.work;
   requireResult(
@@ -52,6 +53,13 @@ export function buildAdmittedImplementationResult(input: {
     ledger.state.source_scope?.digest === source.digest,
     'current source differs from the last recorded scope snapshot',
   );
+
+  return { work, source, config, packet, ledger };
+}
+
+/** The result binds the observed native write to current scoped bytes; tests are proved later. */
+export function buildAdmittedImplementationResult(input: AdmittedImplementationInput): ImplementationResult {
+  const { work, source, config, packet, ledger } = currentImplementationSource(input);
   const retainedWriter = input.retainedWriter;
   requireResult(
     !retainedWriter ||
