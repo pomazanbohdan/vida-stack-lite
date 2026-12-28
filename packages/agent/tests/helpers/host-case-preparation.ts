@@ -1,3 +1,4 @@
+import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 import { expect, mock, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { rejectionReason } from './expect-rejection.ts';
@@ -9,6 +10,11 @@ import type { WorkIdentity } from '../../src/host-state.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { initializeTaskSourceBindingWorkProjectionSchema } from '../../src/host-state.ts';
+import {
+  assertTaskSourceOperationRecordForPreparation,
+  assertTaskSourceOperationRecordForInspection,
+  assertTaskSourceOperationRecordForIssue,
+} from '../../src/config/task-source-payload-boundary.ts';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { sessionBridgeDatabaseRelativePath } from '../../src/config/project-paths.ts';
 import { admitLocalSessionWork } from '../../src/orchestration/local-work-admission.ts';
@@ -540,6 +546,28 @@ const taskPreparation = () => {
         authority: { source_authorization_sha256: 'c'.repeat(64), source_scope_digest: f.journal.source_scope?.digest },
       });
       expect(prepared.state_version).toEqual({ revision: 1, digest: canonicalJsonDigest(prepared.operation) });
+
+      if (!isRecord(prepared.operation)) throw new Error('Expected a prepared operation');
+      const invalidDate = { ...prepared.operation, created_at: 'not-a-date' };
+
+      const expected = {
+        operationId: f.request.operation_id,
+        revision: 1,
+        requestId: f.request.request_id,
+        requestDigest: canonicalJsonDigest(f.request),
+        digest: canonicalJsonDigest(invalidDate),
+        request: f.request,
+        authority: prepared.operation.authority,
+      };
+
+      expect(() => assertTaskSourceOperationRecordForPreparation(invalidDate, expected)).toThrow(
+        'task source operation record integrity differs',
+      );
+      expect(() => assertTaskSourceOperationRecordForInspection(invalidDate, expected)).toThrow(
+        'task source inspection request or current authority differs',
+      );
+      expect(() => assertTaskSourceOperationRecordForIssue(invalidDate, expected)).not.toThrow();
+
       expect(
         f.database.query<{ work_id: string }, []>('SELECT work_id FROM agent_host_task_source_binding_operation').get()
           ?.work_id,
