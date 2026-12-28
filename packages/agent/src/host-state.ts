@@ -19,6 +19,7 @@ import { rolloverReleaseSelector } from './orchestration/resume-paused-local-wor
 import { terminalRolloverRequests } from './contracts/terminal-owner-release-request.js';
 import {
   assertNoPendingRollover,
+  assertRolloverContinuity,
   assertRolloverPublication,
   assertStoppedReleaseContinuity,
   readStoppedCaptureKeys,
@@ -11525,7 +11526,7 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const { fence: current, works } = this.#assertMaintenanceReceipt(input, undefined, 'release');
-      const { version } = this.#assertMaintenanceQuiescent(works);
+      const { ledger, version } = this.#assertMaintenanceQuiescent(works);
       const firstProfile = current.token_digest === profileRolloverTokenDigest(current, input.token);
 
       if (firstProfile || current.token_digest === rolloverTokenDigest(current, input.token)) {
@@ -11536,7 +11537,10 @@ export class HostStateStore {
         if (committed) {
           assertCommittedRollover(input, committed);
           matchesExpected(version, committed.new_head);
-        } else requireState(!firstProfile, 'first rollover must commit before release');
+        } else {
+          requireState(!firstProfile, 'first rollover must commit before release');
+          assertRolloverContinuity(this.#database, this.#workspaceId, ledger);
+        }
       }
 
       const next = checkedMaintenanceFence({ ...current, revision: current.revision + 1, status: 'released' });

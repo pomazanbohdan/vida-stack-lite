@@ -388,6 +388,46 @@ export function readStoppedReleaseLedger(
 }
 
 /** A rollover clears tickets and contours. Each later admission consumes one sequence and each freeze one generation. */
+function followsArchive(prior: CoordinationLedger, next: CoordinationLedger) {
+  return (
+    next.revision > prior.revision &&
+    next.next_sequence === prior.next_sequence + next.tickets.length &&
+    next.tickets.every((ticket, index) => ticket.sequence === prior.next_sequence + index) &&
+    next.open_generation === prior.open_generation + 1 + next.contours.length &&
+    next.contours.every(
+      (contour, index) => contour.generation === prior.open_generation + 1 + index && contour.frozen === true,
+    ) &&
+    (next.revision !== prior.revision + 1 ||
+      coordinationLedgerJson(next) === coordinationLedgerJson(rolloverSuccessor(prior)))
+  );
+}
+
+/** Only detect gaps. Never use the preceding segment to select a release or confer rights. */
+export function assertRolloverContinuity(
+  database: Database,
+  workspace: string,
+  live: CoordinationLedger | null,
+  publishedHead?: LedgerRolloverReceipt['archived_head'],
+) {
+  const [value] = queryWorkspaceRowsUnknown(
+    database,
+    archiveSelect + 'AND NOT (archived_revision IS ? AND archived_digest IS ?) ORDER BY archived_revision DESC LIMIT 1',
+    [workspace, publishedHead?.revision ?? null, publishedHead?.digest ?? null],
+  );
+
+  if (value === undefined) return;
+  const row = archiveProjection.parse(value);
+
+  const prior = verifyArchiveRow(database, workspace, row, {
+    revision: row.archived_revision,
+    digest: row.archived_digest,
+  });
+
+  if (!live || !followsArchive(prior.ledger, live)) throw new Error('Ledger rollover archive continuity differs');
+
+  return prior;
+}
+
 export function assertStoppedReleaseContinuity(
   database: Database,
   workspaceId: string,
@@ -400,18 +440,7 @@ export function assertStoppedReleaseContinuity(
   let prior = first;
 
   function advance(next: CoordinationLedger) {
-    if (
-      next.revision <= prior.revision ||
-      next.next_sequence !== prior.next_sequence + next.tickets.length ||
-      next.tickets.some((ticket, index) => ticket.sequence !== prior.next_sequence + index) ||
-      next.open_generation !== prior.open_generation + 1 + next.contours.length ||
-      next.contours.some(
-        (contour, index) => contour.generation !== prior.open_generation + 1 + index || contour.frozen !== true,
-      ) ||
-      (next.revision === prior.revision + 1 &&
-        coordinationLedgerJson(next) !== coordinationLedgerJson(rolloverSuccessor(prior)))
-    )
-      throw new Error('stopped release archive continuity differs');
+    if (!followsArchive(prior, next)) throw new Error('stopped release archive continuity differs');
 
     if (
       retryResources &&
@@ -499,6 +528,15 @@ export function verifyRetainedArchives<T extends Pick<RolloverPause, 'locator'>>
       visit,
       verification.phase === 'readback' ? verification.plan.archived_head : undefined,
     );
+  } else {
+    const prior = assertRolloverContinuity(
+      database,
+      workspace,
+      live,
+      verification.phase === 'readback' ? verification.plan.archived_head : undefined,
+    );
+
+    if (prior) visit(prior);
   }
 
   for (const group of groups.values()) {

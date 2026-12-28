@@ -92,7 +92,19 @@ test('first archive consumes one grant and authenticated retries return the orig
   const next = { ...maintenanceBinding(), operation_id: 'second-archive' };
   const observation = store.preflightLedgerRolloverFence(next, first.receipt);
   const second = store.acquireLedgerRolloverFence(next, randomUUID(), observation, first.receipt);
-  store.commitLedgerRollover(second, first.rollover.new_head);
+  const published = store.commitLedgerRollover(second, first.rollover.new_head);
+  db.exec(
+    "CREATE TEMP TABLE saved_second AS SELECT * FROM main.agent_host_ledger_archive WHERE operation_id='second-archive'",
+  );
+  expect(db.query("DELETE FROM main.agent_host_ledger_archive WHERE operation_id='second-archive'").run().changes).toBe(
+    1,
+  );
+  const lost = sha256Hex(db.serialize());
+  await expect(store.releaseMaintenanceFence(second)).rejects.toThrow(/rollover archive continuity differs/);
+  expect(() => store.commitLedgerRollover(second, published.new_head)).toThrow(/rollover archive continuity differs/);
+  expect(sha256Hex(db.serialize())).toBe(lost);
+  db.exec('INSERT INTO main.agent_host_ledger_archive SELECT * FROM temp.saved_second; DROP TABLE temp.saved_second');
+  expect(store.commitLedgerRollover(second, first.rollover.new_head)).toEqual(published);
   await assertReleaseRequiresSuccessor(second, rolloverSuccessor(nextLedger));
   await store.releaseMaintenanceFence(second);
   const before = sha256Hex(db.serialize());
