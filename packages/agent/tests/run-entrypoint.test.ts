@@ -133,12 +133,12 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
   );
 }
 
-if (mutationMode || v8CoverageMode || nativeCoverageMode) {
-  test(
-    'public run handles delivered-work inspect, issue retry, report retry and conflict without opening the old engine',
-    checkPublicContinuation,
-  );
+test(
+  'public run handles delivered-work inspect, issue retry, report retry and conflict without opening the old engine',
+  checkPublicContinuation,
+);
 
+if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   test(
     'forward authority parses an admitted CLEAR journal and rejects a noncanonical mapped-document identity',
     checkClearJournal,

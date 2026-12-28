@@ -7261,6 +7261,73 @@ function shouldAdvanceCutoff(values: StandardRunOptions): boolean {
 
 type RunLedger = import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedger;
 
+/** A successful synchronous read leaves the ledger open for the next phase. */
+function readRunLedger<T>(
+  ledger: RunLedger,
+  read: () => T,
+  message = 'Run operation and owned ledger close both failed',
+): T {
+  try {
+    return read();
+  } catch (error) {
+    return finishWorkspaceDatabaseClose(ledger, { ok: false, error }, (owner) => owner.close(), message);
+  }
+}
+
+type DeliveredReview = import('../src/host-state.ts').DeliveredWorkContinuationLookup;
+
+function matchesRunBinding(
+  { binding }: import('../src/host-state.ts').WorkState,
+  workflowId: string,
+  scopeDigest: string,
+  configDigest: string,
+): boolean {
+  return (
+    binding.workflow_id === workflowId &&
+    binding.config_digest === configDigest &&
+    binding.work_source_revision === scopeDigest
+  );
+}
+
+function deliveredReviewBinding(
+  lookup: DeliveredReview,
+  host: import('../src/host-state.ts').HostStateSnapshot,
+  workflowId: string,
+  configDigest: string,
+  scopeDigest: string,
+) {
+  requireHistoricalReviewAction(lookup.receipt.request.action);
+  const actionRequest = lookup.receipt.request.action.request;
+  const mismatch = 'Delivered-work review differs from the current Work, Journal or workflow.';
+  const work = requireHostWork(host, mismatch);
+
+  if (!matchesRunBinding(work, workflowId, scopeDigest, configDigest)) fail('GAP-VIDA-RUN-CONTEXT-001', mismatch);
+
+  if (
+    actionRequest.workflow_id !== workflowId ||
+    actionRequest.run_id !== lookup.journal.state.run_id ||
+    actionRequest.scope_digest !== scopeDigest ||
+    actionRequest.config_digest !== configDigest ||
+    actionRequest.action_id !== lookup.item.request.action_id ||
+    lookup.journal.state.items.length !== 1 ||
+    lookup.journal.state.step_id !== actionRequest.stage_id
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', mismatch);
+
+  return { work, actionRequest };
+}
+
+function assertDeliveredReviewMode(values: StandardRunOptions, status: DeliveredReview['action_status']) {
+  if (status !== 'reported' && (values.prepare_assurance || values.correct))
+    fail(
+      'GAP-VIDA-RUN-CONTEXT-001',
+      'The retained-source review must be reported before final assurance or correction.',
+    );
+
+  if (values.reconcile)
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Delivered-work review does not permit native-attempt reconciliation.');
+}
+
 function retrieveRunReport(
   ledger: RunLedger,
   context: import('../src/orchestration/session-handoff.ts').SessionHandoffContext,
@@ -7304,9 +7371,7 @@ function assertReportBinding(
 ): asserts work is import('../src/host-state.ts').WorkState {
   if (
     !work ||
-    work.binding.workflow_id !== workflowId ||
-    work.binding.config_digest !== configDigest ||
-    work.binding.work_source_revision !== scopeDigest ||
+    !matchesRunBinding(work, workflowId, scopeDigest, configDigest) ||
     work.execution.run_id !== (recorded.state.corrective_execution?.base_run_id ?? recorded.state.run_id) ||
     item.request.workflow_id !== workflowId ||
     item.request.scope_digest !== scopeDigest ||
@@ -7514,36 +7579,25 @@ export async function run(args: string[] = process.argv.slice(2)) {
       }
     }
 
-    const { loadProjectSetContext: loadAdmissionProjectContext } = await import('../src/config/project-context.ts');
     let admissionProject;
+    let admissionHost;
+    let admissionIdentity;
+    let continuationLookup;
 
     try {
-      admissionProject = loadAdmissionProjectContext(
+      const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+      admissionProject = loadProjectSetContext(
         values.project_root,
         config,
         config.repository.repository_id,
         values.projects,
       );
-    } catch (error) {
-      return finishWorkspaceDatabaseClose(
-        ledger,
-        { ok: false, error: error },
-        (owner) => owner.close(),
-        'Run operation and owned ledger close both failed',
-      );
-    }
-
-    let admissionHost;
-    let continuationLookup;
-
-    const admissionIdentity = {
-      repository_id: admissionProject.repository_id,
-      project_ids: admissionProject.project_ids,
-      integrations_digest: admissionProject.integrations_digest,
-      work_id: context.work_id,
-    };
-
-    try {
+      admissionIdentity = {
+        repository_id: admissionProject.repository_id,
+        project_ids: admissionProject.project_ids,
+        integrations_digest: admissionProject.integrations_digest,
+        work_id: context.work_id,
+      };
       admissionHost = ledger.hostState.readHostStateSnapshot(admissionIdentity);
       continuationLookup = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
     } catch (error) {
@@ -7824,100 +7878,62 @@ export async function run(args: string[] = process.argv.slice(2)) {
     }
 
     if (continuationLookup) {
-      requireHistoricalReviewAction(continuationLookup.receipt.request.action);
-      const actionRequest = continuationLookup.receipt.request.action.request;
+      const { actionRequest, reviewAction, configuredContext } = readRunLedger(
+        ledger,
+        () => {
+          const { work, actionRequest } = deliveredReviewBinding(
+            continuationLookup,
+            admissionHost,
+            values.workflow,
+            configDigest,
+            context.scope_digest,
+          );
 
-      if (
-        !admissionHost.work ||
-        admissionHost.work.binding.workflow_id !== values.workflow ||
-        admissionHost.work.binding.config_digest !== configDigest ||
-        admissionHost.work.binding.work_source_revision !== context.scope_digest ||
-        actionRequest.workflow_id !== values.workflow ||
-        actionRequest.run_id !== continuationLookup.journal.state.run_id ||
-        actionRequest.scope_digest !== context.scope_digest ||
-        actionRequest.config_digest !== configDigest ||
-        actionRequest.action_id !== continuationLookup.item.request.action_id ||
-        continuationLookup.journal.state.items.length !== 1 ||
-        continuationLookup.journal.state.step_id !== actionRequest.stage_id
-      ) {
-        return withWorkspaceDatabaseClose(
-          ledger,
-          () =>
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Delivered-work review differs from the current Work, Journal or workflow.',
-            ),
-          (owner) => owner.close(),
-          'Run validation and owned ledger close both failed',
-        );
-      }
+          const candidates = sessionActionsForWave(
+            config,
+            selection,
+            context,
+            values.workflow,
+            actionRequest.wave_index,
+            [],
+            optionalCorrectiveExecution(continuationLookup.journal.state.corrective_execution),
+            work.lifecycle.risk,
+          ).filter((action) => action.action_id === actionRequest.action_id);
 
-      const candidates = sessionActionsForWave(
-        config,
-        selection,
-        context,
-        values.workflow,
-        actionRequest.wave_index,
-        [],
-        optionalCorrectiveExecution(continuationLookup.journal.state.corrective_execution),
-        admissionHost.work.lifecycle.risk,
-      ).filter((action) => action.action_id === actionRequest.action_id);
+          const configuredContext = configuredContextForStage(
+            values.project_root,
+            config,
+            values.workflow,
+            actionRequest.stage_id,
+            context,
+          );
 
-      const configuredContext = configuredContextForStage(
-        values.project_root,
-        config,
-        values.workflow,
-        actionRequest.stage_id,
-        context,
+          const configuredFiles = configuredContext
+            ? configuredContext.entries
+                .filter((entry) => entry.sha256 !== null)
+                .map((entry) => ({ path: entry.location, sha256: entry.sha256 }))
+            : [];
+
+          const reviewAction = candidates[0];
+          requireRunValue(reviewAction, 'Delivered-work review action is unavailable.');
+
+          if (
+            candidates.length !== 1 ||
+            reviewAction.stage_id !== actionRequest.stage_id ||
+            reviewAction.assignment_index !== actionRequest.assignment_index ||
+            reviewAction.role !== actionRequest.role ||
+            (configuredContext?.digest ?? undefined) !== actionRequest.configured_context_digest ||
+            canonicalJsonDigest(configuredFiles) !== canonicalJsonDigest(actionRequest.configured_context_files ?? [])
+          ) {
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review action or configured context is stale.');
+          }
+
+          assertDeliveredReviewMode(values, continuationLookup.action_status);
+
+          return { actionRequest, reviewAction, configuredContext };
+        },
+        'Run validation and owned ledger close both failed',
       );
-
-      const configuredFiles = configuredContext
-        ? configuredContext.entries
-            .filter((entry) => entry.sha256 !== null)
-            .map((entry) => ({ path: entry.location, sha256: entry.sha256 }))
-        : [];
-
-      const reviewAction = candidates[0];
-      requireRunValue(reviewAction, 'Delivered-work review action is unavailable.');
-
-      if (
-        candidates.length !== 1 ||
-        reviewAction.stage_id !== actionRequest.stage_id ||
-        reviewAction.assignment_index !== actionRequest.assignment_index ||
-        reviewAction.role !== actionRequest.role ||
-        (configuredContext?.digest ?? undefined) !== actionRequest.configured_context_digest ||
-        canonicalJsonDigest(configuredFiles) !== canonicalJsonDigest(actionRequest.configured_context_files ?? [])
-      ) {
-        return withWorkspaceDatabaseClose(
-          ledger,
-          () => fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review action or configured context is stale.'),
-          (owner) => owner.close(),
-          'Run validation and owned ledger close both failed',
-        );
-      }
-
-      if (continuationLookup.action_status !== 'reported' && (values.prepare_assurance || values.correct)) {
-        return withWorkspaceDatabaseClose(
-          ledger,
-          () =>
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'The retained-source review must be reported before final assurance or correction.',
-            ),
-          (owner) => owner.close(),
-          'Run validation and owned ledger close both failed',
-        );
-      }
-
-      if (values.reconcile) {
-        return withWorkspaceDatabaseClose(
-          ledger,
-          () =>
-            fail('GAP-VIDA-RUN-EXECUTION-001', 'Delivered-work review does not permit native-attempt reconciliation.'),
-          (owner) => owner.close(),
-          'Run validation and owned ledger close both failed',
-        );
-      }
 
       if (values.issue_wave || values.report || values.inspect || !(values.prepare_assurance || values.correct)) {
         let continuationCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
@@ -8124,7 +8140,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
       );
     }
 
-    let finalJournal = ledger.hostState.readFinalAssurance(admissionIdentity, context.attempt);
+    let finalJournal = readRunLedger(ledger, () =>
+      ledger.hostState.readFinalAssurance(admissionIdentity, context.attempt),
+    );
 
     if (values.prepare_assurance || (finalJournal && !values.correct)) {
       let assuranceCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
@@ -8684,8 +8702,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
       }
     }
 
-    if (admissionHost.work?.lease && !ledger.resume(context.work_id, context.attempt)?.state.corrective_execution) {
-      try {
+    try {
+      if (admissionHost.work?.lease && !ledger.resume(context.work_id, context.attempt)?.state.corrective_execution) {
         const { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts');
         const canonicalIntake = readAdmittedSessionIntake(values.project_root, ledger.hostState, admissionIdentity);
 
@@ -8709,14 +8727,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Completed source ownership intake binding changed.');
           },
         });
-      } catch (error) {
-        return finishWorkspaceDatabaseClose(
-          ledger,
-          { ok: false, error: error },
-          (owner) => owner.close(),
-          'Run operation and owned ledger close both failed',
-        );
       }
+    } catch (error) {
+      return finishWorkspaceDatabaseClose(
+        ledger,
+        { ok: false, error },
+        (owner) => owner.close(),
+        'Run operation and owned ledger close both failed',
+      );
     }
     /** @type {RunSessionBridge | null} */
 

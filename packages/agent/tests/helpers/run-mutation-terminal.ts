@@ -8,7 +8,7 @@ import { hasCompletedTerminalStage, run } from '../../bin/run.ts';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import { deriveWorkspaceId } from '../../src/index.ts';
-import { inspectHostWorkspaceDatabase } from '../../src/host-state.ts';
+import { HostStateStore, inspectHostWorkspaceDatabase } from '../../src/host-state.ts';
 import { MastraSessionLedger, sessionHandoffDatabasePath } from '../../src/orchestration/persistent-session-handoff.ts';
 import { captureMethod } from './capture-method.ts';
 import { parseSessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.ts';
@@ -19,8 +19,36 @@ import {
   requireStateVersion,
 } from './run-entrypoint-test-support.ts';
 import { createFixture, runSuccessfully } from './run-entrypoint-shared.ts';
-import { repositoryRelative, prepareMutationIntake } from './run-entrypoint-mutation-support.ts';
+import {
+  observeOwnedDatabaseLifetime,
+  repositoryRelative,
+  prepareMutationIntake,
+} from './run-entrypoint-mutation-support.ts';
 import { expectedVersionArgs, researchFixtureSummary } from './run-mutation-inputs.ts';
+
+async function checkJournalFailureCleanup(args: string[], databasePath: string) {
+  for (const operation of ['readFinalAssurance', 'resume'] as const) {
+    const lifetime = await observeOwnedDatabaseLifetime(databasePath);
+    const failure = new Error('injected ' + operation + ' failure');
+
+    const refuse = (): never => {
+      throw failure;
+    };
+
+    const read =
+      operation === 'resume'
+        ? spyOn(MastraSessionLedger.prototype, operation).mockImplementation(refuse)
+        : spyOn(HostStateStore.prototype, operation).mockImplementation(refuse);
+
+    try {
+      await assert.rejects(run(args), (error) => error === failure);
+      lifetime.assertAllClosed();
+    } finally {
+      read.mockRestore();
+      lifetime.restore();
+    }
+  }
+}
 
 async function checkRetrievedReportClose(args: string[]) {
   const prototype = MastraSessionLedger.prototype;
@@ -69,6 +97,7 @@ const checkTerminalSynthesis = async () => {
 
     const prepared = parseTestRunPayload(await runSuccessfully(admitted.admissionArgs));
     let version = requireStateVersion(prepared.state_version);
+    await checkJournalFailureCleanup(admitted.args, sessionHandoffDatabasePath(root, config));
 
     const issue = async () => {
       pendingIssue = true;

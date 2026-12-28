@@ -1,4 +1,5 @@
 import { expect, spyOn } from 'bun:test';
+import { observeOwnedDatabaseLifetime } from './run-entrypoint-mutation-support.ts';
 import { acquireStorageReadAdmission } from '../../src/config/storage-read-admission.ts';
 import { sessionHandoffDatabaseRelativePath } from '../../src/config/project-paths.ts';
 import { inspectHostWorkspaceDatabase, type StateVersion, type WorkIdentity } from '../../src/host-state.ts';
@@ -38,6 +39,24 @@ import {
 } from './delivered-work-continuation-fixture.ts';
 import { applyDeliveredWorkContinuationPlan } from '../../bin/runtime-code-rebind.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
+
+async function checkContextFailureCleanup(args: string[], databasePath: string) {
+  const contexts = await import('../../src/orchestration/configured-context.ts');
+  const lifetime = await observeOwnedDatabaseLifetime(databasePath);
+  const failure = new Error('injected delivered review context failure');
+
+  const context = spyOn(contexts, 'configuredContextForStage').mockImplementation(() => {
+    throw failure;
+  });
+
+  try {
+    await expect(run([...args, '--inspect', 'true'])).rejects.toBe(failure);
+    lifetime.assertAllClosed();
+  } finally {
+    context.mockRestore();
+    lifetime.restore();
+  }
+}
 
 const checkPublicContinuation = async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-run-continuation-'));
@@ -336,6 +355,12 @@ const checkPublicContinuation = async () => {
         expect(bridgeSpy).not.toHaveBeenCalled();
       }
 
+      await checkContextFailureCleanup(args, sessionHandoffDatabasePath(root, config));
+      expect(inspectHostWorkspaceDatabase(root, sessionHandoffDatabaseRelativePath(config), workspaceId)).toEqual(
+        contextHostBefore,
+      );
+      expect(snapshotSpy).not.toHaveBeenCalled();
+      expect(bridgeSpy).not.toHaveBeenCalled();
       const staleContextErrors: unknown[] = [];
 
       try {
