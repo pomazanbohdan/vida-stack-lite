@@ -3438,8 +3438,11 @@ To continue an existing archive chain, supply the preceding held receipt with it
 to both preflight and acquisition. Both verify the archived operation and
 generation, held digest, token, unchanged projects and exact released
 successor of that fence. A later archive in the workspace disqualifies an
-otherwise valid older release. Acquisition also compares the observed prior digest
-and runs the trusted acquisition verifier. A missing fence with archived
+otherwise valid older release. Both checks require the live Ledger to
+continue the verified archived segment. Acquisition compares the observed
+prior digest and runs the trusted acquisition verifier. Before writing
+the fence, reject writes on the same connection or a changed main schema
+version during verification and recheck the rollover schema. A missing fence with archived
 history, a pending intent, a reused operation ID, an unrelated release or a
 release without a committed rollover cannot start another generation.
 When the preceding receipt is omitted, a workspace-scoped lookup distinguishes
