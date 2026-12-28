@@ -3470,6 +3470,11 @@ Each phase and the final readback verify the full archive once per workspace,
 revision and digest. Historical
 reads derive the expected successor digest from the archived Ledger itself,
 so later advances of the active head do not invalidate an archive.
+When releasing a rollover fence with a committed receipt, recheck the
+active Ledger revision and digest against the receipt's `new_head` in the
+final release transaction after authorization. A missing or different
+Ledger keeps the fence held. An ordinary rollover can still be abandoned
+before preparation. The first profile archive requires a committed receipt.
 A failed publication leaves the intent and none of those effects.
 Recovery requires the original recorded token, matching held fence and starting
 head. Pending state grants no authority. While pending, the workspace refuses
