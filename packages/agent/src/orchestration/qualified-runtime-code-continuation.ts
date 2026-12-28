@@ -99,20 +99,51 @@ function version(value: unknown): value is StateVersion {
   return isPlainRecord(value) && Object.keys(value).length === 2 && hasPositiveStateVersionFields(value);
 }
 
+function continuationPath(item: unknown): item is string {
+  return (
+    isStringValue(item) &&
+    item.length > 0 &&
+    item.length <= 2048 &&
+    !item.startsWith('/') &&
+    !/[\\:\p{Cc}]/u.test(item) &&
+    !item.split('/').some((part) => part === '' || part === '.' || part === '..')
+  );
+}
+
+function continuationIdentifier(item: unknown): item is string {
+  return isStringValue(item) && item.length > 0 && item.length <= 256 && item.trim() === item && !/\p{Cc}/u.test(item);
+}
+
+function assertContinuationVersions(request: {
+  readonly schema?: unknown;
+  readonly attempt?: unknown;
+  readonly leaseGeneration?: unknown;
+  readonly expectedMaintenanceGeneration?: unknown;
+  readonly expectedWork?: unknown;
+  readonly expectedLedger?: unknown;
+  readonly expectedJournal?: unknown;
+}) {
+  requireContinuation(
+    request.schema === 'QualifiedRuntimeCodeContinuationRequest/v1' &&
+      Number.isSafeInteger(request.attempt) &&
+      Number(request.attempt) > 0 &&
+      Number.isSafeInteger(request.leaseGeneration) &&
+      Number(request.leaseGeneration) > 0 &&
+      Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
+      Number(request.expectedMaintenanceGeneration) >= 0 &&
+      version(request.expectedWork) &&
+      version(request.expectedLedger) &&
+      version(request.expectedJournal),
+    'identity, schema or CAS invalid',
+  );
+}
+
 function paths(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
     value.length > 0 &&
     value.length <= 4096 &&
-    value.every(
-      (item) =>
-        isStringValue(item) &&
-        item.length > 0 &&
-        item.length <= 2048 &&
-        !item.startsWith('/') &&
-        !/[\\:\p{Cc}]/u.test(item) &&
-        !item.split('/').some((part) => part === '' || part === '.' || part === '..'),
-    ) &&
+    value.every(continuationPath) &&
     same(value, [...new Set(value)].sort(compareIdentifiers))
   );
 }
@@ -130,30 +161,14 @@ function assertQualifiedRuntimeCodeContinuationRequestValue(
   const identity = identityValue,
     projectIds = identity.project_ids;
 
-  requireContinuation(
-    request.schema === 'QualifiedRuntimeCodeContinuationRequest/v1' &&
-      Number.isSafeInteger(request.attempt) &&
-      Number(request.attempt) > 0 &&
-      Number.isSafeInteger(request.leaseGeneration) &&
-      Number(request.leaseGeneration) > 0 &&
-      Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
-      Number(request.expectedMaintenanceGeneration) >= 0 &&
-      version(request.expectedWork) &&
-      version(request.expectedLedger) &&
-      version(request.expectedJournal),
-    'identity, schema or CAS invalid',
-  );
+  assertContinuationVersions(request);
   requireContinuation(
     [identity.repository_id, identity.work_id, request.nativeSessionHandle, request.systemUpdateOperationId].every(
-      (item) =>
-        isStringValue(item) && item.length > 0 && item.length <= 256 && item.trim() === item && !/\p{Cc}/u.test(item),
+      continuationIdentifier,
     ) &&
       Array.isArray(projectIds) &&
       projectIds.length > 0 &&
-      projectIds.every(
-        (item): item is string =>
-          isStringValue(item) && item.length > 0 && item.length <= 256 && item.trim() === item && !/\p{Cc}/u.test(item),
-      ) &&
+      projectIds.every(continuationIdentifier) &&
       same(projectIds, [...new Set(projectIds)].sort(compareIdentifiers)),
     'owner or identity invalid',
   );
@@ -180,15 +195,7 @@ function assertQualifiedRuntimeCodeContinuationRequestValue(
       request.oldInstallRef,
       request.currentInstallRef,
       request.systemUpdateRef,
-    ].every(
-      (item) =>
-        isStringValue(item) &&
-        item.length > 0 &&
-        item.length <= 2048 &&
-        !/[\\:\p{Cc}]/u.test(item) &&
-        !item.startsWith('/') &&
-        !item.split('/').some((part) => part === '' || part === '.' || part === '..'),
-    ),
+    ].every(continuationPath),
     'native reference invalid',
   );
 }
@@ -302,6 +309,27 @@ function qualifiedPriorRuntimeMatches(work: WorkState, request: QualifiedRuntime
   );
 }
 
+function assertPriorWorkCustody(
+  receipt: { readonly prior_work?: unknown; readonly protected_work_digest?: unknown },
+  request: QualifiedRuntimeCodeContinuationRequest,
+) {
+  if (!Object.hasOwn(receipt, 'prior_work')) return;
+  const prior = receipt.prior_work;
+
+  if (!validateWorkState(prior))
+    throw new Error('qualified runtime code continuation: qualified prior Work schema differs');
+
+  requireContinuation(
+    prior.revision === request.expectedWork.revision &&
+      canonicalJsonDigest(prior) === request.expectedWork.digest &&
+      runtimeCodeContinuationProtectedWorkDigest(prior) === receipt.protected_work_digest &&
+      qualifiedPriorRuntimeMatches(prior, request) &&
+      prior.execution.assignment_attempts.length > 0 &&
+      prior.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status)),
+    'qualified prior Work custody or terminal history differs',
+  );
+}
+
 function assertQualifiedRuntimeCodeContinuationReceiptValue(
   value: unknown,
 ): asserts value is QualifiedRuntimeCodeContinuationReceipt {
@@ -310,23 +338,7 @@ function assertQualifiedRuntimeCodeContinuationReceiptValue(
   const request = validateQualifiedRuntimeCodeContinuationRequest(receipt.request);
   validateQualifiedRuntimeCodeEndpoints(receipt.endpoint_proof, request);
 
-  if (Object.hasOwn(receipt, 'prior_work')) {
-    const priorValue = receipt.prior_work;
-
-    if (!validateWorkState(priorValue))
-      throw new Error('qualified runtime code continuation: qualified prior Work schema differs');
-
-    const prior = priorValue;
-    requireContinuation(
-      prior.revision === request.expectedWork.revision &&
-        canonicalJsonDigest(prior) === request.expectedWork.digest &&
-        runtimeCodeContinuationProtectedWorkDigest(prior) === receipt.protected_work_digest &&
-        qualifiedPriorRuntimeMatches(prior, request) &&
-        prior.execution.assignment_attempts.length > 0 &&
-        prior.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status)),
-      'qualified prior Work custody or terminal history differs',
-    );
-  }
+  assertPriorWorkCustody(receipt, request);
 
   const workVersion = receipt.work_version;
 
