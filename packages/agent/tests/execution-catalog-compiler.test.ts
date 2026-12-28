@@ -353,6 +353,7 @@ test('catalog-t01-derive-delivery-prepare-from-effects', () => {
 
 test('catalog-t01-refuse-duplicate-cycle-unknown-dependency', () => {
   const duplicate = obligationGraph('low');
+  stageById(duplicate, 'research').required_after.push('ghost-stage');
   duplicate.stages.push(
     obligationStage(
       'research',

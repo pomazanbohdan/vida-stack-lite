@@ -280,7 +280,7 @@ const GATE_CONTRACTS = new Set<WorkflowObligationGate>(GATE_ORDER);
 
 interface GraphIndex {
   readonly stages: readonly WorkflowObligationStage[];
-  readonly producers: ReadonlyMap<string, readonly WorkflowObligationStage[]>;
+  readonly producers: (artifact: string) => readonly WorkflowObligationStage[];
   readonly reaches: (from: string, to: string) => boolean;
 }
 
@@ -289,27 +289,44 @@ interface GateEntry {
   readonly assignment: WorkflowObligationAssignment;
 }
 
-function stageIndex(stages: readonly WorkflowObligationStage[]): ReadonlyMap<string, WorkflowObligationStage> {
-  const byId = new Map<string, WorkflowObligationStage>();
+function stageIndex(stages: readonly WorkflowObligationStage[]) {
+  const dependents = new Map<string, Set<string>>();
 
   for (const stage of stages) {
-    if (byId.has(stage.id)) refuse('Workflow stage ids must be unique: ' + stage.id);
-    byId.set(stage.id, stage);
+    if (dependents.has(stage.id)) refuse('Workflow stage ids must be unique: ' + stage.id);
+    dependents.set(stage.id, new Set());
   }
 
-  return byId;
+  return dependents;
 }
 
-function dependencyMaps(stages: readonly WorkflowObligationStage[]) {
-  const dependencies = new Map(stages.map((stage) => [stage.id, new Set(stage.required_after)]));
-  const dependents = new Map(stages.map((stage) => [stage.id, new Set<string>()]));
+function indexDependencies(stages: readonly WorkflowObligationStage[]) {
+  const dependents = stageIndex(stages);
+  const remaining = new Map<string, number>();
+  const ready: string[] = [];
 
-  for (const stage of stages) for (const dependency of stage.required_after) dependents.get(dependency)!.add(stage.id);
+  for (const stage of stages) {
+    let count = 0;
 
-  return { dependencies, dependents };
+    for (const dependency of stage.required_after) {
+      const next = dependents.get(dependency);
+
+      if (!next) refuse('Workflow stage ' + stage.id + ' depends on unknown stage ' + dependency);
+
+      if (next.has(stage.id)) continue;
+      next.add(stage.id);
+      count += 1;
+    }
+
+    remaining.set(stage.id, count);
+
+    if (count === 0) ready.push(stage.id);
+  }
+
+  return { dependents, remaining, ready };
 }
 
-function artifactProducers(stages: readonly WorkflowObligationStage[]) {
+function artifactProducers(stages: readonly WorkflowObligationStage[]): GraphIndex['producers'] {
   const producers = new Map<string, WorkflowObligationStage[]>();
 
   for (const stage of stages) {
@@ -324,7 +341,9 @@ function artifactProducers(stages: readonly WorkflowObligationStage[]) {
     }
   }
 
-  return producers;
+  const empty: readonly WorkflowObligationStage[] = [];
+
+  return (artifact) => producers.get(artifact) ?? empty;
 }
 
 function releaseDependents(
@@ -341,19 +360,7 @@ function releaseDependents(
   }
 }
 
-function assertAcyclic(
-  dependencies: ReadonlyMap<string, ReadonlySet<string>>,
-  dependents: ReadonlyMap<string, ReadonlySet<string>>,
-): void {
-  const remaining = new Map<string, number>();
-  const ready: string[] = [];
-
-  for (const [id, required] of dependencies) {
-    remaining.set(id, required.size);
-
-    if (!required.size) ready.push(id);
-  }
-
+function assertAcyclic({ dependents, remaining, ready }: ReturnType<typeof indexDependencies>): void {
   let visited = 0;
 
   while (ready.length > 0) {
@@ -362,19 +369,14 @@ function assertAcyclic(
     releaseDependents(id, dependents, remaining, ready);
   }
 
-  if (visited !== dependencies.size) refuse('Workflow stage dependencies contain a cycle.');
+  if (visited !== remaining.size) refuse('Workflow stage dependencies contain a cycle.');
 }
 
 function buildGraphIndex(stages: readonly WorkflowObligationStage[]): GraphIndex {
-  const byId = stageIndex(stages);
+  const graph = indexDependencies(stages);
+  assertAcyclic(graph);
 
-  for (const stage of stages)
-    for (const dependency of stage.required_after)
-      if (!byId.has(dependency)) refuse('Workflow stage ' + stage.id + ' depends on unknown stage ' + dependency);
-  const { dependencies, dependents } = dependencyMaps(stages);
-  assertAcyclic(dependencies, dependents);
-
-  return { stages, producers: artifactProducers(stages), reaches: graphReachability(dependents) };
+  return { stages, producers: artifactProducers(stages), reaches: graphReachability(graph.dependents) };
 }
 
 function graphReachability(dependents: ReadonlyMap<string, ReadonlySet<string>>): GraphIndex['reaches'] {
@@ -407,12 +409,8 @@ function graphReachability(dependents: ReadonlyMap<string, ReadonlySet<string>>)
   };
 }
 
-function producerStages(index: GraphIndex, artifact: string): readonly WorkflowObligationStage[] {
-  return index.producers.get(artifact) ?? [];
-}
-
 function assertProducedArtifact(index: GraphIndex, stage: WorkflowObligationStage, artifact: string): void {
-  const producers = producerStages(index, artifact);
+  const producers = index.producers(artifact);
 
   if (producers.length === 0) refuse('Workflow stage ' + stage.id + ' consumes ' + artifact + ' without a producer.');
   const upstream = producers.some((producer) => producer.id !== stage.id && index.reaches(producer.id, stage.id));
@@ -530,11 +528,11 @@ function assertContractArtifact(
   accepts: (assignment: WorkflowObligationAssignment) => boolean,
   message: string,
 ): void {
-  for (const stage of producerStages(index, artifact)) if (!stage.assignments.some(accepts)) refuse(message);
+  for (const stage of index.producers(artifact)) if (!stage.assignments.some(accepts)) refuse(message);
 }
 
 function assertImplementationResultProducer(index: GraphIndex): void {
-  for (const stage of producerStages(index, 'ImplementationResult/v1'))
+  for (const stage of index.producers('ImplementationResult/v1'))
     if (stage.kind !== 'develop') refuse('ImplementationResult/v1 must be produced by a develop stage.');
 }
 
@@ -614,7 +612,7 @@ function addUpstreamAuthors(
 function upstreamAuthors(index: GraphIndex, artifact: string, targetStageId: string): Set<string> {
   const authors = new Set<string>();
 
-  for (const stage of producerStages(index, artifact)) addUpstreamAuthors(authors, index, stage, targetStageId);
+  for (const stage of index.producers(artifact)) addUpstreamAuthors(authors, index, stage, targetStageId);
 
   return authors;
 }
@@ -719,7 +717,7 @@ function validateSourceObligations(
 }
 
 function assertDeliveryPreparation(index: GraphIndex, obligations: WorkflowObligations): void {
-  const producers = producerStages(index, 'DeliveryInstruction/v1');
+  const producers = index.producers('DeliveryInstruction/v1');
 
   if (obligations.delivery_prepare && producers.length === 0)
     refuse('Workflow delivery_prepare requires DeliveryInstruction/v1.');
