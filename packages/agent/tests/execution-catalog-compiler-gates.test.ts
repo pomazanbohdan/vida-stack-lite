@@ -47,6 +47,29 @@ test('a missing output list cannot silently register an empty producer', () => {
   expect(() => validateObligations(graph)).toThrow(/research requires a produces array/u);
 });
 
+test('artifact flow follows sibling branches and rejects a disconnected producer after graph edits', () => {
+  const graph = obligationGraph('low');
+  const right = obligationStage('right', 'research', [], [], ['shared'], ['fork']);
+  graph.stages.push(
+    obligationStage('start', 'research', [], ['shared'], []),
+    obligationStage('fork', 'research', [], [], [], ['start']),
+    obligationStage('left', 'research', [], [], ['shared'], ['fork']),
+    right,
+    obligationStage('leaf', 'research', [], [], ['shared'], ['left']),
+    obligationStage('other', 'research', [], ['distinct'], []),
+  );
+  expect(() => validateObligations(graph)).not.toThrow();
+  right.consumes.push('distinct');
+  expect(() => validateObligations(graph)).toThrow(/right consumes distinct without an upstream producer/u);
+  right.consumes.pop();
+  const leaf = stageById(graph, 'leaf');
+  leaf.consumes.unshift('distinct');
+  expect(() => validateObligations(graph)).toThrow(/leaf consumes distinct without an upstream producer/u);
+  leaf.consumes.shift();
+  right.required_after = [];
+  expect(() => validateObligations(graph)).toThrow(/right consumes shared without an upstream producer/u);
+});
+
 test('reversed dependencies allow one upstream producer but every authoritative producer needs its contract', () => {
   const graph = obligationGraph('high');
   const research = stageById(graph, 'research');

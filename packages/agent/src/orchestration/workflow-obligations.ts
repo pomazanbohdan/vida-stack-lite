@@ -281,7 +281,7 @@ const GATE_CONTRACTS = new Set<WorkflowObligationGate>(GATE_ORDER);
 interface GraphIndex {
   readonly stages: readonly WorkflowObligationStage[];
   readonly producers: ReadonlyMap<string, readonly WorkflowObligationStage[]>;
-  readonly dependents: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly reaches: (from: string, to: string) => boolean;
 }
 
 interface GateEntry {
@@ -374,27 +374,37 @@ function buildGraphIndex(stages: readonly WorkflowObligationStage[]): GraphIndex
   const { dependencies, dependents } = dependencyMaps(stages);
   assertAcyclic(dependencies, dependents);
 
-  return { stages, producers: artifactProducers(stages), dependents };
+  return { stages, producers: artifactProducers(stages), reaches: graphReachability(dependents) };
 }
 
-function reaches(index: GraphIndex, from: string, to: string): boolean {
-  if (from === to || index.dependents.get(from)!.has(to)) return true;
-  const seen = new Set<string>([from]);
-  const pending = [from];
+function graphReachability(dependents: ReadonlyMap<string, ReadonlySet<string>>): GraphIndex['reaches'] {
+  // Consecutive queries from one producer share a traversal. Retain only the latest search.
+  let source: string | undefined;
+  const seen = new Set<string>();
+  const pending: string[] = [];
 
-  while (pending.length > 0) {
-    const current = pending.pop()!;
+  return (from, to) => {
+    if (from === to || dependents.get(from)!.has(to)) return true;
 
-    for (const id of index.dependents.get(current)!) {
-      if (id === to) return true;
-
-      if (seen.has(id)) continue;
-      seen.add(id);
-      pending.push(id);
+    if (source !== from) {
+      source = from;
+      seen.clear();
+      pending.length = 0;
+      pending.push(from);
     }
-  }
 
-  return false;
+    while (!seen.has(to) && pending.length) {
+      const current = pending.pop()!;
+
+      for (const id of dependents.get(current)!) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        pending.push(id);
+      }
+    }
+
+    return seen.has(to);
+  };
 }
 
 function producerStages(index: GraphIndex, artifact: string): readonly WorkflowObligationStage[] {
@@ -405,7 +415,7 @@ function assertProducedArtifact(index: GraphIndex, stage: WorkflowObligationStag
   const producers = producerStages(index, artifact);
 
   if (producers.length === 0) refuse('Workflow stage ' + stage.id + ' consumes ' + artifact + ' without a producer.');
-  const upstream = producers.some((producer) => producer.id !== stage.id && reaches(index, producer.id, stage.id));
+  const upstream = producers.some((producer) => producer.id !== stage.id && index.reaches(producer.id, stage.id));
 
   if (!upstream) refuse('Workflow stage ' + stage.id + ' consumes ' + artifact + ' without an upstream producer.');
 }
@@ -596,7 +606,7 @@ function addUpstreamAuthors(
   stage: WorkflowObligationStage,
   targetStageId: string,
 ): void {
-  if (!reaches(index, stage.id, targetStageId)) return;
+  if (!index.reaches(stage.id, targetStageId)) return;
 
   for (const assignment of stage.assignments) authors.add(assignment.actor.id);
 }
@@ -650,7 +660,7 @@ function assertPrewriteGate(
   writer: GateEntry,
   authors: ReadonlySet<string>,
 ): void {
-  if (!reaches(index, entry.stage.id, writer.stage.id))
+  if (!index.reaches(entry.stage.id, writer.stage.id))
     refuse('Workflow obligation ' + gate + ' must be upstream of the Source writer.');
   const actorId = entry.assignment.actor.id;
 
