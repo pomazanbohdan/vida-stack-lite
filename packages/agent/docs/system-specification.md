@@ -3478,6 +3478,13 @@ before preparation. A retained locator for the same workspace and operation
 with no corresponding archive blocks fence recovery, publication and release.
 If the fence itself is missing, any archive or locator in that workspace
 blocks initial fence acquisition. A locator alone never grants authority.
+Before publication, during final readback and before abandoning an ordinary
+rollover, check continuity with the most recent preceding archive if present.
+Exclude the exact newly published segment on readback. The closing Ledger
+must follow the preceding segment in revision, FIFO sequence and generation,
+accounting for all tickets and frozen contours. An immediate successor must
+match the exact empty rollover result. This check can only reject a gap.
+Release lookup still requires its exact locator.
 The first profile archive requires a committed receipt.
 A failed publication leaves the intent and none of those effects.
 Recovery requires the original recorded token, matching held fence and starting
