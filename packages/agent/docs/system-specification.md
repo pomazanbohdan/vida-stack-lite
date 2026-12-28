@@ -3441,7 +3441,7 @@ successor of that fence. A later archive in the workspace disqualifies an
 otherwise valid older release. Both checks require the live Ledger to
 continue the verified archived segment. Acquisition compares the observed
 prior digest and runs the trusted acquisition verifier. Before writing
-the fence, reject writes on the same connection or a changed main schema
+the fence, reject writes on the same connection or a changed main or temporary schema
 version during verification and recheck the rollover schema. A missing fence with archived
 history, a pending intent, a reused operation ID, an unrelated release or a
 release without a committed rollover cannot start another generation.
@@ -3614,7 +3614,10 @@ an existing archive, a pending rollover, other conflicting work, missing
 proof or an ambiguous state. Before and after authorization and during
 recovery and publication, require an empty archive and no archive locators
 for this workspace, regardless of operation ID. This check applies only
-until the first archive commits. `commitFirstProfileRollover` acquires the
+until the first archive commits. Check the connection write count and
+both schema versions after each verifier, including writes to another
+workspace. A failed acquisition check must stop before profile approval.
+`commitFirstProfileRollover` acquires the
 fence and prepares the pending record in one transaction. A preparation
 failure leaves the profile release and grant intact. A successful
 acquisition consumes the grant once.
