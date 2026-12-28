@@ -7,7 +7,6 @@ import { run } from '../../bin/run.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../../src/config/runtime-config.ts';
 import { type HistoricalCorrectiveSuccessorRequest } from '../../src/orchestration/historical-corrective-rebind.ts';
-import { HostStateStore } from '../../src/host-state.ts';
 import { MastraSessionLedger } from '../../src/orchestration/persistent-session-handoff.ts';
 import { prepareLifecycleForCorrection } from '../../src/orchestration/final-assurance.ts';
 import { writeFailedFinalPreparationInputs } from './failed-final-correction-fixture.ts';
@@ -24,7 +23,7 @@ import {
   withProfileModel,
   setHostFence,
 } from './historical-corrective-rebind-support.ts';
-import { withFailedTester } from './historical-corrective-rebind-release.ts';
+import { checkSuccessorQueue, withFailedTester } from './historical-corrective-rebind-release.ts';
 import { verifyTampering } from './historical-corrective-rebind-tampering.ts';
 
 export async function verifyReacquisition() {
@@ -287,37 +286,7 @@ export async function verifyReacquisition() {
       }),
       /trusted transition proof does not rebuild \(transition target differs from the delivered configuration on disk\)/,
     );
-    // A verifier returning a foreign authorization is denied by the Host
-    // comparison before any CAS write.
-    const rowsBeforeStub = agentHostRowSnapshot(f.database);
-
-    const stubStore = new HostStateStore(
-      f.database,
-      f.store.workspaceId,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      f.root,
-      undefined,
-      undefined,
-      undefined,
-      false,
-      {
-        principal: 'vida-agent-historical-corrective-successor',
-        verify: () => ({
-          schema: 'HistoricalCorrectiveSuccessorAuthorization/v1' as const,
-          request_digest: digestOf('stub-request'),
-          principal: 'vida-agent-historical-corrective-successor',
-          transition_digest: proof.transition_digest,
-        }),
-      },
-    );
-
-    expect(() => stubStore.commitHistoricalCorrectiveSuccessor(successorRequest())).toThrow(
-      /trusted transition authorization differs/,
-    );
-    expect(agentHostRowSnapshot(f.database)).toEqual(rowsBeforeStub);
+    checkSuccessorQueue(f, successorRequest, proof.transition_digest, ticket.ticket_id);
     // Held maintenance fence in the Host retained fence record blocks the transaction.
     const heldRequest = successorRequest();
     setHostFence(f.database, f.store.workspaceId, {

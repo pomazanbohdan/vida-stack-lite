@@ -10,7 +10,11 @@ import {
   type TerminalOwnerSuspensionInput,
 } from '../../src/orchestration/suspend-local-work.ts';
 import { createFailedFinalCorrectionFixture } from './failed-final-correction-fixture.ts';
-import { json, record, successorStore } from './historical-corrective-rebind-support.ts';
+import { HostStateStore } from '../../src/host-state.ts';
+import type { HistoricalCorrectiveSuccessorRequest } from '../../src/orchestration/historical-corrective-rebind.ts';
+import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
+import { expectRowsUnchanged } from './agent-host-row-snapshot.ts';
+import { digestOf, json, record, successorStore } from './historical-corrective-rebind-support.ts';
 import { correctiveSettledFixture } from './historical-corrective-rebind-settled.ts';
 
 type FailedTester = Omit<Awaited<ReturnType<typeof createFailedFinalCorrectionFixture>>, 'preparationPath'>;
@@ -135,4 +139,126 @@ export function releaseCooperativeWrite(subject: ReturnType<typeof correctiveSet
   );
 
   return { database, store };
+}
+
+export function checkSuccessorQueue(
+  f: FailedTester,
+  successorRequest: () => HistoricalCorrectiveSuccessorRequest,
+  digest: string,
+  ticketId: string,
+) {
+  let calls = 0;
+
+  const stubStore = new HostStateStore(
+    f.database,
+    f.store.workspaceId,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    f.root,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    {
+      principal: 'vida-agent-historical-corrective-successor',
+      verify: () => {
+        calls++;
+
+        return {
+          schema: 'HistoricalCorrectiveSuccessorAuthorization/v1' as const,
+          request_digest: digestOf('stub-request'),
+          principal: 'vida-agent-historical-corrective-successor',
+          transition_digest: digest,
+        };
+      },
+    },
+  );
+
+  const { ledger, writer, writerClaim, waiter } = successorWaiter(f, ticketId);
+
+  const queuedLedger = {
+    ...ledger,
+    revision: ledger.revision + 1,
+    next_sequence: ledger.next_sequence + 2,
+    tickets: [...ledger.tickets, writer, waiter],
+    claims: [...ledger.claims, writerClaim],
+  };
+
+  const expectVerifierReached = (expectedCalls: number) =>
+    expectRowsUnchanged(f.database, () => {
+      expect(() => stubStore.commitHistoricalCorrectiveSuccessor(successorRequest())).toThrow(
+        /trusted transition authorization differs/,
+      );
+      expect(calls).toBe(expectedCalls);
+    });
+
+  try {
+    writeFixtureLedger(f.database, queuedLedger);
+    const request = successorRequest();
+    expectRowsUnchanged(f.database, () => {
+      expect(() => stubStore.commitHistoricalCorrectiveSuccessor(request)).toThrow(
+        'overlapping owner or FIFO waiter blocks lease reacquisition',
+      );
+      expect(calls).toBe(0);
+    });
+
+    const disjoint = { ...waiter, exclusive_resources: ['file:unrelated.ts'] };
+    writeFixtureLedger(f.database, { ...queuedLedger, tickets: [...ledger.tickets, writer, disjoint] });
+    expectVerifierReached(1);
+  } finally {
+    writeFixtureLedger(f.database, ledger);
+  }
+
+  expectVerifierReached(2);
+}
+
+function successorWaiter(f: FailedTester, ticketId: string) {
+  const ledger = f.store.readHostStateSnapshot(f.identity).ledger;
+  const ticket = ledger?.tickets.find((entry) => entry.ticket_id === ticketId);
+  const claim = ledger?.claims.find((entry) => entry.ticket_id === ticketId && entry.status === 'released');
+
+  const file = ledger?.claims
+    .find(
+      (entry) =>
+        entry.work_id === f.identity.work_id && entry.resources.some((resource) => resource.startsWith('file:')),
+    )
+    ?.resources.find((resource) => resource.startsWith('file:'));
+
+  if (!ledger || !ticket || !claim || !file) throw new Error('Missing released writer file');
+
+  const writerClaim = {
+    ...claim,
+    ticket_id: 'prior-writer',
+    claim_id: 'prior-writer-claim',
+    resources: [...claim.resources, file],
+  };
+
+  const writer = {
+    ...ticket,
+    ticket_id: writerClaim.ticket_id,
+    claim_ids: [writerClaim.claim_id],
+    sequence: ledger.next_sequence,
+    exclusive_resources: writerClaim.resources,
+  };
+
+  const alias = 'file:' + file.slice(5).toUpperCase();
+  expect(alias).not.toBe(file);
+
+  const waiter = {
+    ...ticket,
+    ticket_id: 'foreign-file-waiter',
+    work_id: 'other-work',
+    thread_id: 'other-thread',
+    sequence: ledger.next_sequence + 1,
+    status: 'queued' as const,
+    expires_at: null,
+    claim_ids: [],
+    active_resources: [],
+    blocked_resources: [],
+    exclusive_resources: [alias],
+  };
+
+  return { ledger, writer, writerClaim, waiter };
 }
