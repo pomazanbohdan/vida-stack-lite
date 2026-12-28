@@ -35,12 +35,7 @@ test('catalog-t01-parse-all-three-levels', () => {
   for (const level of levels) {
     const input = makeInput();
     input.routing.routes.standard!.default_level = level;
-    const routes = parsed(input).routing.routes;
-
-    if (!isPlainRecord(routes) || !isPlainRecord(routes.standard))
-      throw new TypeError('Parsed standard route must contain a default level.');
-
-    expect(routes.standard.default_level).toBe(level);
+    expect(parsed(input).routing.routes.standard?.default_level).toBe(level);
   }
 
   const incomplete = makeInput();
@@ -48,8 +43,7 @@ test('catalog-t01-parse-all-three-levels', () => {
   const request = routeInput(parsed(incomplete));
   expect(() => resolveExecutionRoute({ ...request, requested_level: 'extended' })).toThrow(/no team for/u);
   delete incomplete.routing.routes.standard!.teams_by_level.standard;
-  refreshDigests(incomplete);
-  expect(() => parseExecutionCatalog(incomplete)).toThrow(/default level/);
+  expect(() => parsed(incomplete)).toThrow(/default level/);
 });
 
 test('catalog-t01-reject-unknown-class-contract-field-when-disabled', () => {
@@ -76,19 +70,15 @@ test('catalog-t01-preserve-product-paths-metadata-across-json-clone', () => {
   expect(catalog.project.projects).toEqual(input.project.projects);
   expect(catalog.components.package.roles.meta).toEqual(input.components.package.roles.meta);
   expect(Object.isFrozen(catalog.project)).toBe(true);
-  const entries = catalog.components.package.roles.entries;
-
-  if (!isPlainRecord(entries) || !isPlainRecord(entries.developer))
-    throw new TypeError('Parsed developer entry must be a plain record.');
-
-  expect(Object.isFrozen(entries.developer)).toBe(true);
+  const developer = catalog.components.package.roles.entries.developer;
+  expect(isPlainRecord(developer)).toBe(true);
+  expect(Object.isFrozen(developer)).toBe(true);
 });
 
 test('catalog-t01-refuse-malformed-model-foreign-identity', () => {
   const malformed = makeInput();
   malformed.project.schema = 'VidaProjectConfig/v1';
-  refreshDigests(malformed);
-  expect(() => parseExecutionCatalog(malformed)).toThrow(/Project manifest.*\/schema/u);
+  expect(() => parsed(malformed)).toThrow(/Project manifest.*\/schema/u);
   const valid = makeInput();
   expect(() => parseExecutionCatalog({ ...valid, enabled: null })).toThrow(/auxiliary document/u);
   expect(() => parseExecutionCatalog({ ...valid, enabled: { ...valid.enabled, meta: null } })).toThrow(
@@ -140,6 +130,8 @@ test('catalog-t01-refuse-malformed-model-foreign-identity', () => {
     ref: 'custom:role/second',
     base_body_digest: canonicalJsonDigest(cyclic.components.custom.roles.entries.second),
   };
+  cyclic.file_digests['.vida/project.yaml'] = canonicalJsonDigest(cyclic.project);
+  expect(() => parseExecutionCatalog(cyclic)).not.toThrow();
   cyclic.project.catalog_provenance.custom.roles.second!.derived_from = {
     ref: 'custom:role/first',
     base_body_digest: canonicalJsonDigest(cyclic.components.custom.roles.entries.first),
@@ -172,8 +164,7 @@ test('catalog-t01-pin-all-12-refs-without-aliases', () => {
 test('catalog-t01-reject-qualified-namespace-duplicates-shadowing', () => {
   const input = makeInput();
   input.components.custom.roles.entries.developer = role();
-  refreshDigests(input);
-  expect(() => parseExecutionCatalog(input)).toThrow(/Duplicate or shadowing/);
+  expect(() => parsed(input)).toThrow(/Duplicate or shadowing/);
 });
 
 test('catalog-t01-bind-file-identity-revision-timestamps-to-digest', () => {
@@ -192,17 +183,11 @@ test('catalog-t01-bind-file-identity-revision-timestamps-to-digest', () => {
   expect(() => parseExecutionCatalog(input)).toThrow(/digest|pin/);
   const invalidDate = makeInput();
   invalidDate.components.package.roles.meta.created_at = '2026-99-90T00:00:00Z';
-  refreshDigests(invalidDate);
-  expect(() => parseExecutionCatalog(invalidDate)).toThrow(/timestamps/);
+  expect(() => parsed(invalidDate)).toThrow(/timestamps/);
   const invalidRoutingDate = makeInput();
   invalidRoutingDate.routing.meta.updated_at = '2026-99-90T00:00:00Z';
-  refreshDigests(invalidRoutingDate);
-  expect(() => parseExecutionCatalog(invalidRoutingDate)).toThrow(/Routing metadata timestamps/u);
-  const meta = parsed().components.package.roles.meta;
-
-  if (!isPlainRecord(meta)) throw new TypeError('Parsed component metadata must contain a revision.');
-
-  expect(meta.revision).toBe(1);
+  expect(() => parsed(invalidRoutingDate)).toThrow(/Routing metadata timestamps/u);
+  expect(parsed().components.package.roles.meta.revision).toBe(1);
 });
 
 test('catalog-t01-strict-manifest-rejects-missing-extra-duplicate-refs', () => {
@@ -212,6 +197,12 @@ test('catalog-t01-strict-manifest-rejects-missing-extra-duplicate-refs', () => {
   const extraSwitch = makeInput();
   extraSwitch.enabled.enabled['custom:role/absent'] = false;
   expect(() => parsed(extraSwitch)).toThrow(/exactly one switch/u);
+  delete extraSwitch.enabled.enabled['package:role/developer'];
+  const pin = extraSwitch.project.catalog_components.enablement;
+  pin.sha256 = canonicalJsonDigest(extraSwitch.enabled);
+  extraSwitch.file_digests[pin.path] = pin.sha256;
+  extraSwitch.file_digests['.vida/project.yaml'] = canonicalJsonDigest(extraSwitch.project);
+  expect(() => parseExecutionCatalog(extraSwitch)).toThrow(/exactly one switch/u);
   const foreignKind = makeInput();
   foreignKind.routing.global.by_kind = { unknown: 'standard' };
   expect(() => parsed(foreignKind)).toThrow(/unknown work kind/u);
@@ -229,10 +220,7 @@ test('catalog-t01-strict-manifest-rejects-missing-extra-duplicate-refs', () => {
   expect(() => parseExecutionCatalog(extra)).toThrow('Catalog file digests must contain exactly its declared keys.');
   const duplicate = makeInput();
   duplicate.project.catalog_components.custom.roles.path = duplicate.project.catalog_components.package.roles.path;
-  refreshDigests(duplicate);
-  expect(() => parseExecutionCatalog(duplicate)).toThrow(
-    'Catalog component pin does not bind its canonical file identity and bytes.',
-  );
+  expect(() => parsed(duplicate)).toThrow('Catalog component pin does not bind its canonical file identity and bytes.');
   const unknownField = makeInput();
 
   // The unregistered field is not a modelled member; Reflect.set injects it the way the intent/team cases below
@@ -240,16 +228,13 @@ test('catalog-t01-strict-manifest-rejects-missing-extra-duplicate-refs', () => {
   if (!Reflect.set(unknownField.routing, 'unregistered', true))
     throw new TypeError('Could not set unregistered routing field.');
 
-  refreshDigests(unknownField);
-  expect(() => parseExecutionCatalog(unknownField)).toThrow(/strict schema/);
+  expect(() => parsed(unknownField)).toThrow(/strict schema/);
   const missingRoute = makeInput();
   missingRoute.routing.global.default_route = 'absent';
-  refreshDigests(missingRoute);
-  expect(() => parseExecutionCatalog(missingRoute)).toThrow(/route target/);
+  expect(() => parsed(missingRoute)).toThrow(/route target/);
   const foreignComponent = makeInput();
   foreignComponent.routing.routes.standard!.workflow_ref = 'package:workflow/absent';
-  refreshDigests(foreignComponent);
-  expect(() => parseExecutionCatalog(foreignComponent)).toThrow(/qualified reference/);
+  expect(() => parsed(foreignComponent)).toThrow(/qualified reference/);
 });
 
 test('catalog-t01-resolve-all-five-route-tiers', () => {
@@ -363,6 +348,17 @@ test('catalog-t01-enforce-scope-and-class-checks', () => {
   const outOfScope = makeInput();
   const [first, second] = productPair(outOfScope);
   const team = outOfScope.components.package.teams.entries['standard-team']!;
+
+  for (const scope of [
+    { product_ids: [] },
+    { product_ids: [first, first] },
+    { repository: true, product_ids: [first] },
+  ]) {
+    team.scope = scope;
+    expect(() => parsed(outOfScope)).toThrow(/strict schema/u);
+  }
+
+  team.scope = { repository: true };
   const select = () => resolveExecutionRoute(routeInput(parsed(outOfScope), first));
   team.allowed_projects = [second];
   expect(select).toThrow(/not allowed for this product/u);

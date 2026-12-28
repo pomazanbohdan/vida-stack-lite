@@ -428,17 +428,9 @@ function productIds(project: VidaProjectManifest): Set<string> {
 }
 
 function assertScope(scope: ComponentScope, knownProducts: Set<string>): void {
-  if ('repository' in scope) {
-    if (scope.repository === true && Object.keys(scope).length === 1) return;
-    fail('Component scope must be repository-wide or contain unique product ids.');
-  }
+  if ('repository' in scope) return;
 
-  const selected = scope.product_ids;
-
-  if (selected.length === 0 || new Set(selected).size !== selected.length)
-    fail('Component scope must be repository-wide or contain unique product ids.');
-
-  for (const id of selected) if (!knownProducts.has(id)) fail('Component scope names an unknown product.');
+  for (const id of scope.product_ids) if (!knownProducts.has(id)) fail('Component scope names an unknown product.');
 }
 
 function assertTimestamps(meta: DocumentFileIdentity, label: string): void {
@@ -583,8 +575,10 @@ function assertManifestPins(
   assertAuxiliaryPin(pins.routing, ROUTING_PATH, routing, digests, seenPaths, seenFileIds);
 }
 
-function assertQualifiedEntries(documents: CatalogDocuments, knownProducts: Set<string>): Set<string> {
-  const refs = new Set<string>();
+type CatalogIndex = ReadonlyMap<string, CatalogEntry>;
+
+function indexQualifiedEntries(documents: CatalogDocuments, knownProducts: Set<string>): CatalogIndex {
+  const refs = new Map<string, CatalogEntry>();
   const names = new Set<string>();
 
   for (const origin of ['package', 'custom'] as const) {
@@ -597,7 +591,7 @@ function assertQualifiedEntries(documents: CatalogDocuments, knownProducts: Set<
         const namespace = KIND_SINGULAR[kind] + ':' + id;
 
         if (refs.has(ref) || names.has(namespace)) fail('Duplicate or shadowing qualified catalog identity.');
-        refs.add(ref);
+        refs.set(ref, entry);
         names.add(namespace);
         assertScope(entry.scope, knownProducts);
       }
@@ -607,42 +601,27 @@ function assertQualifiedEntries(documents: CatalogDocuments, knownProducts: Set<
   return refs;
 }
 
-function assertEnablement(enabledValue: CanonicalJsonValue, refs: Set<string>): Readonly<Record<string, boolean>> {
+function assertEnablement(enabledValue: CanonicalJsonValue, refs: CatalogIndex): Readonly<Record<string, boolean>> {
   assertSchema(enabledValue, compileValidators().enablement, 'Catalog enablement');
   assertTimestamps(enabledValue.meta, 'Enablement metadata');
   const enabled = enabledValue.enabled;
-  const actual = Object.keys(enabled).sort();
-  const expected = [...refs].sort();
+  const actual = Object.keys(enabled);
 
-  if (actual.length !== expected.length || actual.some((ref, index) => ref !== expected[index]))
+  if (actual.length !== refs.size || actual.some((ref) => !refs.has(ref)))
     fail('Catalog enabled map must contain exactly one switch for every component entry.');
 
   return enabled;
 }
 
-function assertDerivedProvenance(
-  source: CatalogProvenanceDerivation,
-  currentRef: string,
-  refs: Set<string>,
-  documents: CatalogDocuments,
-): string {
+function assertDerivedProvenance(source: CatalogProvenanceDerivation, currentRef: string, refs: CatalogIndex): string {
   const ref = source.ref;
-  const match = REF_PATTERN.exec(ref);
+  const base = refs.get(ref);
 
-  if (!match || !refs.has(ref)) fail('Derived catalog provenance references a foreign identity.');
+  if (base === undefined) fail('Derived catalog provenance references a foreign identity.');
 
   if (ref === currentRef) fail('Catalog entry provenance cannot derive from itself.');
-  const [, origin, singularKind, id] = match;
 
-  if ((origin !== 'package' && origin !== 'custom') || id === undefined)
-    fail('Derived catalog provenance references a foreign identity.');
-  const kind = CATALOG_KINDS.find((candidate) => KIND_SINGULAR[candidate] === singularKind);
-
-  if (kind === undefined) fail('Derived catalog provenance references a foreign identity.');
-  const catalog = documents[origin][kind].entries;
-  const base = catalog[id];
-
-  if (base === undefined || source.base_body_digest !== canonicalJsonDigest(base))
+  if (source.base_body_digest !== canonicalJsonDigest(base))
     fail('Derived catalog provenance does not bind its base body.');
 
   return ref;
@@ -654,8 +633,7 @@ function assertProvenanceRecord(
   body: CatalogEntry,
   entries: CatalogProvenanceKind,
   fileId: string,
-  refs: Set<string>,
-  documents: CatalogDocuments,
+  refs: CatalogIndex,
   derivations: Map<string, string>,
 ): void {
   const proof = entries[id];
@@ -666,7 +644,7 @@ function assertProvenanceRecord(
     fail('Catalog entry provenance does not bind its component and body.');
   const source = proof.derived_from;
 
-  if (source !== undefined) derivations.set(currentRef, assertDerivedProvenance(source, currentRef, refs, documents));
+  if (source !== undefined) derivations.set(currentRef, assertDerivedProvenance(source, currentRef, refs));
 }
 
 function assertProvenanceComponent(
@@ -674,29 +652,17 @@ function assertProvenanceComponent(
   kind: CatalogKind,
   component: ExecutionCatalogComponent,
   entries: CatalogProvenanceKind,
-  refs: Set<string>,
-  documents: CatalogDocuments,
+  refs: CatalogIndex,
   derivations: Map<string, string>,
-): number {
+): void {
   const meta = component.meta;
   const bodies: Readonly<Record<string, CatalogEntry>> = component.entries;
 
   for (const [id, body] of Object.entries(bodies))
-    assertProvenanceRecord(
-      id,
-      componentRef(origin, kind, id),
-      body,
-      entries,
-      meta.file_id,
-      refs,
-      documents,
-      derivations,
-    );
+    assertProvenanceRecord(id, componentRef(origin, kind, id), body, entries, meta.file_id, refs, derivations);
 
   for (const id of Object.keys(entries))
     if (!Object.hasOwn(bodies, id)) fail('Catalog provenance contains a foreign identity.');
-
-  return Object.keys(bodies).length;
 }
 
 function assertNoProvenanceCycles(derivations: Map<string, string>): void {
@@ -716,26 +682,24 @@ function assertNoProvenanceCycles(derivations: Map<string, string>): void {
   }
 }
 
-function assertProvenance(project: VidaProjectManifest, documents: CatalogDocuments, refs: Set<string>): void {
+function assertProvenance(project: VidaProjectManifest, documents: CatalogDocuments, refs: CatalogIndex): void {
   const root = project.catalog_provenance;
   const derivations = new Map<string, string>();
-  let count = 0;
 
   for (const origin of ['package', 'custom'] as const) {
     const originMap = root[origin];
 
     for (const kind of KINDS_BY_ORIGIN) {
       const entries = originMap[kind];
-      count += assertProvenanceComponent(origin, kind, documents[origin][kind], entries, refs, documents, derivations);
+      assertProvenanceComponent(origin, kind, documents[origin][kind], entries, refs, derivations);
     }
   }
 
-  if (count !== refs.size) fail('Catalog provenance closure is incomplete.');
   assertNoProvenanceCycles(derivations);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- structural walk over validated documents; the walk itself has no owner schema.
-function assertReferences(value: unknown, refs: Set<string>): void {
+function assertReferences(value: unknown, refs: CatalogIndex): void {
   if (isStringValue(value)) {
     if (value.startsWith('package:') || value.startsWith('custom:')) {
       if (!REF_PATTERN.test(value) || !refs.has(value))
@@ -771,7 +735,7 @@ function assertRouteRules(
 
 function assertRoutingClosure(
   routing: ExecutionRoutingDocument,
-  refs: Set<string>,
+  refs: CatalogIndex,
   knownProducts: Set<string>,
   knownKinds: Set<string>,
 ): void {
@@ -853,7 +817,7 @@ export function parseExecutionCatalog(input: unknown): ExecutionCatalog {
   for (const origin of ['package', 'custom'] as const)
     for (const kind of KINDS_BY_ORIGIN) assertComponentMeta(documents[origin][kind], projectValue, origin);
   const knownProducts = productIds(projectValue);
-  const refs = assertQualifiedEntries(documents, knownProducts);
+  const refs = indexQualifiedEntries(documents, knownProducts);
   const enabled = assertEnablement(enabledValue, refs);
   const knownKinds = new Set(Object.keys(projectValue.work_items.types));
   assertRoutingClosure(routingValue, refs, knownProducts, knownKinds);
