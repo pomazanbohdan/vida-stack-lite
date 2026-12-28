@@ -74,6 +74,30 @@ function verifyWriterProof(
     }),
   ).toThrow(/writer postimage handoff/);
 
+  const prior = writer.writer_ticket_id;
+  const original = ledger.tickets.find((entry) => entry.ticket_id === prior)!;
+  const widened = [...original.exclusive_resources, 'file:outside-work.ts'].sort();
+
+  expect(() =>
+    select({
+      ...ledger,
+      tickets: ledger.tickets.map((t) => (t.ticket_id === prior ? { ...t, exclusive_resources: widened } : t)),
+      claims: ledger.claims.map((c) => (c.ticket_id === prior ? { ...c, resources: widened } : c)),
+      operations: ledger.operations.map((op) => (op.ticket_id === prior ? { ...op, resources: widened } : op)),
+    }),
+  ).toThrow(/writer postimage handoff/);
+
+  const attempt = work.execution.assignment_attempts[0]!;
+  const foreign = { ...attempt, lease: { ...attempt.lease, ticket_id: ticket } };
+
+  expect(() =>
+    rolloverReleaseSelector(ledger)(work.binding.allowed_resources, identity, before.digest, {
+      journalDigest: journal.version.digest,
+      writer,
+      work: { ...work, execution: { ...work.execution, assignment_attempts: [foreign] } },
+    }),
+  ).toThrow(/writer postimage handoff/);
+
   const item = [...state.completed.flatMap((w) => w.items), ...state.items].find((i) => i.host_reservation)!;
   const marked = { ...item.observation!, recovery_reason: expiredLeaseCompletedReportReason };
 

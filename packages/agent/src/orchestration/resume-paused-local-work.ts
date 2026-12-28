@@ -284,6 +284,80 @@ function linkedPauseOwner(
   return pause.ticket;
 }
 
+function checkTerminalOwnerRelease(
+  proof: Extract<PauseProof, { terminal: object }>,
+  identity: WorkIdentity,
+  ticket: ReleasedTicket,
+  oldClaim: ReleasedClaim,
+  release: ReleaseOperation,
+) {
+  requireResume(
+    isStringValue(release.decision_pointer) &&
+      release.from_ledger_revision === proof.terminal.fromRevision &&
+      release.operation_id ===
+        terminalReleaseId({
+          requestDigest: proof.terminal.requestDigest,
+          kind: proof.terminal.kind,
+          requestIntent: proof.terminal.requestIntent,
+          work_id: identity.work_id,
+          attempt: proof.attempt,
+          nativeSessionHandle: ticket.thread_id,
+          userRequestPointer: release.decision_pointer,
+          journal: proof.journalDigest,
+          ownerTicketId: ticket.ticket_id,
+          ownerClaimId: oldClaim.claim_id,
+          ownerGeneration: ticket.generation,
+        }),
+    'terminal owner release proof differs',
+  );
+}
+
+type WriterPauseProof = Extract<PauseProof, { writer: object }>;
+
+function writerResourcesMatch(writer: ReleasedTicket, proof: WriterPauseProof): boolean {
+  const allowed = new Set(proof.work.binding.allowed_resources);
+  const resources = new Set(writer.exclusive_resources);
+  const result = proof.work.execution.assignment_attempts[0]?.result;
+
+  return (
+    writer.exclusive_resources.every((resource) => allowed.has(resource)) &&
+    isPlainRecord(result) &&
+    isStringArrayValue(result.changed_paths) &&
+    result.changed_paths.every((path) => resources.has('file:' + path))
+  );
+}
+
+function checkWriterHandoff(
+  proof: WriterPauseProof,
+  identity: WorkIdentity,
+  ticket: ReleasedTicket,
+  candidates: ReleasedTicket[],
+  operations: ReadonlyMap<unknown, ReleaseOperation[]>,
+) {
+  const prior = proof.writer.writer_ticket_id;
+  const writer = candidates.find((entry) => entry.ticket_id === prior);
+  const attempt = proof.work.execution.assignment_attempts[0];
+  const target = 'execution-ticket-' + canonicalJsonDigest({ prior, action: proof.writer.action_id }).slice(0, 40);
+
+  requireResume(
+    writer &&
+      attempt &&
+      writer.claim_ids.length === 1 &&
+      attempt.lease.ticket_id === prior &&
+      writer.generation === attempt.lease.generation &&
+      writer.thread_id === attempt.lease.thread_id &&
+      ticket.ticket_id === target &&
+      sameCoordinationStrings(ticket.exclusive_resources, ['execution:' + identity.work_id]) &&
+      operations
+        .get(prior)
+        ?.some(
+          (op) => op.kind === 'release' && op.operation_id === 'source-terminal-release-' + target + '-' + prior,
+        ) &&
+      writerResourcesMatch(writer, proof),
+    'writer postimage handoff differs',
+  );
+}
+
 /** Index one closed segment. Keep every operation and claim for the selected ticket in Ledger order. */
 export function rolloverReleaseSelector(ledger: CoordinationLedger) {
   const tickets = Map.groupBy(ledger.tickets, (ticket) => ticket.work_id);
@@ -325,53 +399,9 @@ export function rolloverReleaseSelector(ledger: CoordinationLedger) {
       'terminal' in proof,
     );
 
-    if ('terminal' in proof) {
-      requireResume(
-        isStringValue(release.decision_pointer) &&
-          release.from_ledger_revision === proof.terminal.fromRevision &&
-          release.operation_id ===
-            terminalReleaseId({
-              requestDigest: proof.terminal.requestDigest,
-              kind: proof.terminal.kind,
-              requestIntent: proof.terminal.requestIntent,
-              work_id: identity.work_id,
-              attempt: proof.attempt,
-              nativeSessionHandle: ticket.thread_id,
-              userRequestPointer: release.decision_pointer,
-              journal: proof.journalDigest,
-              ownerTicketId: ticket.ticket_id,
-              ownerClaimId: oldClaim.claim_id,
-              ownerGeneration: ticket.generation,
-            }),
-        'terminal owner release proof differs',
-      );
-    }
+    if ('terminal' in proof) checkTerminalOwnerRelease(proof, identity, ticket, oldClaim, release);
 
-    if ('writer' in proof) {
-      const prior = proof.writer.writer_ticket_id;
-      const writer = candidates.find((entry) => entry.ticket_id === prior);
-      const attempt = proof.work.execution.assignment_attempts[0];
-      const target = 'execution-ticket-' + canonicalJsonDigest({ prior, action: proof.writer.action_id }).slice(0, 40);
-
-      requireResume(
-        writer &&
-          attempt &&
-          writer.claim_ids.length === 1 &&
-          writer.generation === attempt.lease.generation &&
-          writer.thread_id === attempt.lease.thread_id &&
-          ticket.ticket_id === target &&
-          sameCoordinationStrings(ticket.exclusive_resources, ['execution:' + identity.work_id]) &&
-          operations
-            .get(prior)
-            ?.some(
-              (op) => op.kind === 'release' && op.operation_id === 'source-terminal-release-' + target + '-' + prior,
-            ) &&
-          isPlainRecord(attempt.result) &&
-          isStringArrayValue(attempt.result.changed_paths) &&
-          attempt.result.changed_paths.every((p) => writer.exclusive_resources.includes('file:' + p)),
-        'writer postimage handoff differs',
-      );
-    }
+    if ('writer' in proof) checkWriterHandoff(proof, identity, ticket, candidates, operations);
 
     const releaseOperationId = release.operation_id;
     requireResume(isStringValue(releaseOperationId), 'released owner operation identity is missing');
