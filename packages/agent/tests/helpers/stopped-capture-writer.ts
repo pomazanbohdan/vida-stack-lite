@@ -51,17 +51,26 @@ function a2bGenerationFilesAbsent(f: A2bFixture, generation = 1): void {
 
 function a2bReacquire(f: A2bFixture) {
   const host = completeHost(f.store.readHostStateSnapshot(f.identity));
+  let reads = 0;
 
-  return completeHost(
+  const reacquired = completeHost(
     f.store.reacquireWriterCorrectionLease({
       identity: f.identity,
       attempt: 1,
       expectedWork: host.workVersion,
       expectedLedger: host.ledgerVersion,
       nativeSessionHandle: f.input.nativeSessionHandle,
-      config: f.config,
+      get config() {
+        reads++;
+
+        return f.config;
+      },
     }),
   );
+
+  expect(reads).toBe(1);
+
+  return reacquired;
 }
 
 function a2bAuthorize(f: A2bFixture, implementationPaths: readonly string[]) {
@@ -736,12 +745,12 @@ const crossConfig = writerCase(async (f) => {
 const fifoOverlap = writerCase(
   async (f) => {
     captureDriftedWriter(f);
-    await f.laterWriter('overlap', 'AGENT.sidecar.md');
+    await f.laterWriter('overlap', 'agent.sidecar.md');
     const host = completeHost(f.store.readHostStateSnapshot(f.identity));
     expect(host.work.execution.status).toBe('suspended');
     expect(host.work.lease).toBeNull();
     const before = f.inspect();
-    expect(() => a2bReacquire(f)).toThrow();
+    expect(() => a2bReacquire(f)).toThrow('earlier contender overlaps the reacquisition set');
     expect(f.inspect()).toEqual(before);
     const after = completeHost(f.store.readHostStateSnapshot(f.identity));
     expect(after.work.execution.status).toBe('suspended');

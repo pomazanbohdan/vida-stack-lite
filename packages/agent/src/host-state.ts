@@ -2302,6 +2302,147 @@ function correctiveOwner(host: HostStateSnapshot) {
   return { work, ticket, ledger: host.ledger, lease: work.lease };
 }
 
+function requireSuspendedWriter(work: WorkState) {
+  requireState(
+    work.lease === null &&
+      work.execution.status === 'suspended' &&
+      (work.lifecycle.phase === 'EXECUTE' || work.lifecycle.phase === 'PLAN') &&
+      work.lifecycle.seal === null &&
+      work.lifecycle.assurance.correction_count === 0,
+    'writer correction reacquisition requires a capture-suspended pre-writer Work',
+  );
+}
+
+function failedWriterForReacquisition(
+  row: WorkspaceMastraSqlRow,
+  identity: WorkIdentity,
+  attempt: number,
+  work: WorkState,
+  config: CorrectionRequest['config'],
+) {
+  const journal = parseMastraSessionLedgerState(row.value);
+  requireState(
+    canonicalJsonDigest(journal) === row.digest &&
+      journal.work_id === identity.work_id &&
+      journal.attempt === attempt &&
+      journal.run_id === work.execution.run_id &&
+      !journal.corrective_execution,
+    'writer correction journal identity differs',
+  );
+
+  const failed = settledSessionItems(journal).observed.filter((item) => item.observation?.status === 'reported_failed');
+
+  requireState(failed.length === 1, 'writer correction reacquisition requires exactly one settled writer failure');
+  const item = failed[0]!;
+  const workflow = config.workflows[work.binding.workflow_id];
+
+  if (!workflow) throw new HostStateError('writer correction workflow unavailable');
+  requireState(
+    workflow.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop',
+    'writer correction reacquisition requires a failed develop action',
+  );
+
+  return { journal, item };
+}
+
+function releasedWriterClaim(
+  record: StoppedSourceCaptureReceiptRecord,
+  priorTicket: CoordinationTicket,
+  claims: readonly CoordinationClaim[],
+  nativeSessionHandle: string,
+) {
+  requireState(
+    record.original_work.lease?.thread_id === nativeSessionHandle &&
+      record.original_work.lease.ticket_id === priorTicket.ticket_id &&
+      priorTicket.thread_id === nativeSessionHandle,
+    'writer correction reacquisition owner differs from the capture owner',
+  );
+  const priorClaim = claims.find((claim) => claim.status === 'released');
+
+  if (!priorClaim) throw new HostStateError('writer correction released claim missing');
+
+  return priorClaim;
+}
+
+function requireWriterQueuePosition(
+  ledger: CoordinationLedger,
+  executionResource: string,
+  affectedPaths: readonly string[],
+  priorTicket: CoordinationTicket,
+  archived: boolean,
+) {
+  const keys = new Set([executionResource]);
+
+  for (const file of affectedPaths) keys.add(coordinationResourceKey('file:' + file));
+
+  requireState(
+    !ledger.tickets.some(
+      (ticket) =>
+        (archived || ticket.ticket_id !== priorTicket.ticket_id) &&
+        ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
+        ticket.sequence < ledger.next_sequence &&
+        ticket.exclusive_resources.some((resource) => keys.has(coordinationResourceKey(resource))),
+    ),
+    'writer correction reacquisition denied: earlier contender overlaps the reacquisition set',
+  );
+}
+
+function renewWriterExecution(
+  work: WorkState,
+  ledger: CoordinationLedger,
+  priorTicket: CoordinationTicket,
+  priorClaim: CoordinationClaim,
+  nativeSessionHandle: string,
+  executionResource: string,
+) {
+  const now = Date.now(),
+    createdAt = new Date(now).toISOString(),
+    expiresAt = new Date(now + 60 * 60 * 1000).toISOString(),
+    ticketId = 'ticket-' + randomUUID(),
+    claimId = 'claim-' + randomUUID(),
+    generation = ledger.open_generation,
+    nextWork: WorkState = {
+      ...work,
+      revision: work.revision + 1,
+      lease: { ticket_id: ticketId, thread_id: nativeSessionHandle, generation },
+      execution: { ...work.execution, status: 'active' },
+      lifecycle: { ...work.lifecycle, revision: work.lifecycle.revision + 1 },
+    },
+    newTicket = {
+      ...priorTicket,
+      ticket_id: ticketId,
+      generation,
+      sequence: ledger.next_sequence,
+      status: 'active' as const,
+      claim_ids: [claimId],
+      expires_at: expiresAt,
+      created_at: createdAt,
+      active_resources: [executionResource],
+      blocked_resources: [],
+      exclusive_resources: [executionResource],
+    },
+    newClaim = {
+      ...priorClaim,
+      claim_id: claimId,
+      ticket_id: ticketId,
+      generation,
+      status: 'active' as const,
+      lease_expires_at: expiresAt,
+      created_at: createdAt,
+      renewed_at: createdAt,
+      resources: [executionResource],
+    },
+    nextLedger = checkedLedger({
+      ...ledger,
+      revision: ledger.revision + 1,
+      next_sequence: ledger.next_sequence + 1,
+      tickets: [...ledger.tickets, newTicket],
+      claims: [...ledger.claims, newClaim],
+    });
+
+  return { nextWork, nextLedger };
+}
+
 function correctionWorkflow(input: CorrectionRequest, work: WorkState) {
   const workflow = input.config.workflows[work.binding.workflow_id];
 
@@ -21205,7 +21346,9 @@ export class HostStateStore {
     return this.#transactionWithProducerFenceAndStoredWorkHistoryCache(() => {
       this.assertSessionProducerWriteAllowed();
 
-      const host = this.#read(input.identity),
+      const identity = input.identity;
+
+      const host = this.#read(identity),
         work = host.work,
         ledger = host.ledger;
 
@@ -21213,55 +21356,22 @@ export class HostStateStore {
       matchesExpected(host.ledgerVersion, input.expectedLedger);
 
       if (!(work && ledger)) throw new HostStateError('writer correction reacquisition work unavailable');
+      requireSuspendedWriter(work);
+      const config = input.config;
       requireState(
-        work!.lease === null &&
-          work!.execution.status === 'suspended' &&
-          (work!.lifecycle.phase === 'EXECUTE' || work!.lifecycle.phase === 'PLAN') &&
-          work!.lifecycle.seal === null &&
-          work!.lifecycle.assurance.correction_count === 0,
-        'writer correction reacquisition requires a capture-suspended pre-writer Work',
-      );
-      requireState(
-        work!.binding.config_digest === canonicalJsonDigest(input.config),
+        work.binding.config_digest === canonicalJsonDigest(config),
         'writer correction is same-configuration only',
       );
-      const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
+      const attempt = input.attempt;
+      const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id, attempt);
 
       if (!row) throw new HostStateError('writer correction journal unavailable');
-      const journal = parseMastraSessionLedgerState(row!.value);
-      requireState(
-        canonicalJsonDigest(journal) === row!.digest &&
-          journal.work_id === input.identity.work_id &&
-          journal.attempt === input.attempt &&
-          journal.run_id === work!.execution.run_id &&
-          !journal.corrective_execution,
-        'writer correction journal identity differs',
-      );
-
-      const failed = settledSessionItems(journal).observed.filter(
-        (item) => item.observation?.status === 'reported_failed',
-      );
-
-      requireState(failed.length === 1, 'writer correction reacquisition requires exactly one settled writer failure');
-      const item = failed[0]!;
-      const workflow = input.config.workflows[work!.binding.workflow_id];
-
-      if (!workflow) throw new HostStateError('writer correction workflow unavailable');
-      requireState(
-        workflow!.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop',
-        'writer correction reacquisition requires a failed develop action',
-      );
-
-      const { verified, record, digest } = this.#resolveWriterCapture(
-        input.identity,
-        input.attempt,
-        item.request.action_id,
-        work!,
-      );
+      const { journal, item } = failedWriterForReacquisition(row, identity, attempt, work, config);
+      const { verified, record, digest } = this.#resolveWriterCapture(identity, attempt, item.request.action_id, work);
 
       requireState(
         canonicalJsonDigest(verified.observation) === canonicalJsonDigest(item.observation!) &&
-          sameJson(verified.capturedJournalVersion, { revision: row!.revision, digest: row!.digest }),
+          sameJson(verified.capturedJournalVersion, { revision: row.revision, digest: row.digest }),
         'writer correction capture receipt does not bind the current journal',
       );
 
@@ -21269,8 +21379,8 @@ export class HostStateStore {
         this.#database,
         this.#workspaceId,
         {
-          identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
-          attempt: input.attempt,
+          identity: { ...identity, project_ids: [...identity.project_ids] },
+          attempt,
           run_id: journal.run_id,
           work_version: host.workVersion!,
           journal_version: verified.capturedJournalVersion,
@@ -21282,85 +21392,31 @@ export class HostStateStore {
       const { ticket: priorTicket, claims } = stoppedSourceRelease(archived ?? ledger, record, verified.actionId);
 
       if (archived) assertStoppedReleaseContinuity(this.#database, this.#workspaceId, archived, ledger);
-      requireState(
-        record.original_work.lease?.thread_id === input.nativeSessionHandle &&
-          record.original_work.lease.ticket_id === priorTicket.ticket_id &&
-          priorTicket.thread_id === input.nativeSessionHandle,
-        'writer correction reacquisition owner differs from the capture owner',
-      );
-      const priorClaim = claims.find((claim) => claim.status === 'released');
-
-      if (!priorClaim) throw new HostStateError('writer correction released claim missing');
+      const nativeSessionHandle = input.nativeSessionHandle;
+      const priorClaim = releasedWriterClaim(record, priorTicket, claims, nativeSessionHandle);
 
       const affectedPaths =
         verified.correctionKind === 'capture_created_partial'
           ? verified.affectedPaths
-          : work!.binding.implementation_paths;
+          : work.binding.implementation_paths;
 
-      const executionResource = 'execution:' + input.identity.work_id,
-        reacquisitionResources = [executionResource, ...affectedPaths.map((path) => 'file:' + path)];
+      const executionResource = 'execution:' + identity.work_id;
+      requireWriterQueuePosition(ledger, executionResource, affectedPaths, priorTicket, archived !== undefined);
 
-      requireState(
-        !ledger!.tickets.some(
-          (ticket) =>
-            (archived !== undefined || ticket.ticket_id !== priorTicket.ticket_id) &&
-            ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
-            ticket.sequence < ledger!.next_sequence &&
-            ticket.exclusive_resources.some((resource) => reacquisitionResources.includes(resource)),
-        ),
-        'writer correction reacquisition denied: earlier contender overlaps the reacquisition set',
+      const { nextWork, nextLedger } = renewWriterExecution(
+        work,
+        ledger,
+        priorTicket,
+        priorClaim,
+        nativeSessionHandle,
+        executionResource,
       );
-
-      const now = Date.now(),
-        createdAt = new Date(now).toISOString(),
-        expiresAt = new Date(now + 60 * 60 * 1000).toISOString(),
-        ticketId = 'ticket-' + randomUUID(),
-        claimId = 'claim-' + randomUUID(),
-        generation = ledger!.open_generation,
-        nextWork: WorkState = {
-          ...work!,
-          revision: work!.revision + 1,
-          lease: { ticket_id: ticketId, thread_id: input.nativeSessionHandle, generation },
-          execution: { ...work!.execution, status: 'active' },
-          lifecycle: { ...work!.lifecycle, revision: work!.lifecycle.revision + 1 },
-        },
-        newTicket = {
-          ...priorTicket,
-          ticket_id: ticketId,
-          generation,
-          sequence: ledger!.next_sequence,
-          status: 'active' as const,
-          claim_ids: [claimId],
-          expires_at: expiresAt,
-          created_at: createdAt,
-          active_resources: [executionResource],
-          blocked_resources: [],
-          exclusive_resources: [executionResource],
-        },
-        newClaim = {
-          ...priorClaim,
-          claim_id: claimId,
-          ticket_id: ticketId,
-          generation,
-          status: 'active' as const,
-          lease_expires_at: expiresAt,
-          created_at: createdAt,
-          renewed_at: createdAt,
-          resources: [executionResource],
-        },
-        nextLedger = checkedLedger({
-          ...ledger!,
-          revision: ledger!.revision + 1,
-          next_sequence: ledger!.next_sequence + 1,
-          tickets: [...ledger!.tickets, newTicket],
-          claims: [...ledger!.claims, newClaim],
-        });
 
       requireState(sameJson(this.#checkedWork(nextWork), nextWork), 'writer correction reacquisition Work invalid');
       validatePair(nextWork, nextLedger);
 
       for (const [kind, id, value, expected] of [
-        ['work', identityKey(input.identity), nextWork, host.workVersion],
+        ['work', identityKey(identity), nextWork, host.workVersion],
         ['ledger', 'shared', nextLedger, host.ledgerVersion],
       ] as const) {
         casUpdate(
@@ -21379,7 +21435,7 @@ export class HostStateStore {
         );
       }
 
-      return this.#read(input.identity);
+      return this.#read(identity);
     }).immediate();
   }
 

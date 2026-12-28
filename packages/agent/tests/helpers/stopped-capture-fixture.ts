@@ -1,6 +1,6 @@
 import { issueFixtureWriter } from './issue-fixture-writer.ts';
 import { expect } from 'bun:test';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -627,7 +627,10 @@ async function buildFixture(
   async function laterWriter(id: string, file: string) {
     markPhase?.('later-writer:' + id + ':start');
 
-    if (file !== 'AGENT.sidecar.md') writeFileSync(path.join(root, file), 'Synthetic disjoint source');
+    const sourcePath = path.join(root, file);
+
+    if (!existsSync(sourcePath)) writeFileSync(sourcePath, 'Synthetic disjoint source', { flag: 'wx' });
+
     const next = admission(id, file, 'synthetic-' + id);
     markPhase?.('later-writer:' + id + ':bridge-open');
 
