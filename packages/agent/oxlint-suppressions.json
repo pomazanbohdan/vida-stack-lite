@@ -182,7 +182,7 @@
   },
   "bin/local-release-artifacts.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 4
+      "count": 3
     }
   },
   "bin/project-mapping-contract.ts": {

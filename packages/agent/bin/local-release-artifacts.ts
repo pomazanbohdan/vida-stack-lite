@@ -1468,7 +1468,7 @@ export type PublicationQualification = {
   digest: string;
 };
 
-function qualificationKeys(value: unknown, fields: readonly string[]): value is Record<string, CanonicalJsonValue> {
+function qualificationKeys<T>(value: T, fields: readonly string[]): value is T & Record<string, CanonicalJsonValue> {
   return isRecord(value) && releaseJSON(Object.keys(value).sort()) === releaseJSON([...fields].sort());
 }
 
@@ -1484,10 +1484,10 @@ function qualificationProviderId(value: unknown): value is string {
   return isStringValue(value) && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
 }
 
-function qualificationFields(
-  value: unknown,
+function qualificationFields<T>(
+  value: T,
   expected: Record<string, unknown>,
-): value is Record<string, CanonicalJsonValue> {
+): value is T & Record<string, CanonicalJsonValue> {
   return isRecord(value) && Object.entries(expected).every(([key, expectedValue]) => value[key] === expectedValue);
 }
 
@@ -1514,13 +1514,13 @@ function qualificationRun(
   );
 }
 
-function qualificationJob(
-  value: unknown,
+function qualificationJob<T>(
+  value: T,
   id: number,
   name: string,
   runId: string,
   attempt: number,
-): value is Record<string, CanonicalJsonValue> {
+): value is T & Record<string, CanonicalJsonValue> {
   return qualificationFields(value, {
     id,
     name,
@@ -1616,32 +1616,39 @@ function qualificationClaimAsset(assets: unknown[], file: string, bytes: number,
   return matches.length === 1 && isRecord(matches[0]) && matches[0].bytes === bytes && matches[0].sha256 === sha256;
 }
 
-function qualificationJobStep(job: Record<string, CanonicalJsonValue>, name: string): boolean {
-  if (!isUnknownArray(job.steps) || !isStringValue(job.started_at) || !isStringValue(job.completed_at)) return false;
-  const matches = job.steps.filter((step) => isRecord(step) && step.name === name);
+function qualificationJobStep(job: Record<string, CanonicalJsonValue>, name: string) {
+  if (!isUnknownArray(job.steps) || !isStringValue(job.started_at) || !isStringValue(job.completed_at))
+    return undefined;
 
-  if (matches.length !== 1 || !isRecord(matches[0])) return false;
+  const matches = job.steps.filter((step) => isRecord(step) && step.name === name);
   const step = matches[0];
 
   if (
+    matches.length !== 1 ||
     !qualificationFields(step, { status: 'completed', conclusion: 'success' }) ||
     !qualificationNumber(step.number) ||
     !isStringValue(step.started_at) ||
     !isStringValue(step.completed_at)
   )
-    return false;
+    return undefined;
 
   const start = Date.parse(job.started_at),
     end = Date.parse(job.completed_at);
 
-  const stepStart = Date.parse(step.started_at),
-    stepEnd = Date.parse(step.completed_at);
+  const started = Date.parse(step.started_at),
+    completed = Date.parse(step.completed_at);
 
+  if (!qualificationStepInterval(start, started, completed, end)) return undefined;
+
+  return { number: step.number, started, completed };
+}
+
+function qualificationStepInterval(start: number, started: number, completed: number, end: number) {
   return (
-    [start, end, stepStart, stepEnd].every(Number.isFinite) &&
-    start <= stepStart &&
-    stepStart <= stepEnd &&
-    stepEnd <= end
+    [start, end, started, completed].every(Number.isFinite) &&
+    start <= started &&
+    started <= completed &&
+    completed <= end
   );
 }
 
@@ -1663,24 +1670,18 @@ function qualificationPublisherOrder(
   job: Record<string, CanonicalJsonValue>,
   artifact: Record<string, CanonicalJsonValue>,
 ): boolean {
-  if (!isUnknownArray(job.steps) || !isStringValue(artifact.created_at)) return false;
-  const publish = job.steps.find((step) => isRecord(step) && step.name === 'publish-release');
-  const upload = job.steps.find((step) => isRecord(step) && step.name === 'upload-publication-receipt');
+  const publish = qualificationJobStep(job, 'publish-release');
 
-  if (
-    !isRecord(publish) ||
-    !isRecord(upload) ||
-    !qualificationNumber(publish.number) ||
-    !qualificationNumber(upload.number) ||
-    !isStringValue(publish.completed_at) ||
-    !isStringValue(upload.started_at)
-  )
-    return false;
+  if (!publish) return false;
+  const upload = qualificationJobStep(job, 'upload-publication-receipt');
 
   return (
+    !!upload &&
+    qualificationArtifactInterval(job, artifact) &&
+    isStringValue(artifact.created_at) &&
     publish.number < upload.number &&
-    Date.parse(publish.completed_at) <= Date.parse(upload.started_at) &&
-    Date.parse(publish.completed_at) <= Date.parse(artifact.created_at)
+    publish.completed <= upload.started &&
+    publish.completed <= Date.parse(artifact.created_at)
   );
 }
 
@@ -1716,8 +1717,17 @@ function qualificationValue(value: unknown): value is PublicationQualification {
     ])
   )
     return false;
-  const pub = value.publication;
 
+  return (
+    qualificationIdentity(value) &&
+    qualificationPublication(value.publication) &&
+    Array.isArray(value.producers) &&
+    value.producers.length === 2 &&
+    value.producers.every(qualificationRow)
+  );
+}
+
+function qualificationIdentity(value: Record<string, CanonicalJsonValue>) {
   return (
     value.schema === 'VidaPublicationQualification/v1' &&
     isStringValue(value.operation_id) &&
@@ -1733,27 +1743,23 @@ function qualificationValue(value: unknown): value is PublicationQualification {
       value.intent_sha256,
       value.sdk_archive_sha256,
       value.sdk_receipt_sha256,
-    ].every(qualificationHash) &&
+    ].every(qualificationHash)
+  );
+}
+
+function qualificationPublication(pub: Record<string, CanonicalJsonValue>) {
+  return (
     qualificationProviderId(pub.run_id) &&
     [pub.run_attempt, pub.job_id, pub.artifact_id, pub.release_id].every(qualificationNumber) &&
     isStringValue(pub.tag_sha) &&
     /^[a-f0-9]{40}$/.test(pub.tag_sha) &&
     ['transport_sha256', 'receipt_sha256', 'claim_sha256', 'assets_sha256', 'provider_sha256', 'workflow_sha256'].every(
       (key) => qualificationHash(pub[key]),
-    ) &&
-    Array.isArray(value.producers) &&
-    value.producers.length === 2 &&
-    value.producers.every(qualificationRow)
+    )
   );
 }
-/** Read the final marker and its retained pair; missing or changed bytes fail closed. */
 
-export function readPublicationQualification(
-  root: string,
-  operation: string,
-  runId: string,
-  attempt: number,
-): PublicationQualification {
+function openQualification(root: string, operation: string, runId: string, attempt: number) {
   const qualificationRunId: unknown = runId,
     qualificationAttempt: unknown = attempt;
 
@@ -1789,7 +1795,6 @@ export function readPublicationQualification(
       value.publication.run_attempt === attempt,
     'publication qualification identity differs',
   );
-  const pub = value.publication;
 
   const checkInventory = () => {
     qualificationDirectory(
@@ -1822,7 +1827,15 @@ export function readPublicationQualification(
     }
   };
 
-  checkInventory();
+  return { base, operation, value, readBound, readBoundHashed, checkInventory, captured };
+}
+
+type QualificationContext = ReturnType<typeof openQualification>;
+
+function readQualificationIntent(ctx: QualificationContext) {
+  const { operation, value, base, readBound, readBoundHashed } = ctx;
+  const pub = value.publication;
+  const { run_id: runId, run_attempt: attempt } = pub;
 
   const journal = parseReleaseState(
     JSON.parse(readBound(`.agent/work/agent-local-release/${operation}/release.json`).toString('utf8')),
@@ -1854,6 +1867,12 @@ export function readPublicationQualification(
       }),
     'qualification intent or SDK differs',
   );
+
+  return intent;
+}
+
+function readQualificationSdk(ctx: QualificationContext) {
+  const { operation, value, base, readBoundHashed } = ctx;
   const { bytes: sdk, sha256: sdkHash } = readBoundHashed(`${base}/sdk.tgz`, 240 * 1024 * 1024);
   const { bytes: sdkReceiptBytes, sha256: sdkReceiptHash } = readBoundHashed(`${base}/sdk-receipt.json`);
   const sdkReceipt: unknown = JSON.parse(sdkReceiptBytes.toString('utf8'));
@@ -1886,6 +1905,13 @@ export function readPublicationQualification(
       }),
     'qualification intent or SDK differs',
   );
+
+  return sdkReceipt;
+}
+
+function requireQualificationSelection(ctx: QualificationContext, intent: ReturnType<typeof readQualificationIntent>) {
+  const { operation, value, base, readBoundHashed } = ctx;
+  const pub = value.publication;
   const { digest: intentDigest, ...intentBody } = intent;
   const { sha256: beforeJournalHash } = readBoundHashed(`${base}/before-journal.json`);
   requireRelease(intent.initial_journal_sha256 === beforeJournalHash, 'qualification beforeimage differs');
@@ -1912,12 +1938,26 @@ export function readPublicationQualification(
       readBoundHashed(`${base}/workflow.yml`).sha256 === pub.workflow_sha256,
     'qualification selection, intent or workflow differs',
   );
+}
+
+function readRetainedPublication(ctx: QualificationContext) {
+  const { base, readBoundHashed } = ctx;
   const { bytes: receiptBytes, sha256: receiptHash } = readBoundHashed(`${base}/receipt.json`, 1024 * 1024);
   const { bytes: claimBytes, sha256: claimHash } = readBoundHashed(`${base}/claim.json`);
   const { bytes: publisherBytes, sha256: publisherHash } = readBoundHashed(`${base}/publisher.json`);
   const publisher: unknown = JSON.parse(publisherBytes.toString('utf8'));
   const receipt: unknown = JSON.parse(receiptBytes.toString('utf8'));
   const claim: unknown = JSON.parse(claimBytes.toString('utf8'));
+
+  return { publisher, publisherBytes, publisherHash, receipt, receiptBytes, receiptHash, claim, claimHash };
+}
+
+type RetainedPublication = ReturnType<typeof readRetainedPublication>;
+
+function requireRetainedPublisher(value: PublicationQualification, publication: RetainedPublication) {
+  const { publisher, publisherBytes, publisherHash } = publication;
+  const pub = value.publication;
+  const { run_id: runId, run_attempt: attempt } = pub;
   requireRelease(
     publisherHash === pub.provider_sha256 &&
       qualificationKeys(publisher, ['run', 'job', 'artifact']) &&
@@ -1932,12 +1972,14 @@ export function readPublicationQualification(
         value.source_commit,
         pub.transport_sha256,
       ) &&
-      qualificationJobStep(publisher.job, 'publish-release') &&
-      qualificationJobStep(publisher.job, 'upload-publication-receipt') &&
-      qualificationArtifactInterval(publisher.job, publisher.artifact) &&
       qualificationPublisherOrder(publisher.job, publisher.artifact),
     'retained publisher proof differs',
   );
+}
+
+function requireRetainedReceipt(value: PublicationQualification, publication: RetainedPublication) {
+  const { receipt, receiptHash, receiptBytes, claimHash } = publication;
+  const pub = value.publication;
   requireRelease(
     receiptHash === pub.receipt_sha256 &&
       claimHash === pub.claim_sha256 &&
@@ -1950,20 +1992,36 @@ export function readPublicationQualification(
         release_id: pub.release_id,
         claim_sha256: pub.claim_sha256,
       }) &&
-      (receipt.status === 'published' || receipt.status === 'already-published') &&
-      qualificationFields(claim, {
-        schema: 'VidaGitHubPublication/v1',
-        operation_id: operation,
-        version: value.version,
-        source_commit: value.source_commit,
-        source_binding: value.source_binding,
-      }) &&
+      (receipt.status === 'published' || receipt.status === 'already-published'),
+    'retained publication differs',
+  );
+}
+
+function retainedPublicationClaim(ctx: QualificationContext, publication: RetainedPublication) {
+  const { value, operation } = ctx;
+  const pub = value.publication;
+  const { claim } = publication;
+  requireRelease(
+    qualificationFields(claim, {
+      schema: 'VidaGitHubPublication/v1',
+      operation_id: operation,
+      version: value.version,
+      source_commit: value.source_commit,
+      source_binding: value.source_binding,
+    }) &&
       Array.isArray(claim.assets) &&
       releaseDigest(releaseJSON(claim.assets)) === pub.assets_sha256 &&
       isUnknownArray(claim.producers) &&
       claim.producers.length === 2,
     'retained publication differs',
   );
+  const assets: unknown[] = claim.assets;
+
+  return { assets, producers: claim.producers };
+}
+
+function readQualificationFormation(ctx: QualificationContext) {
+  const { value, operation, readBound } = ctx;
   const formationBytes = readBound('.agent/work/agent-local-release/formed.json');
   const formation: unknown = JSON.parse(formationBytes.toString('utf8'));
   requireRelease(
@@ -1981,244 +2039,371 @@ export function readPublicationQualification(
   );
   const { digest: formationDigest, ...formationBody } = formation;
   requireRelease(formationDigest === releaseDigest(releaseJSON(formationBody)), 'publication formation digest differs');
-  requireRelease(claim.assets.length === 9, 'publication asset inventory differs');
-  const proofCandidates: Array<Record<string, unknown>> = [];
 
-  for (const [index, row] of value.producers.entries()) {
-    const expectedTarget = index === 0 ? 'bun-linux-x64' : 'bun-windows-x64';
-    const formed = formation.targets[index];
-    const producer = claim.producers[index];
-    requireRelease(
-      row.target === expectedTarget &&
-        qualificationFields(formed, {
-          target: row.target,
-          request_id: row.request_id,
-          run_id: row.run_id,
-          run_attempt: row.run_attempt,
-          artifact_id: row.artifact_id,
-          result_sha256: row.result_sha256,
-        }) &&
-        qualificationFields(producer, {
-          run_id: row.run_id,
-          run_attempt: row.run_attempt,
-          artifact_id: row.artifact_id,
-        }) &&
-        qualificationFields(producer.request, { request_id: row.request_id, target: row.target }) &&
-        row.run_id === pub.run_id &&
-        row.run_attempt <= pub.run_attempt &&
-        (index === 0 ? row.quality_job_id !== null : row.quality_job_id === null),
-      'publication producer binding differs',
-    );
-    const requestBytes = readBound(`.agent/work/agent-local-release/${operation}/ci/${row.request_id}/request.json`);
-    const request: unknown = JSON.parse(requestBytes.toString('utf8'));
-    requireRelease(
-      qualificationFields(request, {
-        schema: 'VidaCIDeliveryRequest/v1',
+  return formation.targets;
+}
+
+type QualificationProducer = {
+  row: PublicationQualificationRow;
+  index: number;
+  claim: ReturnType<typeof retainedPublicationClaim>;
+  targets: ReturnType<typeof readQualificationFormation>;
+  sdkReceipt: ReturnType<typeof readQualificationSdk>;
+};
+
+function requireQualificationProducer(value: PublicationQualification, item: QualificationProducer) {
+  const { index, row, targets, claim } = item;
+  const pub = value.publication;
+  const expectedTarget = index === 0 ? 'bun-linux-x64' : 'bun-windows-x64';
+  const formed = targets[index];
+  const producer = claim.producers[index];
+  requireRelease(
+    row.target === expectedTarget &&
+      qualificationFields(formed, {
+        target: row.target,
         request_id: row.request_id,
+        run_id: row.run_id,
+        run_attempt: row.run_attempt,
+        artifact_id: row.artifact_id,
+        result_sha256: row.result_sha256,
+      }) &&
+      qualificationFields(producer, {
+        run_id: row.run_id,
+        run_attempt: row.run_attempt,
+        artifact_id: row.artifact_id,
+      }) &&
+      qualificationFields(producer.request, { request_id: row.request_id, target: row.target }) &&
+      row.run_id === pub.run_id &&
+      row.run_attempt <= pub.run_attempt &&
+      (index === 0 ? row.quality_job_id !== null : row.quality_job_id === null),
+    'publication producer binding differs',
+  );
+
+  return producer.request;
+}
+
+function requireRetainedProducerRequest(ctx: QualificationContext, item: QualificationProducer) {
+  const { value, operation, readBound } = ctx;
+  const { row } = item;
+  const expected = requireQualificationProducer(value, item);
+  const requestBytes = readBound(`.agent/work/agent-local-release/${operation}/ci/${row.request_id}/request.json`);
+  const request: unknown = JSON.parse(requestBytes.toString('utf8'));
+  requireRelease(
+    qualificationFields(request, {
+      schema: 'VidaCIDeliveryRequest/v1',
+      request_id: row.request_id,
+      operation_id: operation,
+      version: value.version,
+      target: row.target,
+      repository_id: 'vida-agent',
+      source_binding: value.source_binding,
+    }),
+    'retained producer request differs',
+  );
+  const canonical = releaseJSON(request);
+  requireRelease(
+    requestBytes.equals(Buffer.from(canonical)) &&
+      releaseJSON(request.project_ids) === releaseJSON(['agent']) &&
+      canonical === releaseJSON(expected),
+    'retained producer request differs',
+  );
+  const { request_id: requestId, ...requestBody } = request;
+  requireRelease(requestId === releaseDigest(releaseJSON(requestBody)), 'producer request digest differs');
+}
+
+function readRetainedProducerFiles(ctx: QualificationContext, item: QualificationProducer) {
+  const { value, operation, base, readBound, readBoundHashed } = ctx;
+  const { index, row } = item;
+
+  const { bytes: result, sha256: resultHash } = readBoundHashed(
+    `.agent/work/agent-local-release/${operation}/ci/${row.request_id}/result.json`,
+  );
+
+  const resultValue: unknown = JSON.parse(result.toString('utf8'));
+  const dir = `${base}/${index === 0 ? 'linux' : 'windows'}`;
+
+  const { bytes: archive, sha256: archiveHash } = readBoundHashed(
+    `${dir}/vida-agent-${value.version}.tgz`,
+    240 * 1024 * 1024,
+  );
+
+  const { bytes: provider, sha256: providerHash } = readBoundHashed(`${dir}/provider.json`);
+  const { bytes: manifest, sha256: manifestHash } = readBoundHashed(`${dir}/manifest.json`);
+  const { bytes: nativeResult, sha256: nativeResultHash } = readBoundHashed(`${dir}/native-result.json`, 1024 * 1024);
+  const { bytes: installer, sha256: installerHash } = readBoundHashed(`${dir}/installer`, 1024 * 1024);
+  const { bytes: candidateBytes, sha256: candidateHash } = readBoundHashed(`${dir}/candidate.json`);
+  const retainedResult = readBound(`${dir}/result.json`);
+  const candidate: unknown = JSON.parse(candidateBytes.toString('utf8'));
+  const manifestValue: unknown = JSON.parse(manifest.toString('utf8'));
+  const nativeValue: unknown = JSON.parse(nativeResult.toString('utf8'));
+  const proof: unknown = JSON.parse(provider.toString('utf8'));
+
+  return {
+    result,
+    resultHash,
+    resultValue,
+    dir,
+    archive,
+    archiveHash,
+    provider,
+    providerHash,
+    manifest,
+    manifestHash,
+    nativeResultHash,
+    installer,
+    installerHash,
+    candidateBytes,
+    candidateHash,
+    retainedResult,
+    candidate,
+    manifestValue,
+    nativeValue,
+    proof,
+  };
+}
+
+type RetainedProducerFiles = ReturnType<typeof readRetainedProducerFiles>;
+
+function retainedCandidateSchema(files: RetainedProducerFiles, row: PublicationQualificationRow) {
+  const { candidate } = files;
+
+  if (!isRecord(candidate)) return false;
+
+  const fields = ['schema', 'operation_id', 'version', 'source_binding', 'archive', 'pack_metadata'];
+
+  return candidate.schema === 'VidaNativeRetargetCandidate/v1'
+    ? qualificationKeys(candidate, fields)
+    : candidate.schema === 'VidaNativeRetargetCandidate/v2' &&
+        candidate.target === row.target &&
+        qualificationKeys(candidate, [...fields, 'target']);
+}
+
+function requireRetainedCandidate(
+  value: PublicationQualification,
+  item: QualificationProducer,
+  files: RetainedProducerFiles,
+) {
+  const { index, row } = item;
+  const { operation_id: operation } = value;
+
+  const { candidateHash, retainedResult, result, candidate, candidateBytes, dir, manifestValue, nativeValue, archive } =
+    files;
+
+  requireRelease(
+    candidateHash === row.candidate_sha256 &&
+      retainedResult.equals(result) &&
+      isRecord(candidate) &&
+      candidateBytes.equals(Buffer.from(releaseJSON(candidate))) &&
+      retainedCandidateSchema(files, row) &&
+      qualificationFields(candidate, {
         operation_id: operation,
         version: value.version,
-        target: row.target,
-        repository_id: 'vida-agent',
         source_binding: value.source_binding,
+        archive: `${dir}/vida-agent-${value.version}.tgz`,
       }) &&
-        requestBytes.equals(Buffer.from(releaseJSON(request))) &&
-        releaseJSON(request.project_ids) === releaseJSON(['agent']) &&
-        releaseJSON(request) === releaseJSON(producer.request),
-      'retained producer request differs',
-    );
-    const { request_id: requestId, ...requestBody } = request;
-    requireRelease(requestId === releaseDigest(releaseJSON(requestBody)), 'producer request digest differs');
+      qualificationFields(manifestValue, { target: row.target, version: value.version }) &&
+      qualificationFields(manifestValue.asset, { file: `vida-agent-${row.target}${index === 1 ? '.exe' : ''}` }) &&
+      qualificationFields(nativeValue, {
+        schema: 'VidaCIPhaseResult/v2',
+        request_id: row.request_id,
+        run_id: row.run_id,
+        run_attempt: row.run_attempt,
+        source_binding: value.source_binding,
+        archive_sha256: row.archive_sha256,
+        phase: 'native-build',
+        status: 'passed',
+      }),
+    'retained producer candidate differs',
+  );
+  const packMetadata = parseReleasePackMetadata(candidate.pack_metadata);
+  assertReleaseArchiveIntegrity(packMetadata, archive);
 
-    const { bytes: result, sha256: resultHash } = readBoundHashed(
-      `.agent/work/agent-local-release/${operation}/ci/${row.request_id}/result.json`,
-    );
+  return { manifestValue, nativeValue };
+}
 
-    const resultValue: unknown = JSON.parse(result.toString('utf8'));
-    const dir = `${base}/${index === 0 ? 'linux' : 'windows'}`;
+function qualificationAssuranceJob(
+  quality: CanonicalJsonValue | undefined,
+  job: Record<string, CanonicalJsonValue>,
+  item: QualificationProducer,
+) {
+  const { index, row } = item;
 
-    const { bytes: archive, sha256: archiveHash } = readBoundHashed(
-      `${dir}/vida-agent-${value.version}.tgz`,
-      240 * 1024 * 1024,
-    );
+  if (index !== 0) return quality === null;
 
-    const { bytes: provider, sha256: providerHash } = readBoundHashed(`${dir}/provider.json`);
-    const { bytes: manifest, sha256: manifestHash } = readBoundHashed(`${dir}/manifest.json`);
-    const { bytes: nativeResult, sha256: nativeResultHash } = readBoundHashed(`${dir}/native-result.json`, 1024 * 1024);
-    const { bytes: installer, sha256: installerHash } = readBoundHashed(`${dir}/installer`, 1024 * 1024);
-    const { bytes: candidateBytes, sha256: candidateHash } = readBoundHashed(`${dir}/candidate.json`);
-    const retainedResult = readBound(`${dir}/result.json`);
-    const candidate: unknown = JSON.parse(candidateBytes.toString('utf8'));
-    const manifestValue: unknown = JSON.parse(manifest.toString('utf8'));
-    const nativeValue: unknown = JSON.parse(nativeResult.toString('utf8'));
-    const proof: unknown = JSON.parse(provider.toString('utf8'));
-    requireRelease(
-      candidateHash === row.candidate_sha256 &&
-        retainedResult.equals(result) &&
-        isRecord(candidate) &&
-        candidateBytes.equals(Buffer.from(releaseJSON(candidate))) &&
-        ((candidate.schema === 'VidaNativeRetargetCandidate/v1' &&
-          qualificationKeys(candidate, [
-            'schema',
-            'operation_id',
-            'version',
-            'source_binding',
-            'archive',
-            'pack_metadata',
-          ])) ||
-          (candidate.schema === 'VidaNativeRetargetCandidate/v2' &&
-            candidate.target === row.target &&
-            qualificationKeys(candidate, [
-              'schema',
-              'operation_id',
-              'version',
-              'source_binding',
-              'archive',
-              'pack_metadata',
-              'target',
-            ]))) &&
-        qualificationFields(candidate, {
-          operation_id: operation,
-          version: value.version,
-          source_binding: value.source_binding,
-          archive: `${dir}/vida-agent-${value.version}.tgz`,
-        }) &&
-        qualificationFields(manifestValue, { target: row.target, version: value.version }) &&
-        qualificationFields(manifestValue.asset, { file: `vida-agent-${row.target}${index === 1 ? '.exe' : ''}` }) &&
-        qualificationFields(nativeValue, {
-          schema: 'VidaCIPhaseResult/v2',
-          request_id: row.request_id,
-          run_id: row.run_id,
-          run_attempt: row.run_attempt,
-          source_binding: value.source_binding,
-          archive_sha256: row.archive_sha256,
-          phase: 'native-build',
-          status: 'passed',
-        }),
-      'retained producer candidate differs',
-    );
-    const packMetadata = parseReleasePackMetadata(candidate.pack_metadata);
-    assertReleaseArchiveIntegrity(packMetadata, archive);
-    requireRelease(
-      qualificationKeys(proof, ['run', 'job', 'quality_job', 'artifact']) &&
-        provider.equals(Buffer.from(releaseJSON(proof))) &&
-        qualificationRun(proof.run, row.run_id, row.run_attempt, value.source_commit, ['success', 'failure']) &&
-        qualificationJob(
-          proof.job,
-          row.job_id,
-          index === 0 ? 'native-linux-x64' : 'native-windows-x64',
-          row.run_id,
-          row.run_attempt,
-        ) &&
-        qualificationJobStep(proof.job, 'native-build') &&
-        qualificationArtifact(
-          proof.artifact,
-          Number(row.artifact_id),
-          `build-${row.request_id}-${row.run_id}-${row.run_attempt}`,
-          row.run_id,
-          value.source_commit,
-          row.transport_sha256,
-        ) &&
-        qualificationArtifactInterval(proof.job, proof.artifact) &&
-        (index === 0
-          ? row.quality_job_id !== null &&
-            qualificationJob(proof.quality_job, row.quality_job_id, 'release-assurance', row.run_id, row.run_attempt) &&
-            qualificationJobStep(proof.quality_job, 'release-assurance') &&
-            isStringValue(proof.quality_job.completed_at) &&
-            isStringValue(proof.job.started_at) &&
-            Date.parse(proof.quality_job.completed_at) <= Date.parse(proof.job.started_at) &&
-            proof.quality_job.id !== proof.job.id
-          : proof.quality_job === null) &&
-        manifestHash === row.manifest_sha256 &&
-        nativeResultHash === row.native_result_sha256 &&
-        installerHash === row.installer_sha256,
-      'retained producer proof differs',
-    );
-    requireRelease(
-      resultHash === row.result_sha256 &&
-        archiveHash === row.archive_sha256 &&
-        providerHash === row.provider_sha256 &&
-        qualificationFields(resultValue, {
-          schema: 'VidaCIDeliveryResult/v2',
-          request_id: row.request_id,
-          operation_id: operation,
-          version: value.version,
-          repository_id: 'vida-agent',
-          issuer: 'github-actions',
-          target: row.target,
-          source_binding: value.source_binding,
-          run_id: row.run_id,
-          run_attempt: row.run_attempt,
-          archive_sha256: row.archive_sha256,
-          manifest_sha256: row.manifest_sha256,
-        }) &&
-        releaseJSON(resultValue.project_ids) === releaseJSON(['agent']) &&
-        releaseJSON(resultValue.checks) === releaseJSON([{ id: 'native-build', status: 'passed' }]) &&
-        isRecord(manifestValue) &&
-        resultValue.payload_id === manifestValue.payloadId &&
-        releaseJSON(resultValue.asset) === releaseJSON(manifestValue.asset) &&
-        isRecord(nativeValue) &&
-        releaseJSON(resultValue.dependency_cache) === releaseJSON(nativeValue.dependency_cache) &&
-        (index !== 0 ||
-          qualificationFields(sdkReceipt, {
-            request_id: row.request_id,
-            run_id: row.run_id,
-            run_attempt: row.run_attempt,
-          })),
-      'retained producer bytes differ',
-    );
-    requireRelease(
-      isRecord(manifestValue) &&
-        isRecord(manifestValue.asset) &&
-        qualificationNumber(manifestValue.asset.bytes) &&
-        qualificationHash(manifestValue.asset.sha256) &&
-        isStringValue(manifestValue.asset.file) &&
-        qualificationHash(manifestValue.payloadId),
-      'retained producer manifest identity differs',
-    );
-    const suffix = index === 0 ? 'linux-x64' : 'windows-x64';
+  return (
+    row.quality_job_id !== null &&
+    qualificationJob(quality, row.quality_job_id, 'release-assurance', row.run_id, row.run_attempt) &&
+    qualificationJobStep(quality, 'release-assurance') &&
+    isStringValue(quality.completed_at) &&
+    isStringValue(job.started_at) &&
+    Date.parse(quality.completed_at) <= Date.parse(job.started_at) &&
+    quality.id !== job.id
+  );
+}
 
-    const sums = Buffer.from(
-      `${row.manifest_sha256}  vida-agent-${row.target}.manifest.json\n${manifestValue.asset.sha256}  ${manifestValue.asset.file}\n`,
-    );
-
-    requireRelease(
-      qualificationClaimAsset(
-        claim.assets,
-        manifestValue.asset.file,
-        manifestValue.asset.bytes,
-        manifestValue.asset.sha256,
+function requireRetainedProducerProof(
+  value: PublicationQualification,
+  item: QualificationProducer,
+  files: RetainedProducerFiles,
+) {
+  const { index, row } = item;
+  const { proof, provider } = files;
+  requireRelease(
+    qualificationKeys(proof, ['run', 'job', 'quality_job', 'artifact']) &&
+      provider.equals(Buffer.from(releaseJSON(proof))) &&
+      qualificationRun(proof.run, row.run_id, row.run_attempt, value.source_commit, ['success', 'failure']) &&
+      qualificationJob(
+        proof.job,
+        row.job_id,
+        index === 0 ? 'native-linux-x64' : 'native-windows-x64',
+        row.run_id,
+        row.run_attempt,
       ) &&
-        qualificationClaimAsset(
-          claim.assets,
-          `vida-agent-${row.target}.manifest.json`,
-          manifest.length,
-          row.manifest_sha256,
-        ) &&
-        qualificationClaimAsset(
-          claim.assets,
-          index === 0 ? 'install.sh' : 'install-windows.ps1',
-          installer.length,
-          row.installer_sha256,
-        ) &&
-        qualificationClaimAsset(claim.assets, `SHA256SUMS-${suffix}`, sums.length, releaseDigest(sums)),
-      'retained producer assets differ from publication',
-    );
-    proofCandidates.push({
-      target: row.target,
+      qualificationJobStep(proof.job, 'native-build') &&
+      qualificationArtifact(
+        proof.artifact,
+        Number(row.artifact_id),
+        `build-${row.request_id}-${row.run_id}-${row.run_attempt}`,
+        row.run_id,
+        value.source_commit,
+        row.transport_sha256,
+      ) &&
+      qualificationArtifactInterval(proof.job, proof.artifact) &&
+      qualificationAssuranceJob(proof.quality_job, proof.job, item),
+    'retained producer proof differs',
+  );
+}
+
+function requireRetainedProducerHashes(row: PublicationQualificationRow, files: RetainedProducerFiles) {
+  const { manifestHash, nativeResultHash, installerHash, resultHash, archiveHash, providerHash } = files;
+  requireRelease(
+    manifestHash === row.manifest_sha256 &&
+      nativeResultHash === row.native_result_sha256 &&
+      installerHash === row.installer_sha256,
+    'retained producer proof differs',
+  );
+  requireRelease(
+    resultHash === row.result_sha256 && archiveHash === row.archive_sha256 && providerHash === row.provider_sha256,
+    'retained producer bytes differ',
+  );
+}
+
+function requireRetainedProducerResult(
+  value: PublicationQualification,
+  item: QualificationProducer,
+  files: RetainedProducerFiles,
+  candidate: ReturnType<typeof requireRetainedCandidate>,
+) {
+  const { index, row, sdkReceipt } = item;
+  const { manifestValue, nativeValue } = candidate;
+  const { resultValue } = files;
+  const { operation_id: operation } = value;
+  requireRetainedProducerHashes(row, files);
+  requireRelease(
+    qualificationFields(resultValue, {
+      schema: 'VidaCIDeliveryResult/v2',
       request_id: row.request_id,
+      operation_id: operation,
+      version: value.version,
+      repository_id: 'vida-agent',
+      issuer: 'github-actions',
+      target: row.target,
+      source_binding: value.source_binding,
+      run_id: row.run_id,
+      run_attempt: row.run_attempt,
       archive_sha256: row.archive_sha256,
       manifest_sha256: row.manifest_sha256,
-      payload_id: manifestValue.payloadId,
-      payload_bytes: manifestValue.asset.bytes,
-      payload_sha256: manifestValue.asset.sha256,
-      executable: {
-        file: manifestValue.asset.file,
-        bytes: manifestValue.asset.bytes,
-        sha256: manifestValue.asset.sha256,
-      },
-    });
-  }
+    }) &&
+      releaseJSON(resultValue.project_ids) === releaseJSON(['agent']) &&
+      releaseJSON(resultValue.checks) === releaseJSON([{ id: 'native-build', status: 'passed' }]) &&
+      resultValue.payload_id === manifestValue.payloadId &&
+      releaseJSON(resultValue.asset) === releaseJSON(manifestValue.asset) &&
+      releaseJSON(resultValue.dependency_cache) === releaseJSON(nativeValue.dependency_cache) &&
+      (index !== 0 ||
+        qualificationFields(sdkReceipt, {
+          request_id: row.request_id,
+          run_id: row.run_id,
+          run_attempt: row.run_attempt,
+        })),
+    'retained producer bytes differ',
+  );
+}
 
+function retainedProducerAssets(
+  item: QualificationProducer,
+  files: RetainedProducerFiles,
+  manifestValue: ReturnType<typeof requireRetainedCandidate>['manifestValue'],
+) {
+  const { claim, row, index } = item;
+  const { manifest, installer } = files;
+  requireRelease(
+    isRecord(manifestValue.asset) &&
+      qualificationNumber(manifestValue.asset.bytes) &&
+      qualificationHash(manifestValue.asset.sha256) &&
+      isStringValue(manifestValue.asset.file) &&
+      qualificationHash(manifestValue.payloadId),
+    'retained producer manifest identity differs',
+  );
+  const suffix = index === 0 ? 'linux-x64' : 'windows-x64';
+
+  const sums = Buffer.from(
+    `${row.manifest_sha256}  vida-agent-${row.target}.manifest.json\n${manifestValue.asset.sha256}  ${manifestValue.asset.file}\n`,
+  );
+
+  requireRelease(
+    qualificationClaimAsset(
+      claim.assets,
+      manifestValue.asset.file,
+      manifestValue.asset.bytes,
+      manifestValue.asset.sha256,
+    ) &&
+      qualificationClaimAsset(
+        claim.assets,
+        `vida-agent-${row.target}.manifest.json`,
+        manifest.length,
+        row.manifest_sha256,
+      ) &&
+      qualificationClaimAsset(
+        claim.assets,
+        index === 0 ? 'install.sh' : 'install-windows.ps1',
+        installer.length,
+        row.installer_sha256,
+      ) &&
+      qualificationClaimAsset(claim.assets, `SHA256SUMS-${suffix}`, sums.length, releaseDigest(sums)),
+    'retained producer assets differ from publication',
+  );
+
+  return {
+    target: row.target,
+    request_id: row.request_id,
+    archive_sha256: row.archive_sha256,
+    manifest_sha256: row.manifest_sha256,
+    payload_id: manifestValue.payloadId,
+    payload_bytes: manifestValue.asset.bytes,
+    payload_sha256: manifestValue.asset.sha256,
+    executable: {
+      file: manifestValue.asset.file,
+      bytes: manifestValue.asset.bytes,
+      sha256: manifestValue.asset.sha256,
+    },
+  };
+}
+
+function retainedProducerCandidate(ctx: QualificationContext, item: QualificationProducer) {
+  requireRetainedProducerRequest(ctx, item);
+  const files = readRetainedProducerFiles(ctx, item);
+  const candidate = requireRetainedCandidate(ctx.value, item, files);
+  requireRetainedProducerProof(ctx.value, item, files);
+  requireRetainedProducerResult(ctx.value, item, files, candidate);
+
+  return retainedProducerAssets(item, files, candidate.manifestValue);
+}
+
+function requirePublicationProvenance(
+  value: PublicationQualification,
+  claim: ReturnType<typeof retainedPublicationClaim>,
+  proofCandidates: ReturnType<typeof retainedProducerCandidate>[],
+) {
   const provenance = Buffer.from(
     releaseJSON({
       schema: 'VidaGitHubProducerProof/v1',
@@ -2234,6 +2419,38 @@ export function readPublicationQualification(
     qualificationClaimAsset(claim.assets, 'publication-provenance.json', provenance.length, releaseDigest(provenance)),
     'retained publication provenance differs',
   );
+}
+
+/** Read the final marker and its retained pair; missing or changed bytes fail closed. */
+
+export function readPublicationQualification(
+  root: string,
+  operation: string,
+  runId: string,
+  attempt: number,
+): PublicationQualification {
+  const ctx = openQualification(root, operation, runId, attempt);
+  const { value, checkInventory, captured } = ctx;
+  checkInventory();
+
+  const intent = readQualificationIntent(ctx);
+  const sdkReceipt = readQualificationSdk(ctx);
+  requireQualificationSelection(ctx, intent);
+
+  const publication = readRetainedPublication(ctx);
+  requireRetainedPublisher(value, publication);
+  requireRetainedReceipt(value, publication);
+
+  const claim = retainedPublicationClaim(ctx, publication);
+  const targets = readQualificationFormation(ctx);
+  requireRelease(claim.assets.length === 9, 'publication asset inventory differs');
+
+  const proofCandidates = value.producers.map((row, index) =>
+    retainedProducerCandidate(ctx, { row, index, claim, targets, sdkReceipt }),
+  );
+
+  requirePublicationProvenance(value, claim, proofCandidates);
+
   requireRelease(
     value.producers[0]?.run_id === value.producers[1]?.run_id &&
       value.producers[0]?.run_attempt === value.producers[1]?.run_attempt &&
