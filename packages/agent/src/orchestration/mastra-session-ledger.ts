@@ -474,6 +474,32 @@ export function mayShareReadonlySessionInvocation(
   );
 }
 
+function reportedAction(state: MastraSessionLedgerState, observation: SessionBridgeObservation) {
+  let first: MastraLedgerItem | undefined;
+  let observed: MastraLedgerItem | undefined;
+  let exact: MastraLedgerItem | undefined;
+  let count = 0;
+
+  function scan(items: readonly MastraLedgerItem[]) {
+    for (const item of items) {
+      if (item.request.action_id !== observation.action_id) continue;
+      count++;
+      first ??= item;
+
+      if (item.observation === null) continue;
+      observed ??= item;
+
+      if (item.issue_id === observation.issue_id) exact ??= item;
+    }
+  }
+
+  scan(state.items);
+
+  for (const wave of state.completed) scan(wave.items);
+
+  return { recorded: exact ?? observed ?? first, unique: count === 1 };
+}
+
 function allowsInvocationReference(
   config: AgentRuntimeConfig,
   state: MastraSessionLedgerState,
@@ -2411,21 +2437,15 @@ export class MastraSessionLedger {
     observation: SessionBridgeObservation,
     searchHistory: boolean,
   ): MastraLedgerItem | null {
-    const matches = [...current.state.items, ...current.state.completed.flatMap((wave) => wave.items)].filter(
-      (item) => item.request.action_id === observation.action_id,
-    );
-
-    const recorded =
-      matches.find((item) => item.issue_id === observation.issue_id && item.observation !== null) ??
-      matches.find((item) => item.observation !== null) ??
-      matches[0];
+    const action = reportedAction(current.state, observation);
+    const { recorded } = action;
 
     if (recorded?.request.stage_id === 'review_source_prewrite') {
       if (recorded.issue_id !== observation.issue_id) {
         const archived = this.hostState.findArchivedReportedObservation(workId, attempt, observation);
 
         if (archived) return archived;
-      } else if (!recorded.observation) return null;
+      }
     } else if (!recorded?.observation && searchHistory)
       return this.hostState.findArchivedReportedObservation(workId, attempt, observation);
 
@@ -2436,7 +2456,7 @@ export class MastraSessionLedger {
         canonicalJsonDigest(recorded.observation) === canonicalJsonDigest(observation),
       'Mastra session observation retry differs from recorded terminal observation',
     );
-    this.#attachObservedPrewriterPreparation(workId, attempt, current, observation);
+    this.#attachObservedPrewriterPreparation(workId, attempt, current, observation, action);
 
     return recorded;
   }
@@ -2446,14 +2466,12 @@ export class MastraSessionLedger {
     attempt: number,
     journal: MastraSessionLedgerSnapshot,
     observation: SessionBridgeObservation,
+    action?: ReturnType<typeof reportedAction>,
   ): void {
     if (observation.status !== 'reported_complete') return;
+    const { recorded, unique } = action ?? reportedAction(journal.state, observation);
 
-    const matches = [...journal.state.items, ...journal.state.completed.flatMap((wave) => wave.items)].filter(
-      (item) => item.request.action_id === observation.action_id,
-    );
-
-    if (matches.length !== 1 || matches[0]!.request.stage_id !== 'review_source_prewrite') return;
+    if (!unique || recorded?.request.stage_id !== 'review_source_prewrite') return;
     attachObservedSourcePreparation({
       repositoryRoot: this.#repositoryRoot,
       hostState: this.hostState,

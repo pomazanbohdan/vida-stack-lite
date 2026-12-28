@@ -7259,6 +7259,62 @@ function shouldAdvanceCutoff(values: StandardRunOptions): boolean {
   );
 }
 
+type RunLedger = import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedger;
+
+function retrieveRunReport(
+  ledger: RunLedger,
+  context: import('../src/orchestration/session-handoff.ts').SessionHandoffContext,
+  observation: RunSessionObservation,
+) {
+  try {
+    return ledger.retrieveReportedObservation(context.work_id, context.attempt, observation);
+  } catch (error) {
+    // Post-commit processing can fail after the exact observation is already durable.
+    const snapshot = ledger.resume(context.work_id, context.attempt);
+
+    if (!snapshot) throw error;
+
+    let expectedDigest: string | undefined;
+
+    const matches = (item: import('../src/orchestration/persistent-session-handoff.ts').MastraLedgerItem) =>
+      item.request.action_id === observation.action_id &&
+      item.observation !== null &&
+      canonicalJsonDigest(item.observation) === (expectedDigest ??= canonicalJsonDigest(observation));
+
+    const active = snapshot.state.items.find(matches);
+
+    if (active) return { snapshot, item: active };
+
+    for (const wave of snapshot.state.completed) {
+      const item = wave.items.find(matches);
+
+      if (item) return { snapshot, item };
+    }
+
+    throw error;
+  }
+}
+
+function assertReportBinding(
+  work: import('../src/host-state.ts').WorkState | null,
+  { snapshot: recorded, item }: NonNullable<ReturnType<typeof retrieveRunReport>>,
+  workflowId: string,
+  scopeDigest: string,
+  configDigest: string,
+): asserts work is import('../src/host-state.ts').WorkState {
+  if (
+    !work ||
+    work.binding.workflow_id !== workflowId ||
+    work.binding.config_digest !== configDigest ||
+    work.binding.work_source_revision !== scopeDigest ||
+    work.execution.run_id !== (recorded.state.corrective_execution?.base_run_id ?? recorded.state.run_id) ||
+    item.request.workflow_id !== workflowId ||
+    item.request.scope_digest !== scopeDigest ||
+    item.request.config_digest !== configDigest
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Recorded observation belongs to another current work binding.');
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -7374,33 +7430,15 @@ export async function run(args: string[] = process.argv.slice(2)) {
     }
 
     if (isRecord(reportValue) && reportValue.schema === 'VidaSessionObservation/v1') {
+      let response;
+
       try {
         const observation = parseSessionBridgeObservation(reportValue);
         const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-        let retrieved: ReturnType<typeof ledger.retrieveReportedObservation>;
-
-        try {
-          retrieved = ledger.retrieveReportedObservation(context.work_id, context.attempt, observation);
-        } catch (error) {
-          // Attached post-commit processing can fail after the observation is
-          // already persisted; retrieval still owes the caller that state.
-          const persisted = ledger.resume(context.work_id, context.attempt);
-
-          const item = persisted
-            ? [...persisted.state.items, ...persisted.state.completed.flatMap((wave) => wave.items)].find(
-                (item) =>
-                  item.request.action_id === observation.action_id &&
-                  item.observation !== null &&
-                  canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation),
-              )
-            : undefined;
-
-          if (!persisted || !item) throw error;
-          retrieved = { snapshot: persisted, item };
-        }
+        const retrieved = retrieveRunReport(ledger, context, observation);
 
         if (retrieved) {
-          const { snapshot: recorded, item } = retrieved;
+          const { snapshot: recorded } = retrieved;
 
           const project = loadProjectSetContext(
             values.project_root,
@@ -7416,18 +7454,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             work_id: context.work_id,
           });
 
-          if (
-            !host.work ||
-            host.work.binding.workflow_id !== values.workflow ||
-            host.work.binding.config_digest !== configDigest ||
-            host.work.binding.work_source_revision !== context.scope_digest ||
-            host.work.execution.run_id !==
-              (recorded.state.corrective_execution?.base_run_id ?? recorded.state.run_id) ||
-            item.request.workflow_id !== values.workflow ||
-            item.request.scope_digest !== context.scope_digest ||
-            item.request.config_digest !== configDigest
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Recorded observation belongs to another current work binding.');
+          assertReportBinding(host.work, retrieved, values.workflow, context.scope_digest, configDigest);
           const correctiveExecution = recorded.state.corrective_execution ?? undefined;
 
           const researchSynthesis = await recoverTerminalSynthesisForReport(
@@ -7461,7 +7488,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
               research_synthesis: researchSynthesis,
             });
 
-          const response = Object.assign(responseWithSynthesis, {
+          response = Object.assign(responseWithSynthesis, {
             state_version: recorded.version,
             issued_actions: [],
             completed_observations: recorded.state.completed.flatMap((wave) =>
@@ -7470,10 +7497,6 @@ export async function run(args: string[] = process.argv.slice(2)) {
             recorded_observation: observation,
             initialization_status: initialization.workspace_binding_status,
           });
-
-          ledger.close();
-
-          return response;
         }
       } catch (error) {
         return finishWorkspaceDatabaseClose(
@@ -7482,6 +7505,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
           (owner) => owner.close(),
           'Run operation and owned ledger close both failed',
         );
+      }
+
+      if (response) {
+        ledger.close();
+
+        return response;
       }
     }
 

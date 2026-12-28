@@ -1,4 +1,4 @@
-import { expect } from 'bun:test';
+import { expect, spyOn } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,8 @@ import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import { deriveWorkspaceId } from '../../src/index.ts';
 import { inspectHostWorkspaceDatabase } from '../../src/host-state.ts';
-import { sessionHandoffDatabasePath } from '../../src/orchestration/persistent-session-handoff.ts';
+import { MastraSessionLedger, sessionHandoffDatabasePath } from '../../src/orchestration/persistent-session-handoff.ts';
+import { captureMethod } from './capture-method.ts';
 import { parseSessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.ts';
 import {
   parseTestRunPayload,
@@ -20,6 +21,42 @@ import {
 import { createFixture, runSuccessfully } from './run-entrypoint-shared.ts';
 import { repositoryRelative, prepareMutationIntake } from './run-entrypoint-mutation-support.ts';
 import { expectedVersionArgs, researchFixtureSummary } from './run-mutation-inputs.ts';
+
+async function checkRetrievedReportClose(args: string[]) {
+  const prototype = MastraSessionLedger.prototype;
+  const retrieve = captureMethod(prototype, 'retrieveReportedObservation');
+  const close = captureMethod(prototype, 'close');
+  const failure = new Error('injected close failure after report retrieval');
+  const retrieved = new WeakSet<MastraSessionLedger>();
+  let attempts = 0;
+
+  const retrieval = spyOn(prototype, 'retrieveReportedObservation').mockImplementation(function (
+    this: MastraSessionLedger,
+    ...params: Parameters<typeof retrieve>
+  ) {
+    const result = retrieve.apply(this, params);
+
+    if (result) retrieved.add(this);
+
+    return result;
+  });
+
+  const closing = spyOn(prototype, 'close').mockImplementation(function (this: MastraSessionLedger) {
+    if (!retrieved.has(this)) return close.call(this);
+    attempts++;
+
+    if (attempts === 1) close.call(this);
+    throw failure;
+  });
+
+  try {
+    await assert.rejects(run(args), (error) => error === failure);
+    expect(attempts).toBe(1);
+  } finally {
+    closing.mockRestore();
+    retrieval.mockRestore();
+  }
+}
 
 const checkTerminalSynthesis = async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-terminal-research-'));
@@ -172,6 +209,7 @@ const checkTerminalSynthesis = async () => {
 
     assert.ok(artifact);
     expect(before.journals).toHaveLength(1);
+    await checkRetrievedReportClose(retryArgs);
     const recoveredReport = requireRecord(await runSuccessfully(retryArgs), 'Retrieved terminal synthesis report');
     expect(recoveredReport.status).toBe('report_retrieved');
     expect(recoveredReport.resume_status).toBe('complete');
