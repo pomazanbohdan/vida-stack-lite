@@ -1375,6 +1375,459 @@ function expiredIssuedAttemptBinding(attempt: AssignmentAttempt) {
   return binding;
 }
 
+function leaseTicketAndClaims(ledger: HostStateSnapshot['ledger'], lease: WorkState['lease'] | undefined) {
+  const ticket = ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
+
+  const claims =
+    ledger?.claims.filter((entry) => entry.ticket_id === lease?.ticket_id && entry.status === 'active') ?? [];
+
+  return { ticket, claims };
+}
+
+function expiredExecutionTicket(
+  ticket: CoordinationTicket | undefined,
+  lease: NonNullable<WorkState['lease']>,
+  identity: WorkIdentity,
+  now: number,
+): ticket is CoordinationTicket {
+  return (
+    ticket?.thread_id === lease.thread_id &&
+    ticket.work_id === identity.work_id &&
+    ticket.generation === lease.generation &&
+    ticket.status === 'active' &&
+    ticket.expires_at !== null &&
+    timestamp(ticket.expires_at) <= now
+  );
+}
+
+function expiredExecutionClaim(
+  claim: CoordinationClaim | undefined,
+  ticket: CoordinationTicket,
+  lease: NonNullable<WorkState['lease']>,
+  identity: WorkIdentity,
+  now: number,
+): claim is CoordinationClaim {
+  return (
+    claim?.thread_id === lease.thread_id &&
+    claim.work_id === identity.work_id &&
+    claim.generation === lease.generation &&
+    sameCoordinationStrings(ticket.claim_ids, [claim.claim_id]) &&
+    timestamp(claim.lease_expires_at) <= now
+  );
+}
+
+function ownsOnlyExecutionResource(ticket: CoordinationTicket, claim: CoordinationClaim, resource: string) {
+  return (
+    sameCoordinationStrings(ticket.exclusive_resources, [resource]) &&
+    sameCoordinationStrings(ticket.active_resources, [resource]) &&
+    sameCoordinationStrings(claim.resources, [resource]) &&
+    ticket.blocked_resources.length === 0
+  );
+}
+
+function expiredExecutionOwner(
+  ledger: HostStateSnapshot['ledger'],
+  lease: WorkState['lease'] | undefined,
+  identity: WorkIdentity,
+  input: ExpiredTerminalAssuranceOwnerRequest,
+) {
+  const { ticket, claims } = leaseTicketAndClaims(ledger, lease);
+
+  const claim = claims[0],
+    resource = 'execution:' + identity.work_id,
+    now = Date.now();
+
+  if (
+    !(
+      ledger &&
+      lease?.thread_id === input.nativeSessionHandle &&
+      lease.generation === input.generation &&
+      expiredExecutionTicket(ticket, lease, identity, now) &&
+      claims.length === 1 &&
+      expiredExecutionClaim(claim, ticket, lease, identity, now) &&
+      ownsOnlyExecutionResource(ticket, claim, resource)
+    )
+  )
+    throw new HostStateError('terminal assurance expired execution owner differs');
+  requireState(
+    !ledger.claims.some(
+      (entry) =>
+        entry.status === 'active' && entry.ticket_id !== ticket.ticket_id && entry.resources.includes(resource),
+    ) &&
+      !ledger.tickets.some(
+        (entry) =>
+          entry.status === 'queued' && entry.sequence < ticket.sequence && entry.exclusive_resources.includes(resource),
+      ),
+    'terminal assurance execution ownership is contested',
+  );
+
+  return { ticket, claim };
+}
+
+type RecoveryAuthority = ReturnType<typeof correctiveAssignmentAuthorizationSchema.parse>;
+
+function completeFocusedReport(
+  item: MastraLedgerItem,
+  observation: MastraLedgerItem['observation'],
+  issue: string,
+  request: MastraLedgerItem['request'],
+): observation is SessionBridgeObservation {
+  return (
+    observation?.status === 'reported_complete' &&
+    observation.issue_id === issue &&
+    observation.action_id === request.action_id &&
+    observation.output_digest === canonicalJsonDigest(observation.summary) &&
+    !item.host_reservation &&
+    !item.research_activation &&
+    !item.research_normalization
+  );
+}
+
+function passingFocusedVerdict(fromTester: boolean, observation: SessionBridgeObservation) {
+  return fromTester
+    ? parseObservedTesterVerdict(observation).status === 'pass'
+    : parseObservedValidatorVerdict(observation).verdict === 'pass';
+}
+
+function focusedReportRole(
+  authority: RecoveryAuthority,
+  stages: CorrectionWorkflow['stages'] | undefined,
+  request: MastraLedgerItem['request'],
+  repeatsSource: boolean | undefined,
+) {
+  const stage = stages?.find((entry) => entry.id === request.stage_id);
+  const fromTester = !repeatsSource && stage?.kind === 'test' && stage.produces.includes('TestReceipt/v1');
+  const fromValidator = stage?.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1');
+
+  if (!(fromTester || fromValidator) || !authority.stage_ids.includes(request.stage_id)) return null;
+
+  return fromTester ? 'settled-test' : 'settled-validation';
+}
+
+function requireFocusedRecoveryReports(
+  journal: MastraSessionLedgerState,
+  authority: RecoveryAuthority,
+  config: SessionEngineBinding['config'],
+  stages: CorrectionWorkflow['stages'] | undefined,
+  repeatsSource: boolean | undefined,
+) {
+  const actions = new Set<string>();
+  const issues = new Set<string>();
+
+  for (const item of journal.items) {
+    const { request, issue_id: issue, observation } = item;
+    const role = focusedReportRole(authority, stages, request, repeatsSource);
+
+    if (
+      !(
+        role &&
+        configuredReadonlyAssignment(config, request, role) &&
+        issue &&
+        completeFocusedReport(item, observation, issue, request) &&
+        !actions.has(request.action_id) &&
+        !issues.has(issue) &&
+        passingFocusedVerdict(role === 'settled-test', observation)
+      )
+    )
+      throw new HostStateError(
+        repeatsSource
+          ? 'expired corrective recovery requires a complete passing validation wave'
+          : 'expired read-only correction requires a complete passing focused wave',
+      );
+    actions.add(request.action_id);
+    issues.add(issue);
+  }
+}
+
+function requireRecoveryWriters(
+  work: WorkState,
+  journal: MastraSessionLedgerState,
+  completedItems: MastraSessionLedgerState['items'],
+  authority: RecoveryAuthority,
+  repeatsSource: boolean | undefined,
+) {
+  const writers = new Set(authority.predecessor_attempt_ids);
+
+  for (const item of completedItems) {
+    const writer = item.host_reservation?.receipt.attempt;
+
+    if (!writer) continue;
+    requireState(
+      writer.correction_generation === authority.correction_generation &&
+        !writers.has(writer.attempt_id) &&
+        item.observation?.action_id === item.request.action_id,
+      'expired corrective recovery current writer result differs',
+    );
+    writers.add(writer.attempt_id);
+  }
+
+  requireState(
+    (repeatsSource
+      ? writers.size > authority.predecessor_attempt_ids.length
+      : writers.size === authority.predecessor_attempt_ids.length) &&
+      writers.size === work.execution.assignment_attempts.length &&
+      work.execution.assignment_attempts.every((attempt) => writers.has(attempt.attempt_id)) &&
+      !journal.research_wave_exposure,
+    'expired corrective recovery requires every writer result durably accepted',
+  );
+}
+
+function requireFocusedEngine(
+  root: string,
+  proof: Pick<SessionEngineBinding, 'config' | 'selection'>,
+  work: WorkState,
+  journal: MastraSessionLedgerState,
+  execution: CorrectiveExecution,
+  completedItems: MastraSessionLedgerState['items'],
+) {
+  const engine = readSessionEngineSnapshot({
+    repositoryRoot: root,
+    config: proof.config,
+    selection: proof.selection,
+    context: { work_id: journal.work_id, attempt: journal.attempt, scope_digest: work.binding.work_source_revision },
+    workflowId: work.binding.workflow_id,
+    runId: execution.engine_run_id,
+    lifecycleRisk: work.lifecycle.risk,
+    correctiveExecution: execution,
+  });
+
+  requireState(
+    engine?.status === 'suspended' &&
+      engine.run_id === journal.run_id &&
+      engine.step_id === journal.step_id &&
+      sameJson(
+        engine.requests,
+        journal.items.map((item) => item.request),
+      ) &&
+      sameJson(
+        engine.observations,
+        completedItems.map((item) => item.observation),
+      ),
+    'expired corrective recovery engine frontier differs',
+  );
+}
+
+type RecoveryReportRequest = ExpiredIssuedSourceReportRecoveryInspectionRequest;
+
+function requireRecoveryJournal(
+  priorJournal: MastraSessionLedgerState,
+  priorWork: WorkState,
+  request: RecoveryReportRequest,
+  workspaceId: string,
+) {
+  requireState(
+    priorJournal.schema === 'MastraSessionLedger/v1' &&
+      priorJournal.workspace_id === workspaceId &&
+      priorJournal.work_id === request.identity.work_id &&
+      priorJournal.attempt === request.attempt &&
+      priorJournal.run_id === priorWork.execution.run_id &&
+      !priorJournal.corrective_execution &&
+      priorJournal.research_wave_exposure === undefined,
+    'expired issued Source report recovery Journal identity or frontier differs',
+  );
+}
+
+function recoveryReportItem(priorJournal: MastraSessionLedgerState, request: RecoveryReportRequest) {
+  const itemMatches = priorJournal.items.filter(
+      (item) => item.request.action_id === request.actionId && item.issue_id === request.issueId,
+    ),
+    alreadySettled = priorJournal.completed.some((wave) =>
+      wave.items.some((item) => item.request.action_id === request.actionId),
+    );
+
+  requireState(
+    itemMatches.length === 1 && !alreadySettled,
+    'expired issued Source report recovery action is missing, ambiguous, or already settled',
+  );
+
+  return itemMatches[0]!;
+}
+
+function recoveryReservationMatches(
+  reservation: NonNullable<MastraLedgerItem['host_reservation']>,
+  request: RecoveryReportRequest,
+  item: MastraLedgerItem,
+  priorWork: WorkState,
+) {
+  return (
+    reservation.receipt.attempt.attempt_id === request.hostAttemptId &&
+    sameJson(reservation.receipt.identity, request.identity) &&
+    reservation.request.stageId === item.request.stage_id &&
+    reservation.request.assignmentIndex === item.request.assignment_index &&
+    reservation.request.configDigest === priorWork.binding.config_digest
+  );
+}
+
+function recoveryScopeMatches(item: MastraLedgerItem, priorWork: WorkState, priorJournal: MastraSessionLedgerState) {
+  return (
+    item.request.config_digest === priorWork.binding.config_digest &&
+    item.request.workflow_id === priorWork.binding.workflow_id &&
+    item.request.run_id === priorJournal.run_id &&
+    item.request.scope_digest === priorJournal.source_scope?.digest &&
+    priorWork.binding.work_source_revision === priorJournal.source_scope?.digest
+  );
+}
+
+function requireRecoveryReservation(
+  item: MastraLedgerItem,
+  request: RecoveryReportRequest,
+  priorWork: WorkState,
+  priorJournal: MastraSessionLedgerState,
+) {
+  const reservation = item.host_reservation;
+  requireState(
+    item.observation === null &&
+      item.issue_id === request.issueId &&
+      item.research_activation === undefined &&
+      item.research_normalization === undefined &&
+      reservation !== undefined &&
+      recoveryReservationMatches(reservation, request, item, priorWork) &&
+      recoveryScopeMatches(item, priorWork, priorJournal) &&
+      reservation.approvalAction === 'source.write' &&
+      reservation.authorization !== null,
+    'expired issued Source report recovery reservation differs from the issued action',
+  );
+
+  return { reservation, authorization: reservation.authorization };
+}
+
+function recoveryObservation(request: RecoveryReportRequest) {
+  const observation = parseSessionBridgeObservation(request.observation);
+  requireState(
+    observation.status === 'reported_complete' &&
+      observation.action_id === request.actionId &&
+      observation.issue_id === request.issueId &&
+      observation.host_attempt_id === request.hostAttemptId &&
+      observation.recovery_reason === undefined &&
+      observation.output_digest === canonicalJsonDigest(observation.summary) &&
+      Array.isArray(observation.changed_paths),
+    'expired issued Source report recovery report body differs from the issued action',
+  );
+
+  return { observation, paths: observation.changed_paths };
+}
+
+function retainedRecoveryAttempt(
+  priorWork: WorkState,
+  request: RecoveryReportRequest,
+  item: MastraLedgerItem,
+  markedObservation: SessionBridgeObservation,
+  observation: SessionBridgeObservation,
+  reservation: NonNullable<MastraLedgerItem['host_reservation']>,
+) {
+  const priorAttempt = priorWork.execution.assignment_attempts.find(
+      (attempt) => attempt.attempt_id === request.hostAttemptId,
+    ),
+    retainedReport = completedSourceJournalObservationMatches(priorWork, {
+      ...item,
+      observation: markedObservation,
+    }),
+    retainedAttemptMatches =
+      retainedReport &&
+      priorAttempt !== undefined &&
+      priorAttempt.status === 'completed' &&
+      priorAttempt.result !== null &&
+      sameJson(priorAttempt.result, observation) &&
+      priorAttempt.result_digest === canonicalJsonDigest(observation) &&
+      sameJson(expiredIssuedAttemptBinding(priorAttempt), expiredIssuedAttemptBinding(reservation.receipt.attempt));
+
+  return { priorAttempt, retainedAttemptMatches };
+}
+
+function settledRecoverySibling(entry: MastraLedgerItem, work: WorkState) {
+  return (
+    entry.observation?.status === 'reported_complete' &&
+    (entry.host_reservation === undefined || completedSourceJournalObservationMatches(work, entry))
+  );
+}
+
+function recoveryChangedPaths(
+  priorJournal: MastraSessionLedgerState,
+  sourceScope: ScopedSourceSnapshot,
+  paths: readonly string[],
+  priorWork: WorkState,
+  ticket: CoordinationTicket | undefined,
+) {
+  requireState(
+    priorJournal.source_scope !== undefined &&
+      priorJournal.source_scope !== null &&
+      sourceScope.digest !== priorJournal.source_scope.digest,
+    'expired issued Source report recovery evolved Source scope is missing or unchanged',
+  );
+
+  const changedPaths = compareScopedSourceSnapshots(priorJournal.source_scope, sourceScope)
+    .map((entry) => entry.path)
+    .sort();
+
+  requireState(
+    changedPaths.length > 0 &&
+      sameJson(changedPaths, [...paths].sort()) &&
+      changedPaths.every(
+        (file) =>
+          priorWork.binding.implementation_paths.includes(file) && ticket?.exclusive_resources.includes('file:' + file),
+      ),
+    'expired issued Source report recovery source-scope diff differs from report and original ownership',
+  );
+
+  return changedPaths;
+}
+
+function singleExpiredSourceClaim(
+  activeClaims: readonly CoordinationClaim[],
+  ticket: CoordinationTicket,
+  request: RecoveryReportRequest,
+) {
+  return (
+    activeClaims.length === 1 &&
+    activeClaims[0]!.claim_id === ticket.claim_ids[0] &&
+    activeClaims[0]!.thread_id === ticket.thread_id &&
+    activeClaims[0]!.generation === request.leaseGeneration &&
+    activeClaims[0]!.lease_expires_at === ticket.expires_at &&
+    timestamp(activeClaims[0]!.lease_expires_at) <= Date.now() &&
+    sameCoordinationStrings(activeClaims[0]!.resources, ticket.active_resources)
+  );
+}
+
+function requireExpiredSourceTicket(
+  ticket: CoordinationTicket | undefined,
+  lease: NonNullable<WorkState['lease']>,
+  request: RecoveryReportRequest,
+  activeClaims: readonly CoordinationClaim[],
+): asserts ticket is CoordinationTicket {
+  requireState(
+    ticket?.status === 'active' &&
+      ticket.thread_id === lease.thread_id &&
+      ticket.generation === request.leaseGeneration &&
+      ticket.ticket_id === lease.ticket_id &&
+      ticket.expires_at !== null &&
+      timestamp(ticket.expires_at) <= Date.now() &&
+      ticket.exclusive_resources.some((resource) => resource.startsWith('file:')) &&
+      ticket.active_resources.some((resource) => resource.startsWith('file:')) &&
+      singleExpiredSourceClaim(activeClaims, ticket, request),
+    'expired issued Source report recovery original Source ticket or claim is not a single expired same-owner claim',
+  );
+}
+
+function recoveryHost(before: HostStateSnapshot, request: RecoveryReportRequest) {
+  const priorWork = before.work,
+    priorLedger = before.ledger;
+
+  if (
+    !(
+      priorWork &&
+      priorLedger &&
+      priorWork.execution.status === 'active' &&
+      priorWork.lease &&
+      priorWork.lease.thread_id === request.nativeSessionHandle
+    )
+  )
+    throw new HostStateError(
+      'expired issued Source report recovery requires the original active Work and same-owner Source lease',
+    );
+
+  return { priorWork, priorLedger, lease: priorWork.lease };
+}
+
 function matchesWriterReportJournal(row: WorkspaceMastraSqlRow, expected: StateVersion) {
   return row.revision === expected.revision && row.digest === expected.digest;
 }
@@ -13485,53 +13938,8 @@ export class HostStateStore {
     const journal = this.#readWorkSessionJournal(identity, work, attempt);
     matchesExpected(journal?.version, input.expectedJournal);
 
-    const ticket = ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
-
-    const claims =
-      ledger?.claims.filter((entry) => entry.ticket_id === lease?.ticket_id && entry.status === 'active') ?? [];
-
-    const claim = claims[0],
-      resource = 'execution:' + identity.work_id,
-      now = Date.now();
-
-    if (
-      !(
-        ledger &&
-        lease?.thread_id === input.nativeSessionHandle &&
-        lease.generation === input.generation &&
-        ticket?.thread_id === lease.thread_id &&
-        ticket.work_id === identity.work_id &&
-        ticket.generation === lease.generation &&
-        ticket.status === 'active' &&
-        ticket.expires_at !== null &&
-        timestamp(ticket.expires_at) <= now &&
-        claims.length === 1 &&
-        claim?.thread_id === lease.thread_id &&
-        claim.work_id === identity.work_id &&
-        claim.generation === lease.generation &&
-        sameCoordinationStrings(ticket.claim_ids, [claim.claim_id]) &&
-        timestamp(claim.lease_expires_at) <= now &&
-        sameCoordinationStrings(ticket.exclusive_resources, [resource]) &&
-        sameCoordinationStrings(ticket.active_resources, [resource]) &&
-        sameCoordinationStrings(claim.resources, [resource]) &&
-        ticket.blocked_resources.length === 0
-      )
-    )
-      throw new HostStateError('terminal assurance expired execution owner differs');
-    requireState(
-      !ledger.claims.some(
-        (entry) =>
-          entry.status === 'active' && entry.ticket_id !== ticket.ticket_id && entry.resources.includes(resource),
-      ) &&
-        !ledger.tickets.some(
-          (entry) =>
-            entry.status === 'queued' &&
-            entry.sequence < ticket.sequence &&
-            entry.exclusive_resources.includes(resource),
-        ),
-      'terminal assurance execution ownership is contested',
-    );
-    const { binding } = this.#resolveTaskSource(identity, lease.thread_id, attempt, true);
+    const { ticket, claim } = expiredExecutionOwner(ledger, lease, identity, input);
+    const { binding } = this.#resolveTaskSource(identity, ticket.thread_id, attempt, true);
     const sourceRoot = binding?.source_root ?? repositoryRoot;
 
     const evidence = verifyTerminalAssuranceEvidence({
@@ -23080,10 +23488,7 @@ export class HostStateStore {
       ledger = before.ledger,
       lease = work?.lease;
 
-    const ticket = ledger?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
-
-    const claims =
-      ledger?.claims.filter((entry) => entry.ticket_id === lease?.ticket_id && entry.status === 'active') ?? [];
+    const { ticket, claims } = leaseTicketAndClaims(ledger, lease);
 
     const now = Date.now();
 
@@ -23740,94 +24145,9 @@ export class HostStateStore {
     const authority = this.#assertCorrectiveExecutionForWork(work, journal.attempt, execution);
     const stages = proof.config.workflows[work.binding.workflow_id]?.stages;
     const repeatsSource = stages?.some((stage) => stage.kind === 'develop' && authority.stage_ids.includes(stage.id));
-    const actions = new Set<string>();
-    const issues = new Set<string>();
-
-    for (const item of journal.items) {
-      const { request, issue_id: issue, observation } = item;
-      const stage = stages?.find((entry) => entry.id === request.stage_id);
-      const fromTester = !repeatsSource && stage?.kind === 'test' && stage.produces.includes('TestReceipt/v1');
-      const fromValidator = stage?.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1');
-
-      if (
-        !(
-          (fromTester || fromValidator) &&
-          authority.stage_ids.includes(request.stage_id) &&
-          configuredReadonlyAssignment(proof.config, request, fromTester ? 'settled-test' : 'settled-validation') &&
-          issue &&
-          observation?.status === 'reported_complete' &&
-          observation.issue_id === issue &&
-          observation.action_id === request.action_id &&
-          observation.output_digest === canonicalJsonDigest(observation.summary) &&
-          !item.host_reservation &&
-          !item.research_activation &&
-          !item.research_normalization &&
-          !actions.has(request.action_id) &&
-          !issues.has(issue) &&
-          (fromTester
-            ? parseObservedTesterVerdict(observation).status === 'pass'
-            : parseObservedValidatorVerdict(observation).verdict === 'pass')
-        )
-      )
-        throw new HostStateError(
-          repeatsSource
-            ? 'expired corrective recovery requires a complete passing validation wave'
-            : 'expired read-only correction requires a complete passing focused wave',
-        );
-      actions.add(request.action_id);
-      issues.add(issue);
-    }
-
-    const writers = new Set(authority.predecessor_attempt_ids);
-
-    for (const item of completedItems) {
-      const writer = item.host_reservation?.receipt.attempt;
-
-      if (!writer) continue;
-      requireState(
-        writer.correction_generation === authority.correction_generation &&
-          !writers.has(writer.attempt_id) &&
-          item.observation?.action_id === item.request.action_id,
-        'expired corrective recovery current writer result differs',
-      );
-      writers.add(writer.attempt_id);
-    }
-
-    requireState(
-      (repeatsSource
-        ? writers.size > authority.predecessor_attempt_ids.length
-        : writers.size === authority.predecessor_attempt_ids.length) &&
-        writers.size === work.execution.assignment_attempts.length &&
-        work.execution.assignment_attempts.every((attempt) => writers.has(attempt.attempt_id)) &&
-        !journal.research_wave_exposure,
-      'expired corrective recovery requires every writer result durably accepted',
-    );
-
-    const engine = readSessionEngineSnapshot({
-      repositoryRoot: root,
-      config: proof.config,
-      selection: proof.selection,
-      context: { work_id: journal.work_id, attempt: journal.attempt, scope_digest: work.binding.work_source_revision },
-      workflowId: work.binding.workflow_id,
-      runId: execution.engine_run_id,
-      lifecycleRisk: work.lifecycle.risk,
-      correctiveExecution: execution,
-    });
-
-    requireState(
-      engine?.status === 'suspended' &&
-        engine.run_id === journal.run_id &&
-        engine.step_id === journal.step_id &&
-        sameJson(
-          engine.requests,
-          journal.items.map((item) => item.request),
-        ) &&
-        sameJson(
-          engine.observations,
-          completedItems.map((item) => item.observation),
-        ),
-      'expired corrective recovery engine frontier differs',
-    );
+    requireFocusedRecoveryReports(journal, authority, proof.config, stages, repeatsSource);
+    requireRecoveryWriters(work, journal, completedItems, authority, repeatsSource);
+    requireFocusedEngine(root, proof, work, journal, execution, completedItems);
     this.#assertArchivedCorrectiveWriterResults(work, journal, authority, requireSafeRepositoryAccess(root));
   }
 
@@ -24926,21 +25246,7 @@ export class HostStateStore {
     request: ExpiredIssuedSourceReportRecoveryInspectionRequest,
     before = this.#read(request.identity),
   ) {
-    const priorWork = before.work,
-      priorLedger = before.ledger;
-
-    if (
-      !(
-        priorWork &&
-        priorLedger &&
-        priorWork.execution.status === 'active' &&
-        priorWork.lease &&
-        priorWork.lease.thread_id === request.nativeSessionHandle
-      )
-    )
-      throw new HostStateError(
-        'expired issued Source report recovery requires the original active Work and same-owner Source lease',
-      );
+    const { priorWork, priorLedger, lease } = recoveryHost(before, request);
 
     const journalRow = readWorkspaceMastraSqlRow(
       this.#database,
@@ -24954,68 +25260,13 @@ export class HostStateStore {
     const journalVersion: StateVersion = { revision: journalRow.revision, digest: journalRow.digest },
       priorJournal = parseMastraSessionLedgerState(journalRow.value);
 
-    requireState(
-      priorJournal.schema === 'MastraSessionLedger/v1' &&
-        priorJournal.workspace_id === this.#workspaceId &&
-        priorJournal.work_id === request.identity.work_id &&
-        priorJournal.attempt === request.attempt &&
-        priorJournal.run_id === priorWork.execution.run_id &&
-        !priorJournal.corrective_execution &&
-        priorJournal.research_wave_exposure === undefined,
-      'expired issued Source report recovery Journal identity or frontier differs',
-    );
+    requireRecoveryJournal(priorJournal, priorWork, request, this.#workspaceId);
     validateWorkSessionBinding(priorWork, priorJournal, this.#repositoryRoot);
 
-    const itemMatches = priorJournal.items.filter(
-        (item) => item.request.action_id === request.actionId && item.issue_id === request.issueId,
-      ),
-      alreadySettled = priorJournal.completed.some((wave) =>
-        wave.items.some((item) => item.request.action_id === request.actionId),
-      );
-
-    requireState(
-      itemMatches.length === 1 && !alreadySettled,
-      'expired issued Source report recovery action is missing, ambiguous, or already settled',
-    );
-
-    const item = itemMatches[0]!,
-      reservation = item.host_reservation,
-      ticket = priorLedger.tickets.find((entry) => entry.ticket_id === priorWork.lease!.ticket_id),
-      activeClaims = priorLedger.claims.filter(
-        (entry) => entry.ticket_id === priorWork.lease!.ticket_id && entry.status === 'active',
-      );
-
-    requireState(
-      item.observation === null &&
-        item.issue_id === request.issueId &&
-        item.research_activation === undefined &&
-        item.research_normalization === undefined &&
-        reservation !== undefined &&
-        reservation.receipt.attempt.attempt_id === request.hostAttemptId &&
-        sameJson(reservation.receipt.identity, request.identity) &&
-        reservation.request.stageId === item.request.stage_id &&
-        reservation.request.assignmentIndex === item.request.assignment_index &&
-        reservation.request.configDigest === priorWork.binding.config_digest &&
-        item.request.config_digest === priorWork.binding.config_digest &&
-        item.request.workflow_id === priorWork.binding.workflow_id &&
-        item.request.run_id === priorJournal.run_id &&
-        item.request.scope_digest === priorJournal.source_scope?.digest &&
-        priorWork.binding.work_source_revision === priorJournal.source_scope?.digest &&
-        reservation.approvalAction === 'source.write' &&
-        reservation.authorization !== null,
-      'expired issued Source report recovery reservation differs from the issued action',
-    );
-    const observation = parseSessionBridgeObservation(request.observation);
-    requireState(
-      observation.status === 'reported_complete' &&
-        observation.action_id === request.actionId &&
-        observation.issue_id === request.issueId &&
-        observation.host_attempt_id === request.hostAttemptId &&
-        observation.recovery_reason === undefined &&
-        observation.output_digest === canonicalJsonDigest(observation.summary) &&
-        Array.isArray(observation.changed_paths),
-      'expired issued Source report recovery report body differs from the issued action',
-    );
+    const item = recoveryReportItem(priorJournal, request);
+    const { ticket, claims: activeClaims } = leaseTicketAndClaims(priorLedger, lease);
+    const { reservation, authorization } = requireRecoveryReservation(item, request, priorWork, priorJournal);
+    const { observation, paths } = recoveryObservation(request);
 
     const markedObservation: SessionBridgeObservation = freezeJsonValue({
         ...observation,
@@ -25023,39 +25274,23 @@ export class HostStateStore {
       }),
       sourceScope = validateTaskSourceJournalScope(request.sourceScope);
 
-    const priorAttempt = priorWork.execution.assignment_attempts.find(
-        (attempt) => attempt.attempt_id === request.hostAttemptId,
-      ),
-      authorization = reservation.authorization,
-      retainedReport = completedSourceJournalObservationMatches(priorWork, {
-        ...item,
-        observation: markedObservation,
-      }),
-      retainedAttemptMatches =
-        retainedReport &&
-        priorAttempt !== undefined &&
-        priorAttempt.status === 'completed' &&
-        priorAttempt.result !== null &&
-        sameJson(priorAttempt.result, observation) &&
-        priorAttempt.result_digest === canonicalJsonDigest(observation) &&
-        sameJson(expiredIssuedAttemptBinding(priorAttempt), expiredIssuedAttemptBinding(reservation!.receipt.attempt));
+    const { priorAttempt, retainedAttemptMatches } = retainedRecoveryAttempt(
+      priorWork,
+      request,
+      item,
+      markedObservation,
+      observation,
+      reservation,
+    );
 
     requireState(
       priorJournal.items.every(
         (entry) =>
           entry.request.action_id === request.actionId ||
           entry.issue_id === null ||
-          (entry.observation !== null &&
-            entry.observation.status === 'reported_complete' &&
-            (entry.host_reservation === undefined || completedSourceJournalObservationMatches(priorWork, entry))),
+          settledRecoverySibling(entry, priorWork),
       ) &&
-        priorJournal.completed.every((wave) =>
-          wave.items.every(
-            (entry) =>
-              entry.observation?.status === 'reported_complete' &&
-              (entry.host_reservation === undefined || completedSourceJournalObservationMatches(priorWork, entry)),
-          ),
-        ),
+        priorJournal.completed.every((wave) => wave.items.every((entry) => settledRecoverySibling(entry, priorWork))),
       'expired issued Source report recovery Journal has unresolved or ambiguous siblings',
     );
     requireState(
@@ -25072,54 +25307,17 @@ export class HostStateStore {
       !journalHasToolCall(priorJournal, observation.tool_call_ref),
       'expired issued Source report recovery tool call reference was replayed outside an allowed read-only slot batch',
     );
-    requireState(
-      priorJournal.source_scope !== undefined &&
-        priorJournal.source_scope !== null &&
-        sourceScope.digest !== priorJournal.source_scope.digest,
-      'expired issued Source report recovery evolved Source scope is missing or unchanged',
-    );
-
-    const changedPaths = compareScopedSourceSnapshots(priorJournal.source_scope, sourceScope)
-      .map((entry) => entry.path)
-      .sort();
-
-    requireState(
-      changedPaths.length > 0 &&
-        sameJson(changedPaths, [...observation.changed_paths].sort()) &&
-        changedPaths.every(
-          (file) =>
-            priorWork.binding.implementation_paths.includes(file) &&
-            ticket?.exclusive_resources.includes('file:' + file),
-        ),
-      'expired issued Source report recovery source-scope diff differs from report and original ownership',
-    );
-    requireState(
-      ticket?.status === 'active' &&
-        ticket.thread_id === priorWork.lease.thread_id &&
-        ticket.generation === request.leaseGeneration &&
-        ticket.ticket_id === priorWork.lease.ticket_id &&
-        ticket.expires_at !== null &&
-        timestamp(ticket.expires_at) <= Date.now() &&
-        ticket.exclusive_resources.some((resource) => resource.startsWith('file:')) &&
-        ticket.active_resources.some((resource) => resource.startsWith('file:')) &&
-        activeClaims.length === 1 &&
-        activeClaims[0]!.claim_id === ticket.claim_ids[0] &&
-        activeClaims[0]!.thread_id === ticket.thread_id &&
-        activeClaims[0]!.generation === request.leaseGeneration &&
-        activeClaims[0]!.lease_expires_at === ticket.expires_at &&
-        timestamp(activeClaims[0]!.lease_expires_at) <= Date.now() &&
-        sameCoordinationStrings(activeClaims[0]!.resources, ticket.active_resources),
-      'expired issued Source report recovery original Source ticket or claim is not a single expired same-owner claim',
-    );
-    this.#assertNoOverlappingActiveSourceOwner(priorLedger, ticket!);
+    const changedPaths = recoveryChangedPaths(priorJournal, sourceScope, paths, priorWork, ticket);
+    requireExpiredSourceTicket(ticket, lease, request, activeClaims);
+    this.#assertNoOverlappingActiveSourceOwner(priorLedger, ticket);
     // Ledger validation already rejects overlapping active claims.
     requireState(
       !priorLedger.tickets.some(
         (entry) =>
-          entry.ticket_id !== ticket!.ticket_id &&
+          entry.ticket_id !== ticket.ticket_id &&
           ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(entry.status) &&
-          entry.sequence < ticket!.sequence &&
-          entry.exclusive_resources.some((resource) => ticket!.exclusive_resources.includes(resource)),
+          entry.sequence < ticket.sequence &&
+          entry.exclusive_resources.some((resource) => ticket.exclusive_resources.includes(resource)),
       ),
       'expired issued Source report recovery has an earlier FIFO owner or a foreign active claim',
     );
