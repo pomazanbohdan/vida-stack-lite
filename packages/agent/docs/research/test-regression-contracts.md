@@ -326,9 +326,14 @@ public-only test outside the active Host selection to claim its coverage.
 
 ### Public CLI and diagnostics
 
-`tests/documentation-clear.test.ts` executes the package Source TS CLI with the
-pinned Bun in isolated consumer roots. Its default CLI package root is this
-package; `VIDA_CLEAR_BUNDLE` remains an optional absolute package-root override.
+`tests/documentation-clear.test.ts` runs the Source TS CLI with pinned Bun
+in isolated consumer roots. Keep baseline, help, invalid mode, closeout,
+verify and the four package schema probes in separate child processes.
+A fresh process prevents cached schemas from hiding consumer overrides.
+State checks call `runDocumentationClear` directly and await settlement before
+cleanup. Preserve the root if the child outcome is unknown. Setting
+`VIDA_CLEAR_BUNDLE` to an absolute package root also routes the state checks
+that previously spawned the CLI through that package’s executable entrypoint.
 No build, package copy or installation is required. These are development CLI
 and package-schema checks, not native formation or installed Runtime acceptance.
 The coverage preload does not propagate to spawned CLI children, so their
