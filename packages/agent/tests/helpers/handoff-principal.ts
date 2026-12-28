@@ -83,7 +83,7 @@ const checkPrincipalRace = async () => {
       let armed = true;
       let transitionLineageRead: number | undefined;
       let nested: PrincipalRetryReceipt | undefined;
-      let nestedFailure: { readonly error: unknown } | undefined;
+      let preflightFailure: { readonly error: unknown } | undefined;
       let admittedCompositionPrincipal: string | undefined;
       let outerCapturedLease: unknown;
       let nestedTransitionAfterimage: ReturnType<typeof nativeRows> | undefined;
@@ -95,11 +95,11 @@ const checkPrincipalRace = async () => {
 
           const admittedBoundary = spyOn(admittedSessionExecution, 'openAdmittedSessionExecution').mockImplementation(
             async (...input) => {
-              if (armed) {
-                armed = false;
-                transitionLineageRead = lineageReads;
+              try {
+                if (armed) {
+                  armed = false;
+                  transitionLineageRead = lineageReads;
 
-                try {
                   nested = await runSessionPrincipalRetry({
                     mode: 'nested',
                     root: fixture.root,
@@ -110,17 +110,17 @@ const checkPrincipalRace = async () => {
                     previousAttemptId: seed.attemptId,
                   });
                   nestedTransitionAfterimage = nativeRows();
-                } catch (error) {
-                  nestedFailure = { error };
-                  throw error;
                 }
+
+                const execution = await openAdmitted(...input);
+
+                if (nested) admittedCompositionPrincipal = execution.composition.authentication.principal;
+
+                return execution;
+              } catch (error) {
+                preflightFailure ??= { error };
+                throw error;
               }
-
-              const execution = await openAdmitted(...input);
-
-              if (nested) admittedCompositionPrincipal = execution.composition.authentication.principal;
-
-              return execution;
             },
           );
 
@@ -177,7 +177,7 @@ const checkPrincipalRace = async () => {
         async () => {
           const denial = await rejectionReason(issueInitialSourceFixtureWriter(fixture));
 
-          if (nestedFailure) throw nestedFailure.error;
+          if (preflightFailure) throw preflightFailure.error;
           expect(() => {
             throw denial;
           }).toThrow('workflow approval denied');
