@@ -476,3 +476,25 @@ test('CLEAR command parser rejects malformed invocations and accepts a complete 
     expect(existsSync(path.join(root, '.agent/work/cli-clear/documentation-baseline-0001.v1.json'))).toBe(true);
   });
 });
+
+test('CLEAR rejects copied cycles and matches work IDs literally', async () => {
+  const { withClear, baselinePath: clearBaseline } = await import('./helpers/documentation-clear-fixture.ts');
+
+  const clear = await import('../src/documentation/clear.ts');
+
+  await withClear(async (f) => {
+    const { result, reference } = await f.closed();
+    const baseline = clearBaseline.replace('0001', '0002');
+    const closeout = result.path.replace('0001', '0002');
+    const original = f.checkpoint(clearBaseline);
+    const input = { ...f.input, baseline: original, baseline_path: baseline, phase: 'closeout' as const };
+    expect(() => clear.produceDocumentationClearCheckpoint(input)).toThrow(/cycle invalid/);
+    f.write(baseline, f.read(clearBaseline));
+    await Promise.resolve(expect(f.operation('closeout')).rejects.toThrow(/cycle invalid/));
+    expect(f.exists(closeout)).toBe(false);
+    f.write(closeout, f.read(result.path));
+    await Promise.resolve(expect(f.operation('verify')).rejects.toThrow(/cycle invalid/));
+    const alias = { ...reference, work_id: 'clear.zombies' };
+    expect(() => clear.verifyDocumentationClearReference(alias)).toThrow(/reference path invalid/);
+  });
+});

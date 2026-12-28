@@ -80,6 +80,28 @@ function assertCheckpointDigest<T>(value: T): asserts value is DocumentationClea
   if (Number.isNaN(Date.parse(value.created_at))) throw new Error('documentation CLEAR checkpoint timestamp invalid');
 }
 
+function checkpointSuffix(file: string, workId: string, phase: 'baseline' | 'closeout'): string {
+  const match =
+    /^\.agent\/work\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/documentation-(baseline|closeout)-(\d{4})\.v1\.json$/u.exec(
+      file,
+    );
+
+  if (!match || match[1] !== workId || match[2] !== phase || match[3] === '0000')
+    throw new Error(
+      phase === 'baseline' ? 'documentation baseline cycle invalid' : 'documentation CLEAR reference path invalid',
+    );
+
+  return match[3]!;
+}
+
+function assertBaselineCycle(baseline: DocumentationClearCheckpoint, file: string, workId: string, cycle = 1): void {
+  assertCheckpointDigest(baseline);
+  const suffix = checkpointSuffix(file, workId, 'baseline');
+
+  if (Number(suffix) !== cycle || baseline.clear_id !== `documentation-clear-${baseline.work_id}-baseline-${suffix}`)
+    throw new Error('documentation baseline cycle invalid');
+}
+
 function loadBoundPolicy(
   repositoryRoot: string,
   configuredPath: string,
@@ -104,6 +126,14 @@ function loadBoundPolicy(
   return { policy, digest: sha256(raw) };
 }
 
+function inventoryEntry(file: string) {
+  try {
+    return lstatSync(file);
+  } catch (cause) {
+    throw new Error('documentation inventory contains an unsupported path', { cause });
+  }
+}
+
 function inventory(repositoryRoot: string, policy: Policy): DocumentHash[] {
   const access = requireSafeRepositoryAccess(repositoryRoot);
   const paths = new Set<string>([policy.source_path, ...policy.map_paths]);
@@ -113,13 +143,7 @@ function inventory(repositoryRoot: string, policy: Policy): DocumentHash[] {
 
     for (const name of names) {
       const file = `${directory}/${name}`;
-      let stat: ReturnType<typeof lstatSync>;
-
-      try {
-        stat = lstatSync(path.join(repositoryRoot, file));
-      } catch (cause) {
-        throw new Error('documentation inventory contains an unsupported path', { cause });
-      }
+      const stat = inventoryEntry(path.join(repositoryRoot, file));
 
       if (stat.isSymbolicLink()) throw new Error('documentation inventory contains a reparse point');
 
@@ -213,7 +237,7 @@ export function produceDocumentationClearCheckpoint(input: DocumentationClearInp
     if (!input.baseline || !input.baseline_path || input.baseline.phase !== 'baseline')
       gaps.push('GAP-DOCUMENTATION-BASELINE-001');
     else {
-      assertCheckpointDigest(input.baseline);
+      assertBaselineCycle(input.baseline, input.baseline_path, input.work_id, input.cycle);
       const currentPolicyBytes = access.readBytes(policyPath, 'current documentation policy');
       transitionMaps = documentationPolicyTransitionPreimages(input, input.baseline, currentPolicyBytes);
 
@@ -335,17 +359,14 @@ export function validateDocumentationClearCheckpoint(
 ): DocumentationClearCheckpoint {
   assertCheckpointDigest(checkpoint);
 
-  if (
-    Number.isNaN(Date.parse(checkpoint.created_at)) ||
-    checkpoint.phase !== 'closeout' ||
-    checkpoint.status === 'blocked'
-  )
+  if (checkpoint.phase !== 'closeout' || checkpoint.status === 'blocked')
     throw new Error('documentation CLEAR checkpoint is not ready');
 
   if (!checkpoint.baseline_path || !checkpoint.baseline_digest) throw new Error('documentation baseline missing');
-  const cycleMatch = /\/documentation-baseline-(\d{4})\.v1\.json$/u.exec(checkpoint.baseline_path);
+  const suffix = checkpointSuffix(checkpoint.baseline_path, input.work_id, 'baseline');
 
-  if (!cycleMatch) throw new Error('documentation baseline cycle invalid');
+  if (input.cycle !== undefined && input.cycle !== Number(suffix))
+    throw new Error('documentation baseline cycle invalid');
   const access = requireSafeRepositoryAccess(input.repository_root);
 
   const baseline: unknown = JSON.parse(access.readText(relative(checkpoint.baseline_path), 'documentation baseline'));
@@ -363,7 +384,7 @@ export function validateDocumentationClearCheckpoint(
     phase: 'closeout',
     baseline,
     baseline_path: checkpoint.baseline_path,
-    cycle: Number(cycleMatch[1]),
+    cycle: Number(suffix),
   });
 
   for (const key of [
@@ -390,30 +411,39 @@ export function validateDocumentationClearCheckpoint(
   return checkpoint;
 }
 
+type ClearMode = 'baseline' | 'closeout' | 'verify';
+
+function selectCycle(names: readonly string[], mode: ClearMode): number {
+  const baselines: number[] = [];
+  const closed = new Set<number>();
+
+  for (const name of names) {
+    const match = /^documentation-(baseline|closeout)-(\d{4})\.v1\.json$/u.exec(name);
+
+    if (!match) continue;
+    const cycle = Number(match[2]);
+
+    if (match[1] === 'baseline') baselines.push(cycle);
+    else closed.add(cycle);
+  }
+
+  if (mode === 'verify') return Math.max(0, ...closed);
+
+  if (mode === 'baseline') return Math.max(0, ...baselines) + 1;
+
+  return baselines.reduce((latest, cycle) => (closed.has(cycle) ? latest : Math.max(latest, cycle)), 0);
+}
+
 export async function executeDocumentationClearOperation(
   input: Omit<DocumentationClearInput, 'phase' | 'baseline' | 'baseline_path'>,
-  mode: 'baseline' | 'closeout' | 'verify',
+  mode: ClearMode,
 ): Promise<{ status: string; path: string; sha256: string; checkpoint_digest: string }> {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(input.work_id)) throw new Error('documentation work id invalid');
   const workPath = `.agent/work/${input.work_id}`;
   const access = requireSafeRepositoryAccess(input.repository_root);
   const names = access.listFiles(workPath, 'documentation checkpoint directory');
 
-  const numbers = (phase: 'baseline' | 'closeout'): number[] =>
-    names
-      .map((name) => new RegExp(`^documentation-${phase}-(\\d{4})\\.v1\\.json$`, 'u').exec(name))
-      .filter((match): match is RegExpExecArray => match !== null)
-      .map((match) => Number(match[1]));
-
-  const baselines = numbers('baseline');
-  const closeouts = numbers('closeout');
-
-  const cycle =
-    mode === 'baseline'
-      ? Math.max(0, ...baselines) + 1
-      : mode === 'closeout'
-        ? Math.max(0, ...baselines.filter((number) => !closeouts.includes(number)))
-        : Math.max(0, ...closeouts);
+  const cycle = selectCycle(names, mode);
 
   if (cycle < 1 || cycle > 9999) throw new Error('documentation checkpoint cycle missing or exhausted');
   const suffix = String(cycle).padStart(4, '0');
@@ -423,7 +453,7 @@ export async function executeDocumentationClearOperation(
   if (mode === 'verify') {
     const bytes = access.readBytes(closeoutPath, 'documentation closeout');
     const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    const checkpoint = validateDocumentationClearCheckpoint(parsed, input);
+    const checkpoint = validateDocumentationClearCheckpoint(parsed, { ...input, cycle });
 
     return { status: 'verified', path: closeoutPath, sha256: sha256(bytes), checkpoint_digest: checkpoint.digest };
   }
@@ -461,7 +491,7 @@ export async function executeDocumentationClearOperation(
 
 export async function executeDocumentationClearFromWork(
   input: Omit<DocumentationClearInput, 'phase' | 'baseline' | 'baseline_path' | 'scope_paths'>,
-  mode: 'baseline' | 'closeout' | 'verify',
+  mode: ClearMode,
 ): Promise<{ status: string; path: string; sha256: string; checkpoint_digest: string }> {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(input.work_id)) throw new Error('documentation work id invalid');
   const access = requireSafeRepositoryAccess(input.repository_root);
@@ -488,13 +518,9 @@ export function verifyDocumentationClearReference(
     readonly expected_cycle: number;
   },
 ): DocumentationClearCheckpoint {
-  const match = new RegExp(`^\\.agent/work/${input.work_id}/documentation-closeout-(\\d{4})\\.v1\\.json$`, 'u').exec(
-    input.reference_path,
-  );
+  const suffix = checkpointSuffix(input.reference_path, input.work_id, 'closeout');
 
-  if (!match) throw new Error('documentation CLEAR reference path invalid');
-
-  if (Number(match[1]) !== input.expected_cycle) throw new Error('documentation CLEAR reference generation invalid');
+  if (Number(suffix) !== input.expected_cycle) throw new Error('documentation CLEAR reference generation invalid');
   const access = requireSafeRepositoryAccess(input.repository_root);
   const bytes = access.readBytes(input.reference_path, 'documentation CLEAR reference');
 
@@ -505,8 +531,8 @@ export function verifyDocumentationClearReference(
   if (checkpoint.clear_id !== input.reference_id) throw new Error('documentation CLEAR reference identity invalid');
 
   if (
-    checkpoint.baseline_path !== `.agent/work/${input.work_id}/documentation-baseline-${match[1]}.v1.json` ||
-    checkpoint.clear_id !== `documentation-clear-${input.work_id}-closeout-${match[1]}`
+    checkpoint.baseline_path !== `.agent/work/${input.work_id}/documentation-baseline-${suffix}.v1.json` ||
+    checkpoint.clear_id !== `documentation-clear-${input.work_id}-closeout-${suffix}`
   )
     throw new Error('documentation CLEAR reference cycle invalid');
 
