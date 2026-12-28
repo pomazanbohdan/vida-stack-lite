@@ -38,6 +38,27 @@ function seedLedger(f: ReturnType<typeof fixture>) {
   return head;
 }
 
+function assertPendingRecovery(
+  db: Database,
+  wrongToken: () => void,
+  retryProfile: () => void,
+  retryLedger: () => void,
+) {
+  const pending = sha256Hex(db.serialize());
+  expect(wrongToken).toThrow(/held fence differs/);
+  expect(sha256Hex(db.serialize())).toBe(pending);
+  db.exec(`CREATE TEMP TABLE saved_intent AS SELECT * FROM main.agent_host_ledger_rollover_pending;
+    DELETE FROM main.agent_host_ledger_rollover_pending`);
+  const missing = sha256Hex(db.serialize());
+
+  for (const recover of [retryProfile, retryLedger]) {
+    expect(recover).toThrow(/pending record missing or changed/);
+    expect(sha256Hex(db.serialize())).toBe(missing);
+  }
+
+  db.exec('INSERT INTO main.agent_host_ledger_rollover_pending SELECT * FROM temp.saved_intent');
+}
+
 test('first archive checks the retained profile operation and current files inside acquisition', async () => {
   const f = fixture();
   const head = seedLedger(f);
@@ -82,15 +103,11 @@ test('first archive checks the retained profile operation and current files insi
 
     const verifier = { ...maintenanceVerifier, projectIds: binding.project_ids, verifyAcquisition: () => {} };
 
-    const store = new HostStateStore(
-      db,
-      f.workspace,
-      undefined,
-      undefined,
-      undefined,
-      { ...verifier, verifyFirstProfileRollover: firstProfileRolloverVerifier(f.root, approvalDigest) },
-      f.root,
-    );
+    const openStore = (connection: Database, authority = verifier) =>
+      new HostStateStore(connection, f.workspace, undefined, undefined, undefined, authority, f.root);
+
+    const approved = { ...verifier, verifyFirstProfileRollover: firstProfileRolloverVerifier(f.root, approvalDigest) };
+    const store = openStore(db, approved);
 
     const commit = () => store.commitFirstProfileRollover(released, binding, token, head);
     const before = sha256Hex(db.serialize());
@@ -110,22 +127,30 @@ test('first archive checks the retained profile operation and current files insi
     db.close();
     db = new Database(file, { strict: true, create: false });
 
-    const resumed = new HostStateStore(db, f.workspace, undefined, undefined, undefined, verifier, f.root);
+    const resumed = openStore(db);
     expect(resumed.readMaintenanceFence()).toEqual(held);
     expect(db.query('SELECT COUNT(*) AS n FROM agent_host_ledger_rollover_pending').get()).toEqual({ n: 1 });
     expect(db.query('SELECT COUNT(*) AS n FROM agent_host_ledger_archive').get()).toEqual({ n: 0 });
     expect(db.query("SELECT revision,digest FROM agent_host_state WHERE kind='ledger'").get()).toEqual(head);
-    const pending = sha256Hex(db.serialize());
-    expect(() => resumed.commitFirstProfileRollover(released, binding, randomUUID(), head)).toThrow(
-      /held fence differs/,
-    );
-    expect(sha256Hex(db.serialize())).toBe(pending);
     const retry = () => resumed.commitFirstProfileRollover(released, binding, token, head);
+    assertPendingRecovery(
+      db,
+      () => resumed.commitFirstProfileRollover(released, binding, randomUUID(), head),
+      retry,
+      () => resumed.commitLedgerRollover({ fence: held, token }, head),
+    );
     const first = retry();
     expect(first.rollover.archived_head).toEqual(head);
-    await resumed.releaseMaintenanceFence(first.receipt);
+    db.close();
+    db = new Database(file, { strict: true, create: false });
+    const published = openStore(db);
+    const replay = () => published.commitFirstProfileRollover(released, binding, token, head);
+    const heldAfterPublish = sha256Hex(db.serialize());
+    expect(replay()).toEqual(first);
+    expect(sha256Hex(db.serialize())).toBe(heldAfterPublish);
+    await published.releaseMaintenanceFence(first.receipt);
     const after = sha256Hex(db.serialize());
-    expect(retry()).toEqual(first);
+    expect(replay()).toEqual(first);
     expect(sha256Hex(db.serialize())).toBe(after);
     expect(db.query('SELECT COUNT(*) AS n FROM agent_host_ledger_archive').get()).toEqual({ n: 1 });
     expect(readFileSync(path.join(f.root, operationPath))).toEqual(evidence);

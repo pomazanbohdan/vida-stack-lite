@@ -11075,7 +11075,7 @@ export class HostStateStore {
     released: MaintenanceFence,
     receipt: MaintenanceFenceReceipt,
     archive: ReturnType<typeof openRolloverReader>,
-  ) {
+  ): 'recover' | 'prepare' {
     const input = receipt.fence.binding;
     const prior = this.#readMaintenanceFence();
 
@@ -11083,7 +11083,7 @@ export class HostStateStore {
       requireState(sameJson(prior, receipt.fence), 'first rollover held fence differs');
       this.#ledgerRolloverPriorDigest(input, prior);
 
-      return;
+      return 'recover';
     }
 
     requireState(sameJson(prior, released), 'first rollover profile release changed');
@@ -11103,6 +11103,8 @@ export class HostStateStore {
     const approved = this.#withMaintenanceSnapshotReadScope(() => verify(released, snapshot(receipt.fence)));
     requireState(approved === canonicalJsonDigest(receipt.fence), 'first rollover grant differs');
     this.#writeMaintenanceFence(receipt.fence, released);
+
+    return 'prepare';
   }
 
   preflightLedgerRolloverFence(binding: MaintenanceFenceBinding, previous?: MaintenanceFenceReceipt): string | null {
@@ -12377,7 +12379,9 @@ export class HostStateStore {
       const reader = openRolloverReader(this.#database, this.#workspaceId);
       const operationId = input.fence.binding.operation_id;
 
-      if (input.fence.token_digest === profileRolloverTokenDigest(input.fence, input.token)) {
+      const firstProfile = input.fence.token_digest === profileRolloverTokenDigest(input.fence, input.token);
+
+      if (firstProfile) {
         requireState(
           input.fence.binding.request_digest === profileRolloverRequestDigest(expectedLedger, terminals),
           'first rollover request differs',
@@ -12397,8 +12401,13 @@ export class HostStateStore {
         return snapshot(committed);
       }
 
-      // Acquisition and pending publication share one rollback boundary.
-      if (releasedProfile) this.#acquireFirstProfileRollover(releasedProfile, input, reader);
+      // A held first-profile fence was acquired atomically with its intent.
+      // Neither entrypoint may reconstruct a missing intent on retry.
+      const intentPhase = releasedProfile
+        ? this.#acquireFirstProfileRollover(releasedProfile, input, reader)
+        : firstProfile && phase === 'prepare'
+          ? 'recover'
+          : phase;
 
       // Prepare and publish each validate their own rows. No version crosses the transaction boundary.
       const versions = new Map<WorkState, StateVersion>();
@@ -12422,7 +12431,7 @@ export class HostStateStore {
         terminals,
       );
 
-      bindPendingRollover(this.#database, rollover, phase);
+      bindPendingRollover(this.#database, rollover, intentPhase);
 
       if (phase === 'prepare') return null;
 
