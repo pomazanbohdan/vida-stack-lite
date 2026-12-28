@@ -1225,6 +1225,7 @@ function taskSynthesisEvidence(
   currentOrOriginal: PacketPlanning['currentOrOriginal'],
 ) {
   const taskSynthesisConstraints: string[] = [];
+  const coveredStages = new Set<string>();
 
   for (const item of items) {
     const summary = item.observation!.summary;
@@ -1240,13 +1241,14 @@ function taskSynthesisEvidence(
         Buffer.byteLength(summary, 'utf8') <= 3000,
       'task synthesis summary is missing, stale, mismatched or over budget',
     );
+    coveredStages.add(item.request.stage_id);
     const packetSummary = summary.replace(/[\r\n\t]/g, ' ');
     taskSynthesisConstraints.push(
       `Observed task synthesis ${item.request.action_id}/${item.observation!.output_digest}: ${packetSummary}`,
     );
   }
 
-  return taskSynthesisConstraints;
+  return { taskSynthesisConstraints, coveredStages };
 }
 
 function packetNormalization(item: ObservedPrerequisite, kind: 'research' | 'synthesis') {
@@ -1351,29 +1353,24 @@ function packetEvidence(admission: PacketAdmission, contracts: PacketContracts, 
   const { workflowId, config } = admission;
   const { observed, currentOrOriginal } = history;
 
-  const researchStageIds = new Set(
-    config.workflows[workflowId]!.stages.filter((stage) => stage.produces.includes('ResearchResult/v1')).map(
-      (stage) => stage.id,
-    ),
-  );
+  const researchStageIds = new Set<string>();
+  const taskSynthesisStageIds = new Set<string>();
+  const synthesisStageIds = new Set<string>();
 
-  const taskSynthesisStageIds = new Set(
-    config.workflows[workflowId]!.stages.filter(
-      (stage) => stage.kind === 'synthesize' && stage.produces.includes('DevelopmentTaskPacket/v1'),
-    ).map((stage) => stage.id),
-  );
+  for (const stage of config.workflows[workflowId]!.stages) {
+    if (stage.produces.includes('ResearchResult/v1')) researchStageIds.add(stage.id);
 
-  const synthesisStageIds = new Set(
-    config.workflows[workflowId]!.stages.filter((stage) => stage.produces.includes('ResearchSynthesis/v1')).map(
-      (stage) => stage.id,
-    ),
-  );
+    if (stage.kind === 'synthesize' && stage.produces.includes('DevelopmentTaskPacket/v1'))
+      taskSynthesisStageIds.add(stage.id);
+
+    if (stage.produces.includes('ResearchSynthesis/v1')) synthesisStageIds.add(stage.id);
+  }
 
   const researchRefs: string[] = [];
   const researchConstraints: string[] = [];
   const admittedResearchResults: ResearchResult[] = [];
 
-  const taskSynthesisConstraints = taskSynthesisEvidence(
+  const { taskSynthesisConstraints, coveredStages } = taskSynthesisEvidence(
     workflowId,
     observed.filter((entry) => taskSynthesisStageIds.has(entry.request.stage_id)),
     currentOrOriginal,
@@ -1404,7 +1401,7 @@ function packetEvidence(admission: PacketAdmission, contracts: PacketContracts, 
     'synthesis workflow needs a completed typed artifact',
   );
   requirePacket(
-    taskSynthesisStageIds.size === 0 || taskSynthesisConstraints.length >= taskSynthesisStageIds.size,
+    coveredStages.size === taskSynthesisStageIds.size,
     'task synthesis workflow needs one current observed summary per configured stage',
   );
 
