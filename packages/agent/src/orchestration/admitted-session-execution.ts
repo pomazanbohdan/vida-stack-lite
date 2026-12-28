@@ -14,6 +14,7 @@ import type {
   TaskSourceWriterReport,
   TaskSourceWriterReportSnapshot,
   WorkIdentity,
+  WorkState,
 } from '../host-state.js';
 import {
   completeWorkflowAssignmentForSession,
@@ -54,6 +55,62 @@ export function readAdmittedSessionIntake(
 }
 
 /** Check the canonical package closure before issuing any native action. */
+function intakeReference(work: WorkState) {
+  return work.artifacts.find(
+    (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
+  );
+}
+
+function currentRuntimeSchemaDigest(access: ReturnType<typeof runtimePackageAccess>) {
+  return sha256Hex(
+    readRuntimePackageResourceBytes(access, 'schemas/agent-runtime-config.v1.schema.json', 'current runtime schema'),
+  );
+}
+
+interface HistoricalAdmission {
+  receipt: NonNullable<ReturnType<HostStateStore['readHistoricalCorrectiveSuccessor']>>;
+  journal: ReturnType<HostStateStore['readWorkSessionSnapshot']>['journal'];
+  identity: WorkIdentity;
+  work: WorkState;
+  intake: ReturnType<typeof readAdmittedSessionIntakeForWork>;
+  config: ReturnType<typeof loadRuntimeConfig>;
+  packageAccess: ReturnType<typeof runtimePackageAccess>;
+}
+
+function matchesHistoricalOwner({ journal, receipt, identity, work, intake }: HistoricalAdmission) {
+  return (
+    journal !== null &&
+    receipt.attempt === journal.attempt &&
+    canonicalJsonDigest(receipt.identity) === canonicalJsonDigest(identity) &&
+    canonicalJsonDigest(receipt.successor_binding) === canonicalJsonDigest(work.binding) &&
+    receipt.prior_work.execution.run_id === work.execution.run_id &&
+    receipt.prior_work.binding.lifecycle_work_id === identity.work_id &&
+    receipt.native_session_handle === intake.native_session_handle
+  );
+}
+
+function assertHistoricalSuccessor(input: HistoricalAdmission) {
+  const { receipt, work, config, packageAccess } = input;
+  const intakeRef = intakeReference(work);
+  const priorIntakeRef = intakeReference(receipt.prior_work);
+  const historicalSchemaDigest = currentRuntimeSchemaDigest(packageAccess);
+  const mismatch = 'historical corrective successor does not bind the protected intake and successor endpoint';
+  requireExecution(matchesHistoricalOwner(input), mismatch);
+  requireExecution(
+    intakeRef !== undefined &&
+      priorIntakeRef !== undefined &&
+      priorIntakeRef.path === intakeRef.path &&
+      priorIntakeRef.sha256 === intakeRef.sha256 &&
+      receipt.target_config_digest === work.binding.config_digest &&
+      receipt.target_runtime_code_digest === work.binding.runtime_code_digest &&
+      receipt.target_schema_digest === work.binding.schema_digest &&
+      receipt.target_config_digest === runtimeConfigDigest(config) &&
+      receipt.target_schema_digest === historicalSchemaDigest &&
+      historicalSchemaDigest === work.binding.schema_digest,
+    mismatch,
+  );
+}
+
 export function assertAdmittedRuntimeCodeCurrent(
   repositoryRoot: string,
   store: HostStateStore,
@@ -122,44 +179,15 @@ export function assertAdmittedRuntimeCodeCurrent(
     initialEndpoint = { digest: expectedCurrentCode, paths: expectedCurrentPaths };
   } else if (canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(currentPaths)) {
     if (historicalSuccessor && !configuredContinuation) {
-      const receipt = historicalSuccessor,
-        intakeRef = work.artifacts.find(
-          (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
-        ),
-        priorIntakeRef = receipt.prior_work.artifacts.find(
-          (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
-        ),
-        historicalSchemaDigest = sha256Hex(
-          readRuntimePackageResourceBytes(
-            packageAccess,
-            'schemas/agent-runtime-config.v1.schema.json',
-            'current runtime schema',
-          ),
-        );
-      // The stored receipt joins A intake to B binding on every plane; the
-      // final digest check below binds the live bundle snapshot to the same
-      // successor code digest, so post-successor bundle drift still denies.
-
-      requireExecution(
-        journal !== null &&
-          receipt.attempt === journal.attempt &&
-          canonicalJsonDigest(receipt.identity) === canonicalJsonDigest(identity) &&
-          canonicalJsonDigest(receipt.successor_binding) === canonicalJsonDigest(work.binding) &&
-          receipt.prior_work.execution.run_id === work.execution.run_id &&
-          receipt.prior_work.binding.lifecycle_work_id === identity.work_id &&
-          receipt.native_session_handle === intake.native_session_handle &&
-          intakeRef !== undefined &&
-          priorIntakeRef !== undefined &&
-          priorIntakeRef.path === intakeRef.path &&
-          priorIntakeRef.sha256 === intakeRef.sha256 &&
-          receipt.target_config_digest === work.binding.config_digest &&
-          receipt.target_runtime_code_digest === work.binding.runtime_code_digest &&
-          receipt.target_schema_digest === work.binding.schema_digest &&
-          receipt.target_config_digest === runtimeConfigDigest(config) &&
-          receipt.target_schema_digest === historicalSchemaDigest &&
-          historicalSchemaDigest === work.binding.schema_digest,
-        'historical corrective successor does not bind the protected intake and successor endpoint',
-      );
+      assertHistoricalSuccessor({
+        receipt: historicalSuccessor,
+        journal,
+        identity,
+        work,
+        intake,
+        config,
+        packageAccess,
+      });
     } else {
       const receipt = configuredContinuation?.original;
       requireExecution(
@@ -173,17 +201,9 @@ export function assertAdmittedRuntimeCodeCurrent(
 
       const request = receipt.request,
         transition = request.sourceTransition.transition,
-        intakeRef = work.artifacts.find(
-          (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
-        ),
+        intakeRef = intakeReference(work),
         project = loadProjectSetContext(repositoryRoot, config, identity.repository_id, identity.project_ids),
-        schemaDigest = sha256Hex(
-          readRuntimePackageResourceBytes(
-            packageAccess,
-            'schemas/agent-runtime-config.v1.schema.json',
-            'current runtime schema',
-          ),
-        );
+        schemaDigest = currentRuntimeSchemaDigest(packageAccess);
 
       requireExecution(
         intakeRef &&

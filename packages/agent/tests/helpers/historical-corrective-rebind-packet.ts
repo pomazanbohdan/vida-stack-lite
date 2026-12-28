@@ -183,6 +183,21 @@ export async function packetJoinScenario(staleInventory: boolean): Promise<void>
     const planningJournal = f.store.readWorkSessionJournal(f.identity)!;
     expect(planningJournal.state.corrective_execution?.correction_generation).toBe(1);
 
+    if (staleInventory) {
+      const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
+      const accepted = readFileSync(configPath);
+
+      try {
+        writeFileSync(configPath, stringifyYaml(withProfileModel(configB, 'fixture-model-c')));
+        expect(runtimeConfigDigest(loadRuntimeConfig(f.root))).not.toBe(targetConfigDigest);
+        expect(() => assertAdmittedRuntimeCodeCurrent(f.root, f.store, f.identity)).toThrow(
+          'historical corrective successor does not bind the protected intake and successor endpoint',
+        );
+      } finally {
+        writeFileSync(configPath, accepted);
+      }
+    }
+
     // Packet-level predicate: the genuine Host receipt joins the A items.
     const workItem = requiredPacketWorkItem(assertAdmittedRuntimeCodeCurrent(f.root, f.store, f.identity).work_item);
 
