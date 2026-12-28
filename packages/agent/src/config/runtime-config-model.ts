@@ -1149,6 +1149,60 @@ function assertWorkflowContext(
   }
 }
 
+function onlyItem(items: readonly string[], expected: string): boolean {
+  return items.length === 1 && items[0] === expected;
+}
+
+function prewriterAssignmentsMatch(assignments: readonly WorkflowAssignment[]): boolean {
+  const [planner, security] = assignments;
+  const risks = security?.risk_flags ?? [];
+
+  return (
+    assignments.length === 2 &&
+    planner?.role === 'source-planner' &&
+    planner.profile === 'architect' &&
+    !planner.risk_flags?.length &&
+    security?.role === 'security-prewriter' &&
+    security.profile === 'reviewer-security' &&
+    risks.length === SECURITY_RISK_FLAGS.length &&
+    SECURITY_RISK_FLAGS.every((risk) => risks.includes(risk))
+  );
+}
+
+function prewriterProfilesMatch(profiles: AgentRuntimeConfig['agents']['profiles']): boolean {
+  return (
+    profiles.architect?.mutation_scope === 'none' &&
+    profiles.architect.tools_policy === 'read_only' &&
+    profiles['reviewer-security']?.mutation_scope === 'none'
+  );
+}
+
+function prewriterDependenciesMatch(stage: WorkflowStage, developer: WorkflowStage | undefined): boolean {
+  return (
+    onlyItem(stage.required_after, 'synthesize_task') &&
+    developer !== undefined &&
+    onlyItem(developer.required_after, stage.id)
+  );
+}
+
+export function isReadOnlySourcePrewriter(
+  profiles: AgentRuntimeConfig['agents']['profiles'],
+  stage: WorkflowStage,
+  developer: WorkflowStage | undefined,
+): boolean {
+  return (
+    stage.id === 'review_source_prewrite' &&
+    stage.kind === 'validate' &&
+    stage.mode === 'parallel' &&
+    !stage.risk_flags?.length &&
+    prewriterDependenciesMatch(stage, developer) &&
+    onlyItem(stage.consumes, 'DevelopmentTaskPacket/v1') &&
+    onlyItem(stage.produces, 'LifecyclePreparationObservation/v1') &&
+    prewriterAssignmentsMatch(stage.assignments) &&
+    prewriterProfilesMatch(profiles)
+  );
+}
+
 function assertWorkflowReferences(config: AgentRuntimeConfig): void {
   const implementedArtifactFields: ImplementedArtifactFieldMap = {
     'ResearchResult/v1': researchResultSchema.required,
@@ -1280,33 +1334,6 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
       const configuredPrewriter = ordered.find((stage) => stage.id === 'review_source_prewrite');
       const developer = ordered[develop];
 
-      const isReadOnlyPrewriter = (stage: WorkflowStage): boolean => {
-        const sourcePlanner = stage.assignments.find((assignment) => assignment.role === 'source-planner');
-        const securityPrewriter = stage.assignments.find((assignment) => assignment.role === 'security-prewriter');
-        const stageRiskFlags = stage.risk_flags ?? [];
-        const securityRiskFlags = securityPrewriter?.risk_flags ?? [];
-
-        return [
-          stage.kind === 'validate',
-          stage.mode === 'parallel',
-          stage.id === 'review_source_prewrite',
-          stage.required_after.length === 1 && stage.required_after[0] === 'synthesize_task',
-          stageRiskFlags.length === 0,
-          stage.assignments.length === 2,
-          stage.assignments[0]?.role === 'source-planner' && stage.assignments[1]?.role === 'security-prewriter',
-          sourcePlanner?.profile === 'architect' && !sourcePlanner.risk_flags?.length,
-          securityPrewriter?.profile === 'reviewer-security',
-          securityRiskFlags.length === SECURITY_RISK_FLAGS.length &&
-            SECURITY_RISK_FLAGS.every((risk) => securityRiskFlags.includes(risk)),
-          stage.consumes.length === 1 && stage.consumes[0] === 'DevelopmentTaskPacket/v1',
-          stage.produces.length === 1 && stage.produces[0] === 'LifecyclePreparationObservation/v1',
-          config.agents.profiles.architect?.mutation_scope === 'none',
-          config.agents.profiles.architect?.tools_policy === 'read_only',
-          config.agents.profiles['reviewer-security']?.mutation_scope === 'none',
-          Boolean(developer?.required_after.length === 1 && developer.required_after[0] === stage.id),
-        ].every(Boolean);
-      };
-
       const preDevelopmentValidators = ordered.filter((stage, index) => index < develop && stage.kind === 'validate');
 
       const postWriteValidate = ordered.findIndex(
@@ -1321,7 +1348,7 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
       const preDevelopmentValidatorsValid = configuredPrewriter
         ? preDevelopmentValidators.length === 1 &&
           preDevelopmentValidators[0] === configuredPrewriter &&
-          isReadOnlyPrewriter(configuredPrewriter)
+          isReadOnlySourcePrewriter(config.agents.profiles, configuredPrewriter, developer)
         : preDevelopmentValidators.length === 0;
 
       assertCondition(

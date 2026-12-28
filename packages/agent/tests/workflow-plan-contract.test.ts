@@ -159,6 +159,32 @@ test('compiler retains configured topology and exact assignment associations whi
   expect(Object.isFrozen(ordinary.waves[0]?.[0]?.assignments)).toBe(true);
 });
 
+test('prewriter requires all security risks regardless of their order', () => {
+  const name = 'implementation_new';
+  const workflow = config.workflows[name]!;
+
+  const load = (flags: string[]) =>
+    loadWorkflow(name, {
+      ...workflow,
+      stages: workflow.stages.map((stage) =>
+        stage.id === 'review_source_prewrite'
+          ? {
+              ...stage,
+              assignments: stage.assignments.map((assignment) =>
+                assignment.role === 'security-prewriter' ? { ...assignment, risk_flags: flags } : assignment,
+              ),
+            }
+          : stage,
+      ),
+    });
+
+  const reordered = load(['high', 'migration', 'data_loss', 'security']);
+  const plan = compileDevelopmentWorkflow(reordered, 'default-development', name, ['migration']);
+  const prewriter = plan.waves.flat().find((stage) => stage.id === 'review_source_prewrite');
+  expect(prewriter?.assignments.map(({ role }) => role)).toEqual(['source-planner', 'security-prewriter']);
+  expect(() => load(['high', 'data_loss', 'security'])).toThrow(/permits only the exact configured read-only/);
+});
+
 test('high lifecycle risk enables the configured read-only security prewriter without changing input flags', () => {
   const flags: string[] = [];
   const low = compileDevelopmentWorkflow(config, 'default-development', 'implementation_new', flags, 'low');

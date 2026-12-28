@@ -76,6 +76,7 @@ export {
 
 export {
   candidateIsolationGap,
+  isReadOnlySourcePrewriter,
   PATH_PROFILE_KEYS,
   type PathProfileKey,
   type RepositoryMode,

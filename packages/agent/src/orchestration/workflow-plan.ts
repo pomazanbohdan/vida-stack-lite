@@ -1,5 +1,6 @@
 import {
   assertLoadedRuntimeConfig,
+  isReadOnlySourcePrewriter,
   type AgentRuntimeConfig,
   type WorkflowDefinition,
   type WorkflowStage,
@@ -130,42 +131,16 @@ function configuredReadOnlySourcePrewriter(
   team: NonNullable<AgentRuntimeConfig['teams'][string]>,
   workflowId: string,
   workflow: WorkflowDefinition,
+  stage: WorkflowStage,
 ): boolean {
-  if (!sourceWritingWorkflowIds.has(workflowId)) return false;
-  const stage = workflow.stages.find((value) => value.id === sourcePrewriterId);
-  const sourcePlanner = stage?.assignments.find((assignment) => assignment.role === 'source-planner');
-  const securityPrewriter = stage?.assignments.find((assignment) => assignment.role === 'security-prewriter');
-  const developerStages = workflow.stages.filter((value) => value.kind === 'develop');
-  const stageRiskFlags = stage?.risk_flags ?? [];
-  const securityRiskFlags = securityPrewriter?.risk_flags ?? [];
+  const developers = workflow.stages.filter((value) => value.kind === 'develop');
 
-  return Boolean(
-    stage &&
-    stage.kind === 'validate' &&
-    stage.mode === 'parallel' &&
-    stage.required_after.length === 1 &&
-    stage.required_after[0] === 'synthesize_task' &&
-    stageRiskFlags.length === 0 &&
-    stage.assignments.length === 2 &&
-    stage.assignments[0]?.role === 'source-planner' &&
-    stage.assignments[1]?.role === 'security-prewriter' &&
-    sourcePlanner?.profile === 'architect' &&
-    !sourcePlanner.risk_flags?.length &&
-    securityPrewriter?.profile === 'reviewer-security' &&
-    securityRiskFlags.length === SECURITY_RISK_FLAGS.length &&
-    SECURITY_RISK_FLAGS.every((risk) => securityRiskFlags.includes(risk)) &&
-    stage.consumes.length === 1 &&
-    stage.consumes[0] === 'DevelopmentTaskPacket/v1' &&
-    stage.produces.length === 1 &&
-    stage.produces[0] === 'LifecyclePreparationObservation/v1' &&
+  return (
+    sourceWritingWorkflowIds.has(workflowId) &&
     team.roles['source-planner'] === 'architect' &&
     team.roles['security-prewriter'] === 'reviewer-security' &&
-    config.agents.profiles.architect?.mutation_scope === 'none' &&
-    config.agents.profiles.architect?.tools_policy === 'read_only' &&
-    config.agents.profiles['reviewer-security']?.mutation_scope === 'none' &&
-    developerStages.length === 1 &&
-    developerStages[0]!.required_after.length === 1 &&
-    developerStages[0]!.required_after[0] === sourcePrewriterId,
+    developers.length === 1 &&
+    isReadOnlySourcePrewriter(config.agents.profiles, stage, developers[0])
   );
 }
 
@@ -185,9 +160,9 @@ export function compileDevelopmentWorkflow(
     stage.assignments.forEach((assignment) => configuredProfileMatches(team!, teamId, workflowId, stage, assignment)),
   );
   const configuredPrewriterStage = workflow!.stages.find((stage) => stage.id === sourcePrewriterId);
-  const sourcePrewriterConfigured = configuredReadOnlySourcePrewriter(config, team!, workflowId, workflow!);
   assert(
-    !configuredPrewriterStage || sourcePrewriterConfigured,
+    !configuredPrewriterStage ||
+      configuredReadOnlySourcePrewriter(config, team!, workflowId, workflow!, configuredPrewriterStage),
     'workflow ' + workflowId + ' has a malformed configured read-only source planner/security prewriter stage',
   );
   const effectiveRiskFlags = effectiveWorkflowRiskFlags(riskFlags, lifecycleRisk);
