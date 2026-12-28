@@ -284,10 +284,13 @@ test('staged capture counts each passed case once and requires the reused case a
     'tests/automatic-work-correction.test.ts',
     'tests/bun/historical-corrective-rebind.test.ts',
     'tests/bun/persistent-session-handoff.test.ts',
+    'tests/run-entrypoint-mutation.test.ts',
   ]) {
     expect(isolatedTaskSuite(path.resolve(selected))).toBe(selected);
+    expect(taskShardJobs('packages/agent/' + selected, '1')).toBe(1);
     expect(taskShardJobs('packages/agent/' + selected, '8')).toBe(3);
     const units = parallelPlan([selected], readShardPlan());
+    expect(taskUnits(path.resolve(import.meta.dirname, '..'), selected)).toEqual(units);
     expect(units.length).toBeGreaterThan(1);
     expect(units.every((unit) => unit.pattern && unit.phase === 'pool')).toBe(true);
   }

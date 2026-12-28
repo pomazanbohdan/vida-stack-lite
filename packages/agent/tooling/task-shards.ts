@@ -21,6 +21,7 @@ const stagedSuites = [
   'tests/automatic-work-correction.test.ts',
   'tests/bun/historical-corrective-rebind.test.ts',
   'tests/bun/persistent-session-handoff.test.ts',
+  'tests/run-entrypoint-mutation.test.ts',
 ];
 
 export function isolatedTaskSuite(absolute: string | undefined): string {
