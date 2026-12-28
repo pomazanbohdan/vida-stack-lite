@@ -18,6 +18,8 @@ import {
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import { writeControlledRuntimeInitializationReceipt } from './controlled-runtime-initialization-fixture.ts';
 import {
+  actionAt,
+  observed,
   sessionResources,
   store,
   selection,
@@ -211,20 +213,54 @@ const checkCurrentRows = async () => {
   sessionResources.scratch = await mkdtemp(path.join(tmpdir(), 'session-state-'));
   const active = store();
   const prepared = active.prepare(selection('research', 'information_research'), context);
-  const old = { ...prepared.state, schema: 'PersistentSessionHandoffState/v0' };
+  const issued = active.issueWave(context.work_id, context.attempt, prepared.version).snapshot;
+  const { state } = issued;
+
+  const reports = state.issuances.map((item, index) => ({
+    ...item,
+    report: observed(issued, actionAt(issued, index), item.issue_id),
+  }));
+
+  expect(reports.length).toBeGreaterThan(2);
   const tamper = openHostStateDatabase(scratchPath(), 'host.sqlite', workspaceId);
 
   try {
-    tamper
-      .query(
-        'UPDATE agent_host_session_handoff SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=?',
-      )
-      .run(canonicalJson(old), canonicalJsonDigest(old), workspaceId, context.work_id, context.attempt);
+    const write = (value: Omit<typeof state, 'schema'> & { schema: string }) => {
+      tamper
+        .query(
+          'UPDATE agent_host_session_handoff SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=?',
+        )
+        .run(canonicalJson(value), canonicalJsonDigest(value), workspaceId, context.work_id, context.attempt);
+    };
+
+    const resume = () => active.resume(context.work_id, context.attempt);
+
+    write({ ...state, schema: 'PersistentSessionHandoffState/v0' });
+    expect(resume).toThrow(/schema is invalid/);
+    const [first, second, ...others] = state.issuances;
+
+    if (!first || !second) throw new Error('Expected two issued actions');
+    write({ ...state, issuances: [first, { ...second, operator_run_id: 'other-run' }, ...others] });
+    expect(resume).toThrow(/different operators/);
+    write({ ...state, issuances: [first, { ...second, issue_id: first.issue_id }, ...others] });
+    expect(resume).toThrow(/duplicates/);
+    write({ ...state, issuances: reports });
+    expect(resume).toThrow(/completed wave/);
+
+    const replay = reports.map((entry, index) => ({
+      ...entry,
+      report: observed(issued, actionAt(issued, index), entry.issue_id, { toolCallRef: 'same-invocation' }),
+    }));
+
+    write({ ...state, issuances: [...replay.slice(0, 2), ...state.issuances.slice(2)] });
+    expect(resume).toThrow(/tool call reference/);
+    write({ ...state, issuances: [reports[0]!, ...state.issuances.slice(1)] });
+    expect(resume()?.resume_status).toBe('issued_outcome_uncertain');
+    write(state);
+    expect(resume()).toEqual(issued);
   } finally {
     closeWorkspaceDatabaseWithAdmission(tamper);
   }
-
-  expect(() => active.resume(context.work_id, context.attempt)).toThrow(/schema is invalid/);
 };
 
 export { checkPropagateFailure, checkDenyDrift, checkInsertWinner, checkLedgerDrift, checkCurrentRows };

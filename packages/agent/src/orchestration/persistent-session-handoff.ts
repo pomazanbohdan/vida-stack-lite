@@ -56,6 +56,7 @@ import {
   validateSessionAgentOutcome,
   validateSessionWorkflowHandoffFromConfig,
   sessionReportsCanShareInvocation,
+  type SessionAgentAction,
   type SessionAgentOutcome,
   type SessionHandoffContext,
   type SessionWorkflowHandoff,
@@ -127,19 +128,16 @@ export interface PersistentSessionSnapshot {
   readonly resume_status: 'ready' | 'issued_outcome_uncertain' | 'blocked' | 'all_reports_collected';
 }
 
-function parsePolicyWorkItem(value: unknown) {
-  return workflowWorkItemSchema
-    .extend({
-      id: z.string(),
-      provider: z.string(),
-      provider_type: z.string(),
-      project_id: z.string(),
-      risk_flags: z.array(z.string()),
-      labels: z.array(z.string()),
-    })
-    .passthrough()
-    .safeParse(value);
-}
+const policyWorkItemSchema = workflowWorkItemSchema
+  .extend({
+    id: z.string(),
+    provider: z.string(),
+    provider_type: z.string(),
+    project_id: z.string(),
+    risk_flags: z.array(z.string()),
+    labels: z.array(z.string()),
+  })
+  .passthrough();
 
 function hasNodeErrorCode(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
@@ -215,13 +213,47 @@ const preparationKinds = new Set([
   'documentation_validation',
 ]);
 
-type PolicyWorkItem = Extract<ReturnType<typeof parsePolicyWorkItem>, { success: true }>['data'];
+type PolicyWorkItem = z.infer<typeof policyWorkItemSchema>;
+
+type PolicyWork = NonNullable<AdmittedDevelopmentPacketInput['host']['work']>;
+
+function boundPolicyWorkItem(
+  admitted: ReturnType<typeof readAdmittedSessionExecutionContext>,
+  work: PolicyWork,
+  message: string,
+) {
+  const parsed = policyWorkItemSchema.safeParse(admitted.workItem);
+  requireState(
+    parsed.success &&
+      parsed.data.id === work.binding.lifecycle_work_id &&
+      canonicalJsonDigest(admitted.workItem) === work.binding.work_item_digest,
+    message,
+  );
+
+  return parsed.data;
+}
+
+function currentSourceAuthorization(repositoryRoot: string, work: PolicyWork, message: string) {
+  const references = work.lifecycle.references.filter(isCurrentLocalSourceAuthorizationReference);
+  requireState(references.length === 1, message);
+  const reference = references[0]!;
+
+  return { reference, authorization: readLocalSourceWriteAuthorization(repositoryRoot, reference.path) };
+}
+
+function policyContinuation(store: HostStateStore, identity: WorkIdentity, attempt: number) {
+  const continuation = sourcePreflightContinuation(store, identity, attempt);
+  const successorReceipt = store.readHistoricalCorrectiveSuccessor(identity, attempt);
+  requireState(!(successorReceipt && continuation), 'multiple Host Source continuation records are ambiguous');
+
+  return { continuation, successorReceipt };
+}
 
 function capturePolicyEvidence(
   input: Pick<AdmittedDevelopmentPacketInput, 'repositoryRoot' | 'config' | 'host' | 'sourceStore' | 'ledger'> & {
     readonly workItem: PolicyWorkItem;
   },
-  work: NonNullable<AdmittedDevelopmentPacketInput['host']['work']>,
+  work: PolicyWork,
   access: ReturnType<typeof requireSafeRepositoryAccess>,
   label: string,
 ) {
@@ -307,6 +339,25 @@ function samePolicyArtifacts(current: PolicyEvidence, initial: PolicyEvidence, k
   );
 }
 
+function sourcePolicyOwner(work: PolicyWork | null, request: WorkflowAttemptApprovalRequest) {
+  if (
+    !work ||
+    work.binding.lifecycle_work_id !== request.identity.work_id ||
+    work.binding.repository_id !== request.identity.repository_id ||
+    canonicalJsonDigest(work.binding.project_ids) !== canonicalJsonDigest(request.identity.project_ids) ||
+    canonicalJsonDigest(work.binding.integrations_digest) !==
+      canonicalJsonDigest(request.identity.integrations_digest) ||
+    request.config_digest !== work.binding.config_digest ||
+    request.workflow_id !== work.binding.workflow_id
+  )
+    throw new Error('Source preflight Host identity or workflow differs from the current Work');
+  const projectId = work.binding.project_ids.length === 1 ? work.binding.project_ids[0]! : null;
+
+  if (!projectId) throw new Error('Source preflight requires the admitted single-project session');
+
+  return { work, projectId };
+}
+
 function sourceWritePreflightResolver(
   repositoryRoot: string,
   getStore: () => HostStateStore,
@@ -318,23 +369,9 @@ function sourceWritePreflightResolver(
   const readEvidence = (request: WorkflowAttemptApprovalRequest) => {
     const store = getStore(),
       workId = request.identity.work_id,
-      hostSnapshot = store.readHostStateSnapshot(request.identity),
-      work = hostSnapshot.work;
+      hostSnapshot = store.readHostStateSnapshot(request.identity);
 
-    if (
-      !work ||
-      work.binding.lifecycle_work_id !== workId ||
-      work.binding.repository_id !== request.identity.repository_id ||
-      canonicalJsonDigest(work.binding.project_ids) !== canonicalJsonDigest(request.identity.project_ids) ||
-      canonicalJsonDigest(work.binding.integrations_digest) !==
-        canonicalJsonDigest(request.identity.integrations_digest) ||
-      request.config_digest !== work.binding.config_digest ||
-      request.workflow_id !== work.binding.workflow_id
-    )
-      throw new Error('Source preflight Host identity or workflow differs from the current Work');
-    const projectId = work.binding.project_ids.length === 1 ? work.binding.project_ids[0]! : null;
-
-    if (!projectId) throw new Error('Source preflight requires the admitted single-project session');
+    const { work, projectId } = sourcePolicyOwner(hostSnapshot.work, request);
     const admitted = readAdmittedSessionExecutionContext(repositoryRoot, store, projectId, workId);
 
     if (canonicalJsonDigest(admitted.identity) !== canonicalJsonDigest(request.identity))
@@ -355,16 +392,7 @@ function sourceWritePreflightResolver(
     // current corrective authority. Preserve those checks without another read.
 
     const access = requireSafeRepositoryAccess(repositoryRoot);
-    const admittedWorkItem = parsePolicyWorkItem(admitted.workItem);
-    const workItem = admittedWorkItem.success ? admittedWorkItem.data : null;
-
-    if (
-      !workItem ||
-      workItem.schema !== 'WorkItem/v1' ||
-      workItem.id !== workId ||
-      canonicalJsonDigest(admitted.workItem) !== work.binding.work_item_digest
-    )
-      throw new Error('Source preflight admitted work item differs from Host');
+    const workItem = boundPolicyWorkItem(admitted, work, 'Source preflight admitted work item differs from Host');
 
     const { taskPacket, planningJournal, scopeBytes, acceptanceBytes, preparations } = capturePolicyEvidence(
       { repositoryRoot, config, host: hostSnapshot, sourceStore: store, ledger: journal, workItem },
@@ -373,15 +401,13 @@ function sourceWritePreflightResolver(
       'source preflight lifecycle preparation',
     );
 
-    const localAuthorizations = work.lifecycle.references.filter((reference) =>
-      isCurrentLocalSourceAuthorizationReference(reference),
+    const { reference, authorization: localAuthorization } = currentSourceAuthorization(
+      repositoryRoot,
+      work,
+      'Source preflight requires one current local scoped human authorization',
     );
 
-    if (localAuthorizations.length !== 1)
-      throw new Error('Source preflight requires one current local scoped human authorization');
-    const localAuthorization = readLocalSourceWriteAuthorization(repositoryRoot, localAuthorizations[0]!.path);
-
-    if (localAuthorization.sha256 !== localAuthorizations[0]!.sha256)
+    if (localAuthorization.sha256 !== reference.sha256)
       throw new Error('Source preflight local human authorization changed');
 
     const stage = config.workflows[request.workflow_id]?.stages.find((candidate) => candidate.id === request.stage_id),
@@ -389,10 +415,7 @@ function sourceWritePreflightResolver(
 
     if (!assignment) throw new Error('Source preflight Host assignment is not configured');
 
-    const continuation = sourcePreflightContinuation(store, request.identity, journal.state.attempt),
-      successorReceipt = store.readHistoricalCorrectiveSuccessor(request.identity, journal.state.attempt);
-
-    requireState(!(successorReceipt && continuation), 'multiple Host Source continuation records are ambiguous');
+    const { continuation, successorReceipt } = policyContinuation(store, request.identity, journal.state.attempt);
 
     const stable = {
       hostSnapshot,
@@ -538,15 +561,7 @@ function taskSourceMutationPolicyResolver(
     );
 
     const access = requireSafeRepositoryAccess(repositoryRoot);
-    const admittedWorkItem = parsePolicyWorkItem(admitted.workItem);
-    const workItem = admittedWorkItem.success ? admittedWorkItem.data : null;
-
-    requireState(
-      workItem?.schema === 'WorkItem/v1' &&
-        workItem.id === request.work_id &&
-        canonicalJsonDigest(admitted.workItem) === work.binding.work_item_digest,
-      'task-source policy work item differs from Host',
-    );
+    const workItem = boundPolicyWorkItem(admitted, work, 'task-source policy work item differs from Host');
 
     const { taskPacket, planningJournal, scopeBytes, acceptanceBytes, preparations } = capturePolicyEvidence(
       { repositoryRoot, config, host: hostSnapshot, sourceStore: store, ledger: journal, workItem },
@@ -555,18 +570,13 @@ function taskSourceMutationPolicyResolver(
       'task-source policy preparation',
     );
 
-    const authorizationReferences = work.lifecycle.references.filter((reference) =>
-      isCurrentLocalSourceAuthorizationReference(reference),
-    );
-
-    requireState(
-      authorizationReferences.length === 1,
+    const { reference: sourceAuthorizationReference, authorization: sourceAuthorization } = currentSourceAuthorization(
+      repositoryRoot,
+      work,
       'task-source policy requires one current scoped Source authorization',
     );
 
-    const sourceAuthorizationReference = authorizationReferences[0]!,
-      sourceAuthorization = readLocalSourceWriteAuthorization(repositoryRoot, sourceAuthorizationReference.path),
-      stageId = sourceAuthorization.authorization.stage_ids[0],
+    const stageId = sourceAuthorization.authorization.stage_ids[0],
       stage = config.workflows[work.binding.workflow_id]?.stages.find((candidate) => candidate.id === stageId),
       assignment = stage?.assignments.find(
         (candidate) => config.agents.profiles[candidate.profile]?.mutation_scope === 'repository_source',
@@ -577,10 +587,7 @@ function taskSourceMutationPolicyResolver(
       'task-source policy current Source authorization or assignment is invalid',
     );
 
-    const continuation = sourcePreflightContinuation(store, expectedIdentity, journal.state.attempt),
-      successorReceipt = store.readHistoricalCorrectiveSuccessor(expectedIdentity, journal.state.attempt);
-
-    requireState(!(successorReceipt && continuation), 'multiple Host Source continuation records are ambiguous');
+    const { continuation, successorReceipt } = policyContinuation(store, expectedIdentity, journal.state.attempt);
 
     return {
       hostSnapshot,
@@ -790,6 +797,71 @@ export function openConfiguredSessionHandoffStore(repositoryRoot: string): Persi
   }
 }
 
+interface Invocation {
+  action: SessionAgentAction;
+  outcome: SessionAgentOutcome;
+  operator: string;
+}
+
+function invocationRecorder(config: AgentRuntimeConfig, handoff: SessionWorkflowHandoff) {
+  const historical = new Set(handoff.outcomes.map((item) => item.session_result.tool_call_ref));
+  const current = new Map<string, Invocation | null>();
+
+  return (entry: Invocation) => {
+    const ref = entry.outcome.session_result.tool_call_ref;
+    const prior = current.get(ref);
+    requireState(
+      !historical.has(ref) &&
+        (prior === undefined ||
+          (prior !== null &&
+            prior.operator === entry.operator &&
+            sessionReportsCanShareInvocation(
+              config,
+              handoff.workflow_id,
+              prior.action,
+              prior.outcome,
+              entry.action,
+              entry.outcome,
+            ))),
+      'session tool call reference was replayed outside an allowed configured slot batch',
+    );
+    current.set(ref, prior === undefined ? entry : null);
+  };
+}
+
+function checkedWaveReports(
+  config: AgentRuntimeConfig,
+  handoff: SessionWorkflowHandoff,
+  issuances: readonly Issuance[],
+) {
+  const actions = new Map(handoff.actions.map((action) => [action.action_id, action]));
+  const issues = new Set<string>();
+  const reports = new Map<string, SessionAgentOutcome>();
+  const record = invocationRecorder(config, handoff);
+  let pendingOperator: string | undefined;
+
+  for (const item of issuances) {
+    const action = actions.get(item.action_id);
+    requireState(action !== undefined, 'session issuance fields or action are invalid');
+    requireState(!issues.has(item.issue_id), 'session issuance identities contain duplicates');
+    actions.delete(item.action_id);
+    issues.add(item.issue_id);
+
+    if (item.report === null) {
+      pendingOperator ??= item.operator_run_id;
+      requireState(item.operator_run_id === pendingOperator, 'open session issuances belong to different operators');
+      continue;
+    }
+
+    requireState(item.report.session_result?.issue_id === item.issue_id, 'session issuance report id differs');
+    validateSessionAgentOutcome(handoff, action, item.report);
+    record({ action, outcome: item.report, operator: item.operator_run_id });
+    reports.set(item.action_id, item.report);
+  }
+
+  return reports;
+}
+
 /** Current-v1 advisory state; the caller must observe collaboration-tool results itself. */
 export class PersistentSessionHandoffStore {
   readonly #database: Database;
@@ -856,16 +928,8 @@ export class PersistentSessionHandoffStore {
     const state = decoded.value;
     requireState(validSessionState(state), 'session state current-v1 schema is invalid');
     requireState(
-      state.schema === 'PersistentSessionHandoffState/v1' &&
-        state.workspace_id === this.#workspaceId &&
-        state.work_id === workId &&
-        state.attempt === attempt,
+      state.workspace_id === this.#workspaceId && state.work_id === workId && state.attempt === attempt,
       'session state identity or schema is invalid',
-    );
-    requireState(
-      JSON.stringify(Object.keys(state).sort()) ===
-        JSON.stringify(['schema', 'workspace_id', 'work_id', 'attempt', 'handoff', 'issuances'].sort()),
-      'session state fields are invalid',
     );
     requireState(
       isStringValue(row.digest) &&
@@ -884,32 +948,11 @@ export class PersistentSessionHandoffStore {
       state.handoff.context.work_id === workId && state.handoff.context.attempt === attempt,
       'session handoff context differs from state key',
     );
+    const reports = checkedWaveReports(this.#config, state.handoff, state.issuances);
     requireState(
-      state.issuances.every(
-        (item) =>
-          item &&
-          isStringValue(item.action_id) &&
-          isStringValue(item.issue_id) &&
-          isStringValue(item.operator_run_id) &&
-          Object.keys(item).sort().join(',') === 'action_id,issue_id,operator_run_id,report' &&
-          state.handoff.actions.some((action) => action.action_id === item.action_id),
-      ),
-      'session issuance fields or action are invalid',
+      reports.size === 0 || reports.size < state.handoff.actions.length,
+      'session completed wave was not advanced',
     );
-    requireState(
-      new Set(state.issuances.map((item) => item.action_id)).size === state.issuances.length &&
-        new Set(state.issuances.map((item) => item.issue_id)).size === state.issuances.length,
-      'session issuance identities contain duplicates',
-    );
-
-    for (const item of state.issuances.filter((entry) => entry.report !== null)) {
-      requireState(item.report?.session_result?.issue_id === item.issue_id, 'session issuance report id differs');
-      validateSessionAgentOutcome(
-        state.handoff,
-        state.handoff.actions.find((action) => action.action_id === item.action_id)!,
-        item.report!,
-      );
-    }
 
     return freezeJsonValue({
       version: { revision: row.revision, digest: row.digest },
@@ -997,7 +1040,6 @@ export class PersistentSessionHandoffStore {
 
     return this.#database
       .transaction(() => {
-        this.#assertFreshConfig();
         const current = this.#read(workId, attempt);
         requireState(
           current !== null &&
@@ -1100,52 +1142,13 @@ export class PersistentSessionHandoffStore {
         issuance !== undefined && issuance.report === null && issuance.issue_id === outcome.session_result?.issue_id,
         'session report has no matching open issuance',
       );
-      const action = state.handoff.actions.find((item) => item.action_id === outcome.action_id);
-      requireState(action !== undefined, 'session report action is not in the current wave');
-      validateSessionAgentOutcome(state.handoff, action, outcome);
+      const issuances = state.issuances.map((item) => (item === issuance ? { ...item, report: outcome } : item));
 
-      const historicalRef = state.handoff.outcomes.some(
-        (item) => item.session_result.tool_call_ref === outcome.session_result.tool_call_ref,
-      );
+      const byAction = checkedWaveReports(this.#config, state.handoff, issuances);
 
-      const priorBatchReports = state.issuances.flatMap((entry) =>
-        entry.report?.session_result.tool_call_ref === outcome.session_result.tool_call_ref ? [entry.report] : [],
-      );
+      if (byAction.size < state.handoff.actions.length) return { ...state, issuances };
 
-      const priorBatchEntry = state.issuances.find(
-        (entry) => entry.report?.session_result.tool_call_ref === outcome.session_result.tool_call_ref,
-      );
-
-      const priorBatchAction =
-        priorBatchEntry && state.handoff.actions.find((candidate) => candidate.action_id === priorBatchEntry.action_id);
-
-      requireState(
-        !historicalRef &&
-          (priorBatchReports.length === 0 ||
-            (priorBatchReports.length === 1 &&
-              priorBatchEntry?.operator_run_id === issuance.operator_run_id &&
-              priorBatchAction !== undefined &&
-              sessionReportsCanShareInvocation(
-                this.#config,
-                state.handoff.workflow_id,
-                priorBatchAction,
-                priorBatchEntry.report!,
-                action,
-                outcome,
-              ))),
-        'session tool call reference was replayed outside an allowed configured slot batch',
-      );
-
-      const issuances = state.issuances.map((item) =>
-        item.action_id === outcome.action_id ? { ...item, report: outcome } : item,
-      );
-
-      if (issuances.length < state.handoff.actions.length || issuances.some((item) => item.report === null))
-        return { ...state, issuances };
-
-      const reports = state.handoff.actions.map(
-        (item) => issuances.find((entry) => entry.action_id === item.action_id)!.report!,
-      );
+      const reports = state.handoff.actions.map((item) => byAction.get(item.action_id)!);
 
       const handoff = advanceSessionWorkflowHandoffFromConfig(this.#config, state.handoff, reports);
 
