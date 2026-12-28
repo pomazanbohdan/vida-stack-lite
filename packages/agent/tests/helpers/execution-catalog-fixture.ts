@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { parseRuntimeConfigDocument } from '../../src/config/runtime-config.ts';
+import type { ValidatedRoutingInput } from '../../src/config/execution-routing.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import {
   canonicalJsonDigest,
   isPlainRecord,
   type CanonicalJsonValue,
 } from '../../src/contracts/canonical-json-core.ts';
-import type { CatalogKind, CatalogOrigin } from '../../src/config/execution-catalog.ts';
+import type { CatalogKind, CatalogOrigin, ExecutionCatalog } from '../../src/config/execution-catalog.ts';
 
 const catalogOrigins: readonly CatalogOrigin[] = ['package', 'custom'];
 const componentKinds: readonly CatalogKind[] = ['roles', 'profiles', 'tasks', 'teams', 'workflows'];
@@ -64,9 +68,10 @@ interface RouteDefinition {
   teams_by_level: Record<string, string>;
   default_level: string;
   completion_profile: string;
+  delivery_target?: string;
 }
 
-export interface ProductRouteRules {
+interface ProductRouteRules {
   default_route?: string;
   by_kind?: Record<string, string>;
 }
@@ -271,7 +276,7 @@ export function route(): RouteDefinition {
   };
 }
 
-export function buildCatalog(runtime: CanonicalJsonValue): CatalogInput {
+function buildCatalog(runtime: CanonicalJsonValue): CatalogInput {
   const components: CatalogInput['components'] = {
     package: {
       roles: component('package', 'roles', { developer: role() }),
@@ -358,4 +363,64 @@ export function refreshDigests(input: CatalogInput): void {
   pinDocument(pins.enablement, '.vida/catalog/enabled.yaml', input.enabled);
   pinDocument(pins.routing, '.vida/routing.yaml', input.routing);
   input.file_digests['.vida/project.yaml'] = canonicalJsonDigest(input.project);
+}
+
+// Parse the repository config once and isolate each case, including nested pins and proofs.
+let seed: CatalogInput | undefined;
+
+export function makeInput(): CatalogInput {
+  if (!seed) {
+    const raw = readFileSync(new URL('../../../../agent-runtime.config.v1.yaml', import.meta.url), 'utf8');
+    seed = buildCatalog(parseRuntimeConfigDocument(raw));
+  }
+
+  return structuredClone(seed);
+}
+
+export function projectIds(project: CatalogInput['project'] | ExecutionCatalog['project']): string[] {
+  if (!isPlainRecord(project)) throw new Error('Expected project manifest.');
+  const rows = project.projects;
+
+  if (!Array.isArray(rows)) throw new Error('project manifest projects must be an array.');
+
+  return rows.map((item, index: number) => {
+    if (!isPlainRecord(item)) throw new Error('Expected project manifest product ' + index);
+    const id = item.project_id ?? item.id;
+
+    if (!isStringValue(id)) throw new Error('project manifest product ' + index + ' lacks a string id.');
+
+    return id;
+  });
+}
+
+export function routeInput(
+  catalog: ExecutionCatalog,
+  projectId = projectIds(catalog.project)[0]!,
+): ValidatedRoutingInput {
+  return { work_id: 'work-1', attempt: 1, canonical_kind: 'task', project_ids: [projectId], catalog };
+}
+
+export function assignRoute(input: CatalogInput, id: string, definition = route()): void {
+  input.routing.routes[id] = definition;
+}
+
+export function setProjectRoute(input: CatalogInput, projectId: string, rule: ProductRouteRules): void {
+  input.routing.products ??= {};
+  input.routing.products[projectId] = rule;
+}
+
+export function productPair(input: CatalogInput) {
+  if (input.project.projects.length < 2) {
+    const extra = structuredClone(input.project.projects[0]!);
+
+    if ('project_id' in extra) extra.project_id = 'catalog-extra';
+    else extra.id = 'catalog-extra';
+    input.project.projects.push(extra);
+  }
+
+  const [first, second] = projectIds(input.project);
+
+  if (!first || !second) throw new Error('Expected two catalog products.');
+
+  return [first, second] as const;
 }

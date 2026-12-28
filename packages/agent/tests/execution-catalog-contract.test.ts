@@ -3,74 +3,32 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/canonical-json-core.ts';
-import { parseRuntimeConfigDocument } from '../src/config/runtime-config.ts';
 import {
-  buildCatalog,
+  assignRoute,
+  makeInput,
+  productPair,
+  projectIds,
+  routeInput,
+  setProjectRoute,
   refreshDigests,
   role,
   route,
   type CatalogInput,
   type FilePin,
-  type ProductRouteRules,
 } from './helpers/execution-catalog-fixture.ts';
 import { parseExecutionCatalog, type CatalogKind } from '../src/config/execution-catalog.ts';
-import { resolveExecutionRoute, type ValidatedRoutingInput } from '../src/config/execution-routing.ts';
+import { resolveExecutionRoute } from '../src/config/execution-routing.ts';
 import { deriveWorkflowObligations } from '../src/orchestration/workflow-obligations.ts';
 import { sdkCompatibilityManifest } from '../tooling/pack-sdk.ts';
 import { standaloneBuildInputInventory } from '../tooling/maintained-source-inventory.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const levels = ['compact', 'standard', 'extended'];
-
-// Parse the repository config once and isolate each case, including nested pins and proofs.
-let seed: CatalogInput | undefined;
-
-function makeInput(): CatalogInput {
-  if (!seed) {
-    const raw = readFileSync(new URL('../../../agent-runtime.config.v1.yaml', import.meta.url), 'utf8');
-    seed = buildCatalog(parseRuntimeConfigDocument(raw));
-  }
-
-  return structuredClone(seed);
-}
-
-function projectIds(project: CatalogInput['project'] | ReturnType<typeof parseExecutionCatalog>['project']): string[] {
-  if (!isPlainRecord(project)) throw new Error('Expected project manifest.');
-  const rows = project.projects;
-
-  if (!Array.isArray(rows)) throw new Error('project manifest projects must be an array.');
-
-  return rows.map((item, index: number) => {
-    if (!isPlainRecord(item)) throw new Error('Expected project manifest product ' + index);
-    const id = item.project_id ?? item.id;
-
-    if (!isStringValue(id)) throw new Error('project manifest product ' + index + ' lacks a string id.');
-
-    return id;
-  });
-}
 
 function parsed(input?: CatalogInput) {
   if (input) refreshDigests(input);
 
   return parseExecutionCatalog(input ?? makeInput());
-}
-
-function routeInput(
-  catalog: ReturnType<typeof parseExecutionCatalog>,
-  projectId = projectIds(catalog.project)[0]!,
-): ValidatedRoutingInput {
-  return { work_id: 'work-1', attempt: 1, canonical_kind: 'task', project_ids: [projectId], catalog };
-}
-
-function assignRoute(input: CatalogInput, id: string, definition = route()): void {
-  input.routing.routes[id] = definition;
-}
-
-function setProjectRoute(input: CatalogInput, projectId: string, rule: ProductRouteRules): void {
-  input.routing.products ??= {};
-  input.routing.products[projectId] = rule;
 }
 
 test('catalog-t01-parse-all-three-levels', () => {
@@ -86,6 +44,9 @@ test('catalog-t01-parse-all-three-levels', () => {
   }
 
   const incomplete = makeInput();
+  delete incomplete.routing.routes.standard!.teams_by_level.extended;
+  const request = routeInput(parsed(incomplete));
+  expect(() => resolveExecutionRoute({ ...request, requested_level: 'extended' })).toThrow(/no team for/u);
   delete incomplete.routing.routes.standard!.teams_by_level.standard;
   refreshDigests(incomplete);
   expect(() => parseExecutionCatalog(incomplete)).toThrow(/default level/);
@@ -138,6 +99,18 @@ test('catalog-t01-refuse-malformed-model-foreign-identity', () => {
   foreign.project.catalog_provenance.package.roles.foreign = { file_id: 'package-roles', body_digest: 'f'.repeat(64) };
   foreign.file_digests['.vida/project.yaml'] = canonicalJsonDigest(foreign.project);
   expect(() => parseExecutionCatalog(foreign)).toThrow(/foreign identity/);
+  const missingProof = makeInput();
+  delete missingProof.project.catalog_provenance.package.roles.developer;
+  expect(() => parseExecutionCatalog(missingProof)).toThrow(/entry provenance must/u);
+  const stale = makeInput();
+  stale.project.catalog_provenance.package.roles.developer!.body_digest = 'b'.repeat(64);
+  expect(() => parseExecutionCatalog(stale)).toThrow(/does not bind its component and body/u);
+  const unknownBase = makeInput();
+  unknownBase.project.catalog_provenance.package.roles.developer!.derived_from = {
+    ref: 'custom:role/absent',
+    base_body_digest: 'a'.repeat(64),
+  };
+  expect(() => parseExecutionCatalog(unknownBase)).toThrow(/foreign identity/u);
   const derived = makeInput();
   derived.components.custom.roles.entries.forked = role();
   refreshDigests(derived);
@@ -186,11 +159,14 @@ test('catalog-t01-pin-all-12-refs-without-aliases', () => {
   for (const pin of pins) expect(input.file_digests[pin.path]).toBe(pin.sha256);
   expect(parseExecutionCatalog(input).components.custom.roles.entries).toEqual({});
   const alias = makeInput();
-  alias.project.catalog_components.custom.roles.path = alias.project.catalog_components.package.roles.path;
-  refreshDigests(alias);
-  expect(() => parseExecutionCatalog(alias)).toThrow(
-    'Catalog component pin does not bind its canonical file identity and bytes.',
-  );
+  alias.components.custom.roles.meta.file_id = alias.components.package.roles.meta.file_id;
+  expect(() => parsed(alias)).toThrow(/file aliases/u);
+  const swapped = makeInput();
+  swapped.components.custom.roles.kind = 'tasks';
+  expect(() => parsed(swapped)).toThrow(/manifest slot/u);
+  const mismatched = makeInput();
+  mismatched.project.catalog_components.routing.file_id = 'wrong-file';
+  expect(() => parseExecutionCatalog(mismatched)).toThrow(/auxiliary file pin/u);
 });
 
 test('catalog-t01-reject-qualified-namespace-duplicates-shadowing', () => {
@@ -202,6 +178,16 @@ test('catalog-t01-reject-qualified-namespace-duplicates-shadowing', () => {
 
 test('catalog-t01-bind-file-identity-revision-timestamps-to-digest', () => {
   const input = makeInput();
+  const yaml = parseExecutionCatalog({ ...input, routing: JSON.stringify(input.routing) });
+  expect(yaml.input_digest).toBe(parseExecutionCatalog(input).input_digest);
+  const source = makeInput();
+  source.components.package.roles.meta.source!.source_id = 'other-source';
+  expect(() => parsed(source)).toThrow(/provenance source/u);
+  const drift = makeInput();
+  drift.file_digests['.vida/project.yaml'] = 'broken';
+  expect(() => parseExecutionCatalog(drift)).toThrow(/digest is malformed/u);
+  drift.file_digests['.vida/project.yaml'] = 'b'.repeat(64);
+  expect(() => parseExecutionCatalog(drift)).toThrow(/digest does not bind exact document/u);
   input.components.package.roles.meta.revision += 1;
   expect(() => parseExecutionCatalog(input)).toThrow(/digest|pin/);
   const invalidDate = makeInput();
@@ -220,6 +206,18 @@ test('catalog-t01-bind-file-identity-revision-timestamps-to-digest', () => {
 });
 
 test('catalog-t01-strict-manifest-rejects-missing-extra-duplicate-refs', () => {
+  const repeated = makeInput();
+  repeated.project.projects.push(structuredClone(repeated.project.projects[0]!));
+  expect(() => parsed(repeated)).toThrow(/product identities must be unique/u);
+  const extraSwitch = makeInput();
+  extraSwitch.enabled.enabled['custom:role/absent'] = false;
+  expect(() => parsed(extraSwitch)).toThrow(/exactly one switch/u);
+  const foreignKind = makeInput();
+  foreignKind.routing.global.by_kind = { unknown: 'standard' };
+  expect(() => parsed(foreignKind)).toThrow(/unknown work kind/u);
+  const foreignProduct = makeInput();
+  setProjectRoute(foreignProduct, 'absent', { default_route: 'standard' });
+  expect(() => parsed(foreignProduct)).toThrow(/unknown product/u);
   const missing = makeInput();
   const missingPins: Partial<Record<CatalogKind, FilePin>> = missing.project.catalog_components.custom;
   delete missingPins.roles;
@@ -313,8 +311,11 @@ test('catalog-t01-refuse-disabled-or-missing-route-target', () => {
   const request = { ...routeInput(parsed(named)), requested_route_id: 'constructor' };
   expect(resolveExecutionRoute(request).route_id).toBe('constructor');
   const disabled = makeInput();
+  disabled.enabled.enabled['package:team/standard-team'] = false;
+  expect(() => resolveExecutionRoute(routeInput(parsed(disabled)))).toThrow(/Route target is missing, disabled/u);
+  disabled.enabled.enabled['package:team/standard-team'] = true;
   disabled.routing.routes.standard!.enabled = false;
-  expect(() => resolveExecutionRoute(routeInput(parsed(disabled)))).toThrow(/disabled/);
+  expect(() => resolveExecutionRoute(routeInput(parsed(disabled)))).toThrow(/execution route is disabled/u);
   const missing = makeInput();
   missing.routing.global.default_route = 'absent';
   expect(() => resolveExecutionRoute(routeInput(parsed(missing)))).toThrow(/does not exist/);
@@ -322,6 +323,8 @@ test('catalog-t01-refuse-disabled-or-missing-route-target', () => {
 
 test('catalog-t01-resolve-route-as-whole-without-field-merge', () => {
   const input = makeInput();
+  assignRoute(input, 'standard', { ...route(), completion_profile: 'deployment', delivery_target: 'staging' });
+  expect(resolveExecutionRoute(routeInput(parsed(input))).delivery_target).toBe('staging');
   assignRoute(input, 'product-route', { ...route(), completion_profile: 'artifact' });
   input.routing.global = { default_route: 'standard', by_kind: { task: 'standard' } };
   const productId = projectIds(input.project)[0]!;
@@ -342,22 +345,6 @@ test('catalog-t01-refuse-unknown-kind-or-product', () => {
   );
 });
 
-function productPair(input: CatalogInput) {
-  if (input.project.projects.length < 2) {
-    const extra = structuredClone(input.project.projects[0]!);
-
-    if ('project_id' in extra) extra.project_id = 'catalog-extra';
-    else extra.id = 'catalog-extra';
-    input.project.projects.push(extra);
-  }
-
-  const [first, second] = projectIds(input.project);
-
-  if (!first || !second) throw new Error('Expected two catalog products.');
-
-  return [first, second] as const;
-}
-
 test('catalog-t01-refuse-multi-product-route-conflict', () => {
   const input = makeInput();
   const [first, second] = productPair(input);
@@ -370,12 +357,24 @@ test('catalog-t01-refuse-multi-product-route-conflict', () => {
 });
 
 test('catalog-t01-enforce-scope-and-class-checks', () => {
+  const foreign = makeInput();
+  foreign.components.package.roles.entries.developer!.scope = { product_ids: ['absent'] };
+  expect(() => parsed(foreign)).toThrow(/scope names an unknown product/u);
   const outOfScope = makeInput();
   const [first, second] = productPair(outOfScope);
-  outOfScope.components.package.teams.entries['standard-team']!.scope = {
-    product_ids: [second],
-  };
-  expect(() => resolveExecutionRoute(routeInput(parsed(outOfScope), first))).toThrow(/scope/);
+  const team = outOfScope.components.package.teams.entries['standard-team']!;
+  const select = () => resolveExecutionRoute(routeInput(parsed(outOfScope), first));
+  team.allowed_projects = [second];
+  expect(select).toThrow(/not allowed for this product/u);
+  team.allowed_projects = [first];
+  team.allowed_work_kinds = ['other'];
+  expect(select).toThrow(/not allowed for this work kind/u);
+  team.allowed_work_kinds = ['task'];
+  team.level = 'compact';
+  expect(select).toThrow(/does not match the route level/u);
+  team.level = 'standard';
+  team.scope = { product_ids: [second] };
+  expect(select).toThrow(/scope/);
   const badClass = makeInput();
   badClass.components.package.roles.entries.developer!.actor_class = 'analyst';
   expect(() => resolveExecutionRoute(routeInput(parsed(badClass)))).toThrow(/class/);
