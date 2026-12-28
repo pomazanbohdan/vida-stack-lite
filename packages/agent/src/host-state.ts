@@ -14453,10 +14453,8 @@ export class HostStateStore {
   }
 
   /** Consume current TaskSource policy evidence and issue one durable fixed Git action. */
-  async issueTaskSourceBindingOperation(input: {
-    readonly request: TaskSourceBindingRequest;
-    readonly identity: WorkIdentity;
-  }): Promise<Readonly<Record<string, unknown>>> {
+
+  #taskSourceIssueInput(input: { readonly request: TaskSourceBindingRequest; readonly identity: WorkIdentity }) {
     requireState(
       input !== null && isObjectValue(input) && Object.keys(input).sort().join(',') === 'identity,request',
       'task source issue input invalid',
@@ -14477,6 +14475,15 @@ export class HostStateStore {
       'task source request identity differs from the Host identity',
     );
 
+    return { request, identity, repositoryRoot: this.#repositoryRoot };
+  }
+
+  async issueTaskSourceBindingOperation(input: {
+    readonly request: TaskSourceBindingRequest;
+    readonly identity: WorkIdentity;
+  }): Promise<Readonly<Record<string, unknown>>> {
+    const { request, identity, repositoryRoot } = this.#taskSourceIssueInput(input);
+
     const tableExists = (): boolean =>
       Boolean(
         this.#database
@@ -14485,8 +14492,6 @@ export class HostStateStore {
       );
 
     const readAction = (operationId: string) => {
-      if (!tableExists()) return null;
-
       const actionInput = queryWorkspaceRowUnknown(
         this.#database,
         'SELECT operation_id,request_id,revision,digest,' +
@@ -14521,8 +14526,7 @@ export class HostStateStore {
       const pair = validateTaskSourceActionPair(operationRow, actionRow, taskSourceActionPairDiagnostics);
 
       return {
-        action: pair.action,
-        operation: pair.operation,
+        ...pair,
         operationRow,
         state_version: { revision: actionRow.revision, digest: actionRow.digest },
       };
@@ -14546,6 +14550,8 @@ export class HostStateStore {
     const existing = this.#database
       .transaction(() => {
         this.#assertMaintenanceAvailable();
+
+        if (!tableExists()) return null;
         const action = readAction(request.operation_id);
 
         if (!action) return null;
@@ -14564,91 +14570,106 @@ export class HostStateStore {
 
     if (existing) return result('already_issued', existing);
 
+    const matchesHostCas = (work: StateVersion, ledger: StateVersion) =>
+      work.revision === request.expected_host.work.revision &&
+      work.digest === request.expected_host.work.digest &&
+      ledger.revision === request.expected_host.ledger.revision &&
+      ledger.digest === request.expected_host.ledger.digest;
+
+    const checkPreparedJournal = () => {
+      const journalRow = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, request.work_id);
+
+      if (
+        !(
+          journalRow &&
+          journalRow.attempt === request.expected_host.journal.attempt &&
+          journalRow.revision === request.expected_host.journal.version.revision &&
+          journalRow.digest === request.expected_host.journal.version.digest
+        )
+      )
+        throw new HostStateError('task source issue journal compare-and-swap changed');
+
+      const journal = parseMastraSessionLedgerState(journalRow.value),
+        journalScope = validateTaskSourceJournalScope(journal.source_scope);
+
+      requireState(
+        canonicalJsonDigest(journal) === journalRow.digest && journalScope.digest.length === 64,
+        'task source issue journal or current scope integrity differs',
+      );
+    };
+
+    const readPrepared = () => {
+      const rowInput = queryWorkspaceRowUnknown(
+        this.#database,
+        'SELECT revision,digest,request_id,request_digest,' +
+          boundedWorkspacePayloadProjection +
+          ' FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
+        [this.#workspaceId, request.operation_id],
+      );
+
+      const rowValue = decodeHostOwnedSqlPayloadRowOrNull(
+        this.#database,
+        rowInput,
+        ['revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
+        'agent_host_task_source_binding_operation',
+      );
+
+      if (rowValue) assertTaskSourcePreparedOperationRowColumns(rowValue);
+      const row = rowValue;
+
+      if (!row) throw new HostStateError('task source operation must be prepared before issue');
+      const operationValue: unknown = row.value;
+
+      assertTaskSourceOperationRecordForIssue(operationValue, {
+        operationId: request.operation_id,
+        revision: row.revision,
+        requestId: row.request_id,
+        requestDigest: row.request_digest,
+        digest: row.digest,
+        request,
+      });
+      const operation = operationValue;
+
+      return { operation, row };
+    };
+
+    const checkPreparedOwner = (before: HostStateSnapshot, operation: ReturnType<typeof readPrepared>['operation']) => {
+      if (
+        !(
+          before.work &&
+          before.ledger &&
+          before.workVersion &&
+          before.ledgerVersion &&
+          before.work.execution.status === 'active' &&
+          before.work.lease?.thread_id === request.thread_id &&
+          before.work.binding.lifecycle_work_id === request.work_id &&
+          before.work.binding.config_digest === request.config_digest &&
+          before.work.binding.work_source_revision === recordField(operation.authority, 'source_scope_digest')
+        )
+      )
+        throw new HostStateError('task source issue has no matching active Host owner or scope');
+
+      return { workVersion: before.workVersion, ledgerVersion: before.ledgerVersion };
+    };
+
     const prepared = this.#database
       .transaction(() => {
         this.#assertMaintenanceAvailable();
 
-        const rowInput = queryWorkspaceRowUnknown(
-          this.#database,
-          'SELECT revision,digest,request_id,request_digest,' +
-            boundedWorkspacePayloadProjection +
-            ' FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
-          [this.#workspaceId, request.operation_id],
-        );
-
-        const rowValue = decodeHostOwnedSqlPayloadRowOrNull(
-          this.#database,
-          rowInput,
-          ['revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
-          'agent_host_task_source_binding_operation',
-        );
-
-        if (rowValue) assertTaskSourcePreparedOperationRowColumns(rowValue);
-        const row = rowValue;
-
-        if (!row) throw new HostStateError('task source operation must be prepared before issue');
-        const operationValue: unknown = row.value;
-
-        assertTaskSourceOperationRecordForIssue(operationValue, {
-          operationId: request.operation_id,
-          revision: row.revision,
-          requestId: row.request_id,
-          requestDigest: row.request_digest,
-          digest: row.digest,
-          request,
-        });
-        const operation = operationValue;
+        const { operation, row } = readPrepared();
         const before = this.#read(identity);
+        const { workVersion, ledgerVersion } = checkPreparedOwner(before, operation);
 
-        if (
-          !(
-            before.work &&
-            before.ledger &&
-            before.workVersion &&
-            before.ledgerVersion &&
-            before.work.execution.status === 'active' &&
-            before.work.lease?.thread_id === request.thread_id &&
-            before.work.binding.lifecycle_work_id === request.work_id &&
-            before.work.binding.config_digest === request.config_digest &&
-            before.work.binding.work_source_revision === recordField(operation.authority, 'source_scope_digest')
-          )
-        )
-          throw new HostStateError('task source issue has no matching active Host owner or scope');
-
-        const reservation = taskSourceReservationForRequest(this.#repositoryRoot!, before, request),
-          exactHostCas =
-            before.workVersion.revision === request.expected_host.work.revision &&
-            before.workVersion.digest === request.expected_host.work.digest &&
-            before.ledgerVersion.revision === request.expected_host.ledger.revision &&
-            before.ledgerVersion.digest === request.expected_host.ledger.digest;
-
+        const reservation = taskSourceReservationForRequest(repositoryRoot, before, request);
         requireState(
-          exactHostCas || reservation !== null,
+          matchesHostCas(workVersion, ledgerVersion) || reservation !== null,
           'task source issue Host compare-and-swap changed outside its canonical reservation',
         );
         requireState(
           before.maintenanceGeneration === request.expected_host.maintenance_generation,
           'task source issue maintenance generation changed',
         );
-        const journalRow = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, request.work_id);
-
-        if (
-          !(
-            journalRow &&
-            journalRow.attempt === request.expected_host.journal.attempt &&
-            journalRow.revision === request.expected_host.journal.version.revision &&
-            journalRow.digest === request.expected_host.journal.version.digest
-          )
-        )
-          throw new HostStateError('task source issue journal compare-and-swap changed');
-
-        const journal = parseMastraSessionLedgerState(journalRow.value),
-          journalScope = validateTaskSourceJournalScope(journal.source_scope);
-
-        requireState(
-          canonicalJsonDigest(journal) === journalRow.digest && journalScope.digest.length === 64,
-          'task source issue journal or current scope integrity differs',
-        );
+        checkPreparedJournal();
 
         const rowRevision: unknown = row.revision;
         const rowDigest: unknown = row.digest;
@@ -14660,34 +14681,27 @@ export class HostStateStore {
       })
       .deferred();
 
-    let decision: TaskSourceMutationPolicyDecision | null = null;
-    let policyRequest: TaskSourceMutationPolicyRequest | null = null;
+    const matchesPolicyDecision = (
+      decision: TaskSourceMutationPolicyDecision,
+      policyRequest: TaskSourceMutationPolicyRequest,
+    ) =>
+      decision !== null &&
+      isObjectValue(decision) &&
+      Object.keys(decision).sort().join(',') ===
+        'authorization,edictum_evaluation,edictum_operation,operation_hash,operation_id,preflight_evidence_digest,prepared_record_cas,request_id,source_authorization_reference,source_authorization_sha256' &&
+      decision.operation_id === policyRequest.operation_id &&
+      decision.request_id === policyRequest.request_id &&
+      decision.operation_hash === policyRequest.operation_hash &&
+      decision.authorization?.decision === 'allow' &&
+      decision.edictum_operation?.operation_hash === policyRequest.operation_hash &&
+      decision.edictum_evaluation?.action === 'pending_approval';
 
-    if (request.operation === 'propose-create') {
-      policyRequest = createTaskSourceMutationPolicyRequest({
-        repositoryRoot: this.#repositoryRoot,
-        operation: prepared.operation,
-        preparedStateVersion: prepared.state_version,
-        hostSnapshot: prepared.hostSnapshot,
-      });
-      decision = await this.#verifyTaskSourceMutation!({
-        repositoryRoot: this.#repositoryRoot,
-        request: policyRequest,
-        operation: prepared.operation,
-        stateVersion: prepared.state_version,
-        hostSnapshot: prepared.hostSnapshot,
-      });
+    const checkPolicyEvidence = (
+      decision: TaskSourceMutationPolicyDecision,
+      policyRequest: TaskSourceMutationPolicyRequest,
+    ) => {
       requireState(
-        decision !== null &&
-          isObjectValue(decision) &&
-          Object.keys(decision).sort().join(',') ===
-            'authorization,edictum_evaluation,edictum_operation,operation_hash,operation_id,preflight_evidence_digest,prepared_record_cas,request_id,source_authorization_reference,source_authorization_sha256' &&
-          decision.operation_id === policyRequest.operation_id &&
-          decision.request_id === policyRequest.request_id &&
-          decision.operation_hash === policyRequest.operation_hash &&
-          decision.authorization?.decision === 'allow' &&
-          decision.edictum_operation?.operation_hash === policyRequest.operation_hash &&
-          decision.edictum_evaluation?.action === 'pending_approval' &&
+        matchesPolicyDecision(decision, policyRequest) &&
           canonicalJsonDigest(decision.prepared_record_cas) ===
             canonicalJsonDigest(policyRequest.prepared_record_cas) &&
           hashPattern.test(decision.preflight_evidence_digest) &&
@@ -14696,18 +14710,33 @@ export class HostStateStore {
             recordField(prepared.operation.authority, 'source_authorization_sha256'),
         'task source mutation policy evidence is invalid or denied',
       );
+    };
+
+    let decision: TaskSourceMutationPolicyDecision | null = null;
+    let policyRequest: TaskSourceMutationPolicyRequest | null = null;
+
+    if (request.operation === 'propose-create') {
+      policyRequest = createTaskSourceMutationPolicyRequest({
+        repositoryRoot,
+        operation: prepared.operation,
+        preparedStateVersion: prepared.state_version,
+        hostSnapshot: prepared.hostSnapshot,
+      });
+      decision = await this.#verifyTaskSourceMutation!({
+        repositoryRoot,
+        request: policyRequest,
+        operation: prepared.operation,
+        stateVersion: prepared.state_version,
+        hostSnapshot: prepared.hostSnapshot,
+      });
+      checkPolicyEvidence(decision, policyRequest);
     }
 
     const commandArgv = policyRequest
       ? [policyRequest.proposed_argv.slice(1)]
-      : taskSourceGitArgv(resolveTaskSourceRoot(this.#repositoryRoot, request.source_root));
+      : taskSourceGitArgv(resolveTaskSourceRoot(repositoryRoot, request.source_root));
 
-    const committed = this.#transactionWithProducerFenceAndStoredWorkHistoryCache(() => {
-      this.#assertReconciliationWritesAllowed();
-      const current = this.#read(identity);
-
-      if (!(current.work && current.workVersion && current.ledgerVersion))
-        throw new HostStateError('task source owner changed during policy evaluation');
+    const checkIssueOwner = (current: HostStateSnapshot) => {
       const journalRow = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, request.work_id);
 
       if (!journalRow) throw new HostStateError('task source issue requires the current Host journal');
@@ -14720,23 +14749,9 @@ export class HostStateStore {
         attempt: journalRow.attempt,
         state: currentJournal,
       });
+    };
 
-      const reservation = taskSourceReservationForRequest(this.#repositoryRoot!, current, request),
-        exactHostCas =
-          current.workVersion.revision === request.expected_host.work.revision &&
-          current.workVersion.digest === request.expected_host.work.digest &&
-          current.ledgerVersion.revision === request.expected_host.ledger.revision &&
-          current.ledgerVersion.digest === request.expected_host.ledger.digest;
-
-      requireState(
-        exactHostCas || reservation !== null,
-        'task source Host compare-and-swap changed outside its canonical reservation',
-      );
-      requireState(
-        current.maintenanceGeneration === request.expected_host.maintenance_generation,
-        'task source maintenance generation changed during policy evaluation',
-      );
-
+    const checkPreparedRevision = () => {
       const row = this.#database
         .query<{ revision: number; digest: string; request_digest: string }, [string, string]>(
           'SELECT revision,digest,request_digest FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
@@ -14753,180 +14768,187 @@ export class HostStateStore {
       )
         throw new HostStateError('task source prepared record changed during policy evaluation');
 
-      if (request.operation !== 'inspect') {
-        const previousActions = tableExists()
-          ? this.#database
-              .query<{ operation_id: string }, [string, string]>(
-                'SELECT operation_id FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id<>?',
-              )
-              .all(this.#workspaceId, request.operation_id)
-          : [];
+      return row;
+    };
 
-        for (const previous of previousActions) {
-          const prior = readAction(previous.operation_id);
+    const checkPreviousAction = (operationId: string) => {
+      const prior = readAction(operationId);
 
-          if (!prior) throw new HostStateError('pending TaskSource action preparation is missing');
+      if (!prior) throw new HostStateError('pending TaskSource action preparation is missing');
 
-          const action = prior.action,
-            priorRow = prior.operationRow,
-            operation = prior.operation;
+      // The pair reader has verified both row bindings, request and retained reports.
+      const { action, request: priorRequest } = prior;
+      requireState(
+        prior.operation.operation_id === operationId,
+        'pending TaskSource action preparation integrity differs',
+      );
 
-          requireState(
-            Object.keys(operation).sort().join(',') ===
-              'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
-              operation.schema === 'TaskSourceBindingOperation/v1' &&
-              operation.status === 'prepared' &&
-              isStringValue(operation.created_at) &&
-              Number.isFinite(Date.parse(operation.created_at)) &&
-              operation.revision === priorRow.revision &&
-              operation.operation_id === previous.operation_id &&
-              operation.request_id === priorRow.request_id &&
-              operation.request_digest === priorRow.request_digest &&
-              canonicalJsonDigest(operation) === priorRow.digest &&
-              action.operation_digest === priorRow.digest &&
-              action.request_id === priorRow.request_id &&
-              sameJson(action.prepared_state_version, { revision: priorRow.revision, digest: priorRow.digest }),
-            'pending TaskSource action preparation integrity differs',
-          );
-          const priorRequest = validateTaskSourceBindingRequest(operation.request);
-          requireState(
-            priorRequest.operation_id === previous.operation_id &&
-              priorRequest.request_id === priorRow.request_id &&
-              canonicalJsonDigest(priorRequest) === priorRow.request_digest,
-            'pending TaskSource request integrity differs',
-          );
+      if (action.status === 'reported') {
+        const report = prior.recoveryReport ?? prior.report;
+        requireState(report !== null, 'reported TaskSource action has no retained observed result');
+        requireState(report.status === 'observed', 'reported TaskSource action lacks a valid retained observed result');
+        requireState(
+          priorRequest.operation === 'inspect' ||
+            priorRequest.work_id !== request.work_id ||
+            priorRequest.attempt !== request.attempt ||
+            priorRequest.thread_id !== request.thread_id,
+          'this TaskSource attempt already has a reported observed binding',
+        );
 
-          if (action.status === 'reported') {
-            requireState(
-              action.recovery_report !== null || action.report !== null,
-              'reported TaskSource action has no retained observed result',
-            );
-            const report = validateTaskSourceBindingExchange(priorRequest, action.recovery_report ?? action.report);
-            requireState(
-              report.status === 'observed' &&
-                canonicalJsonDigest(report) ===
-                  (action.recovery_report !== null ? action.recovery_report_digest : action.report_digest),
-              'reported TaskSource action lacks a valid retained observed result',
-            );
-            requireState(
-              priorRequest.operation === 'inspect' ||
-                priorRequest.work_id !== request.work_id ||
-                priorRequest.attempt !== request.attempt ||
-                priorRequest.thread_id !== request.thread_id,
-              'this TaskSource attempt already has a reported observed binding',
-            );
-            continue;
-          }
+        return;
+      }
 
-          requireState(
-            priorRequest.operation === 'inspect' || priorRequest.work_id !== request.work_id,
-            'TaskSource resources are already claimed by an issued or unknown operation for this Work',
-          );
-        }
+      requireState(
+        priorRequest.operation === 'inspect' || priorRequest.work_id !== request.work_id,
+        'TaskSource resources are already claimed by an issued or unknown operation for this Work',
+      );
+    };
 
-        const prior = taskSourcePriorTicket(current.ledger!, current.work, request);
+    const checkPreviousActions = () => {
+      const previousActions = tableExists()
+        ? this.#database
+            .query<{ operation_id: string }, [string, string]>(
+              'SELECT operation_id FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id<>?',
+            )
+            .all(this.#workspaceId, request.operation_id)
+        : [];
 
-        if (
-          !(
-            prior &&
-            prior.status === 'active' &&
-            prior.expires_at !== null &&
-            timestamp(prior.expires_at) > Date.now() &&
-            current.work.lease?.ticket_id === prior.ticket_id
-          )
+      for (const previous of previousActions) checkPreviousAction(previous.operation_id);
+    };
+
+    const resolveReservation = (ledger: CoordinationLedger, work: WorkState) => {
+      const prior = taskSourcePriorTicket(ledger, work, request);
+
+      if (
+        !(
+          prior &&
+          prior.status === 'active' &&
+          prior.expires_at !== null &&
+          timestamp(prior.expires_at) > Date.now() &&
+          work.lease?.ticket_id === prior.ticket_id
         )
-          throw new HostStateError('TaskSource reservation has no current active predecessor ticket');
+      )
+        throw new HostStateError('TaskSource reservation has no current active predecessor ticket');
 
-        const reservation = taskSourceReservationResources(this.#repositoryRoot!, request, current.work, prior),
-          ownId = taskSourceTicketId(request),
-          existingTicket = current.ledger!.tickets.find((ticket) => ticket.ticket_id === ownId) ?? null,
-          sequence = existingTicket?.sequence ?? current.ledger!.next_sequence,
-          resourceKeys = new Set(reservation.resources.map(coordinationResourceKey)),
-          conflicts = current.ledger!.tickets.some(
-            (candidate) =>
-              candidate.ticket_id !== ownId &&
-              candidate.ticket_id !== prior.ticket_id &&
-              (['active', 'ready_for_handoff', 'blocked'].includes(candidate.status) ||
-                (candidate.status === 'queued' && candidate.sequence < sequence)) &&
-              candidate.exclusive_resources.some((resource) => resourceKeys.has(coordinationResourceKey(resource))),
-          );
-
-        if (existingTicket) {
-          taskSourceTicketMatches(current.ledger!, current.work, request, reservation.resources);
-          requireState(
-            taskSourceExpectedWorkMatches(current.work, prior, request, reservation.added, existingTicket),
-            'TaskSource reservation is not a continuation of its original Work scope',
-          );
-        }
-
-        if (conflicts && existingTicket?.status === 'queued')
-          return { status: 'queued' as const, action: null, state_version: null };
-
-        const queued = conflicts,
-          now = new Date().toISOString(),
-          expiry = queued ? null : new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-          ticketId = ownId,
-          claimId = taskSourceClaimId(request),
-          generation = existingTicket?.generation ?? current.ledger!.open_generation,
-          sourceTicket: CoordinationTicket = {
-            ...prior,
-            ticket_id: ticketId,
-            sequence,
-            generation,
-            contour_keys: [...new Set([...prior.contour_keys, ...reservation.resources])].sort(),
-            exclusive_resources: [...reservation.resources],
-            status: queued ? 'queued' : 'active',
-            claim_ids: queued ? [] : [claimId],
-            expires_at: expiry,
-            active_resources: queued ? [] : [...reservation.resources],
-            blocked_resources: queued ? [...reservation.resources] : [],
-            created_at: existingTicket?.created_at ?? now,
-          },
-          additions = reservation.added.filter(
-            (resource) => !current.work!.binding.allowed_resources.includes(resource),
-          ),
-          nextWork = {
-            ...current.work!,
-            revision: current.work!.revision + 1,
-            binding: {
-              ...current.work!.binding,
-              allowed_resources: [
-                ...new Set([...current.work!.binding.allowed_resources, ...reservation.added]),
-              ].sort(),
-            },
-            lifecycle: { ...current.work!.lifecycle, revision: current.work!.lifecycle.revision + 1 },
-            lease: queued ? current.work!.lease : { ticket_id: ticketId, thread_id: request.thread_id, generation },
-          };
-
-        const nextLedger = checkedLedger(
-          taskSourceReservationLedger(current.ledger!, prior, sourceTicket, claimId, request.source_root!, now),
+      const reservation = taskSourceReservationResources(repositoryRoot, request, work, prior),
+        ownId = taskSourceTicketId(request),
+        existingTicket = ledger.tickets.find((ticket) => ticket.ticket_id === ownId) ?? null,
+        sequence = existingTicket?.sequence ?? ledger.next_sequence,
+        resourceKeys = new Set(reservation.resources.map(coordinationResourceKey)),
+        conflicts = ledger.tickets.some(
+          (candidate) =>
+            candidate.ticket_id !== ownId &&
+            candidate.ticket_id !== prior.ticket_id &&
+            (['active', 'ready_for_handoff', 'blocked'].includes(candidate.status) ||
+              (candidate.status === 'queued' && candidate.sequence < sequence)) &&
+            candidate.exclusive_resources.some((resource) => resourceKeys.has(coordinationResourceKey(resource))),
         );
 
-        this.#commitHostState(
-          {
-            expectedWork: current.workVersion,
-            expectedLedger: current.ledgerVersion,
-            expectedMaintenanceGeneration: current.maintenanceGeneration,
-            nextWork,
-            nextLedger,
+      if (existingTicket) {
+        taskSourceTicketMatches(ledger, work, request, reservation.resources);
+        requireState(
+          taskSourceExpectedWorkMatches(work, prior, request, reservation.added, existingTicket),
+          'TaskSource reservation is not a continuation of its original Work scope',
+        );
+      }
+
+      return { prior, reservation, ownId, existingTicket, sequence, conflicts };
+    };
+
+    const commitReservation = (
+      current: HostStateSnapshot,
+      work: WorkState,
+      resources: ReturnType<typeof resolveReservation>,
+    ) => {
+      const { prior, reservation, ownId, existingTicket, sequence, conflicts: queued } = resources;
+
+      const now = new Date().toISOString(),
+        expiry = queued ? null : new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        ticketId = ownId,
+        claimId = taskSourceClaimId(request),
+        generation = existingTicket?.generation ?? current.ledger!.open_generation,
+        sourceTicket: CoordinationTicket = {
+          ...prior,
+          ticket_id: ticketId,
+          sequence,
+          generation,
+          contour_keys: [...new Set([...prior.contour_keys, ...reservation.resources])].sort(),
+          exclusive_resources: [...reservation.resources],
+          status: queued ? 'queued' : 'active',
+          claim_ids: queued ? [] : [claimId],
+          expires_at: expiry,
+          active_resources: queued ? [] : [...reservation.resources],
+          blocked_resources: queued ? [...reservation.resources] : [],
+          created_at: existingTicket?.created_at ?? now,
+        },
+        additions = reservation.added.filter((resource) => !work.binding.allowed_resources.includes(resource)),
+        nextWork = {
+          ...work,
+          revision: work.revision + 1,
+          binding: {
+            ...work.binding,
+            allowed_resources: [...new Set([...work.binding.allowed_resources, ...reservation.added])].sort(),
           },
-          undefined,
-          'producer-fenced',
+          lifecycle: { ...work.lifecycle, revision: work.lifecycle.revision + 1 },
+          lease: queued ? work.lease : { ticket_id: ticketId, thread_id: request.thread_id, generation },
+        };
+
+      const nextLedger = checkedLedger(
+        taskSourceReservationLedger(current.ledger!, prior, sourceTicket, claimId, request.source_root!, now),
+      );
+
+      this.#commitHostState(
+        {
+          expectedWork: current.workVersion,
+          expectedLedger: current.ledgerVersion,
+          expectedMaintenanceGeneration: current.maintenanceGeneration,
+          nextWork,
+          nextLedger,
+        },
+        undefined,
+        'producer-fenced',
+        additions,
+        undefined,
+        undefined,
+        createTaskSourceResourceTransitionReceipt({
+          request,
+          prepared_state_version: prepared.state_version,
+          authority: prepared.operation.authority,
+          before: current,
+          nextWork,
+          nextLedger,
           additions,
-          undefined,
-          undefined,
-          createTaskSourceResourceTransitionReceipt({
-            request,
-            prepared_state_version: prepared.state_version,
-            authority: prepared.operation.authority,
-            before: current,
-            nextWork,
-            nextLedger,
-            additions,
-          }),
-        );
+        }),
+      );
+    };
 
-        if (queued) return { status: 'queued' as const, action: null, state_version: null };
+    const committed = this.#transactionWithProducerFenceAndStoredWorkHistoryCache(() => {
+      this.#assertReconciliationWritesAllowed();
+      const current = this.#read(identity);
+
+      if (!(current.work && current.workVersion && current.ledgerVersion))
+        throw new HostStateError('task source owner changed during policy evaluation');
+      checkIssueOwner(current);
+      const reservation = taskSourceReservationForRequest(repositoryRoot, current, request);
+      requireState(
+        matchesHostCas(current.workVersion, current.ledgerVersion) || reservation !== null,
+        'task source Host compare-and-swap changed outside its canonical reservation',
+      );
+      requireState(
+        current.maintenanceGeneration === request.expected_host.maintenance_generation,
+        'task source maintenance generation changed during policy evaluation',
+      );
+
+      const row = checkPreparedRevision();
+
+      if (request.operation !== 'inspect') {
+        checkPreviousActions();
+        const resources = resolveReservation(current.ledger!, current.work);
+
+        if (!(resources.conflicts && resources.existingTicket?.status === 'queued'))
+          commitReservation(current, current.work, resources);
+
+        if (resources.conflicts) return { status: 'queued' as const, action: null, state_version: null };
       }
 
       const action = snapshot({
