@@ -54,7 +54,7 @@ function metadata(bytes: Buffer, files: Array<{ path: string; size: number }>) {
 }
 
 async function fixture(
-  options: { payloadPin?: string } = {},
+  options: { payloadPin?: string; identicalArchive?: boolean } = {},
 ): Promise<{ root: string; input: ReleaseInput; oldBytes: Buffer; bytes: Buffer }> {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-verifier-'));
 
@@ -168,6 +168,15 @@ async function fixture(
 
   const bytes = Buffer.from(await new Bun.Archive(contents, { compress: 'gzip' }).bytes());
 
+  if (options.identicalArchive) {
+    write(root, archive, bytes);
+    writeJSON(root, folder + '/release.json', {
+      ...original,
+      pack_metadata: metadata(bytes, original.pack_metadata[0]!.files),
+      tarball_sha256: digest(bytes),
+    });
+  }
+
   const files = Object.entries(contents).map(([file, value]) => ({
     path: file.slice('package/'.length),
     size: Buffer.byteLength(value),
@@ -243,6 +252,47 @@ test('absent plan returns null for an inflight operation without changing its jo
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('retarget refuses indistinguishable archive images before reserving a plan', async () => {
+  const value = await fixture({ identicalArchive: true });
+
+  try {
+    const before = snapshot(value.root);
+    await assert.rejects(stageAndPlan(value.input), /archive images must differ/);
+    assert.deepEqual(snapshot(value.root), before);
+  } finally {
+    rmSync(value.root, { recursive: true, force: true });
+  }
+});
+
+test.each(['apply input', 'handoff input', 'apply publication', 'handoff publication'])(
+  'retarget refuses inconsistent archive custody without effects at %s',
+  async (scenario) => {
+    const value = await fixture();
+    const input = '.tmp/retained-input.tgz';
+    const publication = folder + '/retarget/custody/publication.tgz';
+    const handoff = scenario.startsWith('handoff');
+
+    try {
+      write(value.root, input, value.oldBytes);
+      writeJSON(value.root, folder + '/tests.json', { tests: [{ path: '.tmp/old-log.json', inputs: [input] }] });
+      await stageAndPlan(value.input);
+
+      if (handoff) await applyReleaseRetarget(value.input);
+
+      if (scenario.endsWith('input')) write(value.root, input, value.bytes);
+      else write(value.root, handoff ? publication : archive, value.bytes);
+
+      const capture = () => snapshot(value.root, [...tracked, input]);
+      const before = capture();
+      const check = handoff ? verifyCompletedReleaseRetargetHandoff : applyReleaseRetarget;
+      await assert.rejects(check(value.input), /retained receipt|publication|archive afterimage/);
+      assert.deepEqual(capture(), before);
+    } finally {
+      rmSync(value.root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('completed handoff yields a frozen receipt and changed archive is held read-only', async () => {
   const value = await fixture();

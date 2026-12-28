@@ -1074,6 +1074,7 @@ function loadPlan(root: string, operation: string): RetargetPlan {
   require(new Set(plan.custody.map((entry) => observationPath(entry).toLowerCase())).size ===
     plan.custody.length, 'custody aliases');
   assertRetargetPlan(plan);
+  require(plan.archive_before !== plan.archive_after, 'archive images must differ');
 
   return plan;
 }
@@ -1292,6 +1293,7 @@ export async function planReleaseRetarget(
   const archive = archivePath(operation, archiveName(original.pack_metadata));
   const { observed: archiveBefore } = observeSelectedTarball(root, archive, original.pack_metadata, original.version);
   require(archiveBefore.sha256 === original.tarball_sha256, 'original archive differs');
+  require(archiveBefore.sha256 !== seal.archive_sha256, 'archive images must differ');
 
   const before = pointers(root, operation),
     retained = retainedFiles(root, operation, original).map((file) =>
@@ -1353,6 +1355,21 @@ export async function planReleaseRetarget(
   });
 }
 
+function observeRetainedCustody(root: string, plan: RetargetPlan, observations: ReadObservation[]) {
+  const archive = archivePath(plan.operation_id, archiveName(plan.release_after.pack_metadata));
+
+  for (const entry of plan.custody) {
+    const copy = observation(root, entry.copy, binaryLimit);
+    require(copy.sha256 === entry.sha256, 'custody changed');
+    observations.push(copy);
+
+    if (entry.path === archive || plan.before.some((before) => before.path === entry.path)) continue;
+    const retained = observation(root, entry.path, entry.path.endsWith('.tgz') ? binaryLimit : textLimit);
+    require(retained.sha256 === entry.sha256, 'retained receipt changed');
+    observations.push(retained);
+  }
+}
+
 /** Known-phase reconciliation only. The optional observer is a fault-test seam, never a CLI input. */
 
 export async function applyReleaseRetarget(
@@ -1382,17 +1399,7 @@ export async function applyReleaseRetarget(
     sourceObservations(sourceTree, plan.source_binding, boundSource),
   );
 
-  for (const entry of plan.custody) {
-    const copy = observation(root, entry.copy, binaryLimit);
-    require(copy.sha256 === entry.sha256, 'custody changed');
-    stable.push(copy);
-
-    if (!plan.before.some((before) => before.path === entry.path) && !entry.path.endsWith('.tgz')) {
-      const current = observation(root, entry.path);
-      require(current.sha256 === entry.sha256, 'retained receipt changed');
-      stable.push(current);
-    }
-  }
+  observeRetainedCustody(root, plan, stable);
 
   const originalCopy = plan.custody.find((entry) => entry.path === base(operation) + '/release.json');
   require(originalCopy, 'original release custody missing');
@@ -1421,9 +1428,8 @@ export async function applyReleaseRetarget(
   const publication = observation(root, repair(operation) + '/custody/publication.tgz', binaryLimit);
   require(observedArchive.sha256 === plan.archive_before ||
     observedArchive.sha256 === plan.archive_after, 'archive UNKNOWN');
-  require(publication.sha256 === plan.archive_after ||
-    (publication.sha256 === null &&
-      observedArchive.sha256 === plan.archive_after), 'publication stage missing or changed');
+  const expectedPublication = observedArchive.sha256 === plan.archive_before ? plan.archive_after : null;
+  require(publication.sha256 === expectedPublication, 'publication stage missing or changed');
   stable.push(observePlan(root, operation, plan));
   const api = await access(root);
 
@@ -1622,17 +1628,7 @@ function completedRetargetCustodyObservations(
     json(custodySeal.entries) === json(plan.custody), 'completed retarget custody seal differs');
   const observations = [...published.observations, observation(root, custodySealPath)];
 
-  for (const entry of plan.custody) {
-    const copy = observation(root, entry.copy, binaryLimit);
-    require(copy.sha256 === entry.sha256, 'completed retarget custody copy differs');
-    observations.push(copy);
-
-    if (!plan.before.some((before) => before.path === entry.path) && !entry.path.endsWith('.tgz')) {
-      const retained = observation(root, entry.path);
-      require(retained.sha256 === entry.sha256, 'completed retarget retained receipt differs');
-      observations.push(retained);
-    }
-  }
+  observeRetainedCustody(root, plan, observations);
 
   return observations;
 }
@@ -1777,8 +1773,7 @@ function completedRetargetAfterimage(
   const currentArchive = observation(root, currentArchivePath, binaryLimit);
   const publication = observation(root, repair(operation) + '/custody/publication.tgz', binaryLimit);
   require(currentArchive.sha256 === plan.archive_after &&
-    (publication.sha256 === plan.archive_after ||
-      publication.sha256 === null), 'completed retarget archive afterimage differs');
+    publication.sha256 === null, 'completed retarget archive afterimage differs');
   observations.push(currentArchive, publication);
 
   return current;
