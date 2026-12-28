@@ -9,7 +9,6 @@ import {
   configuredReadonlyAssignment,
   eligibleReadonlyRelinquishment,
   settledSessionItems,
-  type FinalAssurancePacket,
   type FinalAssuranceState,
 } from '../src/orchestration/final-assurance.ts';
 import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
@@ -20,7 +19,7 @@ import type {
 } from '../src/orchestration/mastra-session-bridge-contract.ts';
 import type { MastraLedgerItem } from '../src/orchestration/persistent-session-handoff.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
-
+import { packet, checks, review, reverse } from './helpers/final-assurance-reports.ts';
 import { settledRequest, inertItem, terminalItem, settledJournal } from './helpers/settled-session-fixture.ts';
 
 test('settled session items preserve terminal history and require current items to be terminal or inert', () => {
@@ -294,54 +293,6 @@ test('completed readonly inspection admits only the exact security prewriter', (
   expect(config).toEqual(before);
 });
 
-const packet: FinalAssurancePacket = {
-  schema: 'FinalAssurancePacket/v1',
-  packet_id: 'packet-one',
-  work_id: 'same-work',
-  attempt: 1,
-  source_revision: 'source-one',
-  scope_id: 'scope-one',
-  config_digest: 'a'.repeat(64),
-  implementation_fingerprint: 'b'.repeat(64),
-  generation: 1,
-  ac_ids: ['AC-ONE'],
-  excluded_actor_ids: ['writer', 'focused-validator'],
-  preparation_path: '.agent/work/same-work/preparation.json',
-  role: 'validator',
-  model: 'configured-model',
-  reasoning: 'medium',
-};
-
-const checks = {
-  scope_and_trace: 'pass',
-  tests_security_rollback: 'pass',
-  evidence_invalidation_binding: 'pass',
-} as const;
-
-function review(state: FinalAssuranceState, index: number) {
-  const action = state.actions[index]!;
-
-  return {
-    schema: 'FinalAssuranceReview/v1' as const,
-    work_id: packet.work_id,
-    attempt: 1,
-    packet_id: packet.packet_id,
-    action_id: action.action_id,
-    issue_id: action.issue_id,
-    generation: 1,
-    implementation_fingerprint: packet.implementation_fingerprint,
-    scope_id: packet.scope_id,
-    agent_id: 'reviewer-' + index,
-    history_id: 'fresh-history-' + index,
-    tool_call_ref: 'local:review-' + index,
-    verdict: 'pass' as const,
-    evidence_refs: ['local://observed/review-' + index],
-    perspective: action.perspective,
-    findings: [],
-    checks,
-  };
-}
-
 const initialState = () => expectReturned(() => createFinalAssuranceState(packet));
 const issue = (state = initialState()) => expectReturned(() => issueFinalAssuranceWave(state));
 
@@ -354,23 +305,6 @@ function reviewed(count = 3) {
   for (let index = 0; index < count; index += 1) state = submit(state, index);
 
   return state;
-}
-
-function reverse(state: FinalAssuranceState, index: number) {
-  const action = state.actions[index + 3]!;
-  const prior = state.actions[index]!;
-  const { schema: _schema, perspective: _perspective, findings: _findings, ...binding } = review(state, index);
-
-  return {
-    ...binding,
-    schema: 'FinalAssuranceReverse/v1' as const,
-    action_id: action.action_id,
-    issue_id: action.issue_id,
-    tool_call_ref: 'local:reverse-' + index,
-    evidence_refs: ['local://observed/reverse-' + index],
-    review_action_id: prior.action_id,
-    review_issue_id: prior.issue_id,
-  };
 }
 
 test('progress admits only a complete issued wave and one report per commit', () => {
@@ -416,6 +350,25 @@ test('progress admits only a complete issued wave and one report per commit', ()
   );
   expect(issued.actions.every((action) => action.observation === null)).toBe(true);
 });
+
+test.each(['review', 'reverse'] as const)('persisted %s wave cannot be partially issued', (kind) => {
+  const state = structuredClone(kind === 'review' ? issue() : issue(reviewed()));
+  const action = state.actions.find((item) => item.kind === kind)!;
+  action.issue_id = null;
+  action.target_agent_id = null;
+  expect(() => validateFinalAssuranceState(state)).toThrow('issue must bind the complete ready wave');
+});
+
+test.each(['premature', 'missing', 'swapped'] as const)(
+  'persisted reverse rejects a %s target before reporting',
+  (change) => {
+    const accepted = reviewed();
+    const state = structuredClone(change === 'premature' ? accepted : issue(accepted));
+    const reviewer = state.actions[change === 'swapped' ? 1 : 0]!.observation!;
+    state.actions[3]!.target_agent_id = change === 'missing' ? null : reviewer.agent_id;
+    expect(() => validateFinalAssuranceState(state)).toThrow('persisted reverse binding differs');
+  },
+);
 
 test('two reviewers cannot advance; three pairs satisfy only the reviewed gate', () => {
   let state = reviewed(2);

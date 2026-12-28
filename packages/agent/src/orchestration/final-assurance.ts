@@ -1054,6 +1054,12 @@ export function createFinalAssuranceState(packet: FinalAssurancePacket): FinalAs
   });
 }
 
+type AssuranceAction = FinalAssuranceState['actions'][number];
+
+function reviewFor(reviews: readonly AssuranceAction[], action: AssuranceAction): AssuranceAction {
+  return reviews.find((review) => review.perspective === action.perspective)!;
+}
+
 export function issueFinalAssuranceWave(state: FinalAssuranceState): FinalAssuranceState {
   validateFinalAssuranceState(state);
   requireAssurance(finalAssuranceStatus(state) === 'ready', 'an issued, failed or completed wave cannot be reissued');
@@ -1068,13 +1074,40 @@ export function issueFinalAssuranceWave(state: FinalAssuranceState): FinalAssura
         : {
             ...action,
             issue_id: randomUUID(),
-            target_agent_id:
-              kind === 'reverse'
-                ? reviews.find((review) => review.perspective === action.perspective)!.observation!.agent_id
-                : null,
+            target_agent_id: kind === 'reverse' ? reviewFor(reviews, action).observation!.agent_id : null,
           },
     ),
   });
+}
+
+function matchesAssurancePacket(report: FinalAssuranceReport, packet: FinalAssurancePacket): boolean {
+  return (
+    report.work_id === packet.work_id &&
+    report.attempt === packet.attempt &&
+    report.packet_id === packet.packet_id &&
+    report.scope_id === packet.scope_id &&
+    report.generation === packet.generation &&
+    report.implementation_fingerprint === packet.implementation_fingerprint
+  );
+}
+
+function hasAssuranceChecks(report: FinalAssuranceReport): boolean {
+  return report.verdict === 'fail' || Object.values(report.checks).every((check) => check === 'pass');
+}
+
+function matchesReverseReview(
+  report: Extract<FinalAssuranceReport, { schema: 'FinalAssuranceReverse/v1' }>,
+  action: AssuranceAction,
+  review: AssuranceAction,
+): boolean {
+  return (
+    review.observation?.verdict === 'pass' &&
+    report.review_action_id === review.action_id &&
+    report.review_issue_id === review.issue_id &&
+    report.agent_id === review.observation.agent_id &&
+    report.history_id === review.observation.history_id &&
+    report.agent_id === action.target_agent_id
+  );
 }
 
 export function reportFinalAssurance(state: FinalAssuranceState, value: unknown): FinalAssuranceState {
@@ -1098,15 +1131,7 @@ export function reportFinalAssurance(state: FinalAssuranceState, value: unknown)
   }
 
   const packet = state.packet;
-  requireAssurance(
-    report.work_id === packet.work_id &&
-      report.attempt === packet.attempt &&
-      report.packet_id === packet.packet_id &&
-      report.scope_id === packet.scope_id &&
-      report.generation === packet.generation &&
-      report.implementation_fingerprint === packet.implementation_fingerprint,
-    'foreign or stale report binding',
-  );
+  requireAssurance(matchesAssurancePacket(report, packet), 'foreign or stale report binding');
   requireAssurance(
     (action.kind === 'review') === (report.schema === 'FinalAssuranceReview/v1'),
     'report kind differs from issued action',
@@ -1115,10 +1140,7 @@ export function reportFinalAssurance(state: FinalAssuranceState, value: unknown)
     !state.actions.some((candidate) => candidate.observation?.tool_call_ref === report.tool_call_ref),
     'tool-call reference was replayed',
   );
-  requireAssurance(
-    report.verdict === 'fail' || Object.values(report.checks).every((check) => check === 'pass'),
-    'pass requires three explicit passing checks',
-  );
+  requireAssurance(hasAssuranceChecks(report), 'pass requires three explicit passing checks');
   const reviews = state.actions.filter((candidate) => candidate.kind === 'review');
 
   if (report.schema === 'FinalAssuranceReview/v1') {
@@ -1133,14 +1155,9 @@ export function reportFinalAssurance(state: FinalAssuranceState, value: unknown)
       'review actors and histories must be distinct',
     );
   } else {
-    const review = reviews.find((candidate) => candidate.perspective === action.perspective)!;
+    const review = reviewFor(reviews, action);
     requireAssurance(
-      review.observation?.verdict === 'pass' &&
-        report.review_action_id === review.action_id &&
-        report.review_issue_id === review.issue_id &&
-        report.agent_id === review.observation.agent_id &&
-        report.history_id === review.observation.history_id &&
-        report.agent_id === action.target_agent_id,
+      matchesReverseReview(report, action, review),
       'reverse does not match its fresh reviewer and review',
     );
   }
@@ -1155,6 +1172,60 @@ export function reportFinalAssurance(state: FinalAssuranceState, value: unknown)
   validateFinalAssuranceState(next);
 
   return next;
+}
+
+function validatePersistedAssuranceAction(
+  action: AssuranceAction,
+  packet: FinalAssurancePacket,
+  reviews: readonly AssuranceAction[],
+): void {
+  const report = action.observation;
+
+  if (action.kind === 'review')
+    requireAssurance(action.target_agent_id === null, 'blind review cannot target a selected actor');
+  else if (action.issue_id)
+    requireAssurance(
+      reviews.every((item) => item.observation?.verdict === 'pass'),
+      'reverse requires all three accepted reviews',
+    );
+
+  if (!report) return;
+  validateObservedEvidenceReferences(report.evidence_refs);
+  requireAssurance(
+    report.action_id === action.action_id &&
+      report.issue_id === action.issue_id &&
+      matchesAssurancePacket(report, packet),
+    'persisted report binding differs',
+  );
+  requireAssurance(hasAssuranceChecks(report), 'persisted passing report lacks explicit checks');
+
+  if (action.kind === 'review')
+    requireAssurance(
+      report.schema === 'FinalAssuranceReview/v1' &&
+        report.perspective === action.perspective &&
+        !packet.excluded_actor_ids.includes(report.agent_id),
+      'persisted review is foreign or not independent',
+    );
+  else {
+    const review = reviewFor(reviews, action);
+    requireAssurance(
+      report.schema === 'FinalAssuranceReverse/v1' && matchesReverseReview(report, action, review),
+      'persisted reverse binding differs',
+    );
+  }
+}
+
+function validateIssuedWaves(reviews: readonly AssuranceAction[], reverses: readonly AssuranceAction[]): void {
+  for (const wave of [reviews, reverses]) {
+    const issued = wave.filter((action) => action.issue_id !== null).length;
+    requireAssurance(issued === 0 || issued === wave.length, 'issue must bind the complete ready wave');
+  }
+
+  for (const action of reverses) {
+    const target = action.issue_id ? reviewFor(reviews, action).observation?.agent_id : null;
+
+    requireAssurance(action.target_agent_id === target, 'persisted reverse binding differs');
+  }
 }
 
 export function validateFinalAssuranceState(value: unknown): FinalAssuranceState {
@@ -1188,57 +1259,14 @@ export function validateFinalAssuranceState(value: unknown): FinalAssuranceState
     'duplicate issued identities',
   );
 
-  for (const action of state.actions) {
-    const report = action.observation,
-      packet = state.packet;
+  const reviewActions = state.actions.filter((action) => action.kind === 'review');
 
-    if (action.kind === 'review')
-      requireAssurance(action.target_agent_id === null, 'blind review cannot target a selected actor');
-    else if (action.issue_id)
-      requireAssurance(
-        state.actions.filter((item) => item.kind === 'review').every((item) => item.observation?.verdict === 'pass'),
-        'reverse requires all three accepted reviews',
-      );
+  for (const action of state.actions) validatePersistedAssuranceAction(action, state.packet, reviewActions);
 
-    if (!report) continue;
-    validateObservedEvidenceReferences(report.evidence_refs);
-    requireAssurance(
-      report.action_id === action.action_id &&
-        report.issue_id === action.issue_id &&
-        report.work_id === packet.work_id &&
-        report.attempt === packet.attempt &&
-        report.packet_id === packet.packet_id &&
-        report.scope_id === packet.scope_id &&
-        report.generation === packet.generation &&
-        report.implementation_fingerprint === packet.implementation_fingerprint,
-      'persisted report binding differs',
-    );
-    requireAssurance(
-      report.verdict === 'fail' || Object.values(report.checks).every((check) => check === 'pass'),
-      'persisted passing report lacks explicit checks',
-    );
-
-    if (action.kind === 'review')
-      requireAssurance(
-        report.schema === 'FinalAssuranceReview/v1' &&
-          report.perspective === action.perspective &&
-          !packet.excluded_actor_ids.includes(report.agent_id),
-        'persisted review is foreign or not independent',
-      );
-    else {
-      const review = state.actions.find((item) => item.kind === 'review' && item.perspective === action.perspective)!;
-      requireAssurance(
-        report.schema === 'FinalAssuranceReverse/v1' &&
-          review.observation?.verdict === 'pass' &&
-          report.review_action_id === review.action_id &&
-          report.review_issue_id === review.issue_id &&
-          report.agent_id === review.observation.agent_id &&
-          report.history_id === review.observation.history_id &&
-          report.agent_id === action.target_agent_id,
-        'persisted reverse binding differs',
-      );
-    }
-  }
+  validateIssuedWaves(
+    reviewActions,
+    state.actions.filter((action) => action.kind === 'reverse'),
+  );
 
   return state;
 }
