@@ -204,7 +204,35 @@ export function readPausedLocator(database: Database, workspaceId: string, point
   return locator;
 }
 
-function matchesBookkeepingOwner(ledger: CoordinationLedger, locator: z.infer<typeof bookkeepingLocatorSchema>) {
+type BookkeepingRows = Pick<CoordinationLedger, 'tickets' | 'claims' | 'operations'>;
+
+function bookkeepingIndex(ledger: CoordinationLedger) {
+  return {
+    tickets: Map.groupBy(ledger.tickets, (ticket) => ticket.ticket_id),
+    claims: Map.groupBy(ledger.claims, (claim) => claim.ticket_id),
+    operations: Map.groupBy(ledger.operations, (operation) => operation.ticket_id),
+  };
+}
+
+// One verifier per immutable ledger segment. Keep duplicates for exact cardinality checks.
+export function bookkeepingReleaseVerifier(ledger: CoordinationLedger) {
+  let index: ReturnType<typeof bookkeepingIndex> | undefined;
+
+  return (locator: z.infer<typeof bookkeepingLocatorSchema>) => {
+    index ??= bookkeepingIndex(ledger);
+    const id = locator.ticket_id;
+    assertBookkeepingRelease(
+      {
+        tickets: index.tickets.get(id) ?? [],
+        claims: index.claims.get(id) ?? [],
+        operations: index.operations.get(id) ?? [],
+      },
+      locator,
+    );
+  };
+}
+
+function matchesBookkeepingOwner(ledger: BookkeepingRows, locator: z.infer<typeof bookkeepingLocatorSchema>) {
   const tickets = ledger.tickets.filter((ticket) => ticket.ticket_id === locator.ticket_id);
   const claims = ledger.claims.filter((claim) => claim.ticket_id === locator.ticket_id);
   const ticket = tickets[0];
@@ -221,10 +249,7 @@ function matchesBookkeepingOwner(ledger: CoordinationLedger, locator: z.infer<ty
   );
 }
 
-export function assertBookkeepingRelease(
-  ledger: CoordinationLedger,
-  locator: z.infer<typeof bookkeepingLocatorSchema>,
-) {
+function assertBookkeepingRelease(ledger: BookkeepingRows, locator: z.infer<typeof bookkeepingLocatorSchema>) {
   const releases = ledger.operations.filter((op) => op.kind === 'release' && op.ticket_id === locator.ticket_id);
   const op = releases[0];
 

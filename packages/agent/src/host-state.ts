@@ -34,7 +34,7 @@ import {
   readBookkeepingArchive,
   readTerminalOwnerArchive,
   readWriterPostimageArchive,
-  assertBookkeepingRelease,
+  bookkeepingReleaseVerifier,
   rolloverSuccessor,
   type RolloverPause,
   type LedgerArchiveKey,
@@ -2761,6 +2761,85 @@ function profileRolloverReceipt(
     fence: checkedMaintenanceFence({ ...draft, token_digest: profileRolloverTokenDigest(draft, token) }),
     token,
   };
+}
+
+function phaseReleaseSelector(ledger: CoordinationLedger) {
+  let select: ReturnType<typeof rolloverReleaseSelector> | undefined;
+
+  return (...args: Parameters<ReturnType<typeof rolloverReleaseSelector>>) => {
+    select ??= rolloverReleaseSelector(ledger);
+
+    return select(...args);
+  };
+}
+
+function supportedRolloverCapture(count: number, work: WorkState) {
+  return count === 0 || (count === 1 && work.execution.status === 'suspended');
+}
+
+function pendingRolloverResearch(work: WorkState, journal: WorkSessionJournalSnapshot, captureCount: number) {
+  const pending = journal.state.items.filter((item) => item.issue_id !== null && item.observation === null);
+  const research = pending.find((item) => item.research_activation);
+  const binding = research?.research_activation?.plan.binding;
+
+  if (!research) return undefined;
+  const message = 'pending research bookkeeping differs from its activation';
+  requireState(
+    binding !== undefined &&
+      binding.config_digest === work.binding.config_digest &&
+      binding.source_revision === work.binding.work_source_revision &&
+      pending.length === 1 &&
+      !research.host_reservation &&
+      !research.research_normalization &&
+      captureCount === 0 &&
+      work.lease === null &&
+      work.execution.assignment_attempts.length === 0,
+    message,
+  );
+
+  return { research, binding };
+}
+
+function rolloverResearchBinding(work: WorkState, journal: WorkSessionJournalSnapshot, captureCount: number) {
+  const pending = pendingRolloverResearch(work, journal, captureCount);
+
+  if (!pending) return undefined;
+  const { research, binding } = pending;
+  requireState(
+    binding.action_id === research.request.action_id &&
+      binding.issue_id === research.issue_id &&
+      binding.work_id === work.binding.lifecycle_work_id &&
+      binding.run_id === work.execution.run_id &&
+      binding.attempt === journal.attempt,
+    'pending research bookkeeping differs from its activation',
+  );
+
+  return binding;
+}
+
+function requireStoppedPause(
+  work: WorkState,
+  journal: WorkSessionJournalSnapshot,
+  point: PausedReleasePoint,
+  captureAttempt: number,
+  record: StoppedSourceCaptureReceiptRecord,
+  verified: NonNullable<ReturnType<typeof verifyWriterCaptureReceipt>>,
+) {
+  const failed = settledSessionItems(journal.state).observed.filter(
+    (item) => item.observation?.status === 'reported_failed',
+  );
+
+  requireState(
+    captureAttempt === journal.attempt &&
+      failed.length === 1 &&
+      sameJson(failed[0]!.observation, verified.observation) &&
+      sameJson(point.work_version, record.work_version) &&
+      sameJson(point.journal_version, verified.capturedJournalVersion) &&
+      (work.lifecycle.phase === 'PLAN' || work.lifecycle.phase === 'EXECUTE') &&
+      work.lifecycle.assurance.correction_count === 0 &&
+      !journal.state.corrective_execution,
+    'Ledger rollover stopped capture binding differs',
+  );
 }
 
 function rolloverCaptureIds(
@@ -12352,7 +12431,7 @@ export class HostStateStore {
 
     const proofs = new Map(terminals.map((entry) => [entry.base.identity.work_id, entry]));
     requireState(proofs.size === terminals.length, 'duplicate terminal release proof');
-    let selectClosingRelease: ReturnType<typeof rolloverReleaseSelector> | undefined;
+    const selectClosingRelease = phaseReleaseSelector(ledger);
     let sourceAccess: ReturnType<typeof requireSafeRepositoryAccess> | undefined;
     let workRoot: string | undefined;
 
@@ -12389,14 +12468,15 @@ export class HostStateStore {
       'agent_host_historical_terminal_synthesis_capture',
     );
 
+    const verifyClosingBookkeeping = bookkeepingReleaseVerifier(ledger);
+
     const pauses = eligible.flatMap<RolloverPause>(([work, workVersion]) => {
       const workId = work.binding.lifecycle_work_id;
 
       const captures = stopped.has(workId) ? readStoppedCaptureKeys(this.#database, this.#workspaceId, workId) : [];
 
       requireState(
-        (captures.length === 0 || (captures.length === 1 && work.execution.status === 'suspended')) &&
-          !historical.has(workId),
+        supportedRolloverCapture(captures.length, work) && !historical.has(workId),
         'Ledger rollover has no archive locator for this retained capture',
       );
 
@@ -12411,28 +12491,7 @@ export class HostStateStore {
 
       const journal = this.#readWorkSessionJournal(identity, work, undefined, tables);
       requireState(journal !== null, 'paused work has no Journal to link at rollover');
-      const pending = journal.state.items.filter((item) => item.issue_id !== null && item.observation === null);
-      const research = pending.find((item) => item.research_activation);
-      const binding = research?.research_activation?.plan.binding;
-
-      requireState(
-        !research ||
-          (binding !== undefined &&
-            binding.config_digest === work.binding.config_digest &&
-            binding.source_revision === work.binding.work_source_revision &&
-            pending.length === 1 &&
-            !research.host_reservation &&
-            !research.research_normalization &&
-            captures.length === 0 &&
-            work.lease === null &&
-            work.execution.assignment_attempts.length === 0 &&
-            binding.action_id === research.request.action_id &&
-            binding.issue_id === research.issue_id &&
-            binding.work_id === workId &&
-            binding.run_id === work.execution.run_id &&
-            binding.attempt === journal.attempt),
-        'pending research bookkeeping differs from its activation',
-      );
+      const binding = rolloverResearchBinding(work, journal, captures.length);
 
       const point: PausedReleasePoint = {
         identity,
@@ -12445,8 +12504,18 @@ export class HostStateStore {
       const existing = readPausedLocator(this.#database, this.#workspaceId, point);
       const capture = captures[0];
 
-      if (capture) {
-        const actionId = capture.action_id;
+      const retain = (locator: RolloverPause['locator'], record?: StoppedSourceCaptureReceiptRecord): RolloverPause => {
+        retained.push(record ? { locator, work, capture: record } : { locator, work });
+
+        return { point, locator, insert: false };
+      };
+
+      const selectRelease = (proof: Parameters<ReturnType<typeof rolloverReleaseSelector>>[3]) => {
+        return selectClosingRelease(work.binding.allowed_resources, identity, work.binding.work_source_revision, proof);
+      };
+
+      const stoppedPause = (key: NonNullable<typeof capture>): RolloverPause => {
+        const actionId = key.action_id;
 
         const { verified, record, digest } = this.#resolveWriterCapture(
           identity,
@@ -12456,21 +12525,7 @@ export class HostStateStore {
           tables,
         );
 
-        const failed = settledSessionItems(journal.state).observed.filter(
-          (item) => item.observation?.status === 'reported_failed',
-        );
-
-        requireState(
-          capture.attempt === journal.attempt &&
-            failed.length === 1 &&
-            sameJson(failed[0]!.observation, verified.observation) &&
-            sameJson(point.work_version, record.work_version) &&
-            sameJson(point.journal_version, verified.capturedJournalVersion) &&
-            (work.lifecycle.phase === 'PLAN' || work.lifecycle.phase === 'EXECUTE') &&
-            work.lifecycle.assurance.correction_count === 0 &&
-            !journal.state.corrective_execution,
-          'Ledger rollover stopped capture binding differs',
-        );
+        requireStoppedPause(work, journal, point, key.attempt, record, verified);
 
         if (existing) {
           requireState(
@@ -12479,44 +12534,42 @@ export class HostStateStore {
               existing.action_id === actionId,
             'stopped release locator differs from its capture',
           );
-          retained.push({ locator: existing, work, capture: record });
 
-          return [{ point, locator: existing, insert: false }];
+          return retain(existing, record);
         }
 
         stoppedSourceRelease(ledger, record, actionId, true);
 
-        return [
-          {
-            point,
-            insert: true,
-            locator: {
-              schema: 'StoppedReleaseArchiveLocator/v1',
-              ...point,
-              ...closing,
-              action_id: actionId,
-              capture_digest: digest,
-            },
+        return {
+          point,
+          insert: true,
+          locator: {
+            schema: 'StoppedReleaseArchiveLocator/v1',
+            ...point,
+            ...closing,
+            action_id: actionId,
+            capture_digest: digest,
           },
-        ];
-      }
+        };
+      };
+
+      if (capture) return [stoppedPause(capture)];
 
       const request = proofs.get(workId);
       const terminal = existing?.schema === 'TerminalOwnerArchiveLocator/v1' ? existing.terminal : request?.proof;
 
-      if (terminal) {
+      const terminalPause = (terminalProof: NonNullable<typeof terminal>): RolloverPause => {
         requireState(
           !binding &&
             work.lease === null &&
-            (terminal.kind === 'corrective_source_frontier') === !!journal.state.corrective_execution,
+            (terminalProof.kind === 'corrective_source_frontier') === !!journal.state.corrective_execution,
           'terminal owner journal differs',
         );
 
         if (existing) {
           requireState(existing.schema === 'TerminalOwnerArchiveLocator/v1', 'terminal locator differs');
-          retained.push({ locator: existing, work });
 
-          return [{ point, locator: existing, insert: false }];
+          return retain(existing);
         }
 
         requireState(
@@ -12528,14 +12581,12 @@ export class HostStateStore {
           'terminal owner inspection differs',
         );
         proofs.delete(workId);
-        selectClosingRelease ??= rolloverReleaseSelector(ledger);
 
-        const release = selectClosingRelease(
-          work.binding.allowed_resources,
-          identity,
-          work.binding.work_source_revision,
-          { terminal, attempt: journal.attempt, journalDigest: journal.version.digest },
-        );
+        const release = selectRelease({
+          terminal: terminalProof,
+          attempt: journal.attempt,
+          journalDigest: journal.version.digest,
+        });
 
         requireState(
           release.ticket_id === request.inspection.ownerTicketId &&
@@ -12543,16 +12594,22 @@ export class HostStateStore {
           'terminal owner ticket differs',
         );
 
-        return [
-          {
-            point,
-            insert: true,
-            locator: { schema: 'TerminalOwnerArchiveLocator/v1' as const, ...point, ...release, ...closing, terminal },
+        return {
+          point,
+          insert: true,
+          locator: {
+            schema: 'TerminalOwnerArchiveLocator/v1',
+            ...point,
+            ...release,
+            ...closing,
+            terminal: terminalProof,
           },
-        ];
-      }
+        };
+      };
 
-      if (journal.state.source_scope && journal.state.source_scope.digest !== work.binding.work_source_revision) {
+      if (terminal) return [terminalPause(terminal)];
+
+      const writerPause = (): RolloverPause => {
         const root = this.#repositoryRoot;
         requireState(!!root && !binding, 'writer postimage requires a bound repository');
         sourceAccess ??= requireSafeRepositoryAccess(root!);
@@ -12565,76 +12622,65 @@ export class HostStateStore {
             existing.schema === 'WriterPostimageArchiveLocator/v1' && sameJson(existing.writer, writer),
             'writer postimage locator differs',
           );
-          retained.push({ locator: existing, work });
 
-          return [{ point, locator: existing, insert: false }];
+          return retain(existing);
         }
 
-        selectClosingRelease ??= rolloverReleaseSelector(ledger);
+        const release = selectRelease({ journalDigest: journal.version.digest, writer, work });
 
-        const release = selectClosingRelease(
-          work.binding.allowed_resources,
-          identity,
-          work.binding.work_source_revision,
-          { journalDigest: journal.version.digest, writer, work },
-        );
+        return {
+          point,
+          insert: true,
+          locator: { schema: 'WriterPostimageArchiveLocator/v1', ...point, ...release, ...closing, writer },
+        };
+      };
 
-        return [
-          {
-            point,
-            insert: true,
-            locator: { schema: 'WriterPostimageArchiveLocator/v1' as const, ...point, ...release, ...closing, writer },
-          },
-        ];
-      }
+      if (journal.state.source_scope && journal.state.source_scope.digest !== work.binding.work_source_revision)
+        return [writerPause()];
 
-      if (existing) {
+      const ordinaryPause = (): RolloverPause => {
+        if (existing) {
+          requireState(
+            binding
+              ? existing.schema === 'ReadonlyBookkeepingArchiveLocator/v1' &&
+                  existing.ticket_id === binding.lease_ticket_id &&
+                  existing.lease_generation === binding.lease_generation &&
+                  existing.lease_thread_id === binding.lease_thread_id
+              : existing.schema === 'PausedReleaseArchiveLocator/v1',
+            'stopped release capture missing',
+          );
+
+          return retain(existing);
+        }
+
         requireState(
-          binding
-            ? existing.schema === 'ReadonlyBookkeepingArchiveLocator/v1' &&
-                existing.ticket_id === binding.lease_ticket_id &&
-                existing.lease_generation === binding.lease_generation &&
-                existing.lease_thread_id === binding.lease_thread_id
-            : existing.schema === 'PausedReleaseArchiveLocator/v1',
-          'stopped release capture missing',
+          work.execution.run_id === journal.state.run_id &&
+            journal.state.source_scope?.digest === work.binding.work_source_revision,
+          'paused work Journal differs from its Work',
         );
-        retained.push({ locator: existing, work });
 
-        return [{ point, locator: existing, insert: false }];
-      }
+        const release = selectRelease({ journalDigest: journal.version.digest });
 
-      requireState(
-        work.execution.run_id === journal.state.run_id &&
-          journal.state.source_scope?.digest === work.binding.work_source_revision,
-        'paused work Journal differs from its Work',
-      );
+        const common = { ...point, ...release, ...closing };
 
-      selectClosingRelease ??= rolloverReleaseSelector(ledger);
+        const locator = binding
+          ? {
+              schema: 'ReadonlyBookkeepingArchiveLocator/v1' as const,
+              ...common,
+              lease_generation: binding.lease_generation,
+              lease_thread_id: binding.lease_thread_id,
+            }
+          : { schema: 'PausedReleaseArchiveLocator/v1' as const, ...common };
 
-      const release = selectClosingRelease(
-        work.binding.allowed_resources,
-        identity,
-        work.binding.work_source_revision,
-        { journalDigest: journal.version.digest },
-      );
+        if (locator.schema === 'ReadonlyBookkeepingArchiveLocator/v1') {
+          requireState(binding?.lease_ticket_id === release.ticket_id, 'pending research bookkeeping ticket differs');
+          verifyClosingBookkeeping(locator);
+        }
 
-      const common = { ...point, ...release, ...closing };
+        return { point, insert: true, locator };
+      };
 
-      const locator = binding
-        ? {
-            schema: 'ReadonlyBookkeepingArchiveLocator/v1' as const,
-            ...common,
-            lease_generation: binding.lease_generation,
-            lease_thread_id: binding.lease_thread_id,
-          }
-        : { schema: 'PausedReleaseArchiveLocator/v1' as const, ...common };
-
-      if (locator.schema === 'ReadonlyBookkeepingArchiveLocator/v1') {
-        requireState(binding?.lease_ticket_id === release.ticket_id, 'pending research bookkeeping ticket differs');
-        assertBookkeepingRelease(ledger, locator);
-      }
-
-      return [{ point, insert: true, locator }];
+      return [ordinaryPause()];
     });
 
     requireState(!proofs.size, 'unused terminal release proof');
@@ -12643,7 +12689,8 @@ export class HostStateStore {
     verifyRetainedArchives(this.#database, this.#workspaceId, ledger, retained, {
       phase: 'preflight',
       inspect: (group, archived) => {
-        const selectArchivedRelease = rolloverReleaseSelector(archived.ledger);
+        const selectArchivedRelease = phaseReleaseSelector(archived.ledger);
+        const verifyBookkeeping = bookkeepingReleaseVerifier(archived.ledger);
 
         for (const { locator, work, capture } of group) {
           if (locator.schema === 'StoppedReleaseArchiveLocator/v1') {
@@ -12655,8 +12702,7 @@ export class HostStateStore {
             continue;
           }
 
-          if (locator.schema === 'ReadonlyBookkeepingArchiveLocator/v1')
-            assertBookkeepingRelease(archived.ledger, locator);
+          if (locator.schema === 'ReadonlyBookkeepingArchiveLocator/v1') verifyBookkeeping(locator);
 
           const release = selectArchivedRelease(
             work.binding.allowed_resources,

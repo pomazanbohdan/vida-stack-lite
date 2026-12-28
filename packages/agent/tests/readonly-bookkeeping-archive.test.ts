@@ -7,6 +7,7 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { installLedgerRolloverSchemaOnCopy } from '../src/config/host-ledger-rollover-schema.ts';
+import { bookkeepingReleaseVerifier } from '../src/config/host-ledger-archive.ts';
 import { sha256Hex } from '../src/contracts/check-primitives.ts';
 import { acquireRolloverFence, rolloverStore, writeFixtureLedger } from './helpers/ledger-rollover-fixture.ts';
 import {
@@ -134,6 +135,16 @@ test('archived readonly bookkeeping keeps the pending issue UNKNOWN through prof
 
     if (!archive) throw Error('missing bookkeeping archive');
     const { locator } = archive;
+    const verify = bookkeepingReleaseVerifier(archive.ledger);
+    verify(locator);
+    expect(() => verify({ ...locator, claim_id: 'foreign' })).toThrow(/bookkeeping locator differs/);
+
+    for (const field of ['tickets', 'claims', 'operations'] as const) {
+      const rows = archive.ledger[field];
+      const duplicate = { ...archive.ledger, [field]: [...rows, ...rows] };
+      expect(() => bookkeepingReleaseVerifier(duplicate)(locator)).toThrow(/bookkeeping locator differs/);
+    }
+
     const next = { ...receipt.fence.binding, operation_id: 'bookkeeping-second' };
     const observed = store.preflightLedgerRolloverFence(next, receipt);
     const second = store.acquireLedgerRolloverFence(next, crypto.randomUUID(), observed, receipt);
