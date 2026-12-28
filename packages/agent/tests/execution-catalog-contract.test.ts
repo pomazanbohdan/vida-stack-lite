@@ -128,6 +128,12 @@ test('catalog-t01-refuse-malformed-model-foreign-identity', () => {
   malformed.project.schema = 'VidaProjectConfig/v1';
   refreshDigests(malformed);
   expect(() => parseExecutionCatalog(malformed)).toThrow(/Project manifest.*\/schema/u);
+  const valid = makeInput();
+  expect(() => parseExecutionCatalog({ ...valid, enabled: null })).toThrow(/auxiliary document/u);
+  expect(() => parseExecutionCatalog({ ...valid, enabled: { ...valid.enabled, meta: null } })).toThrow(
+    /auxiliary metadata/u,
+  );
+  expect(() => parseExecutionCatalog({ ...valid, routing: null })).toThrow(/Execution routing.*schema/u);
   const foreign = makeInput();
   foreign.project.catalog_provenance.package.roles.foreign = { file_id: 'package-roles', body_digest: 'f'.repeat(64) };
   foreign.file_digests['.vida/project.yaml'] = canonicalJsonDigest(foreign.project);
