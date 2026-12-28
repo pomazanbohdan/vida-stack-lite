@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stagedTaskProof, runTaskProof, requireExecutedProof, requireFocusedCases } from '../tooling/task-proof.js';
-import { snapshot, report, runFixtureProof } from './helpers/task-proof-fixture.ts';
+import { snapshot, report, runFixtureProof, checkPlatformGuards } from './helpers/task-proof-fixture.ts';
 import { releaseSourceProfileFiles } from '../tooling/windows-push-profile.js';
 
 const source = 'packages/agent/src/value.ts';
@@ -197,17 +197,7 @@ test('body edits to an existing disabled suite keep its disabled registration id
   expect(check(example, direct)).toThrow(/New disabled tests/u);
   expect(check(before, before.replace('toBe(1)', 'toBe(2)'))()).toBeUndefined();
 
-  for (const matrix of ['', '.each([1,2])']) {
-    const active = header + 'test' + matrix + "('one',()=>{expect(value).toBe(1)});";
-    const hidden = active.replace('{expect', '{if(!available())return;expect');
-    const visible = active.replace('test' + matrix + '(', 'test.skipIf(!available())' + matrix + '(');
-    expect(check(hidden, visible)()).toBeUndefined();
-
-    if (matrix) expect(check(hidden, visible.replace('[1,2]', '[1]'))).toThrow(/New disabled tests/u);
-    expect(check(active, hidden)).toThrow(/silent test guards/u);
-    expect(check(visible, hidden)).toThrow(/silent test guards/u);
-    expect(check(hidden, visible.replace('available', 'other'))).toThrow(/New disabled tests/u);
-  }
+  checkPlatformGuards(header, check);
 
   const setup = "import * as b from 'bun:test';" + header + 'const flag=false, other=flag, opts={disabled:flag};';
   const alias = (choice: string) => setup + 'const run=' + choice + ';';

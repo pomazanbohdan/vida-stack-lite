@@ -402,6 +402,60 @@ function inactiveRegistration(ancestors: readonly Node[], env: NodeJS.ProcessEnv
   return active !== undefined && active !== (branch.consequent === ancestors[index - 1]);
 }
 
+function platformParameters(fn: Node | undefined) {
+  if (fn?.type !== 'ArrowFunctionExpression' || fn.async || ![3, 4].includes(fn.params.length)) return;
+  const names = fn.params.flatMap((param) => (param.type === 'Identifier' ? [param.name] : []));
+
+  if (new Set(names).size !== fn.params.length || names.includes('test') || names.includes('process')) return;
+
+  if (fn.body.type === 'CallExpression' && fn.body.arguments.length === 3) return { names, body: fn.body };
+}
+
+function matrixFactory(body: Extract<Node, { type: 'CallExpression' }>, names: string[]) {
+  const [title, callback, timeout] = body.arguments;
+  const factory = body.callee;
+
+  if (
+    factory.type !== 'CallExpression' ||
+    factory.callee.type !== 'MemberExpression' ||
+    factory.callee.computed ||
+    !platformGuard(factory.callee.object) ||
+    factory.arguments.length !== 1
+  )
+    return;
+  const args = [title, callback, factory.arguments[0], timeout];
+
+  if (args.every((arg, i) => arg?.type === 'Identifier' && arg.name === names[i])) return factory;
+}
+
+// Accept only a top-level, unmodified forwarding of Bun's platform guard and arguments.
+function forwardedPlatform(
+  call: Extract<Node, { type: 'CallExpression' }>,
+  program: Extract<Node, { type: 'Program' }>,
+) {
+  if (call.callee.type !== 'Identifier' || ![2, 3].includes(call.arguments.length)) return;
+  const params = platformParameters(registrationInput(call.callee, [program]));
+
+  if (!params || call.arguments.some((arg) => arg.type === 'SpreadElement')) return;
+
+  if (params.names.length === 3) {
+    const { callee, arguments: args } = params.body;
+
+    if (platformGuard(callee) && args.every((arg, i) => arg.type === 'Identifier' && arg.name === params.names[i]))
+      return callee;
+
+    return;
+  }
+
+  const factory = matrixFactory(params.body, params.names);
+  const rows = call.arguments[2];
+
+  if (!factory || !rows) return;
+  const bound = { ...factory, arguments: [rows] };
+
+  if (conditionalRows(bound, call.arguments[0])) return bound;
+}
+
 function inspectSuite(
   file: string,
   text: string,
@@ -439,7 +493,13 @@ function inspectSuite(
 
     if (!site || node.end !== site.end) return;
     const guarded = guardedCallee(node);
-    const callee = guarded ?? node.callee;
+
+    const forwarded =
+      directBun && parents.at(-2)?.node.type === 'Program' && parents.at(-1)?.node.type === 'ExpressionStatement'
+        ? forwardedPlatform(node, ast.program)
+        : undefined;
+
+    const callee = guarded ?? forwarded ?? node.callee;
     const ancestors = parents.map((parent) => parent.node).reverse();
 
     if (env && inactiveRegistration(ancestors, env)) {
@@ -471,7 +531,7 @@ function inspectSuite(
       registrationInput(title, ancestors),
     ]);
 
-    const matrix = conditionalRows(node.callee, title);
+    const matrix = conditionalRows(forwarded ?? node.callee, title);
 
     const direct =
       directBun &&
@@ -492,10 +552,13 @@ function inspectSuite(
       line: site.line,
       column: site.column,
       title: text.slice(site.title_start, site.title_end),
-      ...(title?.type === 'StringLiteral' && registrationModifier(node) !== 'each' && { literal: title.value }),
+      ...(title?.type === 'StringLiteral' &&
+        !matrix &&
+        registrationModifier(node) !== 'each' && { literal: title.value }),
       conditional:
         (disabledAlias &&
           (alias?.type !== 'CallExpression' || permitsConditionalSkip(staticMemberName(alias.callee)))) ||
+        !!forwarded ||
         conditionalRegistration(node) ||
         ancestors.some(conditionalRegistration),
       identity,
@@ -504,7 +567,13 @@ function inspectSuite(
 
     if (guarded) hidden.add(identity);
 
-    if (guarded || disabledAlias || disabledCall(node) || parents.some((parent) => disabledCall(parent.node)))
+    if (
+      guarded ||
+      forwarded ||
+      disabledAlias ||
+      disabledCall(node) ||
+      parents.some((parent) => disabledCall(parent.node))
+    )
       disabled.set(identity, (disabled.get(identity) ?? 0) + 1);
 
     const callback = node.arguments

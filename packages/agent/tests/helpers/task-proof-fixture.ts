@@ -2,7 +2,7 @@ import { expect } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runTaskProof } from '../../tooling/task-proof.js';
+import { runTaskProof, type stagedTaskProof } from '../../tooling/task-proof.js';
 import type { StagedGitSnapshotContext } from '../../tooling/staged-git-snapshot.js';
 
 export function snapshot(files: Record<string, string>, changed: string[]): StagedGitSnapshotContext {
@@ -65,4 +65,48 @@ export function runFixtureProof(
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+export function checkPlatformGuards(
+  header: string,
+  check: (before: string, after: string) => () => ReturnType<typeof stagedTaskProof>,
+) {
+  for (const matrix of ['', '.each([1,2])']) {
+    const active = header + 'test' + matrix + "('one',()=>{expect(value).toBe(1)});";
+    const hidden = active.replace('{expect', '{if(!available())return;expect');
+    const visible = active.replace('test' + matrix + '(', 'test.skipIf(!available())' + matrix + '(');
+    expect(check(hidden, visible)()).toBeUndefined();
+
+    if (matrix) expect(check(hidden, visible.replace('[1,2]', '[1]'))).toThrow(/New disabled tests/u);
+    expect(check(active, hidden)).toThrow(/silent test guards/u);
+    expect(check(visible, hidden)).toThrow(/silent test guards/u);
+    expect(check(hidden, visible.replace('available', 'other'))).toThrow(/New disabled tests/u);
+  }
+
+  const wrapped =
+    header +
+    "const group=(title,fn,rows,timeout)=>test.skipIf(process.platform !== 'win32').each(rows)(title,fn,timeout);" +
+    "group('row %s',n=>expect(n).toBeTruthy(),['a','b'] as const);";
+
+  const exposed =
+    header + "test.skipIf(process.platform !== 'win32').each(['a','b'] as const)('row %s',n=>expect(n).toBeTruthy());";
+
+  expect(check(wrapped, exposed)()).toBeUndefined();
+
+  const scalar =
+    header +
+    "const single=(title,fn,timeout)=>test.skipIf(process.platform !== 'win32')(title,fn,timeout);single('one',()=>expect(value).toBe(1),30000);";
+
+  const direct = header + "test.skipIf(process.platform !== 'win32')('one',()=>expect(value).toBe(1),30000);";
+  expect(check(scalar, direct)()).toBeUndefined();
+  expect(check(scalar, direct.replace('win32', 'linux'))).toThrow(/New disabled tests/u);
+
+  for (const altered of [
+    wrapped.replace("'b'", "'c'"),
+    wrapped.replace('win32', 'linux'),
+    wrapped.replace('fn,rows', 'rows,fn'),
+    wrapped.replaceAll('rows', 'process'),
+    wrapped.replace('const group', 'const process={platform:"win32"};const group'),
+  ])
+    expect(check(altered, exposed)).toThrow(/New disabled tests/u);
 }
