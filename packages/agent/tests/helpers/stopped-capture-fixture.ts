@@ -548,34 +548,47 @@ async function buildFixture(
     });
   }
 
-  let reservation: WorkflowReservation | undefined;
+  async function issueWriter(owner: ReturnType<typeof admission>, frontier: ReturnType<typeof currentJournal>) {
+    const pending = at(frontier.state.items, 0, 'Pending writer action');
 
-  if (writer) {
-    markPhase?.('fixture:issue-wave');
-    const pending = at(journal.state.items, 0, 'Pending writer action');
-
-    if (journal.state.items.length !== 1 || pending.request.stage_id !== 'develop_task' || pending.issue_id !== null)
+    if (frontier.state.items.length !== 1 || pending.request.stage_id !== 'develop_task' || pending.issue_id !== null)
       throw new Error('Stopped fixture needs one unissued writer frontier');
-    const before = completeHost(store.readHostStateSnapshot(identity));
-    await issueFixtureWriter({
+    const before = completeHost(store.readHostStateSnapshot(owner.identity));
+
+    const issued = await issueFixtureWriter({
       root,
       config,
       store,
       ledger,
-      identity,
+      identity: owner.identity,
       selection,
-      nativeSessionHandle: input.nativeSessionHandle,
+      nativeSessionHandle: owner.input.nativeSessionHandle,
       workVersion: before.workVersion,
       ledgerVersion: before.ledgerVersion,
-      journalVersion: journal.version,
+      journalVersion: frontier.version,
       item: pending,
     });
-    journal = sync();
-    const item = at(journal.state.items, 0, 'Issued writer action');
 
-    if (item.request.stage_id !== 'develop_task' || item.issue_id === null)
+    const persisted = currentJournal(ledger, owner.identity.work_id, 1);
+    const item = at(persisted.state.items, 0, 'Issued writer action');
+    const held = required(item.host_reservation, 'Kernel-produced writer reservation');
+
+    if (
+      item.request.stage_id !== 'develop_task' ||
+      item.request.action_id !== pending.request.action_id ||
+      item.issue_id !== issued.writer.issue_id ||
+      held.receipt.attempt.attempt_id !== issued.hostAttemptId
+    )
       throw new Error('Stopped fixture did not issue its configured writer');
-    reservation = required(item.host_reservation, 'Kernel-produced writer reservation');
+
+    return { journal: persisted, reservation: held };
+  }
+
+  let reservation: WorkflowReservation | undefined;
+
+  if (writer) {
+    markPhase?.('fixture:issue-wave');
+    ({ journal, reservation } = await issueWriter(original, journal));
   }
 
   markPhase?.('fixture:ready');
@@ -647,35 +660,21 @@ async function buildFixture(
     markPhase?.('later-writer:' + id + ':task-synthesis');
     await runSynthesisFixtureInProcess(nextPublicFixture, producer);
     markPhase?.('later-writer:' + id + ':source-prewriter');
-    let nextJournal = await runPrewriterFixtureInProcess(nextPublicFixture, producer);
+    const frontier = await runPrewriterFixtureInProcess(nextPublicFixture, producer);
     markPhase?.('later-writer:' + id + ':issue-wave');
-    await publicRun([
-      ...nextPublicFixture.args,
-      '--issue-wave',
-      'true',
-      '--expected-revision',
-      String(nextJournal.version.revision),
-      '--expected-digest',
-      nextJournal.version.digest,
-    ]);
-    nextJournal = nextSync();
+    const issued = await issueWriter(next, frontier);
     const host = completeHost(store.readHostStateSnapshot(next.identity));
-    markPhase?.('later-writer:' + id + ':acquire-source-lease');
-    acquireLocalSourceWriterLease({
-      repositoryRoot: root,
-      config,
-      store,
-      identity: next.identity,
-      nativeSessionHandle: next.input.nativeSessionHandle,
-      stageId: 'develop_task',
-      assignmentIndex: 0,
-      expectedWork: host.workVersion,
-      expectedLedger: host.ledgerVersion,
-      expectedSessionJournal: { attempt: 1, version: nextJournal.version },
-    });
+    const ticketId = issued.reservation.receipt.attempt.lease.ticket_id;
+    expect(host.work.lease?.ticket_id).toBe(ticketId);
+    expect(
+      host.ledger.claims.some(
+        (claim) =>
+          claim.ticket_id === ticketId && claim.status === 'active' && claim.resources.includes('file:' + file),
+      ),
+    ).toBe(true);
     markPhase?.('later-writer:' + id + ':end');
 
-    return { ...next, journal: nextJournal };
+    return { ...next, journal: issued.journal };
   }
 
   function completeAndReleaseOverlappingWriter(next: Awaited<ReturnType<typeof laterWriter>>) {
