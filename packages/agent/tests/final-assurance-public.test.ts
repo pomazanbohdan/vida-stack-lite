@@ -217,6 +217,25 @@ function verifyInterruptedPublication(f: Awaited<ReturnType<typeof createFailedF
 
   expect(createHash('sha256').update(packetBytes).digest('hex')).toBe(packetReference.sha256);
   expect(canonicalJson(packetValue)).toBe(canonicalJson(prepared.state.packet));
+  // A valid payload and digest cannot authorize the same packet under another attempt.
+  expect(f.store.readFinalAssurance(f.identity, 2)).toBeNull();
+  f.database.exec('SAVEPOINT misplaced_assurance');
+
+  try {
+    const copy = f.database
+      .query(
+        'INSERT INTO agent_host_final_assurance SELECT workspace_id,work_id,2,generation,revision,payload,digest FROM agent_host_final_assurance WHERE workspace_id=? AND work_id=? AND attempt=1 AND generation=?',
+      )
+      .run(f.store.workspaceId, f.identity.work_id, prepared.state.packet.generation);
+
+    expect(copy.changes).toBe(1);
+    expect(() => f.store.readFinalAssurance(f.identity, 2)).toThrow('final assurance attempt differs');
+  } finally {
+    f.database.exec('ROLLBACK TO misplaced_assurance; RELEASE misplaced_assurance');
+  }
+
+  expect(f.store.readFinalAssurance(f.identity, 2)).toBeNull();
+  expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(prepared);
   expect(packetBytes).toEqual(retainedPacket);
   expect(packetReference).toEqual(interruptedPacket);
   expect(after).toEqual(interruptedHost);

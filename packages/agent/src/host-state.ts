@@ -25516,10 +25516,16 @@ export class HostStateStore {
       row.digest === canonicalJsonDigest(state) && Number.isSafeInteger(row.revision) && row.revision > 0,
       'final assurance row binding invalid',
     );
+    this.#assertAssuranceAttempt(state, attempt);
     this.#assertFinalAssuranceBinding(work, state, false);
 
     return snapshot({ version: { revision: row.revision, digest: row.digest }, state });
   }
+
+  #assertAssuranceAttempt(state: FinalAssuranceState, attempt: number): void {
+    requireState(state.packet.attempt === attempt, 'final assurance attempt differs');
+  }
+
   #assertFinalAssuranceBinding(
     work: WorkState,
     state: FinalAssuranceState,
@@ -25544,23 +25550,31 @@ export class HostStateStore {
 
     if (!ref) throw new HostStateError('current review packet reference missing');
 
-    if (currentSource) {
-      if (!this.#repositoryRoot) throw new HostStateError('current assurance requires repository binding');
-      const access = requireSafeRepositoryAccess(this.#repositoryRoot);
-      requireState(
-        snapshotDeclaredSources(
-          sourceRoot ? requireSafeRepositoryAccess(sourceRoot) : access,
-          work.lifecycle.scope.allowed_paths,
-        ).digest === packet.implementation_fingerprint,
-        'source changed; normal correction and new assurance required',
-      );
-      const bytes = access.readBytes(ref.path, 'current review packet');
-      requireState(
-        sha256Hex(bytes) === ref.sha256 && sameJson(JSON.parse(bytes.toString('utf8')), packet),
-        'current review packet bytes changed',
-      );
-    }
+    if (currentSource) this.#assertCurrentAssuranceSource(work, packet, ref, sourceRoot);
   }
+
+  #assertCurrentAssuranceSource(
+    work: WorkState,
+    packet: FinalAssuranceState['packet'],
+    ref: LifecycleArtifactReference,
+    sourceRoot?: string,
+  ): void {
+    if (!this.#repositoryRoot) throw new HostStateError('current assurance requires repository binding');
+    const access = requireSafeRepositoryAccess(this.#repositoryRoot);
+    requireState(
+      snapshotDeclaredSources(
+        sourceRoot ? requireSafeRepositoryAccess(sourceRoot) : access,
+        work.lifecycle.scope.allowed_paths,
+      ).digest === packet.implementation_fingerprint,
+      'source changed; normal correction and new assurance required',
+    );
+    const bytes = access.readBytes(ref.path, 'current review packet');
+    requireState(
+      sha256Hex(bytes) === ref.sha256 && sameJson(JSON.parse(bytes.toString('utf8')), packet),
+      'current review packet bytes changed',
+    );
+  }
+
   compareAndSwapFinalAssurance(input: {
     identity: WorkIdentity;
     attempt: number;
@@ -25574,13 +25588,29 @@ export class HostStateStore {
     return this.#transactionWithProducerFence(() => this.#writeFinalAssurance(input)).immediate();
   }
 
+  #assertExpiredAssurancePreparation(
+    input: Parameters<HostStateStore['compareAndSwapFinalAssurance']>[0],
+    state: FinalAssuranceState,
+    work: WorkState,
+    permit: ExpiredTerminalAssurancePreparation,
+  ): void {
+    requireState(
+      sameJson(input.identity, permit.identity) &&
+        input.attempt === permit.attempt &&
+        input.expected === null &&
+        sameJson(work.lease, permit.work.lease) &&
+        sameJson(state, createFinalAssuranceState(state.packet)),
+      'expired terminal assurance may only prepare the original attempt',
+    );
+  }
+
   #writeFinalAssurance(
     input: Parameters<HostStateStore['compareAndSwapFinalAssurance']>[0],
     permit?: ExpiredTerminalAssurancePreparation,
   ): FinalAssuranceSnapshot {
     requireState(this.#database.inTransaction, 'assurance write requires the Host producer transaction');
     const state = validateFinalAssuranceState(input.next);
-    requireState(state.packet.attempt === input.attempt, 'final assurance attempt differs');
+    this.#assertAssuranceAttempt(state, input.attempt);
     this.#assertMaintenanceAvailable();
     const host = this.#read(input.identity);
     matchesExpected(host.workVersion, input.expectedWork);
@@ -25591,14 +25621,7 @@ export class HostStateStore {
     let sourceRoot: string | undefined;
 
     if (permit) {
-      requireState(
-        sameJson(input.identity, permit.identity) &&
-          input.attempt === permit.attempt &&
-          input.expected === null &&
-          sameJson(host.work.lease, permit.work.lease) &&
-          sameJson(state, createFinalAssuranceState(state.packet)),
-        'expired terminal assurance may only prepare the original attempt',
-      );
+      this.#assertExpiredAssurancePreparation(input, state, host.work, permit);
       sourceRoot = permit.sourceRoot;
     } else {
       if (!(ticket?.expires_at && timestamp(ticket.expires_at) > Date.now()))
