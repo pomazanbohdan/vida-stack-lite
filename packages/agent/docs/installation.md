@@ -221,6 +221,14 @@ Completed Source disposal requires a terminal successful workflow and an exact
 expired execution-only lease. Its accepted baseline may differ from the current
 unified config only in the executor model.
 
+For readonly disposal, retain the original brief or its complete originating
+thread history. The brief must contain the exact issue, action and Work IDs
+and one attempt field matching the request. The field starts on its own line
+or after a semicolon, for example `attempt 1`. Never rewrite captured evidence
+to make it pass. Task and thread must agree on the terminal status and model.
+The last assistant message for the dispatched run must match the task summary
+in full. A truncated message or an earlier matching message cannot qualify.
+
 Ordinary failed-tester disposal requires a completed writer, passing configured
 Code validation, a typed tester FAIL and the originating suspended engine.
 Use the unchanged accepted configuration and the expired execution-only owner.
