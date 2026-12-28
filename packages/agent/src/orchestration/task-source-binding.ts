@@ -92,38 +92,7 @@ export interface TaskSourceBindingReport {
 
 const operationPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
-export function validateTaskSourceBindingRequest(candidate: unknown): TaskSourceBindingRequest {
-  const value = requireObject(candidate, 'task source request must be an object');
-  const schema = value.schema;
-  requireBinding(schema === 'TaskSourceBindingRequest/v1', 'task source request schema is invalid');
-  const operation = value.operation;
-  requireOperation(operation);
-  const operationId = validateOperationId(value.operation_id, 'operation ID');
-  const requestId = validateOperationId(value.request_id, 'request ID');
-  const rawBranchRef = value.branch_ref;
-  const branchRef = rawBranchRef === undefined ? undefined : validateCanonicalBranchRef(rawBranchRef);
-  requireBinding(
-    operation === 'inspect' || branchRef !== undefined,
-    'branch ref is required for create and adopt proposals',
-  );
-  const expectedHost = validateExpectedHost(value.expected_host);
-  const canonicalHostRoot = canonicalAbsolutePath(value.canonical_host_root, 'canonical host root');
-  const rawSourceRoot = value.source_root;
-
-  const sourceRoot = rawSourceRoot === undefined ? undefined : canonicalAbsolutePath(rawSourceRoot, 'task source root');
-
-  const workId = value.work_id;
-  requireBinding(isStringValue(workId) && workId.length > 0 && workId.length <= 128, 'work ID is invalid');
-  const attempt = value.attempt;
-  requireBinding(isNumberValue(attempt) && Number.isSafeInteger(attempt) && attempt > 0, 'attempt is invalid');
-  requireBinding(expectedHost.journal.attempt === attempt, 'Host journal attempt does not match the task attempt');
-  const threadId = value.thread_id;
-  requireBinding(isStringValue(threadId) && threadId.length > 0 && threadId.length <= 256, 'thread ID is invalid');
-  const repositoryId = value.repository_id;
-  requireBinding(
-    isStringValue(repositoryId) && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(repositoryId),
-    'repository ID is invalid',
-  );
+function canonicalProjectIds(value: TaskSourceBindingInputObject) {
   const projectIdsCandidate = value.project_ids;
 
   if (!Array.isArray(projectIdsCandidate) || projectIdsCandidate.length === 0 || projectIdsCandidate.length > 128)
@@ -145,7 +114,49 @@ export function validateTaskSourceBindingRequest(candidate: unknown): TaskSource
     new Set(projectIds).size === projectIds.length,
     'project set must contain unique canonical project IDs',
   );
-  const frozenProjectIds = Object.freeze(projectIds);
+
+  return Object.freeze(projectIds);
+}
+
+function taskSourceRequestIdentity(value: TaskSourceBindingInputObject, expectedHost: TaskSourceExpectedHost) {
+  const workId = value.work_id;
+  requireBinding(isStringValue(workId) && workId.length > 0 && workId.length <= 128, 'work ID is invalid');
+  const attempt = value.attempt;
+  requireBinding(isNumberValue(attempt) && Number.isSafeInteger(attempt) && attempt > 0, 'attempt is invalid');
+  requireBinding(expectedHost.journal.attempt === attempt, 'Host journal attempt does not match the task attempt');
+  const threadId = value.thread_id;
+  requireBinding(isStringValue(threadId) && threadId.length > 0 && threadId.length <= 256, 'thread ID is invalid');
+  const repositoryId = value.repository_id;
+  requireBinding(
+    isStringValue(repositoryId) && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(repositoryId),
+    'repository ID is invalid',
+  );
+
+  return { workId, attempt, threadId, repositoryId };
+}
+
+export function validateTaskSourceBindingRequest(candidate: unknown): TaskSourceBindingRequest {
+  const value = requireObject(candidate, 'task source request must be an object');
+  const schema = value.schema;
+  requireBinding(schema === 'TaskSourceBindingRequest/v1', 'task source request schema is invalid');
+  const operation = value.operation;
+  requireOperation(operation);
+  const operationId = validateOperationId(value.operation_id, 'operation ID');
+  const requestId = validateOperationId(value.request_id, 'request ID');
+  const rawBranchRef = value.branch_ref;
+  const branchRef = rawBranchRef === undefined ? undefined : validateCanonicalBranchRef(rawBranchRef);
+  requireBinding(
+    operation === 'inspect' || branchRef !== undefined,
+    'branch ref is required for create and adopt proposals',
+  );
+  const expectedHost = validateExpectedHost(value.expected_host);
+  const canonicalHostRoot = canonicalAbsolutePath(value.canonical_host_root, 'canonical host root');
+  const rawSourceRoot = value.source_root;
+
+  const sourceRoot = rawSourceRoot === undefined ? undefined : canonicalAbsolutePath(rawSourceRoot, 'task source root');
+
+  const { workId, attempt, threadId, repositoryId } = taskSourceRequestIdentity(value, expectedHost);
+  const frozenProjectIds = canonicalProjectIds(value);
   const context = validateTaskSourceContext(value);
 
   const requestValue: Pick<TaskSourceBindingRequest, 'schema' | 'operation' | 'operation_id' | 'request_id'> &

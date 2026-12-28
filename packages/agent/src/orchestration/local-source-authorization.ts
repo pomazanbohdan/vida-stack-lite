@@ -6,7 +6,9 @@ import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { computeEdictumWorkflowApprovalEvidenceDigest } from '../governance/edictum-boundary.js';
 import {
   canonicalHostSourceWriteApproval,
+  type HostStateSnapshot,
   type HostStateStore,
+  type WorkflowAttemptApprovalRequest,
   type WorkflowAttemptApprovalVerifier,
 } from '../host-state.js';
 import { sessionBridgeRunId } from './mastra-session-bridge-contract.js';
@@ -49,6 +51,28 @@ export function readLocalSourceWriteAuthorization(repositoryRoot: string, relati
   const authorization = authorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
 
   return { authorization, sha256: sha256Hex(bytes) };
+}
+
+function activeApprovalExpiry(current: HostStateSnapshot, request: WorkflowAttemptApprovalRequest): number | null {
+  const ticket = current.ledger?.tickets.find((item) => item.ticket_id === request.lease.ticket_id);
+
+  const claim = current.ledger?.claims.find(
+    (item) =>
+      item.ticket_id === request.lease.ticket_id &&
+      item.thread_id === request.lease.thread_id &&
+      item.status === 'active',
+  );
+
+  const expiresAt = Math.min(
+    Date.parse(ticket?.expires_at ?? ''),
+    Date.parse(claim?.lease_expires_at ?? ''),
+    Date.now() + 300000,
+  );
+
+  if (!ticket || ticket.status !== 'active' || !claim || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
+    return null;
+
+  return expiresAt;
 }
 
 /** Check a trusted local controller's scoped cooperative declaration.
@@ -181,23 +205,9 @@ export function createLocalSourceWriteApprovalVerifier(
 
       if (!assignment || config.agents.profiles[assignment.profile]?.mutation_scope !== 'repository_source')
         return null;
-      const ticket = current.ledger?.tickets.find((item) => item.ticket_id === request.lease.ticket_id);
+      const expiresAt = activeApprovalExpiry(current, request);
 
-      const claim = current.ledger?.claims.find(
-        (item) =>
-          item.ticket_id === request.lease.ticket_id &&
-          item.thread_id === request.lease.thread_id &&
-          item.status === 'active',
-      );
-
-      const expiresAt = Math.min(
-        Date.parse(ticket?.expires_at ?? ''),
-        Date.parse(claim?.lease_expires_at ?? ''),
-        Date.now() + 300000,
-      );
-
-      if (!ticket || ticket.status !== 'active' || !claim || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
-        return null;
+      if (expiresAt === null) return null;
 
       const unsigned = {
         schema: 'EdictumWorkflowApproval/v1' as const,

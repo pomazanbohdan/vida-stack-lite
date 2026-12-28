@@ -233,6 +233,13 @@ describe('TaskSourceBinding/v1', () => {
     );
     expect(() => validateTaskSourceBindingRequest(request({ project_ids: ['agent', 'agent'] }))).toThrow(/project IDs/);
 
+    const projectIds = ['agent', 'plugin'];
+    const validated = validateTaskSourceBindingRequest(request({ project_ids: projectIds }));
+    expect(Object.isFrozen(validated.project_ids)).toBe(true);
+    projectIds.length = 3;
+    expect(validated.project_ids).toEqual(['agent', 'plugin']);
+    expect(() => validateTaskSourceBindingRequest(request({ project_ids: projectIds }))).toThrow(/project IDs/);
+
     const malformedScope = { ...sourceScope, digest: '0'.repeat(64) };
     expect(() =>
       createTaskSourceBinding({

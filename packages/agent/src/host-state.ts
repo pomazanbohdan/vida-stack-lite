@@ -2422,6 +2422,30 @@ function profileRolloverTokenDigest(fence: MaintenanceFence, token: string): str
   return canonicalJsonDigest({ purpose: 'first-profile-rollover', workspace_id, revision, generation, binding, token });
 }
 
+type MaintenanceReceiptPurpose = 'general' | 'rollover' | 'release';
+
+function checkedReceiptFence(receipt: MaintenanceFenceReceipt) {
+  requireState(
+    receipt !== null && isObjectValue(receipt) && Object.keys(receipt).length === 2,
+    'maintenance receipt invalid',
+  );
+  requireState(isStringValue(receipt.token) && uuidPattern.test(receipt.token), 'maintenance token invalid');
+
+  return checkedMaintenanceFence(receipt.fence);
+}
+
+function matchesMaintenanceToken(
+  current: MaintenanceFence,
+  receipt: MaintenanceFenceReceipt,
+  purpose: MaintenanceReceiptPurpose,
+) {
+  return (
+    (purpose !== 'rollover' && current.token_digest === maintenanceTokenDigest(current, receipt.token)) ||
+    (purpose !== 'general' && current.token_digest === rolloverTokenDigest(current, receipt.token)) ||
+    (purpose !== 'general' && current.token_digest === profileRolloverTokenDigest(current, receipt.token))
+  );
+}
+
 function profileRolloverRequestDigest(
   head: StateVersion,
   terminals: ReturnType<typeof terminalRolloverRequests>,
@@ -10090,23 +10114,16 @@ export class HostStateStore {
   #assertMaintenanceReceipt(
     receipt: MaintenanceFenceReceipt,
     observed?: MaintenanceFence | null,
-    purpose: 'general' | 'rollover' | 'release' = 'general',
+    purpose: MaintenanceReceiptPurpose = 'general',
     versions?: Map<WorkState, StateVersion>,
   ) {
-    requireState(
-      receipt !== null && isObjectValue(receipt) && Object.keys(receipt).length === 2,
-      'maintenance receipt invalid',
-    );
-    requireState(isStringValue(receipt.token) && uuidPattern.test(receipt.token), 'maintenance token invalid');
-    const expected = checkedMaintenanceFence(receipt.fence);
+    const expected = checkedReceiptFence(receipt);
     const current = observed === undefined ? this.#readMaintenanceFence() : observed;
     requireState(
       current?.status === 'held' &&
         current.workspace_id === this.#workspaceId &&
         canonicalJsonDigest(current) === canonicalJsonDigest(expected) &&
-        ((purpose !== 'rollover' && current.token_digest === maintenanceTokenDigest(current, receipt.token)) ||
-          (purpose !== 'general' && current.token_digest === rolloverTokenDigest(current, receipt.token)) ||
-          (purpose !== 'general' && current.token_digest === profileRolloverTokenDigest(current, receipt.token))),
+        matchesMaintenanceToken(current, receipt, purpose),
       'maintenance fence receipt stale or forged',
     );
 
