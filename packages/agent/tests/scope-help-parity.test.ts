@@ -64,8 +64,14 @@ test('public CLI main preserves local exit state for metadata and returns bounde
     expect(JSON.parse(result.stderr)).toMatchObject({ schema: 'VidaAgentCommandResult/v1', status: 'blocked' });
   }
 
+  const invalid = await invoke(['instructions', '--path', 'development-lifecycle.md.md']);
+  expect(invalid).toMatchObject({ exitCode: 1, stdout: '' });
+  expect(JSON.parse(invalid.stderr)).toMatchObject({ status: 'blocked', message: 'invalid instruction name' });
+
   const missing = await invoke(['instructions', '--path', 'developmnt-lifecycle']);
   expect(missing).toMatchObject({ exitCode: 1, stdout: '' });
+
+  expect(await invoke(['instructions', '--path', 'developmnt-lifecycle.md'])).toEqual(missing);
 
   const { code, details } = z
     .object({ code: z.string(), details: z.object({ instructions: z.array(z.string()), nearest: z.string() }) })

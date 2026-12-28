@@ -80,14 +80,13 @@ function editDistance(left: string, right: string): number {
 }
 
 function nearestInstructionName(target: string, names: readonly string[]): string | undefined {
-  const normalized = target.endsWith('.md') ? target.slice(0, -3) : target;
   let best: string | undefined;
   let bestDistance = Number.MAX_SAFE_INTEGER;
-  const lengthLimit = Math.max(6, Math.floor(normalized.length / 4));
+  const lengthLimit = Math.max(6, Math.floor(target.length / 4));
 
   for (const name of names) {
-    if (Math.abs(name.length - normalized.length) > lengthLimit) continue;
-    const distance = editDistance(normalized, name);
+    if (Math.abs(name.length - target.length) > lengthLimit) continue;
+    const distance = editDistance(target, name);
 
     if (distance < bestDistance || (distance === bestDistance && best !== undefined && name < best)) {
       bestDistance = distance;
@@ -95,7 +94,7 @@ function nearestInstructionName(target: string, names: readonly string[]): strin
     }
   }
 
-  const allowed = Math.max(3, Math.floor(normalized.length / 4));
+  const allowed = Math.max(3, Math.floor(target.length / 4));
 
   return best !== undefined && bestDistance <= allowed ? best : undefined;
 }
@@ -124,7 +123,7 @@ function instructionNotFound(name: string, target: string, instructions: readonl
   });
 }
 
-function instructionResult({ packageRoot, manifest }: ReturnType<typeof cliContext>, args: readonly string[]) {
+function instructionName(args: readonly string[]) {
   const option = cliCommandContracts.instructions.options[0];
 
   if (!option) throw new Error('instructions option declaration is unavailable');
@@ -134,8 +133,11 @@ function instructionResult({ packageRoot, manifest }: ReturnType<typeof cliConte
   const name = args[1];
 
   if (!isStringValue(name) || !/^[a-z][a-z0-9-]*(?:\.md)?$/.test(name)) throw new Error('invalid instruction name');
-  const bare = name.endsWith('.md') ? name.slice(0, -3) : name;
-  const target = path.join(packageRoot, 'instructions', name.endsWith('.md') ? name : name + '.md');
+
+  return name.endsWith('.md') ? name.slice(0, -3) : name;
+}
+
+function assertInstructionFile(directory: string, name: string, target: string) {
   let stat;
 
   try {
@@ -145,15 +147,22 @@ function instructionResult({ packageRoot, manifest }: ReturnType<typeof cliConte
 
     if (!('code' in error) || error.code !== 'ENOENT') throw error;
 
-    const instructions = readdirSync(path.join(packageRoot, 'instructions'))
+    const instructions = readdirSync(directory)
       .filter((entry) => entry.endsWith('.md'))
       .map((entry) => entry.slice(0, -3))
       .sort();
 
-    throw instructionNotFound(bare, target, instructions);
+    throw instructionNotFound(name, target, instructions);
   }
 
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('instruction must be a package-owned regular file');
+}
+
+function instructionResult({ packageRoot, manifest }: ReturnType<typeof cliContext>, args: readonly string[]) {
+  const name = instructionName(args);
+  const directory = path.join(packageRoot, 'instructions');
+  const target = path.join(directory, name + '.md');
+  assertInstructionFile(directory, name, target);
 
   return { schema: 'VidaAgentInstruction/v1', package: manifest.name, version: manifest.version, path: target };
 }
@@ -204,6 +213,22 @@ function forwardPublicCommand(
   }
 }
 
+function commandRoute(command: string, args: readonly string[], embedded: boolean) {
+  if (command === 'instructions') return 'instructions';
+
+  if (embedded && isInstallCheckCommand(command, args)) return 'install-check';
+
+  if (command === 'work-item' && !embedded) return 'work-item';
+
+  if (command === 'run' && args[0] === '--recover-issued-source-report') {
+    if (args[1] !== 'true') throw new Error('Issued Source report recovery requires its exact separate signal');
+
+    return embedded ? 'forward-recovery' : 'local-recovery';
+  }
+
+  return 'forward';
+}
+
 export async function main({
   args: suppliedArgs = process.argv.slice(2),
   exit = process,
@@ -225,26 +250,24 @@ export async function main({
     }
 
     const command = resolveCliCommand(suppliedCommand, context.manifest);
+    const route = commandRoute(command, args, Boolean(context.embedded));
 
-    if (command === 'instructions') output(instructionResult(context, args));
-    else if (context.embedded && isInstallCheckCommand(command, args)) {
+    if (route === 'instructions') output(instructionResult(context, args));
+    else if (route === 'install-check') {
       const { install } = await import('./install.ts');
       output(install(args));
-    } else if (command === 'work-item' && !context.embedded) {
+    } else if (route === 'work-item') {
       const { runWorkItemCommand, workItemExitCode } = await import('./work-item.ts');
       const result = await runWorkItemCommand(args);
       output(result);
       exit.exitCode = workItemExitCode(result);
-    } else if (command === 'run' && args[0] === '--recover-issued-source-report') {
-      if (args[1] !== 'true') throw new Error('Issued Source report recovery requires its exact separate signal');
-
-      if (context.embedded) {
-        exit.exitCode = forwardPublicCommand(context, 'recover-issued-source-report', args);
-      } else {
-        const { recoverIssuedSourceReport } = await import('./recover-issued-source-report.ts');
-        output(recoverIssuedSourceReport(commandArguments(args.slice(2))));
-      }
-    } else exit.exitCode = forwardPublicCommand(context, command, args);
+    } else if (route === 'local-recovery') {
+      const { recoverIssuedSourceReport } = await import('./recover-issued-source-report.ts');
+      output(recoverIssuedSourceReport(commandArguments(args.slice(2))));
+    } else {
+      const target = route === 'forward-recovery' ? 'recover-issued-source-report' : command;
+      exit.exitCode = forwardPublicCommand(context, target, args);
+    }
   } catch (error: unknown) {
     process.stderr.write(`${JSON.stringify(cliErrorResult(error))}\n`);
     exit.exitCode = 1;
