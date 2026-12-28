@@ -328,6 +328,10 @@ async function replace(access: SafeRepositoryAccess, target: string, before: str
   await access.replaceAtomicAsync(target, hash(before), after, 'local work item store');
 }
 
+function publishFile(access: SafeRepositoryAccess, target: string, before: string | null, after: string) {
+  return before === null ? writeNew(access, target, after) : replace(access, target, before, after);
+}
+
 function validateBinding(input: LocalWorkItemBinding, access = input.access) {
   access.assertAvailable();
 
@@ -799,18 +803,58 @@ function hasAppliedJournalContinuation(
   return recordText(prior) === current.text;
 }
 
-async function reserveCreateNumber(
+function missingCompletedOperation(byId: WorkItemInventory['byId'], completed: CompletedCreates) {
+  for (const [id, operation] of completed) {
+    if (!byId.has(id)) return operation;
+  }
+
+  return undefined;
+}
+
+function hasCreationCoverage(byId: WorkItemInventory['byId'], completed: CompletedCreates, current?: string) {
+  const includesCurrent = current !== undefined && byId.has(current);
+
+  return byId.size === completed.size + Number(includesCurrent);
+}
+
+function readReservedCreateHistory(
   validated: ReturnType<typeof validateBinding>,
   { journal, journalPath, raw }: JournalRecovery,
   item: LocalWorkItemRecord,
-  storedOwner: Owner | null,
-  prepared?: PreparedJournal,
-): Promise<{ readonly status: 'verified'; readonly completedCreates: CompletedCreates | undefined } | Reconciliation> {
+) {
+  const history = readCompletedCreateHistory(validated, journal, journalPath);
+
+  if (history.status !== 'verified') return reconcileJournal(journal, history.reason);
+  const { completedCreates } = history;
+
+  if (completedCreates.has(item.internal_id)) return reconcileJournal(journal, conflictingCreationJournals);
   const { binding, p } = validated;
-  const { access } = binding;
-  access.assertDirectory(p.items, 'owned store item directory');
-  let counterRaw = read(access, p.counter);
-  let completedCreates = prepared?.completedCreates;
+  const { records, byId } = readItemInventory(binding, p);
+
+  if (missingCompletedOperation(byId, completedCreates) !== undefined)
+    return reconcileJournal(journal, 'completed work item record is missing');
+
+  if (records.some((record) => record.number === item.number && record.internal_id !== item.internal_id))
+    return reconcileJournal(journal, `work item number already allocated: ${item.number}`);
+
+  if (!hasCreationCoverage(byId, completedCreates, item.internal_id))
+    return reconcileJournal(journal, missingCreationJournal);
+
+  if (read(binding.access, journalPath) !== raw)
+    return reconcileJournal(journal, 'operation journal changed before reservation');
+
+  return history;
+}
+
+function reservationHistory(
+  validated: ReturnType<typeof validateBinding>,
+  recovery: JournalRecovery,
+  item: LocalWorkItemRecord,
+  storedOwner: Owner | null,
+  counterRaw: string | null,
+  prepared?: PreparedJournal,
+) {
+  const { journal } = recovery;
 
   if (prepared && counterRaw !== prepared.counterRaw)
     return reconcileJournal(journal, 'product counter changed before reservation');
@@ -818,28 +862,26 @@ async function reserveCreateNumber(
   if (!storedOwner && counterRaw !== null)
     return reconcileJournal(journal, 'store initialization counter exists without its owner');
 
-  if (!prepared && journal.phase === 'reserved') {
-    const history = readCompletedCreateHistory(validated, journal, journalPath);
+  if (!prepared && journal.phase === 'reserved') return readReservedCreateHistory(validated, recovery, item);
 
-    if (history.status !== 'verified') return reconcileJournal(journal, history.reason);
-    completedCreates = history.completedCreates;
+  return { status: 'verified' as const, completedCreates: prepared?.completedCreates };
+}
 
-    if (completedCreates.has(item.internal_id)) return reconcileJournal(journal, conflictingCreationJournals);
-    const { records, byId } = readItemInventory(binding, p);
+async function reserveCreateNumber(
+  validated: ReturnType<typeof validateBinding>,
+  recovery: JournalRecovery,
+  item: LocalWorkItemRecord,
+  storedOwner: Owner | null,
+  prepared?: PreparedJournal,
+): Promise<{ readonly status: 'verified'; readonly completedCreates: CompletedCreates | undefined } | Reconciliation> {
+  const { journal, journalPath } = recovery;
+  const { binding, p } = validated;
+  const { access } = binding;
+  access.assertDirectory(p.items, 'owned store item directory');
+  let counterRaw = read(access, p.counter);
+  const history = reservationHistory(validated, recovery, item, storedOwner, counterRaw, prepared);
 
-    for (const id of completedCreates.keys()) {
-      if (!byId.has(id)) return reconcileJournal(journal, 'completed work item record is missing');
-    }
-
-    if (records.some((record) => record.number === item.number && record.internal_id !== item.internal_id))
-      return reconcileJournal(journal, `work item number already allocated: ${item.number}`);
-
-    if (byId.size !== completedCreates.size + Number(byId.has(item.internal_id)))
-      return reconcileJournal(journal, missingCreationJournal);
-
-    if (read(access, journalPath) !== raw)
-      return reconcileJournal(journal, 'operation journal changed before reservation');
-  }
+  if (history.status !== 'verified') return history;
 
   if (counterRaw === null && journal.initializes_store) {
     try {
@@ -855,7 +897,7 @@ async function reserveCreateNumber(
 
   const reason = await advanceReservedCounter(binding, validated, journal, item, counterRaw);
 
-  return reason === null ? { status: 'verified', completedCreates } : reconcileJournal(journal, reason);
+  return reason === null ? history : reconcileJournal(journal, reason);
 }
 
 async function advanceReservedCounter(
@@ -1016,8 +1058,7 @@ async function publishReservedRecord(
   }
 
   try {
-    if (currentText === null) await writeNew(binding.access, recordPath, journal.record_text);
-    else await replace(binding.access, recordPath, currentText, journal.record_text);
+    await publishFile(binding.access, recordPath, currentText, journal.record_text);
   } catch {
     return reconcileJournal(journal, `record ${effect} outcome is uncertain`);
   }
@@ -1054,13 +1095,13 @@ async function recoverJournalRecord(
   return { status: 'present', text: currentText, journalRaw: raw };
 }
 
-async function finishJournalPublication(
+function prepareIndexPublication(
   binding: LocalWorkItemBinding,
   p: ReturnType<typeof paths>,
-  { journal, journalPath, recordPath }: JournalRecovery,
+  { journal, recordPath }: JournalRecovery,
   record: RecoveredRecord,
   completedCreates: CompletedCreates | undefined,
-): Promise<LocalWorkItemOutcome> {
+) {
   let inventory: WorkItemInventory;
 
   try {
@@ -1080,11 +1121,29 @@ async function finishJournalPublication(
     const publication = readIndexPublication(binding, p, journal, inventory, completedCreates);
 
     if (publication.status !== 'verified') return publication;
-    const { before, after: index } = publication;
 
+    return { ...publication, item: selected.item };
+  } catch {
+    return reconcileJournal(journal, 'index or journal publication outcome is uncertain');
+  }
+}
+
+async function finishJournalPublication(
+  binding: LocalWorkItemBinding,
+  p: ReturnType<typeof paths>,
+  recovery: JournalRecovery,
+  record: RecoveredRecord,
+  completedCreates: CompletedCreates | undefined,
+): Promise<LocalWorkItemOutcome> {
+  const publication = prepareIndexPublication(binding, p, recovery, record, completedCreates);
+
+  if (publication.status !== 'verified') return publication;
+  const { journal, journalPath, recordPath } = recovery;
+  const { before, after: index, item } = publication;
+
+  try {
     if (before !== index) {
-      if (before === null) await writeNew(binding.access, p.index, index);
-      else await replace(binding.access, p.index, before, index);
+      await publishFile(binding.access, p.index, before, index);
 
       if (read(binding.access, p.index) !== index)
         return reconcileJournal(journal, 'derived index changed during publication');
@@ -1110,7 +1169,7 @@ async function finishJournalPublication(
   if (read(binding.access, recordPath) !== record.text)
     return reconcileJournal(journal, 'record changed during recovery');
 
-  return { status: journal.status === 'applied' ? 'already_applied' : 'applied', item: selected.item };
+  return { status: journal.status === 'applied' ? 'already_applied' : 'applied', item };
 }
 
 async function recoverJournal(
@@ -1205,6 +1264,14 @@ function readOwnerBeforeWorkItemLock({
   return { status: 'verified', ownerPresent: owner !== null };
 }
 
+function completedJournalConflict(prior: Journal, ownerHash: string): Reconciliation | undefined {
+  if (prior.owner_digest !== ownerHash) return reconcileJournal(prior, 'operation owner drifted');
+
+  if (prior.status === 'pending') return reconcileJournal(prior, 'an earlier operation must be resumed first');
+
+  return undefined;
+}
+
 function readCompletedCreateHistory(
   { binding, ownerHash, p }: ReturnType<typeof validateBinding>,
   request: Pick<Journal, 'operation_id'>,
@@ -1228,9 +1295,9 @@ function readCompletedCreateHistory(
       );
     }
 
-    if (prior.owner_digest !== ownerHash) return reconcileJournal(prior, 'operation owner drifted');
+    const conflict = completedJournalConflict(prior, ownerHash);
 
-    if (prior.status === 'pending') return reconcileJournal(prior, 'an earlier operation must be resumed first');
+    if (conflict) return conflict;
 
     if (prior.operation !== 'create') continue;
 
@@ -1250,13 +1317,11 @@ function verifyCompletedCreateRecords(
   if (currentCreate !== undefined && completedCreates.has(currentCreate))
     return reconcileJournal(request, conflictingCreationJournals);
 
-  for (const [id, operation_id] of completedCreates) {
-    if (!byId.has(id)) return reconcileJournal({ operation_id }, 'completed work item record is missing');
-  }
+  const operation_id = missingCompletedOperation(byId, completedCreates);
 
-  const includesCurrent = currentCreate !== undefined && byId.has(currentCreate);
+  if (operation_id !== undefined) return reconcileJournal({ operation_id }, 'completed work item record is missing');
 
-  if (byId.size !== completedCreates.size + Number(includesCurrent))
+  if (!hasCreationCoverage(byId, completedCreates, currentCreate))
     return reconcileJournal(request, missingCreationJournal);
 
   return undefined;
