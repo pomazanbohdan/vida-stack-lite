@@ -74,6 +74,38 @@ function isTerminalOwnerReleaseEvidence(value: unknown): value is TerminalOwnerR
   );
 }
 
+function hasInspectionVersions(value: {
+  readonly expectedWork?: unknown;
+  readonly expectedLedger?: unknown;
+  readonly expectedJournal?: unknown;
+  readonly expectedMaintenanceGeneration?: unknown;
+}) {
+  return (
+    isStateVersion(value.expectedWork) &&
+    isStateVersion(value.expectedLedger) &&
+    isStateVersion(value.expectedJournal) &&
+    Number.isSafeInteger(value.expectedMaintenanceGeneration)
+  );
+}
+
+function hasInspectionBindings(value: {
+  readonly currentConfigBinding?: unknown;
+  readonly authorityBinding?: unknown;
+  readonly baselineBinding?: unknown;
+  readonly engineBinding?: unknown;
+  readonly requestBinding?: unknown;
+  readonly evidenceBinding?: unknown;
+}) {
+  return (
+    isSha256(value.currentConfigBinding) &&
+    isSha256(value.authorityBinding) &&
+    isSha256(value.baselineBinding) &&
+    (value.engineBinding === null || isSha256(value.engineBinding)) &&
+    isSha256(value.requestBinding) &&
+    (value.evidenceBinding === null || isSha256(value.evidenceBinding))
+  );
+}
+
 function isTerminalOwnerReleaseInspection(value: unknown): value is TerminalOwnerReleaseInspection {
   return (
     isRecord(value) &&
@@ -93,16 +125,8 @@ function isTerminalOwnerReleaseInspection(value: unknown): value is TerminalOwne
       'ownerGeneration',
       'nativeSessionHandle',
     ]) &&
-    isStateVersion(value.expectedWork) &&
-    isStateVersion(value.expectedLedger) &&
-    isStateVersion(value.expectedJournal) &&
-    Number.isSafeInteger(value.expectedMaintenanceGeneration) &&
-    isSha256(value.currentConfigBinding) &&
-    isSha256(value.authorityBinding) &&
-    isSha256(value.baselineBinding) &&
-    (value.engineBinding === null || isSha256(value.engineBinding)) &&
-    isSha256(value.requestBinding) &&
-    (value.evidenceBinding === null || isSha256(value.evidenceBinding)) &&
+    hasInspectionVersions(value) &&
+    hasInspectionBindings(value) &&
     isBoundedIdentifier(value.ownerTicketId) &&
     isBoundedIdentifier(value.ownerClaimId) &&
     Number.isSafeInteger(value.ownerGeneration) &&
@@ -118,56 +142,75 @@ function isBoundedIdentifier(value: unknown): value is string {
   return isStringValue(value) && value.length > 0 && value.length <= 256 && !/\p{Cc}/u.test(value);
 }
 
-export function isTerminalOwnerReleaseRequest(
-  value: unknown,
-  mode: 'inspect' | 'apply',
-): value is TerminalOwnerReleaseRequest {
-  if (
-    !isRecord(value) ||
-    !isWorkIdentity(value.identity) ||
+const releaseName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function invalidReleaseIdentity(value: { readonly identity?: unknown }) {
+  if (!isWorkIdentity(value.identity)) return true;
+
+  return (
     value.identity.repository_id.length === 0 ||
     value.identity.repository_id.length > 128 ||
-    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value.identity.repository_id) ||
+    !releaseName.test(value.identity.repository_id) ||
     value.identity.project_ids.length !== 1 ||
     !value.identity.project_ids.every(
-      (project) => project.length > 0 && project.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(project),
+      (project) => project.length > 0 && project.length <= 128 && releaseName.test(project),
     ) ||
     !isSha256(value.identity.integrations_digest) ||
     value.identity.work_id.length === 0 ||
     value.identity.work_id.length > 128 ||
-    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value.identity.work_id) ||
+    !releaseName.test(value.identity.work_id)
+  );
+}
+
+function invalidReleaseAttempt(value: { readonly attempt?: unknown; readonly userRequestPointer?: unknown }) {
+  return (
     !isNumberValue(value.attempt) ||
     !Number.isSafeInteger(value.attempt) ||
     value.attempt <= 0 ||
     !isStringValue(value.userRequestPointer) ||
     value.userRequestPointer.length > 2048 ||
     !value.userRequestPointer.length ||
-    /\p{Cc}/u.test(value.userRequestPointer) ||
-    (value.requestIntent !== 'next_work' && value.requestIntent !== 'linked_correction') ||
-    !isStringValue(value.kind) ||
-    ![
+    /\p{Cc}/u.test(value.userRequestPointer)
+  );
+}
+
+function hasReleaseIntent(value: { readonly requestIntent?: unknown; readonly kind?: unknown }) {
+  return (
+    (value.requestIntent === 'next_work' || value.requestIntent === 'linked_correction') &&
+    isStringValue(value.kind) &&
+    [
       'corrective_source_frontier',
       'observed_terminal_readonly',
       'completed_source_workflow',
       'ordinary_completed_writer_failed_test',
     ].includes(value.kind)
-  )
-    return false;
+  );
+}
 
-  const readonly = value.kind === 'observed_terminal_readonly',
-    keys = [
-      'schema',
-      'kind',
-      'identity',
-      'attempt',
-      'userRequestPointer',
-      'requestIntent',
-      ...(readonly ? ['evidence'] : []),
-      ...(mode === 'apply' ? ['inspection'] : []),
-    ];
+function hasReleaseHeader(
+  value: unknown,
+): value is { kind: TerminalOwnerReleaseRequest['kind']; schema?: unknown; evidence?: unknown; inspection?: unknown } {
+  return isRecord(value) && !invalidReleaseIdentity(value) && !invalidReleaseAttempt(value) && hasReleaseIntent(value);
+}
+
+function releaseKeySets(inspect: readonly (keyof TerminalOwnerReleaseRequest)[]) {
+  return { inspect, apply: [...inspect, 'inspection'] };
+}
+
+const releaseKeys = releaseKeySets(['schema', 'kind', 'identity', 'attempt', 'userRequestPointer', 'requestIntent']);
+const readonlyReleaseKeys = releaseKeySets([...releaseKeys.inspect, 'evidence']);
+
+export function isTerminalOwnerReleaseRequest(
+  value: unknown,
+  mode: 'inspect' | 'apply',
+): value is TerminalOwnerReleaseRequest {
+  if (!hasReleaseHeader(value)) return false;
+
+  const readonly = value.kind === 'observed_terminal_readonly';
+  const keys = readonly ? readonlyReleaseKeys : releaseKeys;
 
   return (
-    exactKeys(value, keys) &&
+    exactKeys(value, mode === 'apply' ? keys.apply : keys.inspect) &&
     value.schema === 'TerminalOwnerReleaseRequest/v1' &&
     (!readonly || isTerminalOwnerReleaseEvidence(value.evidence)) &&
     (mode === 'inspect' || isTerminalOwnerReleaseInspection(value.inspection))
