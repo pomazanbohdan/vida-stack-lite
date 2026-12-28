@@ -60,6 +60,7 @@ import {
   mandatoryInstructionIds,
   optionIds,
   optionalText,
+  parseActivationHistory,
   parseResearchJson,
   rawSha256,
   readActivationHistory,
@@ -1593,8 +1594,12 @@ function decodeUtf8Exact(bytes: Buffer, label: string): string {
   return decoded;
 }
 
+function readExactText(access: SafeRepositoryAccess, file: string, label: string): string {
+  return decodeUtf8Exact(access.readBytes(file, label), label);
+}
+
 function readObservedText(access: SafeRepositoryAccess, file: string, label: string): string | null {
-  return access.fileExists(file, label) ? decodeUtf8Exact(access.readBytes(file, label), label) : null;
+  return access.fileExists(file, label) ? readExactText(access, file, label) : null;
 }
 
 function researchRecordText(value: JsonRecord | ResearchResult): string {
@@ -1732,6 +1737,37 @@ function observedResearchChangelogExtension(bytes: string | null, plan: Observed
 
   return { eventLine, present };
 }
+
+function activationPrefixStatus(
+  content: string,
+  plan: ObservedActivationUseWritePlan,
+  use: ActivationUse,
+): 'framing' | 'missing' | 'different' | 'matched' {
+  const history = parseActivationHistory(content);
+  const lines = content.split('\n');
+
+  if (lines.at(-1) !== '' || lines.length - 1 !== history.length) return 'framing';
+  const index = history.findIndex((entry) => entry.use_id === use.use_id);
+
+  if (index < 0) return 'missing';
+  let start = 0;
+
+  for (let i = 0; i < index; i += 1) start += lines[i]!.length + 1;
+  const end = start + lines[index]!.length + 1;
+
+  const beforeMatches =
+    plan.history_pre_sha256 === null ? start === 0 : rawSha256(content.slice(0, start)) === plan.history_pre_sha256;
+
+  if (
+    !beforeMatches ||
+    history[index]!.digest !== use.digest ||
+    rawSha256(content.slice(0, end)) !== plan.history_sha256
+  )
+    return 'different';
+
+  return 'matched';
+}
+
 /** Read a committed activation prefix without granting write or execution rights. */
 
 export function readHistoricalObservedActivationUse(input: {
@@ -1753,35 +1789,17 @@ export function readHistoricalObservedActivationUse(input: {
     use.source_revision !== activation.binding.source_revision
   )
     fail('historical activation binding differs', 'GAP-RESEARCH-DECISION-CAS-001');
-  const historyBytes = access.readText(activation.history_path, 'historical activation history');
+  const historyBytes = readExactText(access, activation.history_path, 'historical activation history');
 
-  const history = readActivationHistory(root, input.feature, activation.binding.work_id),
-    lines = historyBytes.split('\n');
+  const status = activationPrefixStatus(historyBytes, activation, use);
 
-  if (lines.at(-1) !== '' || lines.length - 1 !== history.length)
-    fail('historical activation history framing differs', 'GAP-RESEARCH-DECISION-CAS-001');
+  if (status === 'framing') fail('historical activation history framing differs', 'GAP-RESEARCH-DECISION-CAS-001');
 
-  let offset = 0,
-    matched = 0;
-
-  for (let index = 0; index < history.length; index += 1) {
-    const prefix = historyBytes.slice(0, offset);
-    offset += lines[index]!.length + 1;
-
-    if (history[index]!.use_id !== use.use_id) continue;
-
-    if (
-      history[index]!.digest !== use.digest ||
-      (activation.history_pre_sha256 === null ? prefix !== '' : rawSha256(prefix) !== activation.history_pre_sha256) ||
-      rawSha256(historyBytes.slice(0, offset)) !== activation.history_sha256
-    )
-      fail('historical activation prefix differs', 'GAP-RESEARCH-DECISION-CAS-001');
-    matched += 1;
-  }
+  if (status === 'different') fail('historical activation prefix differs', 'GAP-RESEARCH-DECISION-CAS-001');
 
   if (
-    matched !== 1 ||
-    rawSha256(access.readText(activation.history_path, 'historical activation stability')) !== rawSha256(historyBytes)
+    status === 'missing' ||
+    rawSha256(access.readBytes(activation.history_path, 'historical activation stability')) !== rawSha256(historyBytes)
   )
     fail('historical activation is missing or changed', 'GAP-RESEARCH-DECISION-CAS-001');
 
@@ -1807,15 +1825,15 @@ export function readHistoricalObservedResearchLineage(input: {
   )
     fail('historical research activation binding differs', 'GAP-RESEARCH-DECISION-CAS-001');
 
-  const historyBytes = access.readText(activation.history_path, 'historical activation history'),
+  const historyBytes = readExactText(access, activation.history_path, 'historical activation history'),
     use = readHistoricalObservedActivationUse({
       root,
       feature: input.feature,
       plan: activation,
       use: input.activation_use,
     }),
-    recordBytes = access.readText(plan.record_path, 'historical admitted research'),
-    changelogBytes = access.readText(plan.changelog_path, 'historical research lineage');
+    recordBytes = readExactText(access, plan.record_path, 'historical admitted research'),
+    changelogBytes = readExactText(access, plan.changelog_path, 'historical research lineage');
 
   if (rawSha256(recordBytes) !== plan.record_sha256)
     fail('historical admitted record differs', 'GAP-RESEARCH-DECISION-CAS-001');
@@ -1839,10 +1857,10 @@ export function readHistoricalObservedResearchLineage(input: {
   if (
     result.digest !== plan.result_digest ||
     result.instruction_activation.use_id !== use.use_id ||
-    rawSha256(access.readText(plan.record_path, 'historical record stability')) !== plan.record_sha256 ||
-    rawSha256(access.readText(activation.history_path, 'historical activation stability')) !==
+    rawSha256(access.readBytes(plan.record_path, 'historical record stability')) !== plan.record_sha256 ||
+    rawSha256(access.readBytes(activation.history_path, 'historical activation stability')) !==
       rawSha256(historyBytes) ||
-    rawSha256(access.readText(plan.changelog_path, 'historical lineage stability')) !== rawSha256(changelogBytes)
+    rawSha256(access.readBytes(plan.changelog_path, 'historical lineage stability')) !== rawSha256(changelogBytes)
   )
     fail('historical research record or lineage changed', 'GAP-RESEARCH-DECISION-CAS-001');
 
@@ -2212,6 +2230,39 @@ export async function resumeHistoricalObservedResearchResult(input: {
   return result;
 }
 
+function matchesResearchBindings(
+  expected: ObservedResearchBinding,
+  record: ObservedResearchBinding,
+  activation: ObservedResearchBinding,
+): boolean {
+  const digest = canonicalJsonDigest(expected);
+
+  return canonicalJsonDigest(record) === digest && canonicalJsonDigest(activation) === digest;
+}
+
+function assertObservedReadBinding(
+  input: ObservedResearchRecordInput,
+  context: ObservedResearchContext,
+  plan: ObservedResearchRecordPlan,
+  activationPlan: ObservedActivationUseWritePlan,
+  use: ActivationUse,
+): void {
+  const activation = context.value.instruction_activation;
+  const activationUseId = isPlainRecord(activation) ? activation.use_id : undefined;
+
+  if (
+    context.relative !== plan.record_path ||
+    context.feature.paths.changelog !== plan.changelog_path ||
+    activationPlan.history_path !== activationHistoryRelative(context.feature, input.binding.work_id) ||
+    !matchesResearchBindings(input.binding, plan.binding, activationPlan.binding) ||
+    plan.observation_digest !== canonicalJsonDigest(input.observation) ||
+    plan.result_digest !== input.result.digest ||
+    activationPlan.use_digest !== use.digest ||
+    activationUseId !== use.use_id
+  )
+    fail('observed research read plan is foreign or stale', 'GAP-RESEARCH-DECISION-CAS-001');
+}
+
 /** Read a completed observed pair through its current host binding and exact durable byte plan. */
 export async function readObservedResearchResult(
   input: ObservedResearchRecordInput & {
@@ -2232,48 +2283,15 @@ export async function readObservedResearchResult(
       async () => {
         const context = observedResearchContext(input);
         const use = validateActivationUse(input.activation_use);
-        const activationValue: unknown = context.value.instruction_activation;
+        assertObservedReadBinding(input, context, plan, activationPlan, use);
+        const historyBytes = readExactText(access, activationPlan.history_path, 'activation history');
+        const recordBytes = readExactText(access, plan.record_path, 'research record');
+        const changelogBytes = readExactText(access, plan.changelog_path, 'research changelog');
+        const status = activationPrefixStatus(historyBytes, activationPlan, use);
 
-        const activationUseId: unknown =
-          isPlainRecord(activationValue) && isStringValue(activationValue.use_id) ? activationValue.use_id : undefined;
+        if (status === 'framing') fail('observed activation history framing changed', 'GAP-RESEARCH-DECISION-CAS-001');
 
-        if (
-          context.relative !== plan.record_path ||
-          context.feature.paths.changelog !== plan.changelog_path ||
-          activationPlan.history_path !== activationHistoryRelative(context.feature, input.binding.work_id) ||
-          canonicalJsonDigest(plan.binding) !== canonicalJsonDigest(input.binding) ||
-          canonicalJsonDigest(activationPlan.binding) !== canonicalJsonDigest(input.binding) ||
-          plan.observation_digest !== canonicalJsonDigest(input.observation) ||
-          plan.result_digest !== input.result.digest ||
-          activationPlan.use_digest !== use.digest ||
-          activationUseId !== use.use_id
-        )
-          fail('observed research read plan is foreign or stale', 'GAP-RESEARCH-DECISION-CAS-001');
-        const historyBytes = access.readText(activationPlan.history_path, 'activation history');
-        const recordBytes = access.readText(plan.record_path, 'research record');
-        const changelogBytes = access.readText(plan.changelog_path, 'research changelog');
-        const history = readActivationHistory(context.root, context.feature, input.binding.work_id);
-        const lines = historyBytes.split('\n');
-
-        if (lines.at(-1) !== '' || lines.length - 1 !== history.length)
-          fail('observed activation history framing changed', 'GAP-RESEARCH-DECISION-CAS-001');
-        let offset = 0;
-        let activationPrefixMatched = false;
-
-        for (let index = 0; index < history.length; index += 1) {
-          const before = historyBytes.slice(0, offset);
-          offset += lines[index]!.length + 1;
-
-          if (history[index]!.use_id !== use.use_id) continue;
-          activationPrefixMatched =
-            history[index]!.digest === use.digest &&
-            (activationPlan.history_pre_sha256 === null
-              ? before === ''
-              : rawSha256(before) === activationPlan.history_pre_sha256) &&
-            rawSha256(historyBytes.slice(0, offset)) === activationPlan.history_sha256;
-        }
-
-        if (!activationPrefixMatched)
+        if (status !== 'matched')
           fail('observed activation history no longer extends its reserved write', 'GAP-RESEARCH-DECISION-CAS-001');
         const currentHistorySha256 = rawSha256(historyBytes);
 
@@ -2299,9 +2317,9 @@ export async function readObservedResearchResult(
 
         if (
           record.digest !== input.result.digest ||
-          rawSha256(access.readText(activationPlan.history_path, 'activation history')) !== currentHistorySha256 ||
-          rawSha256(access.readText(plan.record_path, 'research record')) !== plan.record_sha256 ||
-          rawSha256(access.readText(plan.changelog_path, 'research changelog')) !== currentChangelogSha256
+          rawSha256(access.readBytes(activationPlan.history_path, 'activation history')) !== currentHistorySha256 ||
+          rawSha256(access.readBytes(plan.record_path, 'research record')) !== plan.record_sha256 ||
+          rawSha256(access.readBytes(plan.changelog_path, 'research changelog')) !== currentChangelogSha256
         )
           fail('observed research record pair changed during validation', 'GAP-RESEARCH-DECISION-CAS-001');
 

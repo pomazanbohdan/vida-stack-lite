@@ -3069,8 +3069,11 @@ export function readActivationHistory(
   const access = repositoryAccess(root);
 
   if (!access.fileExists(relative, 'activation history')) return [];
-  const content = access.readText(relative, 'activation history');
 
+  return parseActivationHistory(access.readText(relative, 'activation history'));
+}
+
+export function parseActivationHistory(content: string): ActivationUse[] {
   if (Buffer.byteLength(content, 'utf8') > MAX_JSON_BYTES)
     fail('instruction activation history exceeds bound', 'GAP-INSTRUCTION-USE-BOUND-001');
 

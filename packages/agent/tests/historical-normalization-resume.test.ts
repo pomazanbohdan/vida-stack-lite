@@ -15,7 +15,11 @@ import {
 } from '../src/host-state.ts';
 import type { CoordinationClaim, CoordinationLedger, CoordinationTicket } from '../src/contracts/envelopes.ts';
 import type { MastraSessionLedgerState } from '../src/orchestration/persistent-session-handoff.ts';
-import { prepareObservedResearchRecord, resumeHistoricalObservedResearchResult } from '../src/research-decision.ts';
+import {
+  prepareObservedResearchRecord,
+  readObservedResearchResult,
+  resumeHistoricalObservedResearchResult,
+} from '../src/research-decision.ts';
 import { buildObservedResearchResult } from '../src/orchestration/observed-research-result.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
@@ -319,6 +323,10 @@ test('historical normalization publishes and exactly replays the reserved pair',
   const replay = await resume();
   assert.equal(replay.replay, true);
   assert.equal(replay.changelogSha256, published.changelogSha256);
+  const read = () => readObservedResearchResult({ ...input(f, publication.host), readCurrent: () => f.binding });
+  assert.deepEqual(await read(), f.result);
+  writeFileSync(changelog, Buffer.concat([Buffer.from(f.changelogBytes), Buffer.from([0xff])]));
+  await assert.rejects(read, /exact UTF-8/);
 });
 
 test('historical normalization resumes an exact record-first partial publication', async () => {
