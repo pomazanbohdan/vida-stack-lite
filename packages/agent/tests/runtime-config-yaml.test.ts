@@ -11,6 +11,7 @@ import {
   loadRuntimeConfig as loadRuntimeConfigSource,
   parseRuntimeConfigYaml,
   requireConfiguredOperation,
+  validateWorkflowConfiguration,
   selectWorkflow as selectWorkflowSource,
 } from '../src/config/runtime-config.ts';
 import {
@@ -35,6 +36,83 @@ import { retryCases } from './helpers/runtime-config-yaml-retry.ts';
 import { deliveryCases } from './helpers/runtime-config-yaml-delivery.ts';
 import { configuredMastraUnitExecutionFixture, dispatchCases } from './helpers/runtime-config-yaml-dispatch.ts';
 import { libSqlCases } from './helpers/runtime-config-yaml-libsql.ts';
+
+function researchFlow() {
+  const config = mutableClone(parseRuntimeConfigYaml(authorityText));
+  const workflow = required(config.workflows.information_research_light, 'research workflow');
+
+  const root = required(
+    workflow.stages.find((stage) => stage.id === workflow.entry_stage),
+    'research entry',
+  );
+
+  const join = required(
+    workflow.stages.find((stage) => stage.id === 'synthesize_research'),
+    'synthesis',
+  );
+
+  return { config, workflow, root, join };
+}
+
+test('workflow artifacts cannot cross sibling branches before they join', () => {
+  const { config, workflow, root, join } = researchFlow();
+  const producer = { ...root, id: 'producer', required_after: [root.id] };
+  const sibling = { ...root, id: 'sibling', required_after: [root.id], produces: [] };
+  setFixtureField(root, 'produces', []);
+  setFixtureField(join, 'required_after', [sibling.id, producer.id]);
+  setFixtureField(workflow, 'stages', [join, sibling, producer, root]);
+  setFixtureField(workflow, 'edges', [
+    [root.id, producer.id],
+    [root.id, sibling.id],
+    [producer.id, join.id],
+    [sibling.id, join.id],
+  ]);
+  expect(() => validateWorkflowConfiguration(config)).not.toThrow();
+  setFixtureField(join, 'required_after', [sibling.id]);
+  setFixtureField(
+    workflow,
+    'edges',
+    workflow.edges.filter(([from]) => from !== producer.id),
+  );
+  expect(() => validateWorkflowConfiguration(config)).toThrow(/ResearchResult.*without a causal producer/u);
+});
+
+test('workflow admission rejects a prerequisite removed after ordering', () => {
+  const { config, workflow, root, join } = researchFlow();
+  const extra = { ...root, id: 'extra', required_after: [root.id], produces: [] };
+  setFixtureField(workflow, 'stages', [root, extra, join]);
+  setFixtureField(workflow, 'edges', [...workflow.edges, [root.id, extra.id], [extra.id, join.id]]);
+  setFixtureField(join, 'required_after', [root.id, extra.id]);
+  const consumes = join.consumes;
+  Object.defineProperty(join, 'consumes', {
+    get() {
+      setFixtureField(join, 'required_after', [root.id]);
+
+      return consumes;
+    },
+  });
+  expect(() => validateWorkflowConfiguration(config)).toThrow(/workflow prerequisites changed/u);
+});
+
+test('deep workflows report an unreachable stage without exhausting the stack', () => {
+  const { config, workflow, root, join } = researchFlow();
+
+  const chain = Array.from({ length: 30000 }, (_, i) => ({
+    ...root,
+    id: 'hop' + i,
+    required_after: [i ? 'hop' + (i - 1) : root.id],
+    produces: [],
+  }));
+
+  setFixtureField(join, 'required_after', [chain.at(-1)!.id]);
+  setFixtureField(workflow, 'stages', [root, ...chain, join, { ...root, id: 'isolated' }]);
+  setFixtureField(
+    workflow,
+    'edges',
+    [...chain, join].map((stage) => [stage.required_after[0]!, stage.id]),
+  );
+  expect(() => validateWorkflowConfiguration(config)).toThrow(/cyclic or has unreachable stages/u);
+});
 
 function registerCases(cases: Record<string, () => void | Promise<void>>, timeout?: number) {
   for (const [title, run] of Object.entries(cases)) test(title, run, timeout);

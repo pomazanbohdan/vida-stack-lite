@@ -525,10 +525,6 @@ function choose<T>(condition: boolean, whenTrue: () => T, whenFalse: () => T): T
   return [whenFalse, whenTrue][Number(condition)]!();
 }
 
-function mapValue<T extends {}>(map: Map<string, T>, key: string, defaultValue: T): T {
-  return map.get(key) ?? defaultValue;
-}
-
 function listOrEmpty<T>(value: readonly T[] | null | undefined): readonly T[] {
   return value ?? [];
 }
@@ -908,7 +904,7 @@ function assertAgentReferences(config: AgentRuntimeConfig): void {
   });
 }
 
-function topologicalStages(workflowId: string, workflow: WorkflowDefinition): readonly WorkflowStage[] {
+function topologicalStages(workflowId: string, workflow: WorkflowDefinition) {
   const byId = new Map(workflow.stages.map((stage) => [stage.id, stage]));
   assertCondition(byId.size === workflow.stages.length, 'workflow ' + workflowId + ' has duplicate stages');
   assertCondition(byId.has(workflow.entry_stage), 'workflow ' + workflowId + ' entry stage is missing');
@@ -917,102 +913,105 @@ function topologicalStages(workflowId: string, workflow: WorkflowDefinition): re
     !workflow.terminal_stages.some((stage) => !byId.has(stage)),
     'workflow ' + workflowId + ' terminal stage is missing',
   );
-  const outgoing = new Map<string, string[]>();
-  const incoming = new Map<string, string[]>();
+  const outgoing = new Map<string, Set<string>>();
+  const incoming = new Map<string, Set<string>>();
   byId.forEach((_stage, id) => {
-    outgoing.set(id, []);
-    incoming.set(id, []);
+    outgoing.set(id, new Set());
+    incoming.set(id, new Set());
   });
   workflow.edges.forEach(([from, to]) => {
     assertCondition(byId.has(from), 'workflow ' + workflowId + ' has an invalid edge');
     assertCondition(byId.has(to), 'workflow ' + workflowId + ' has an invalid edge');
     assertCondition(from !== to, 'workflow ' + workflowId + ' has an invalid edge');
-    assertCondition(!mapValue(outgoing, from, []).includes(to), 'workflow ' + workflowId + ' has a duplicate edge');
-    mapValue(outgoing, from, []).push(to);
-    mapValue(incoming, to, []).push(from);
+    assertCondition(!outgoing.get(from)!.has(to), 'workflow ' + workflowId + ' has a duplicate edge');
+    outgoing.get(from)!.add(to);
+    incoming.get(to)!.add(from);
   });
   assertCondition(
-    mapValue(incoming, workflow.entry_stage, []).length === 0,
+    incoming.get(workflow.entry_stage)!.size === 0,
     'workflow ' + workflowId + ' entry has an incoming edge',
   );
   workflow.terminal_stages.forEach((terminal) =>
-    assertCondition(
-      mapValue(outgoing, terminal, []).length === 0,
-      'workflow ' + workflowId + ' terminal has an outgoing edge',
-    ),
+    assertCondition(outgoing.get(terminal)!.size === 0, 'workflow ' + workflowId + ' terminal has an outgoing edge'),
   );
   workflow.stages.forEach((stage) => {
     assertUnique(stage.required_after, 'workflow ' + workflowId + ' stage ' + stage.id + ' prerequisites');
-    const predecessors = mapValue(incoming, stage.id, []);
+    const predecessors = incoming.get(stage.id)!;
 
     const match = [
-      predecessors.length === stage.required_after.length,
-      stage.required_after.every((required) => predecessors.includes(required)),
+      predecessors.size === stage.required_after.length,
+      stage.required_after.every((required) => predecessors.has(required)),
     ].every(Boolean);
 
     assertCondition(match, 'workflow ' + workflowId + ' stage ' + stage.id + ' prerequisites do not match edges');
   });
-  const indegree = new Map([...incoming].map(([id, values]) => [id, values.length]));
+  const indegree = new Map([...incoming].map(([id, values]) => [id, values.size]));
   const queue = [workflow.entry_stage];
   const ordered: WorkflowStage[] = [];
 
-  const visit = (): void =>
-    choose(
-      queue.length > 0,
-      () => {
-        const id = queue.shift();
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const id = queue[cursor]!;
+    const stage = byId.get(id);
 
-        if (id === undefined) throw new RuntimeConfigError('workflow ' + workflowId + ' stage is missing');
-        const stage = byId.get(id);
+    if (!stage) throw new RuntimeConfigError('workflow ' + workflowId + ' stage is missing');
+    ordered.push(stage);
 
-        if (stage === undefined) throw new RuntimeConfigError('workflow ' + workflowId + ' stage is missing');
-        ordered.push(stage);
-        mapValue(outgoing, id, []).forEach((next) => {
-          const value = mapValue(indegree, next, 0) - 1;
-          indegree.set(next, value);
+    for (const next of outgoing.get(id)!) {
+      const value = indegree.get(next)! - 1;
+      indegree.set(next, value);
 
-          if (value === 0) queue.push(next);
-        });
-        visit();
-      },
-      () => undefined,
-    );
+      if (value === 0) queue.push(next);
+    }
+  }
 
-  visit();
   assertCondition(
     ordered.length === workflow.stages.length,
     'workflow ' + workflowId + ' is cyclic or has unreachable stages',
   );
 
-  return ordered;
+  return { ordered, outgoing };
+}
+
+function inheritedArtifacts(
+  stage: WorkflowStage,
+  outgoing: Map<string, Set<string>>,
+  outputs: Map<string, Set<string>>,
+): Set<string> {
+  let inherited: Set<string> | undefined;
+
+  for (const id of stage.required_after) {
+    const remaining = outgoing.get(id);
+    const artifacts = outputs.get(id);
+
+    if (!remaining?.delete(stage.id) || !artifacts) throw new RuntimeConfigError('workflow prerequisites changed');
+
+    // Only the last consumer may extend its predecessor's set in place.
+    if (!remaining.size) outputs.delete(id);
+
+    if (!inherited) inherited = remaining.size ? new Set(artifacts) : artifacts;
+    else for (const artifact of artifacts) inherited.add(artifact);
+  }
+
+  return inherited ?? new Set<string>();
 }
 
 function assertWorkflowArtifacts(
   config: AgentRuntimeConfig,
   workflowId: string,
-  stages: readonly WorkflowStage[],
+  { ordered, outgoing }: ReturnType<typeof topologicalStages>,
 ): void {
   const available = new Set(['WorkItem/v1']);
-  const ancestors = new Map<string, Set<string>>();
-  const producers = new Map<string, string[]>();
-  stages.forEach((stage) => {
+  const outputs = new Map<string, Set<string>>();
+
+  for (const stage of ordered) {
     [...stage.consumes, ...stage.produces].forEach((artifact) =>
       assertCondition(
         Object.hasOwn(config.artifact_contracts, artifact),
         'workflow ' + workflowId + ' uses unknown artifact ' + artifact,
       ),
     );
-    const stageAncestors = new Set<string>();
-    stage.required_after.forEach((predecessor) => {
-      stageAncestors.add(predecessor);
-      ancestors.get(predecessor)?.forEach((ancestor) => stageAncestors.add(ancestor));
-    });
-    ancestors.set(stage.id, stageAncestors);
-    stage.produces.forEach((artifact) => {
-      const artifactProducers = producers.get(artifact) ?? [];
-      artifactProducers.push(stage.id);
-      producers.set(artifact, artifactProducers);
-    });
+    const inherited = inheritedArtifacts(stage, outgoing, outputs);
+    const produced = new Set(stage.produces);
     stage.consumes.forEach((artifact) =>
       assertCondition(
         available.has(artifact),
@@ -1022,14 +1021,21 @@ function assertWorkflowArtifacts(
     stage.consumes
       .filter((artifact) => artifact !== 'WorkItem/v1')
       .forEach((artifact) => {
-        const causalProducer = (producers.get(artifact) ?? []).some((producer) => stageAncestors.has(producer));
         assertCondition(
-          causalProducer,
+          inherited.has(artifact),
           'workflow ' + workflowId + ' consumes ' + artifact + ' without a causal producer',
         );
       });
+
+    if (outgoing.get(stage.id)!.size) {
+      for (const artifact of produced) inherited.add(artifact);
+      outputs.set(stage.id, inherited);
+    }
+
     stage.produces.forEach((artifact) => available.add(artifact));
-  });
+  }
+
+  assertCondition(outputs.size === 0, 'workflow prerequisites changed');
 }
 
 function assertWorkflowAssignments(config: AgentRuntimeConfig, workflowId: string, workflow: WorkflowDefinition): void {
@@ -1112,6 +1118,35 @@ function assertWorkflowAssignments(config: AgentRuntimeConfig, workflowId: strin
 
 interface ImplementedArtifactFieldMap {
   readonly [artifactId: string]: readonly string[];
+}
+
+function assertWorkflowContext(
+  config: AgentRuntimeConfig,
+  workflowId: string,
+  ordered: readonly WorkflowStage[],
+): void {
+  for (const stage of ordered) {
+    const sourceIds = stage.context_source_ids ?? [];
+    const skillRefs = stage.context_skill_refs ?? [];
+    assertUnique(sourceIds, 'workflow ' + workflowId + ' stage ' + stage.id + ' context source ids');
+    assertUnique(skillRefs, 'workflow ' + workflowId + ' stage ' + stage.id + ' context skill refs');
+    assertCondition(
+      sourceIds.length + skillRefs.length <= 16,
+      'workflow ' + workflowId + ' stage ' + stage.id + ' context selection is too large',
+    );
+
+    for (const sourceId of sourceIds)
+      assertCondition(
+        config.knowledge.sources.filter((source) => source.id === sourceId).length === 1,
+        'workflow ' + workflowId + ' stage ' + stage.id + ' has an unknown context source',
+      );
+
+    for (const skillRef of skillRefs)
+      assertCondition(
+        isRepositorySkillPath(skillRef),
+        'workflow ' + workflowId + ' stage ' + stage.id + ' has an unsafe context skill ref',
+      );
+  }
 }
 
 function assertWorkflowReferences(config: AgentRuntimeConfig): void {
@@ -1230,33 +1265,12 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
     }
   });
   Object.entries(config.workflows).forEach(([workflowId, workflow]) => {
-    const ordered = topologicalStages(workflowId, workflow);
+    const topology = topologicalStages(workflowId, workflow);
+    const { ordered } = topology;
 
-    for (const stage of ordered) {
-      const sourceIds = stage.context_source_ids ?? [];
-      const skillRefs = stage.context_skill_refs ?? [];
-      assertUnique(sourceIds, 'workflow ' + workflowId + ' stage ' + stage.id + ' context source ids');
-      assertUnique(skillRefs, 'workflow ' + workflowId + ' stage ' + stage.id + ' context skill refs');
-      assertCondition(
-        sourceIds.length + skillRefs.length <= 16,
-        'workflow ' + workflowId + ' stage ' + stage.id + ' context selection is too large',
-      );
-
-      for (const sourceId of sourceIds)
-        assertCondition(
-          config.knowledge.sources.filter((source) => source.id === sourceId).length === 1,
-          'workflow ' + workflowId + ' stage ' + stage.id + ' has an unknown context source',
-        );
-
-      for (const skillRef of skillRefs)
-        assertCondition(
-          isRepositorySkillPath(skillRef),
-          'workflow ' + workflowId + ' stage ' + stage.id + ' has an unsafe context skill ref',
-        );
-    }
-
+    assertWorkflowContext(config, workflowId, ordered);
     assertWorkflowAssignments(config, workflowId, workflow);
-    assertWorkflowArtifacts(config, workflowId, ordered);
+    assertWorkflowArtifacts(config, workflowId, topology);
 
     if (workflow.assurance_profile !== 'research_light') {
       const position = (kind: WorkflowStageKind): number => ordered.findIndex((stage) => stage.kind === kind);
