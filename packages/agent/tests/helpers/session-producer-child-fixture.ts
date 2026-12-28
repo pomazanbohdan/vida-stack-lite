@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { spawn } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { producerFixture, producerRoots } from './host-state-test-shared.ts';
+import type { producerFixture } from './host-state-test-shared.ts';
 
 type ChildExitStatus = { code: number | null; signal: NodeJS.Signals | null };
 
@@ -117,7 +117,7 @@ export async function releaseProducerChildFixture(
 ): Promise<void> {
   if (!proc.terminal()) await stopProducerChild(proc);
 
-  if (!proc.terminal()) producerRoots.splice(producerRoots.indexOf(f.args.repositoryRoot), 1);
+  if (!proc.terminal()) throw new Error('Producer child outcome unknown; fixture retained: ' + f.args.repositoryRoot);
 }
 
 export async function awaitProducerBarrier(marker: string, proc: ReturnType<typeof startProducerChild>) {

@@ -42,7 +42,6 @@ import {
 import {
   clone,
   firstOf,
-  failedProducerRoots,
   invokeUnknownFunction,
   maintenanceBinding,
   parseJsonRecord,
@@ -55,6 +54,10 @@ import {
 } from '../helpers/host-state-test-shared.ts';
 
 registerSessionProducerFixtureHooks();
+
+function producerCase(body: Parameters<typeof withProducerFixtureCustody<void>>[0], name?: string) {
+  return () => withProducerFixtureCustody(body, name);
+}
 
 function appliedRows(f: Awaited<ReturnType<typeof producerFixture>>) {
   const rows = f.rows();
@@ -98,8 +101,7 @@ test('session producer requires the actual configured ledger before any engine e
 for (const rootName of ['literal%20', 'standalone%', 'fragment#', 'space path', 'unicode-é東京']) {
   test(
     `session producer opens physical engine database at configured path for ${JSON.stringify(rootName)}`,
-    async () => {
-      const f = await producerFixture(rootName);
+    producerCase(async (f) => {
       let bridge: MastraSessionBridge | undefined;
 
       try {
@@ -124,30 +126,32 @@ for (const rootName of ['literal%20', 'standalone%', 'fragment#', 'space path', 
       } finally {
         if (bridge) await bridge.close();
       }
-    },
+    }, rootName),
     { timeout: 30_000 },
   );
 }
 
-test('session producer reuses the validated Journal only inside each acquisition or settlement transaction', async () => {
-  const f = await producerFixture('journal-read');
-  const reads = captureLedgerResumeReads(f);
+test(
+  'session producer reuses the validated Journal only inside each acquisition or settlement transaction',
+  producerCase((f) => {
+    const reads = captureLedgerResumeReads(f);
 
-  try {
-    const handle = f.ledger.hostState.beginSessionProducer(f.ledger, noWorkProducerInput(f));
+    try {
+      const handle = f.ledger.hostState.beginSessionProducer(f.ledger, noWorkProducerInput(f));
 
-    const acquisitionReads = reads.count();
-    reads.reset();
-    f.ledger.hostState.settleSessionProducer(handle, null);
-    const settlementReads = reads.count();
-    expect([acquisitionReads, settlementReads]).toEqual([1, 1]);
-    expect(f.rows()).toHaveLength(1);
-    expect(parseJsonRecord(firstOf(f.rows(), 'settled producer operation').payload).status).toBe('applied');
-    expect(existsSync(f.enginePath)).toBe(false);
-  } finally {
-    reads.restore();
-  }
-});
+      const acquisitionReads = reads.count();
+      reads.reset();
+      f.ledger.hostState.settleSessionProducer(handle, null);
+      const settlementReads = reads.count();
+      expect([acquisitionReads, settlementReads]).toEqual([1, 1]);
+      expect(f.rows()).toHaveLength(1);
+      expect(parseJsonRecord(firstOf(f.rows(), 'settled producer operation').payload).status).toBe('applied');
+      expect(existsSync(f.enginePath)).toBe(false);
+    } finally {
+      reads.restore();
+    }
+  }, 'journal-read'),
+);
 
 test('session producer mechanical no-work rejects an admitted lifecycle Work without reservation or state changes', async () => {
   await withProducerFixtureCustody((f) => {
@@ -163,31 +167,32 @@ test('session producer mechanical no-work rejects an admitted lifecycle Work wit
   }, 'mechanical-work');
 });
 
-test('session producer acquisition rejects stale CAS, maintenance and selection without reservation', async () => {
-  const f = await producerFixture();
+test(
+  'session producer acquisition rejects stale CAS, maintenance and selection without reservation',
+  producerCase((f) => {
+    const input = noWorkProducerInput(f, { phase: 'start' });
 
-  const input = noWorkProducerInput(f, { phase: 'start' });
+    const changes: readonly Partial<ProducerInput>[] = [
+      { expectedWork: { revision: 1, digest: 'a'.repeat(64) } },
+      { expectedLedger: { revision: 1, digest: 'a'.repeat(64) } },
+      { expectedJournal: { revision: 1, digest: 'a'.repeat(64) } },
+      { maintenanceGeneration: 1 },
+      { selection: { ...input.selection, project: 'foreign' } },
+      { workflowId: 'implementation_change' },
+    ];
 
-  const changes: readonly Partial<ProducerInput>[] = [
-    { expectedWork: { revision: 1, digest: 'a'.repeat(64) } },
-    { expectedLedger: { revision: 1, digest: 'a'.repeat(64) } },
-    { expectedJournal: { revision: 1, digest: 'a'.repeat(64) } },
-    { maintenanceGeneration: 1 },
-    { selection: { ...input.selection, project: 'foreign' } },
-    { workflowId: 'implementation_change' },
-  ];
+    for (const change of changes) {
+      expect(() => f.ledger.hostState.beginSessionProducer(f.ledger, { ...input, ...change })).toThrow();
+      expect(f.rows()).toHaveLength(0);
+      expect(existsSync(f.enginePath)).toBe(false);
+    }
 
-  for (const change of changes) {
-    expect(() => f.ledger.hostState.beginSessionProducer(f.ledger, { ...input, ...change })).toThrow();
+    advanceProducerConfigRevision(f);
+    expect(() => f.ledger.hostState.beginSessionProducer(f.ledger, input)).toThrow(/configuration changed/);
     expect(f.rows()).toHaveLength(0);
     expect(existsSync(f.enginePath)).toBe(false);
-  }
-
-  advanceProducerConfigRevision(f);
-  expect(() => f.ledger.hostState.beginSessionProducer(f.ledger, input)).toThrow(/configuration changed/);
-  expect(f.rows()).toHaveLength(0);
-  expect(existsSync(f.enginePath)).toBe(false);
-});
+  }),
+);
 
 test(
   'session producer settles real engine and journal and rejects invalid resume before reservation',
@@ -246,9 +251,8 @@ test(
 
 test(
   'session producer handle and UNKNOWN fence survive close and exclude journal and maintenance writers',
-  async () => {
-    const f = await producerFixture(),
-      bridge = await MastraSessionBridge.open(f.args);
+  producerCase(async (f) => {
+    const bridge = await MastraSessionBridge.open(f.args);
 
     await bridge.start();
     const journal = requiredSessionJournal(f.ledger);
@@ -280,15 +284,14 @@ test(
     f.ledger.hostState.settleSessionProducer(handle, journal.version);
     expect(() => f.ledger.hostState.settleSessionProducer(handle, journal.version)).toThrow(/foreign/);
     expect(appliedRows(f)).toHaveLength(before.length);
-  },
+  }),
   { timeout: 30_000 },
 );
 
 test(
   'session producer readonly frontier rejects substituted execution paths before acquisition',
-  async () => {
-    const f = await producerFixture(),
-      bridge = await MastraSessionBridge.open(f.args);
+  producerCase(async (f) => {
+    const bridge = await MastraSessionBridge.open(f.args);
 
     try {
       const engine = await bridge.start(),
@@ -321,7 +324,7 @@ test(
     } finally {
       await bridge.close();
     }
-  },
+  }),
   { timeout: 30_000 },
 );
 
@@ -383,11 +386,8 @@ for (const phase of [
 ]) {
   test(
     'session producer process termination retains UNKNOWN at ' + phase,
-    async () => {
-      const f = await producerFixture(phase);
+    producerCase(async (f) => {
       const { marker, proc } = startProducerChildForPhase(f, phase);
-      let caughtOutcome: unknown;
-      let caughtFailure = false;
 
       try {
         await awaitProducerBarrier(marker, proc);
@@ -441,21 +441,10 @@ for (const phase of [
             operation: validateHostOperationReservation(parseJsonRecord(retained.at(-1)?.payload ?? '')),
           }),
         ).toThrow(/foreign/);
-      } catch (error) {
-        caughtFailure = true;
-        caughtOutcome = error;
       } finally {
         await releaseProducerChildFixture(proc, f);
       }
-
-      if (!proc.terminal())
-        throw new Error('Producer child outcome unknown; fixture retained: ' + f.args.repositoryRoot);
-
-      if (caughtFailure) {
-        failedProducerRoots.add(f.args.repositoryRoot);
-        throw caughtOutcome;
-      }
-    },
+    }, phase),
     { timeout: 30_000 },
   );
 }

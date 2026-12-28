@@ -13,7 +13,7 @@ import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
 import {
   admittedHostDatabases,
   databasePath,
-  failedProducerRoots,
+  retainProducerFixture,
   handles,
   identity,
   invokeUnknownFunction,
@@ -237,7 +237,7 @@ test.each([
         expect(rows).toHaveLength(1);
         expect(rows[0]?.revision).toBe(2);
         expect(parseJsonRecord(rows[0]?.payload ?? '').status).toBe('commit_unknown');
-        failedProducerRoots.add(f.args.repositoryRoot);
+        retainProducerFixture(f.args.repositoryRoot);
       } else {
         expect(openError).toBeUndefined();
 

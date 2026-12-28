@@ -102,8 +102,12 @@ export let databasePath!: string;
 export const handles: Database[] = [];
 export const admittedHostDatabases = new WeakSet<Database>();
 export const children: import('node:child_process').ChildProcess[] = [];
-export const producerRoots: string[] = [];
-export const failedProducerRoots = new Set<string>();
+const producerRoots = new Map<string, 'pending' | 'passed' | 'retained'>();
+
+export function retainProducerFixture(root: string) {
+  if (!producerRoots.has(root)) throw new Error('Untracked producer fixture');
+  producerRoots.set(root, 'retained');
+}
 
 export let sourceLeaseConfig: ReturnType<typeof loadRuntimeConfig>;
 
@@ -218,24 +222,21 @@ export function registerHostStateFixtureHooks(accessors: HostStateFixtureHookAcc
         else handle.close();
       }
 
-      for (const fixtureRoot of producerRoots.splice(0)) {
+      for (const [fixtureRoot, outcome] of producerRoots) {
+        producerRoots.delete(fixtureRoot);
+
         if (
           path.dirname(fixtureRoot) !== path.resolve(tmpdir()) ||
           !path.basename(fixtureRoot).startsWith('vida-producer-')
         )
           throw new Error('unsafe producer fixture cleanup');
 
-        if (failedProducerRoots.delete(fixtureRoot)) {
-          console.error('Failed producer fixture retained: ' + fixtureRoot);
+        if (outcome !== 'passed') {
+          console.error('Producer fixture retained (' + outcome + '): ' + fixtureRoot);
           continue;
         }
 
-        try {
-          await rm(fixtureRoot, { recursive: true, force: true });
-        } catch (error) {
-          if (!(error instanceof Error) || !('code' in error) || error.code !== 'EBUSY') throw error;
-          console.error('Closed producer fixture retained (OS EBUSY): ' + fixtureRoot);
-        }
+        await rm(fixtureRoot, { recursive: true, force: true });
       }
 
       const relative = path.relative(path.resolve(tmpdir()), path.resolve(root));
@@ -844,6 +845,15 @@ export const maintenanceVerifier: MaintenanceReleaseVerifier = {
   }),
 };
 
+export function openProducerLedger(repositoryRoot: string) {
+  const ledger = openConfiguredMastraSessionLedger(repositoryRoot);
+  const database = ledger.sessionProducerBinding().database;
+  admittedHostDatabases.add(database);
+  handles.push(database);
+
+  return ledger;
+}
+
 export async function producerFixture(name = 'producer'): Promise<{
   readonly args: BridgeOpenArgs;
   readonly input: ProducerInputBase;
@@ -852,7 +862,7 @@ export async function producerFixture(name = 'producer'): Promise<{
   readonly enginePath: string;
 }> {
   const repositoryRoot = mkdtempSync(path.join(tmpdir(), 'vida-producer-' + name + '-'));
-  producerRoots.push(repositoryRoot);
+  producerRoots.set(repositoryRoot, 'pending');
   writeFileSync(
     path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'),
     readFileSync(path.join(bundleRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8')
@@ -884,8 +894,7 @@ export async function producerFixture(name = 'producer'): Promise<{
     closeWorkspaceDatabaseWithAdmission(initializationDatabase);
   }
 
-  const ledger = openConfiguredMastraSessionLedger(repositoryRoot);
-  handles.push(ledger.sessionProducerBinding().database);
+  const ledger = openProducerLedger(repositoryRoot);
 
   const args: BridgeOpenArgs = {
     repositoryRoot,
@@ -928,22 +937,13 @@ export async function withProducerFixtureCustody<T>(
   body: (f: Awaited<ReturnType<typeof producerFixture>>) => T | Promise<T>,
   name?: string,
 ): Promise<T> {
-  const rootsBefore = producerRoots.length;
-  let f: Awaited<ReturnType<typeof producerFixture>>;
+  const f = await producerFixture(name);
+  const root = f.args.repositoryRoot;
+  const result = await body(f);
 
-  try {
-    f = await producerFixture(name);
-  } catch (error) {
-    for (const fixtureRoot of producerRoots.slice(rootsBefore)) failedProducerRoots.add(fixtureRoot);
-    throw error;
-  }
+  if (producerRoots.get(root) === 'pending') producerRoots.set(root, 'passed');
 
-  try {
-    return await body(f);
-  } catch (error) {
-    failedProducerRoots.add(f.args.repositoryRoot);
-    throw error;
-  }
+  return result;
 }
 
 export function completeReadonlyFixtureHostPreparation(

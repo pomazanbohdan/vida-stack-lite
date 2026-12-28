@@ -9,14 +9,13 @@ import { HostStateStore } from '../../src/host-state.ts';
 import { MastraSessionBridge, sessionBridgeRunId } from '../../src/orchestration/mastra-session-bridge.ts';
 import {
   MastraSessionLedger,
-  openConfiguredMastraSessionLedger,
   type MastraSessionLedgerSnapshot,
 } from '../../src/orchestration/persistent-session-handoff.ts';
 import { captureMethod } from './capture-method.ts';
 import {
   arrayAt,
   fixture,
-  handles,
+  openProducerLedger,
   maintenanceVerifier,
   parseJsonRecord,
   producerFixture,
@@ -90,10 +89,7 @@ export function advanceProducerConfigRevision(f: Awaited<ReturnType<typeof produ
 }
 
 export function restartProducerLedger(f: Awaited<ReturnType<typeof producerFixture>>) {
-  const restarted = openConfiguredMastraSessionLedger(f.args.repositoryRoot);
-  handles.push(restarted.sessionProducerBinding().database);
-
-  return restarted;
+  return openProducerLedger(f.args.repositoryRoot);
 }
 
 export function admitConflictingProducerWork(f: Awaited<ReturnType<typeof producerFixture>>) {
