@@ -57,7 +57,19 @@ test('ordinary and expired-lease reports match the retained Host result', () => 
   expect(matches(ordinary)).toBe(false);
 });
 
+test('settlement finds the reserved attempt after an earlier attempt', () => {
+  const value = fixture();
+  const attempts = value.work.execution.assignment_attempts;
+  attempts.unshift({ ...attempts[0]!, attempt_id: 'earlier' });
+  expect(matches(value)).toBe(true);
+});
+
 test.each<[string, (value: Fixture) => void]>([
+  [
+    'different retained bytes with unchanged digest',
+    (value) => (value.work.execution.assignment_attempts[0]!.result.summary = 'other'),
+  ],
+  ['foreign work', (value) => (value.item.host_reservation.receipt.identity.work_id = 'other')],
   ['foreign issue', (value) => (value.item.issue_id = 'issue-2')],
   ['other attempt', (value) => (value.item.host_reservation.receipt.attempt.attempt_id = 'attempt-2')],
   ['other lease', (value) => (value.item.host_reservation.receipt.attempt.lease = { ...lease, generation: 2 })],

@@ -99,6 +99,10 @@ function verifyWriterProof(
   ).toThrow(/writer postimage handoff/);
 
   const item = [...state.completed.flatMap((w) => w.items), ...state.items].find((i) => i.host_reservation)!;
+  expect(() => writerPostimageEvidence(work, { ...state, items: [...state.items, item] }, before)).toThrow(
+    /one settled original writer/,
+  );
+
   const marked = { ...item.observation!, recovery_reason: expiredLeaseCompletedReportReason };
 
   const retained = (result: typeof marked) => {
