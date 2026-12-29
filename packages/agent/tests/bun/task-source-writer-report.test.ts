@@ -295,16 +295,14 @@ function checkWriterReportSubstitution(
 test('public writer report accepts the changed bytes of the adopted TaskSource', async () => {
   let bound: { owner: Fixture; sourceRoot: string } | undefined;
 
-  const fixture = await createFailedFinalCorrectionFixture('passing', {
+  await createFailedFinalCorrectionFixture('passing', {
     bindWriterSource: async (owner) => {
       const sourceRoot = await bindSplitRootForWriter(owner);
       bound = { owner, sourceRoot };
 
       return sourceRoot;
     },
-    preparationInputs: false,
-    stopAfterDeliveryIssue: true,
-    exerciseWriterReport: async ({ observation, submit }) => {
+    verifyWriterReport: async ({ observation, submit }) => {
       assert(bound);
       const { owner, sourceRoot } = bound;
       const snapshot = () => owner.store.readWorkSessionSnapshot(owner.identity, 1);
@@ -365,15 +363,7 @@ test('public writer report accepts the changed bytes of the adopted TaskSource',
       const completed = snapshot();
       expect(await submit()).toMatchObject({ status: 'report_retrieved', recorded_observation: observation });
       expect(snapshot()).toEqual(completed);
+      checkAcceptedWriter(owner);
     },
   });
-
-  let complete = false;
-
-  try {
-    checkAcceptedWriter(fixture);
-    complete = true;
-  } finally {
-    fixture.close(complete);
-  }
 }, 90_000);

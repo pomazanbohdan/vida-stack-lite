@@ -91,7 +91,7 @@ interface FailedFinalCorrectionFixtureOptions {
   readonly bindWriterSource?: (
     fixture: Pick<FailedFinalCorrectionFixture, 'root' | 'config' | 'store' | 'database' | 'identity' | 'journal'>,
   ) => Promise<string>;
-  readonly exerciseWriterReport?: (input: {
+  readonly verifyWriterReport?: (input: {
     readonly observation: SessionBridgeObservation;
     readonly submit: (candidate?: SessionBridgeObservation) => Promise<Awaited<ReturnType<typeof run>>>;
   }) => Promise<void>;
@@ -251,8 +251,13 @@ export async function reportFailedFinalValidatorWave(input: {
 
 /** Build a real failed final-validation state through admission, Host CAS and persisted Journal report APIs. */
 export function createFailedFinalCorrectionFixture(
+  outcome: 'passing',
+  options: Required<Pick<FailedFinalCorrectionFixtureOptions, 'bindWriterSource' | 'verifyWriterReport'>>,
+): Promise<void>;
+export function createFailedFinalCorrectionFixture(
   outcome: FinalCorrectionOutcome,
   options: FailedFinalCorrectionFixtureOptions & {
+    readonly verifyWriterReport?: never;
     readonly noEffectRetry: NonNullable<FailedFinalCorrectionFixtureOptions['noEffectRetry']>;
     readonly verifyNoEffectReport: NonNullable<FailedFinalCorrectionFixtureOptions['verifyNoEffectReport']>;
   },
@@ -261,6 +266,7 @@ export function createFailedFinalCorrectionFixture(
   outcome: FinalCorrectionOutcome,
   options: Omit<FailedFinalCorrectionFixtureOptions, 'verifyNoEffectReport'> & {
     readonly preparationInputs: false;
+    readonly verifyWriterReport?: never;
     readonly verifyNoEffectReport?: never;
   },
 ): Promise<Omit<FailedFinalCorrectionFixture, 'preparationPath'>>;
@@ -268,6 +274,7 @@ export function createFailedFinalCorrectionFixture(
   outcome: FinalCorrectionOutcome,
   options: Omit<FailedFinalCorrectionFixtureOptions, 'preparationInputs' | 'verifyNoEffectReport'> & {
     readonly preparationInputs?: never;
+    readonly verifyWriterReport?: never;
     readonly verifyNoEffectReport?: never;
   },
 ): Promise<FailedFinalCorrectionFixture>;
@@ -840,9 +847,16 @@ export async function createFailedFinalCorrectionFixture(
       ]);
     };
 
-    if (options?.exerciseWriterReport)
-      await options.exerciseWriterReport({ observation: writerObservation, submit: submitWriterReport });
-    else await submitWriterReport();
+    if (options?.verifyWriterReport) {
+      await options.verifyWriterReport({ observation: writerObservation, submit: submitWriterReport });
+      await bridge.close();
+      bridge = undefined;
+      close(true);
+
+      return;
+    }
+
+    await submitWriterReport();
     journal = sync();
     journal = requireSnapshot(ledger.issueWave(id, 1, journal.version));
 
