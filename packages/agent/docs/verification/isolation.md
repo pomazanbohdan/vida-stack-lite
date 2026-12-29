@@ -142,11 +142,12 @@ It observes the held fence and exact pending bytes, rejects stale resume and non
 completed archived file survives the next recovery. It resumes using fresh hashes
 and retries exact retired metadata against the released Host row. One monotonic
 case clock includes fixture allocation/setup, body, owned wrapper restoration,
-close and retained-root recording. The prospective whole-case ceiling is180000ms
-on Windows and120000ms elsewhere; the Bun test timeout allows210000ms.
+close and retained-root recording. The whole-case acceptance ceiling is 180 s
+on Windows and 120 s elsewhere. The harness allows 600 s for this fault case
+and 180 s for ordinary clean-init cases. Check elapsed time independently.
 The previous Windows run took147081ms before the additional recovery resume,
 leaving under three seconds against the former150000ms limit. The new bound
-must be verified on Windows and does not establish product latency. Two Windows
+was met on Windows at `ee0b31871` in 60.13 s. This does not establish product latency. Two Windows
 runs of the two-fault fixture measured117327ms and
 117616ms within the former120000ms ceiling, leaving under three seconds for host
 variation. The adjustment applies to this case alone and does not establish
@@ -155,10 +156,11 @@ Windows parent selects this case alone and allows210000ms including close/report
 reserve; other C3 parents retain270000ms. The numeric wall remains300000ms. The constructed `.vida` case is third;
 this injected-fault case is fourth.
 
-Current apply-retire diagnostic runs retained their fixture roots and bounded
-phase output. They timed out before JUnit and observed close; do not count them
-as C3 qualification. Preserve their UNKNOWN status until a measured cause is
-corrected and a fresh complete receipt closes within120000ms.
+Earlier apply-retire diagnostics timed out before JUnit and observed close.
+Keep those results UNKNOWN. On Windows at `ee0b31871`, a fresh isolated
+apply-retire run completed 44 assertions in 36.95 s and exited successfully
+after 37.94 s. The [Task 3 record](../next-actions.md#runtime-task-3--залишкова-кваліфікація-clean-init)
+identifies the evidence. This result does not explain the earlier timeouts.
 
 Bun's timer can run late during synchronous fixture work. A PASS row after the
 declared deadline is not time-budget evidence. Carry the same monotonic case
