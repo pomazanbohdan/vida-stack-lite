@@ -990,16 +990,19 @@ function expectedContainerParent(
 async function createArchiveContainers(root: string, initial: PendingJournal): Promise<PendingJournal> {
   let owner = initial;
 
-  for (const container of owner.operation.containers) {
-    const current = owner.operation.containers.find((entry) => entry.path === container.path)!;
+  const { containers } = initial.operation;
 
+  requireOperation(
+    !containers.some((entry) => entry.state === 'issued'),
+    'archive container creation has an unknown outcome',
+  );
+
+  for (const current of containers) {
     if (current.state === 'completed') {
       requireOperation(current.identity !== null, 'completed archive container identity is missing');
       assertDirectoryIdentity(root, current.path, current.identity);
       continue;
     }
-
-    requireOperation(current.state === 'not-started', 'archive container creation has an unknown outcome');
 
     const preexistingSharedHistory =
       current.path === '.agent/clean-initialization-history' && pathEntryExists(root, current.path);

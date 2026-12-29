@@ -10,6 +10,7 @@ import {
   HISTORY_ROOT,
   CLEAN_INIT_CASE_TIMEOUT_MS,
   loadOperationOwner,
+  parseCleanInitializationOperationJson,
   makeFixture,
   readFence,
   finishFixture,
@@ -23,7 +24,15 @@ test('clean-init stops before directory creation when the second journal replace
 
 test('clean-init refuses a different journal root before the first replacement', () => assertJournalRefusal('root'));
 
-async function assertJournalRefusal(change: 'root' | 'bytes') {
+for (const stage of ['before', 'after'] as const) {
+  test(
+    `clean-init keeps an uncertain archive directory fenced (${stage})`,
+    () => assertJournalRefusal(stage),
+    CLEAN_INIT_CASE_TIMEOUT_MS,
+  );
+}
+
+async function assertJournalRefusal(change: 'root' | 'bytes' | 'before' | 'after') {
   const owner = await loadOperationOwner();
   const fixture = await makeFixture('clean-init-journal-drift-');
   let passed = false;
@@ -34,8 +43,26 @@ async function assertJournalRefusal(change: 'root' | 'bytes') {
     const file = path.join(fixture.root, pendingPath);
     const pending = Buffer.from(canonicalJsonImageWithNodeLimit(operation, 0, MAX_CANONICAL_NODES).json);
     writeFileSync(file, pending, { flag: 'wx' });
-    const expectedState = { pending_sha256: createHash('sha256').update(pending).digest('hex') };
+
+    const resume = (bytes: Buffer) =>
+      owner.resumeConsumerCleanInitialization({
+        repositoryRoot: fixture.root,
+        operationId,
+        planBinding: operation.binding,
+        expectedState: { pending_sha256: createHash('sha256').update(bytes).digest('hex') },
+        authorization: { action: 'resume', operation_id: operationId, plan_binding: operation.binding },
+      });
+
     const config = readFileSync(fixture.configPath);
+
+    if (change !== 'root' && change !== 'bytes') {
+      await assertContainerRefusal(fixture, change, pending, resume);
+      expect(readFileSync(fixture.configPath)).toEqual(config);
+      passed = true;
+
+      return;
+    }
+
     const original = safeRepositoryAccess.requireSafeRepositoryAccess;
     let writes = 0;
     let drift = pending;
@@ -66,15 +93,7 @@ async function assertJournalRefusal(change: 'root' | 'bytes') {
 
     try {
       await Promise.resolve(
-        expect(
-          owner.resumeConsumerCleanInitialization({
-            repositoryRoot: fixture.root,
-            operationId,
-            planBinding: operation.binding,
-            expectedState,
-            authorization: { action: 'resume', operation_id: operationId, plan_binding: operation.binding },
-          }),
-        ).rejects.toThrow(
+        expect(resume(pending)).rejects.toThrow(
           change === 'root' ? 'journal root identity differs' : 'journal CAS result is not the exact owned image',
         ),
       );
@@ -89,6 +108,81 @@ async function assertJournalRefusal(change: 'root' | 'bytes') {
     passed = true;
   } finally {
     await finishFixture(fixture.root, passed);
+  }
+}
+
+async function assertContainerRefusal(
+  fixture: Awaited<ReturnType<typeof makeFixture>>,
+  stage: 'before' | 'after',
+  pending: Buffer,
+  resume: (
+    bytes: Buffer,
+  ) => ReturnType<Awaited<ReturnType<typeof loadOperationOwner>>['resumeConsumerCleanInitialization']>,
+) {
+  const { root, hostRelative, workspaceId } = fixture;
+  const file = path.join(root, pendingPath);
+  const original = safeRepositoryAccess.requireSafeRepositoryAccess;
+  const message = 'archive container creation has an unknown outcome';
+
+  const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((directory) => {
+    const access = original(directory);
+
+    if (directory !== root) return access;
+
+    return {
+      ...access,
+      async ensureDirectoryAsync(target, label) {
+        if (label !== 'clean initialization archive container') return access.ensureDirectoryAsync(target, label);
+        expect(target).toBe(HISTORY_ROOT);
+
+        if (stage === 'after') await access.ensureDirectoryAsync(target, label);
+        throw new Error('interrupted archive mkdir');
+      },
+    };
+  });
+
+  try {
+    await Promise.resolve(expect(resume(pending)).rejects.toThrow('interrupted archive mkdir'));
+  } finally {
+    spy.mockRestore();
+  }
+
+  const bytes = readFileSync(file);
+  const journal = parseCleanInitializationOperationJson(bytes.toString('utf8'));
+  expect(journal.phase).toBe('archiving');
+  expect(journal.containers[0]).toMatchObject({ state: 'issued', identity: null });
+  const history = path.join(root, HISTORY_ROOT);
+
+  const identity = () =>
+    existsSync(history) ? original(root).directoryIdentity(HISTORY_ROOT, 'archive history') : null;
+
+  const before = identity();
+  expect(before !== null).toBe(stage === 'after');
+  const fence = () => readFence(root, hostRelative, workspaceId, journal.operation_id, bytes);
+
+  const held = await fence();
+  await Promise.resolve(expect(resume(bytes)).rejects.toThrow(message));
+  expect(readFileSync(file)).toEqual(bytes);
+  expect(identity()).toBe(before);
+  const current = await fence();
+  expect(current?.status).toBe('held');
+  expect(current).toEqual(held);
+
+  if (stage === 'before') {
+    const intent = parseCleanInitializationOperationJson(pending.toString('utf8'));
+    expect(intent.containers.length).toBeGreaterThan(1);
+
+    const reordered = {
+      ...journal,
+      containers: intent.containers.map((entry, index) => (index === 1 ? { ...entry, state: 'issued' } : entry)),
+    };
+
+    const changed = Buffer.from(canonicalJsonImageWithNodeLimit(reordered, 0, MAX_CANONICAL_NODES).json);
+    writeFileSync(file, changed);
+    await Promise.resolve(expect(resume(changed)).rejects.toThrow(message));
+    expect(readFileSync(file)).toEqual(changed);
+    expect(identity()).toBeNull();
+    expect(await readFence(root, hostRelative, workspaceId, journal.operation_id, changed)).toEqual(held);
   }
 }
 

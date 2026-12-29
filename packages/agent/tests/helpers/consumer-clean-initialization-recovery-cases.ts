@@ -1,5 +1,6 @@
 import path from 'node:path';
 import * as initializationCore from '../../bin/init-core.ts';
+import * as databaseOwner from '../../src/config/workspace-database-raw.ts';
 import * as safeRepositoryAccess from '../../src/config/safe-repository-access.ts';
 import { expect, spyOn } from 'bun:test';
 import {
@@ -506,11 +507,47 @@ export async function recoverLostAcknowledgements(
       },
     );
 
+    const nativeClose = databaseOwner.withWorkspaceDatabaseCloseAsync;
+
+    const closeFault = spyOn(databaseOwner, 'withWorkspaceDatabaseCloseAsync').mockImplementation(
+      (database, work, close, message) =>
+        nativeClose(
+          database,
+          work,
+          async (handle) => {
+            await close(handle);
+
+            if (message === 'clean initialization release and Host close failed' && injected.has('released')) {
+              throw new Error('lost acknowledgement after Host close');
+            }
+          },
+          message,
+        ),
+    );
+
     let result: unknown;
 
     try {
-      result = await recover('resume', terminalHash);
+      try {
+        await Promise.resolve(
+          expect(recover('resume', terminalHash)).rejects.toThrow('lost acknowledgement after Host close'),
+        );
+      } finally {
+        closeFault.mockRestore();
+      }
+
       expect(injected.has('released')).toBe(true);
+      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(terminalPending);
+      expect(
+        await readFence(
+          fixture.root,
+          fixture.hostRelative,
+          fixture.workspaceId,
+          plan.operation.operation_id,
+          terminalPending,
+        ),
+      ).toEqual({ ...heldFence, status: 'released', revision: heldFence.revision + 1 });
+      result = await recover('resume', terminalHash);
       expect(releaseAttempts).toBe(1);
       expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(terminalPending);
     } finally {
