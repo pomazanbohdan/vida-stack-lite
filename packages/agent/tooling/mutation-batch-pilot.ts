@@ -296,6 +296,9 @@ export function selectNativeMutationBatchWindow(
   return { start: index, end: index + 1 };
 }
 
+// The caller's temporary directory can disappear under the sandbox's /dev mount.
+const sandboxTempEnvironment = ['TMPDIR', 'BUN_TMPDIR', 'TMP', 'TEMP'].flatMap((key) => ['--setenv', key, '/tmp']);
+
 export function nativeMutationBatchCommand(
   bwrap: string,
   directory: string,
@@ -329,6 +332,7 @@ export function nativeMutationBatchCommand(
     '--bind',
     sandboxTmp,
     sandboxTmp,
+    ...sandboxTempEnvironment,
     '--chdir',
     sandbox,
     executable,
@@ -443,12 +447,7 @@ export function nativeMutationMechanicsWorkerCommand(input: {
     '--bind',
     scratch,
     scratchTarget,
-    '--setenv',
-    'TMPDIR',
-    '/tmp',
-    '--setenv',
-    'BUN_TMPDIR',
-    '/tmp',
+    ...sandboxTempEnvironment,
     '--setenv',
     'BUN_INSTALL_CACHE_DIR',
     '/tmp/bun-install-cache',

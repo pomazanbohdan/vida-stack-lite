@@ -146,6 +146,17 @@ test.each([
   ['native batch rejects a broken identity pairing before invoking the runner', batch.brokenIdentity],
 ] as const)('%s', (_title, check) => check());
 
+const nestedSandboxProbe = `
+import{value}from'native-control';
+import{mkdtempSync,rmdirSync}from'node:fs';
+import{tmpdir}from'node:os';
+const dir=mkdtempSync(tmpdir()+'/nested-bun-');
+try {
+  if(value!==41 || tmpdir()!=='/tmp' || ['TMPDIR','BUN_TMPDIR','TMP','TEMP'].some(k=>process.env[k]!=='/tmp'))
+    throw new Error('Unexpected nested sandbox environment');
+} finally { rmdirSync(dir) }
+`;
+
 test.each(['temporary', 'shared-memory'])(
   'native mutation sandbox keeps %s parent inputs visible and read-only with nested Bun spawn',
   async (storage) => {
@@ -187,7 +198,7 @@ test.each(['temporary', 'shared-memory'])(
     let dependenciesReadonly=false;
     try{writeFileSync('node_modules/native-control/index.ts','invalid')}catch(error){dependenciesReadonly=error.code==='EROFS'||error.code==='EACCES'}
     writeFileSync('.tmp/owned.txt','scratch');
-    const child=Bun.spawn([process.execPath,'--no-install','-e',"import{value}from'native-control';if(value!==41)process.exit(1)"],{stdout:'pipe',stderr:'pipe'});
+    const child=Bun.spawn([process.execPath,'--no-install','-e',${JSON.stringify(nestedSandboxProbe)}],{stdout:'pipe',stderr:'inherit'});
     console.log(JSON.stringify({sourceReadonly,dependenciesReadonly,parentReadonly,parentContext,value,exit:await child.exited,scratch:await Bun.file('.tmp/owned.txt').text()}));
   `,
     );
@@ -197,6 +208,7 @@ test.each(['temporary', 'shared-memory'])(
       const bwrap = Bun.which('bwrap');
 
       if (!bwrap) throw new Error('Native sandbox control requires bwrap.');
+      const outside = '/dev/shm/hidden-by-bwrap';
 
       const result = await executeMutationCommand(
         nativeMutationBatchCommand(bwrap, directory, sandbox, scratch, process.execPath, parentRoot),
@@ -204,6 +216,7 @@ test.each(['temporary', 'shared-memory'])(
         3000,
         {
           ownedProcessGroup: true,
+          env: { ...process.env, TMPDIR: outside, BUN_TMPDIR: outside, TMP: outside, TEMP: outside },
           stdoutFile: path.join(directory, 'stdout.log'),
           stderrFile: path.join(directory, 'stderr.log'),
         },
