@@ -187,7 +187,7 @@ const hostStateTestDigests = {
   'tests/bun/host-state-expired-issued-source-report-recovery.test.ts':
     'ebc53083bf7ad994f998697c898c93b1035c450527b5a702312639ee0a5a7d52',
   'tests/bun/host-state-session-producer.test.ts': '63d1739b5b89f84c7a3e784b480b7746e667e1990368678a8d8069026727ae94',
-  'tests/bun/task-source-writer-report.test.ts': 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
+  'tests/bun/task-source-writer-report.test.ts': 'c8588c1ee432b3af0bcf8d8637a3b0b194d4dc257030d22b308e06519456a59e',
   'tests/bun/terminal-assurance-atomic.test.ts': '263ed0a47a2e2c9dd6f794dd8b1c191554c2a8e3601f348a6943470942e54b32',
   'tests/bun/terminal-assurance-authorized.test.ts': '129976d8ddd3b16c9d1f20ef29d8af2bbacc047bbdb13e8de1180154803bf453',
   'tests/bun/terminal-assurance-evidence.test.ts': '99763a0d63d2d4eb19b576e9a3fdbccf86c0aca49a6308434dbe3283f2cf9627',

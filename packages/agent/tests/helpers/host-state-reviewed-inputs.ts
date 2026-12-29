@@ -60,7 +60,7 @@ export const hostStateReviewedTestInputs = [
   { path: 'tests/bun/host-state.test.ts', sha256: 'ddc5096ff2211d5e071e38ff94f81a0220e40249c709fe39500b8aa0b2d2cd5d' },
   {
     path: 'tests/bun/task-source-writer-report.test.ts',
-    sha256: 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
+    sha256: 'c8588c1ee432b3af0bcf8d8637a3b0b194d4dc257030d22b308e06519456a59e',
   },
   {
     path: 'tests/bun/terminal-assurance-atomic.test.ts',
