@@ -2349,6 +2349,12 @@ function initialSourceFrontierExactKeys(value: unknown, keys: readonly string[])
  * retained completed prefix and Source-scope relationship; this guard only
  * narrows fields read directly by the CLI and preserves the full journal.
  */
+function frontierWaveIndex(step: string | null | undefined) {
+  const match = /^wave-(0|[1-9][0-9]*)$/.exec(step ?? '');
+
+  return match ? Number(match[1]) : -1;
+}
+
 function isInitialSourceFrontierJournal(
   value: unknown,
   workspaceId: string,
@@ -2390,9 +2396,9 @@ function isInitialSourceFrontierJournal(
     return false;
 
   if (value.step_id === null) return value.items.length === 0;
-  const currentStep = /^wave-(0|[1-9][0-9]*)$/.exec(value.step_id);
+  const waveIndex = frontierWaveIndex(value.step_id);
 
-  if (!currentStep) return false;
+  if (waveIndex < 0) return false;
   const currentItems: unknown[] = value.items;
 
   for (const rawItem of currentItems) {
@@ -2401,7 +2407,7 @@ function isInitialSourceFrontierJournal(
     try {
       const request = parseSessionBridgeRequest(rawItem.request);
 
-      if (request.run_id !== value.run_id || request.wave_index !== Number(currentStep[1])) return false;
+      if (request.run_id !== value.run_id || request.wave_index !== waveIndex) return false;
     } catch {
       return false;
     }
@@ -2539,60 +2545,95 @@ function matchesFrontierIdentity(
   );
 }
 
-function readInitialSourceFrontierNativeEndpoint({
-  root,
-  config,
-  access,
-  request,
-  state,
-}: {
+type FrontierEndpoint = {
   root: string;
   config: AgentRuntimeConfig;
   access: SafeRepositoryAccess;
   request: InitialSourceFrontierCodeRebindRequest;
   state: InitialSourceFrontierCodeRebindState;
-}): InitialSourceFrontierCodeRebindVerifiedCurrent {
-  const host = state.host,
-    journal = state.journal.state,
-    receipt = state.initialReceipt,
-    work = host.work,
-    configDigest = runtimeConfigDigest(config);
+};
 
+type FrontierWork = NonNullable<InitialSourceFrontierCodeRebindState['host']['work']>;
+
+type FrontierLedger = NonNullable<InitialSourceFrontierCodeRebindState['host']['ledger']>;
+
+function matchesFrontierExecution(work: FrontierWork, { state, request }: FrontierEndpoint, configDigest: string) {
+  const journal = state.journal.state;
+
+  return (
+    request.configDigest === configDigest &&
+    work.binding.config_digest === configDigest &&
+    work.lifecycle.phase === 'INTAKE' &&
+    work.lifecycle.seal === null &&
+    work.execution.status === 'active' &&
+    work.execution.run_id === journal.run_id &&
+    work.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
+    work.binding.runtime_source_revision === request.oldRuntimeCodeDigest &&
+    work.lease?.thread_id === request.nativeSessionHandle &&
+    work.lease.generation === request.leaseGeneration
+  );
+}
+
+function matchesFrontierJournal(work: FrontierWork, { state, request }: FrontierEndpoint) {
+  const journal = state.journal.state;
+
+  return (
+    journal.schema === 'MastraSessionLedger/v1' &&
+    journal.work_id === request.identity.work_id &&
+    journal.attempt === request.attempt &&
+    journal.source_scope?.digest === request.sourceScopeDigest &&
+    work.binding.work_source_revision === request.sourceScopeDigest &&
+    !work.execution.assignment_attempts.some((entry) => entry.status === 'started' || entry.status === 'uncertain') &&
+    journal.corrective_execution == null &&
+    journal.research_wave_exposure === undefined
+  );
+}
+
+function requireFrontierOwner(input: FrontierEndpoint) {
+  const { state, request, config } = input;
+  const { host } = state;
+  const { work, ledger } = host;
+  const configDigest = runtimeConfigDigest(config);
+  const diagnostic = 'initial-source frontier owner, attempt, source, config or CAS binding differs';
+
+  requireRebind(host.workVersion && host.ledgerVersion && work && work.lease && ledger, diagnostic);
   requireRebind(
-    host.workVersion &&
-      host.ledgerVersion &&
-      work &&
-      work.lease &&
-      host.ledger &&
-      matchesFrontierVersions(state, request) &&
+    matchesFrontierVersions(state, request) &&
       matchesFrontierReceipt(state, request) &&
-      request.configDigest === configDigest &&
-      work.binding.config_digest === configDigest &&
-      work.lifecycle.phase === 'INTAKE' &&
-      work.lifecycle.seal === null &&
-      work.execution.status === 'active' &&
-      work.execution.run_id === journal.run_id &&
-      work.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
-      work.binding.runtime_source_revision === request.oldRuntimeCodeDigest &&
-      work.lease?.thread_id === request.nativeSessionHandle &&
-      work.lease.generation === request.leaseGeneration &&
+      matchesFrontierExecution(work, input, configDigest) &&
       matchesFrontierIdentity(state, request) &&
-      journal.schema === 'MastraSessionLedger/v1' &&
-      journal.work_id === request.identity.work_id &&
-      journal.attempt === request.attempt &&
-      journal.source_scope?.digest === request.sourceScopeDigest &&
-      work.binding.work_source_revision === request.sourceScopeDigest &&
-      !work.execution.assignment_attempts.some((entry) => entry.status === 'started' || entry.status === 'uncertain') &&
-      journal.corrective_execution == null &&
-      journal.research_wave_exposure === undefined,
-    'initial-source frontier owner, attempt, source, config or CAS binding differs',
+      matchesFrontierJournal(work, input),
+    diagnostic,
   );
 
+  return { work, ledger, configDigest };
+}
+
+function matchesExecutionResources(
+  ticket: FrontierLedger['tickets'][number],
+  claim: FrontierLedger['claims'][number],
+  workId: string,
+) {
+  const active = canonicalJsonDigest(ticket.active_resources);
+
+  return (
+    active === canonicalJsonDigest(['execution:' + workId]) &&
+    canonicalJsonDigest(ticket.exclusive_resources) === active &&
+    canonicalJsonDigest(claim.resources) === active
+  );
+}
+
+function requireFrontierClaim(
+  ledger: FrontierLedger,
+  work: FrontierWork,
+  request: InitialSourceFrontierCodeRebindRequest,
+) {
+  const diagnostic = 'initial-source frontier recovery-control claim is not the exact owner claim';
   const lease = work.lease;
   requireRebind(lease, 'initial-source frontier owner lease is missing');
 
-  const ticket = host.ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
-    claim = host.ledger.claims.find(
+  const ticket = ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
+    claim = ledger.claims.find(
       (entry) =>
         entry.ticket_id === lease.ticket_id &&
         entry.work_id === request.identity.work_id &&
@@ -2605,15 +2646,21 @@ function readInitialSourceFrontierNativeEndpoint({
       ticket.generation === request.leaseGeneration &&
       ticket.thread_id === request.nativeSessionHandle &&
       ticket.work_id === request.identity.work_id &&
-      claim &&
-      isStringValue(ticket.expires_at) &&
+      claim,
+    diagnostic,
+  );
+
+  requireRebind(
+    isStringValue(ticket.expires_at) &&
       Number.isFinite(Date.parse(ticket.expires_at)) &&
       ticket.expires_at === claim.lease_expires_at &&
-      canonicalJsonDigest(ticket.active_resources) === canonicalJsonDigest(['execution:' + request.identity.work_id]) &&
-      canonicalJsonDigest(ticket.exclusive_resources) === canonicalJsonDigest(ticket.active_resources) &&
-      canonicalJsonDigest(claim.resources) === canonicalJsonDigest(ticket.active_resources),
-    'initial-source frontier recovery-control claim is not the exact owner claim',
+      matchesExecutionResources(ticket, claim, request.identity.work_id),
+    diagnostic,
   );
+}
+
+function readFrontierSelection({ access, config, request, state }: FrontierEndpoint, work: FrontierWork) {
+  const receipt = state.initialReceipt;
 
   const sourcePaths = [...work.lifecycle.scope.allowed_paths].sort(),
     currentSourceScope = snapshotDeclaredSources(access, sourcePaths);
@@ -2654,12 +2701,27 @@ function readInitialSourceFrontierNativeEndpoint({
     'initial-source frontier current workflow selection differs',
   );
 
+  return selection;
+}
+
+function requireFrontierAction(input: FrontierEndpoint, work: FrontierWork, configDigest: string) {
+  const { root, config, request, state } = input;
+  const journal = state.journal.state;
+  const receipt = state.initialReceipt;
+  const selection = readFrontierSelection(input, work);
+
+  const context = {
+    work_id: request.identity.work_id,
+    attempt: request.attempt,
+    scope_digest: request.sourceScopeDigest,
+  };
+
   const engine = readInitialSourceContinuationSessionEngineSnapshot(
     {
       repositoryRoot: root,
       config,
       selection,
-      context: { work_id: request.identity.work_id, attempt: request.attempt, scope_digest: request.sourceScopeDigest },
+      context,
       workflowId: work.binding.workflow_id,
       runId: journal.run_id,
       lifecycleRisk: work.lifecycle.risk,
@@ -2669,9 +2731,7 @@ function readInitialSourceFrontierNativeEndpoint({
     state.host,
   );
 
-  const currentStep = /^wave-(0|[1-9][0-9]*)$/.exec(journal.step_id ?? ''),
-    waveIndex = currentStep ? Number(currentStep[1]) : -1,
-    context = { work_id: request.identity.work_id, attempt: request.attempt, scope_digest: request.sourceScopeDigest },
+  const waveIndex = frontierWaveIndex(journal.step_id),
     currentActions = sessionActionsForWave(
       config,
       selection,
@@ -2719,7 +2779,9 @@ function readInitialSourceFrontierNativeEndpoint({
       currentRequest.scope_digest === request.sourceScopeDigest,
     'initial-source frontier current action differs from the unique unissued readonly action',
   );
+}
 
+function readFrontierInventory({ config, request, access }: FrontierEndpoint) {
   const runtimePaths = [...runtimePackageCodePaths(config.runtime.bundle)].sort();
   requireRebind(
     runtimePaths.length > 0 &&
@@ -2745,6 +2807,21 @@ function readInitialSourceFrontierNativeEndpoint({
     parentRuntimePaths.length > 0 && runtimePaths.every((relative) => successorInputs.has(relative)),
     'native endpoint is missing its declared runtime inventory',
   );
+
+  return { runtimePaths, parent, successor, parentManifest, successorManifest, updateValue, parentRuntimePaths };
+}
+
+function readInitialSourceFrontierNativeEndpoint(
+  input: FrontierEndpoint,
+): InitialSourceFrontierCodeRebindVerifiedCurrent {
+  const { root, config, request } = input;
+  const { work, ledger, configDigest } = requireFrontierOwner(input);
+  requireFrontierClaim(ledger, work, request);
+  requireFrontierAction(input, work, configDigest);
+
+  const { runtimePaths, parent, successor, parentManifest, successorManifest, updateValue, parentRuntimePaths } =
+    readFrontierInventory(input);
+
   const self = currentNativeSelfAttestation();
   requireRebind(self, 'initial-source frontier requires current native self-attestation');
 
