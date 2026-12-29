@@ -16,51 +16,12 @@ import {
   isCanonicalJsonNumber,
   isPlainRecord,
 } from '../src/contracts/canonical-json-core.ts';
+import { observedGetter, withRestoredOwnProperty } from './helpers/canonical-properties.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { readTargetProperty } from './helpers/linux-simulation-observation.ts';
 
 function expectCanonicalFailure(operation: () => void): void {
   expect(operation).toThrow();
-}
-
-function observedGetter(counter: { calls: number }) {
-  return {
-    enumerable: true,
-    get() {
-      counter.calls += 1;
-
-      return 1;
-    },
-  };
-}
-
-function withRestoredOwnProperty<Target extends object, T>(target: Target, key: PropertyKey, operation: () => T): T {
-  const original = Object.getOwnPropertyDescriptor(target, key);
-
-  function restore() {
-    if (original !== undefined) Object.defineProperty(target, key, original);
-    else if (!Reflect.deleteProperty(target, key)) throw new Error(`could not restore absent ${String(key)} property`);
-  }
-
-  let result: T;
-
-  try {
-    result = operation();
-  } catch (operationError) {
-    try {
-      restore();
-    } catch (restorationError) {
-      throw new AggregateError([operationError, restorationError], 'operation and intrinsic restoration both failed', {
-        cause: restorationError,
-      });
-    }
-
-    throw operationError;
-  }
-
-  restore();
-
-  return result;
 }
 
 describe('canonical JSON core contract', () => {
@@ -200,6 +161,38 @@ describe('canonical JSON core contract', () => {
     expect(hooks).toBe(0);
     const decoded: unknown = JSON.parse(encoded);
     expect(expectReturned(() => canonicalJson(decoded))).toBe(encoded);
+  });
+
+  test('composes the validated envelope without re-reading children or array length', () => {
+    const array = [1, 2];
+
+    const input = new Proxy(array, {
+      ownKeys: (target) => Reflect.ownKeys(target).reverse(),
+      get() {
+        throw new Error('unexpected live array read');
+      },
+    });
+
+    const record = { a: 1, b: 2 };
+
+    const encode: Parameters<typeof canonicalJsonComponents>[2] = (value) => {
+      record.b = 9;
+      array[1] = 9;
+
+      return canonicalJson(value);
+    };
+
+    expect(canonicalJsonComponents(record, 0, encode)).toBe('{"a":1,"b":2}');
+    array[1] = 2;
+    expect(canonicalJsonComponents(input, 0, encode)).toBe('[1,2]');
+
+    let calls = 0;
+    const invalid = Object.defineProperty({ a: 1 }, 'b', { value: 2 });
+
+    expect(() => canonicalJsonComponents(invalid, 0, () => String(++calls))).toThrow(
+      'non-canonical property descriptor',
+    );
+    expect(calls).toBe(0);
   });
 
   test('rejects a borrowed array length descriptor without coercing it', () => {
