@@ -92,28 +92,36 @@ export interface TaskSourceBindingReport {
 
 const operationPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
+const invalidProjectIds = 'project set must contain unique canonical project IDs';
+
+function projectArray(value: TaskSourceBindingInputObject): readonly unknown[] | undefined {
+  const descriptor = Object.getOwnPropertyDescriptor(value, 'project_ids');
+
+  if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) return undefined;
+  const candidate: unknown = descriptor.value;
+
+  return Array.isArray(candidate) ? candidate : undefined;
+}
+
 function canonicalProjectIds(value: TaskSourceBindingInputObject) {
-  const projectIdsCandidate = value.project_ids;
-
-  if (!Array.isArray(projectIdsCandidate) || projectIdsCandidate.length === 0 || projectIdsCandidate.length > 128)
-    throw new Error('project set is invalid');
-
-  const projectIds: string[] = [];
-
-  for (let index = 0; index < projectIdsCandidate.length; index += 1) {
-    const projectId: unknown = projectIdsCandidate[index];
-
-    if (!isStringValue(projectId) || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(projectId))
-      throw new Error('project set must contain unique canonical project IDs');
-
-    projectIds.push(projectId);
-  }
-
-  projectIds.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  const candidate = projectArray(value);
+  requireBinding(candidate !== undefined, 'project set is invalid');
+  const length: unknown = Object.getOwnPropertyDescriptor(candidate, 'length')?.value;
   requireBinding(
-    new Set(projectIds).size === projectIds.length,
-    'project set must contain unique canonical project IDs',
+    isNumberValue(length) && Number.isSafeInteger(length) && length > 0 && length <= 128,
+    'project set is invalid',
   );
+
+  const projectIds = Array.from({ length }, (_, index) => {
+    const descriptor = Object.getOwnPropertyDescriptor(candidate, index);
+    requireBinding(descriptor?.enumerable && Object.hasOwn(descriptor, 'value'), invalidProjectIds);
+    const id: unknown = descriptor.value;
+    requireBinding(isStringValue(id) && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(id), invalidProjectIds);
+
+    return id;
+  });
+
+  requireBinding(new Set(projectIds).size === length, invalidProjectIds);
 
   return Object.freeze(projectIds);
 }
@@ -158,6 +166,10 @@ export function validateTaskSourceBindingRequest(candidate: unknown): TaskSource
   const { workId, attempt, threadId, repositoryId } = taskSourceRequestIdentity(value, expectedHost);
   const frozenProjectIds = canonicalProjectIds(value);
   const context = validateTaskSourceContext(value);
+  requireBinding(
+    frozenProjectIds.every((id, index) => index === 0 || frozenProjectIds[index - 1]! < id),
+    'task source request contains unexpected or noncanonical fields',
+  );
 
   const requestValue: Pick<TaskSourceBindingRequest, 'schema' | 'operation' | 'operation_id' | 'request_id'> &
     Partial<Pick<TaskSourceBindingRequest, 'branch_ref'>> = {
@@ -781,7 +793,7 @@ export function validateTaskSourceBinding(candidate: unknown): TaskSourceBinding
     attempt: value.attempt,
     thread_id: value.thread_id,
     repository_id: value.repository_id,
-    project_ids: value.project_ids,
+    project_ids: projectArray(value),
     config_digest: value.config_digest,
     project_context_digest: value.project_context_digest,
   });

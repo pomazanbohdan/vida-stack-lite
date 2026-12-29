@@ -216,6 +216,29 @@ describe('TaskSourceBinding/v1', () => {
     expect(validateTaskSourceBindingRequest(request()).branch_ref).toBeUndefined();
   });
 
+  test('rejects project accessors without running them in requests or persisted bindings', () => {
+    let calls = 0;
+
+    const get = () => {
+      calls++;
+
+      return 'agent';
+    };
+
+    for (const candidate of [request(), bindingFor()]) {
+      const ids = Object.defineProperty(['agent'], '0', { get });
+      const field = Object.defineProperty({ ...candidate }, 'project_ids', { get });
+
+      const validate =
+        candidate.schema === 'TaskSourceBinding/v1' ? validateTaskSourceBinding : validateTaskSourceBindingRequest;
+
+      expect(() => validate(field)).toThrow();
+      expect(() => validate({ ...candidate, project_ids: ids })).toThrow();
+    }
+
+    expect(calls).toBe(0);
+  });
+
   test('fails closed when Git roots, common directories, scope, or project identity disagree', () => {
     expect(() => gitObservation(sourceRoot, hostCommonDir, 'main', 'b'.repeat(40))).not.toThrow();
     expect(() =>
@@ -232,6 +255,14 @@ describe('TaskSourceBinding/v1', () => {
       /noncanonical/,
     );
     expect(() => validateTaskSourceBindingRequest(request({ project_ids: ['agent', 'agent'] }))).toThrow(/project IDs/);
+    expect(() => validateTaskSourceBindingRequest(request({ project_ids: ['agent', 'plugin', 'agent'] }))).toThrow(
+      /project IDs/,
+    );
+    const maximum = Array.from({ length: 128 }, (_, i) => String(i).padStart(3, '0'));
+    expect(validateTaskSourceBindingRequest(request({ project_ids: maximum })).project_ids).toEqual(maximum);
+    expect(() => validateTaskSourceBindingRequest(request({ project_ids: [...maximum, '128'] }))).toThrow(
+      /project set/,
+    );
 
     const projectIds = ['agent', 'plugin'];
     const validated = validateTaskSourceBindingRequest(request({ project_ids: projectIds }));
