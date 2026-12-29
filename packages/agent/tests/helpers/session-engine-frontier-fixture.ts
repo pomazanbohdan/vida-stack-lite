@@ -62,6 +62,24 @@ export function withDatabase<T>(file: string, operate: (database: Database) => T
   }
 }
 
+export function exceedSnapshotLimit(databasePath: string, limit: 'rows' | 'bytes') {
+  withDatabase(databasePath, (database) => {
+    if (limit === 'bytes') {
+      database
+        .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,?)')
+        .run('unrelated', 'unrelated', 'x'.repeat(8 * 1024 * 1024 + 1));
+
+      return;
+    }
+
+    const insert = database.query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))');
+
+    for (let index = 0; index < 256; index += 1) {
+      insert.run('unrelated-workflow', `unrelated-run-${index}`, JSON.stringify({ padding: index }));
+    }
+  });
+}
+
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-session-engine-frontier-'));
   writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), template);

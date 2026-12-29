@@ -14,6 +14,7 @@ import { retryPendingWorkspaceDatabaseCloses } from '../src/config/workspace-dat
 import { assertWorkspaceDatabaseAdmission } from '../src/config/storage-read-admission.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import {
+  exceedSnapshotLimit,
   withFixture,
   correctiveFixture,
   withDatabase,
@@ -456,25 +457,11 @@ test('rejects adjacent large inode identities at the admitted snapshot close fen
 });
 
 test('A1 retained engine census ceiling denies as availability bound, not target absence', () => {
-  for (const limit of ['rows', 'bytes'])
+  for (const limit of ['rows', 'bytes'] as const)
     withFixture((value) => {
       const { databasePath, runId } = value;
       expect(read(value).status).toBe('suspended');
-      withDatabase(databasePath, (database) => {
-        if (limit === 'bytes') {
-          database
-            .query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,?)')
-            .run('unrelated', 'unrelated', 'x'.repeat(8 * 1024 * 1024 + 1));
-
-          return;
-        }
-
-        const insert = database.query('INSERT INTO mastra_workflow_snapshot VALUES(?,?,jsonb(?))');
-
-        for (let index = 0; index < 256; index += 1) {
-          insert.run('unrelated-workflow', `unrelated-run-${index}`, JSON.stringify({ padding: index }));
-        }
-      });
+      exceedSnapshotLimit(databasePath, limit);
       const failure = thrownBy(() => read(value));
       expect(failure).toBeInstanceOf(Error);
 
@@ -485,6 +472,13 @@ test('A1 retained engine census ceiling denies as availability bound, not target
           : 'retained unissued engine census exceeds bound',
       );
       expect(failure.message).not.toContain('identity is missing or ambiguous');
+
+      if (limit === 'rows') {
+        withDatabase(databasePath, (db) =>
+          db.query('DELETE FROM mastra_workflow_snapshot WHERE run_id=?').run('unrelated-run-255'),
+        );
+        expect(read(value).status).toBe('suspended');
+      }
 
       const row = withDatabase(databasePath, (db) =>
         db

@@ -179,6 +179,56 @@ function isDecodedSessionEngineCensus(value: unknown): value is { readonly inval
   return unknownRecord(value) && isNumberValue(value.invalid) && isNumberValue(value.bytes);
 }
 
+const snapshotRowLimit = 256;
+const snapshotByteLimit = 8 * 1024 * 1024;
+
+function requireSnapshotLimit(value: number, limit: number, message: string): void {
+  requireEngine(Number.isSafeInteger(value) && value >= 0 && value <= limit, message);
+}
+
+function assertSnapshotHistory(
+  database: Database,
+  errors: Readonly<Record<'corrupt' | 'schema' | 'count' | 'stored' | 'encoding' | 'decoded', string>>,
+): void {
+  requireEngine(
+    database
+      .query('PRAGMA quick_check')
+      .all()
+      .every((row) => unknownRecord(row) && Object.values(row)[0] === 'ok'),
+    errors.corrupt,
+  );
+  const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all();
+  requireEngine(
+    ['workflow_name', 'run_id', 'snapshot'].every((name) =>
+      columns.some((column) => unknownRecord(column) && column.name === name),
+    ),
+    errors.schema,
+  );
+
+  // One extra row proves overflow without measuring every remaining payload.
+  const stored = database
+    .query(
+      'SELECT count(*) AS count, coalesce(sum(size),0) AS bytes FROM ' +
+        '(SELECT length(CAST(snapshot AS BLOB)) AS size FROM mastra_workflow_snapshot LIMIT ?)',
+    )
+    .get(snapshotRowLimit + 1);
+
+  requireEngine(isSessionEngineCensus(stored) === true, errors.count);
+  requireSnapshotLimit(stored.count, snapshotRowLimit, errors.count);
+  requireSnapshotLimit(stored.bytes, snapshotByteLimit, errors.stored);
+
+  const decoded = database
+    .query(
+      'SELECT coalesce(sum(json_valid(snapshot,9) IS NOT 1),0) AS invalid, ' +
+        'coalesce(sum(length(CAST(CASE WHEN json_valid(snapshot,9)=1 THEN json(snapshot) END AS BLOB))),0) AS bytes ' +
+        'FROM mastra_workflow_snapshot',
+    )
+    .get();
+
+  requireEngine(isDecodedSessionEngineCensus(decoded) && decoded.invalid === 0, errors.encoding);
+  requireSnapshotLimit(decoded.bytes, snapshotByteLimit, errors.decoded);
+}
+
 /** Positive absence proof for unstarted preparation, called under the Host producer fence.
  * A missing file, correction or unidentified row is not an absence proof.
  */
@@ -217,59 +267,14 @@ export function assertUnpreparedSessionEngineAbsent(input: {
   let readOutcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
 
   try {
-    requireEngine(
-      database
-        .query('PRAGMA quick_check')
-        .all()
-        .every((row) => unknownRecord(row) && Object.values(row)[0] === 'ok'),
-      'preparation engine corrupt',
-    );
-    const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all();
-    requireEngine(
-      ['workflow_name', 'run_id', 'snapshot'].every((name) =>
-        columns.some((column) => unknownRecord(column) && column.name === name),
-      ),
-      'preparation engine schema missing',
-    );
-    // ponytail: refuse histories above 256 rows/8 MiB; use a paged owner census if healthy history reaches this ceiling.
-
-    const count = database
-      .query(
-        'SELECT count(*) AS count, coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM mastra_workflow_snapshot',
-      )
-      .get();
-
-    requireEngine(
-      isSessionEngineCensus(count) && Number.isSafeInteger(count.count) && count.count >= 0 && count.count <= 256,
-      'preparation engine census exceeds bound',
-    );
-    requireEngine(
-      isSessionEngineCensus(count) &&
-        Number.isSafeInteger(count.bytes) &&
-        count.bytes >= 0 &&
-        count.bytes <= 8 * 1024 * 1024,
-      'preparation engine census bytes exceed bound',
-    );
-
-    const decoded = database
-      .query(
-        'SELECT coalesce(sum(json_valid(snapshot,9) IS NOT 1),0) AS invalid, ' +
-          'coalesce(sum(length(CAST(CASE WHEN json_valid(snapshot,9)=1 THEN json(snapshot) END AS BLOB))),0) AS bytes ' +
-          'FROM mastra_workflow_snapshot',
-      )
-      .get();
-
-    requireEngine(
-      isDecodedSessionEngineCensus(decoded) && decoded.invalid === 0,
-      'preparation engine snapshot encoding invalid',
-    );
-    requireEngine(
-      isDecodedSessionEngineCensus(decoded) &&
-        Number.isSafeInteger(decoded.bytes) &&
-        decoded.bytes >= 0 &&
-        decoded.bytes <= 8 * 1024 * 1024,
-      'preparation engine decoded census bytes exceed bound',
-    );
+    assertSnapshotHistory(database, {
+      corrupt: 'preparation engine corrupt',
+      schema: 'preparation engine schema missing',
+      count: 'preparation engine census exceeds bound',
+      stored: 'preparation engine census bytes exceed bound',
+      encoding: 'preparation engine snapshot encoding invalid',
+      decoded: 'preparation engine decoded census bytes exceed bound',
+    });
 
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot')
@@ -281,7 +286,7 @@ export function assertUnpreparedSessionEngineAbsent(input: {
 
     for (const row of rows) {
       bytes += Buffer.byteLength(row.snapshot);
-      requireEngine(bytes <= 8 * 1024 * 1024, 'preparation engine census bytes exceed bound');
+      requireEngine(bytes <= snapshotByteLimit, 'preparation engine census bytes exceed bound');
 
       const persisted = decodeMastraSnapshot(row.snapshot),
         state = parseSessionBridgeRunState(persisted.context?.input);
@@ -474,58 +479,14 @@ export function readRetainedUnissuedSessionEngineSnapshot(
   let readOutcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
 
   try {
-    requireEngine(
-      database
-        .query('PRAGMA quick_check')
-        .all()
-        .every((row) => unknownRecord(row) && Object.values(row)[0] === 'ok'),
-      'retained unissued engine corrupt',
-    );
-    const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all();
-    requireEngine(
-      ['workflow_name', 'run_id', 'snapshot'].every((name) =>
-        columns.some((column) => unknownRecord(column) && column.name === name),
-      ),
-      'retained unissued snapshot table is missing or malformed',
-    );
-
-    const stored = database
-      .query(
-        'SELECT count(*) AS count, coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM mastra_workflow_snapshot',
-      )
-      .get();
-
-    requireEngine(
-      isSessionEngineCensus(stored) && Number.isSafeInteger(stored.count) && stored.count >= 0 && stored.count <= 256,
-      'retained unissued engine census exceeds bound',
-    );
-    requireEngine(
-      isSessionEngineCensus(stored) &&
-        Number.isSafeInteger(stored.bytes) &&
-        stored.bytes >= 0 &&
-        stored.bytes <= 8 * 1024 * 1024,
-      'retained unissued engine census bytes exceed bound',
-    );
-
-    const decoded = database
-      .query(
-        'SELECT coalesce(sum(json_valid(snapshot,9) IS NOT 1),0) AS invalid, ' +
-          'coalesce(sum(length(CAST(CASE WHEN json_valid(snapshot,9)=1 THEN json(snapshot) END AS BLOB))),0) AS bytes ' +
-          'FROM mastra_workflow_snapshot',
-      )
-      .get();
-
-    requireEngine(
-      isDecodedSessionEngineCensus(decoded) && decoded.invalid === 0,
-      'retained unissued engine snapshot encoding invalid',
-    );
-    requireEngine(
-      isDecodedSessionEngineCensus(decoded) &&
-        Number.isSafeInteger(decoded.bytes) &&
-        decoded.bytes >= 0 &&
-        decoded.bytes <= 8 * 1024 * 1024,
-      'retained unissued engine decoded census exceeds bound',
-    );
+    assertSnapshotHistory(database, {
+      corrupt: 'retained unissued engine corrupt',
+      schema: 'retained unissued snapshot table is missing or malformed',
+      count: 'retained unissued engine census exceeds bound',
+      stored: 'retained unissued engine census bytes exceed bound',
+      encoding: 'retained unissued engine snapshot encoding invalid',
+      decoded: 'retained unissued engine decoded census exceeds bound',
+    });
 
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?')
@@ -538,7 +499,10 @@ export function readRetainedUnissuedSessionEngineSnapshot(
         rows[0]!.run_id === oldRunId,
       'retained unissued engine identity is missing or ambiguous',
     );
-    requireEngine(Buffer.byteLength(rows[0]!.snapshot) <= 8 * 1024 * 1024, 'retained unissued snapshot exceeds bound');
+    requireEngine(
+      Buffer.byteLength(rows[0]!.snapshot) <= snapshotByteLimit,
+      'retained unissued snapshot exceeds bound',
+    );
     const persisted = decodeMastraSnapshot(rows[0]!.snapshot);
     requireEngine(
       persisted &&
@@ -898,54 +862,14 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   let persisted: UntrustedMastraSnapshot;
 
   try {
-    requireEngine(
-      database
-        .query('PRAGMA quick_check')
-        .all()
-        .every((row) => unknownRecord(row) && Object.values(row)[0] === 'ok'),
-      'configured continuation engine is corrupt',
-    );
-    const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all();
-    requireEngine(
-      ['workflow_name', 'run_id', 'snapshot'].every((name) =>
-        columns.some((column) => unknownRecord(column) && column.name === name),
-      ),
-      'configured continuation snapshot table is missing or malformed',
-    );
-
-    const census = database
-      .query(
-        'SELECT count(*) AS count, coalesce(sum(length(CAST(snapshot AS BLOB))),0) AS bytes FROM mastra_workflow_snapshot',
-      )
-      .get();
-
-    requireEngine(
-      isSessionEngineCensus(census) &&
-        Number.isSafeInteger(census.count) &&
-        census.count >= 0 &&
-        census.count <= 256 &&
-        Number.isSafeInteger(census.bytes) &&
-        census.bytes >= 0 &&
-        census.bytes <= 8 * 1024 * 1024,
-      'configured continuation engine census exceeds bound',
-    );
-
-    const decoded = database
-      .query(
-        'SELECT coalesce(sum(json_valid(snapshot,9) IS NOT 1),0) AS invalid, ' +
-          'coalesce(sum(length(CAST(CASE WHEN json_valid(snapshot,9)=1 THEN json(snapshot) END AS BLOB))),0) AS bytes ' +
-          'FROM mastra_workflow_snapshot',
-      )
-      .get();
-
-    requireEngine(
-      isDecodedSessionEngineCensus(decoded) &&
-        decoded.invalid === 0 &&
-        Number.isSafeInteger(decoded.bytes) &&
-        decoded.bytes >= 0 &&
-        decoded.bytes <= 8 * 1024 * 1024,
-      'configured continuation engine snapshot encoding or census differs',
-    );
+    assertSnapshotHistory(database, {
+      corrupt: 'configured continuation engine is corrupt',
+      schema: 'configured continuation snapshot table is missing or malformed',
+      count: 'configured continuation engine census exceeds bound',
+      stored: 'configured continuation engine census exceeds bound',
+      encoding: 'configured continuation engine snapshot encoding or census differs',
+      decoded: 'configured continuation engine snapshot encoding or census differs',
+    });
 
     const rows = database
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?')
@@ -956,7 +880,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
         rows.length === 1 &&
         rows[0]!.workflow_name === action.workflow_id &&
         rows[0]!.run_id === oldRunId &&
-        Buffer.byteLength(rows[0]!.snapshot) <= 8 * 1024 * 1024,
+        Buffer.byteLength(rows[0]!.snapshot) <= snapshotByteLimit,
       'configured continuation original engine run is missing or ambiguous',
     );
     persisted = decodeMastraSnapshot(rows[0]!.snapshot);
