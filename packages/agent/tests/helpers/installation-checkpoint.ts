@@ -7,7 +7,7 @@ import { runReconcileArtifacts } from '../../bin/reconcile-artifacts.ts';
 import { verifyWindowsAdapterReceipt } from '../../bin/recover-completed-source-report.ts';
 
 function checkAdapterReceipt(root: string, sha256: string) {
-  const bin = path.join(root, 'AppData/Local/Programs/vida-agent/bin');
+  const bin = path.join(root, 'Programs/vida-agent/bin');
   mkdirSync(bin, { recursive: true });
   const file = path.join(bin, 'installation.json');
   const install = { path: path.join(bin, 'vida-agent.exe'), sha256, path_added: true };

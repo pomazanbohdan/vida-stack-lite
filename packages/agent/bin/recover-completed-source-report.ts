@@ -4,7 +4,7 @@ import {
   openCliWorkspaceDatabase,
 } from './workspace-database-cli.ts';
 import path from 'node:path';
-import { userInfo } from 'node:os';
+import { dlopen, ptr } from 'bun:ffi';
 import { isDeepStrictEqual } from 'node:util';
 import { canonicalJsonDigest, optionalCanonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
@@ -641,17 +641,51 @@ function isPassedNativeBuildCheck(check: unknown) {
   return isPlainRecord(check) && check.id === 'native-build' && check.status === 'passed';
 }
 
+function windowsSystemDirectory() {
+  const kernel = dlopen('kernel32.dll', {
+    GetSystemDirectoryW: { args: ['ptr', 'u32'], returns: 'u32' },
+  });
+
+  try {
+    const buffer = Buffer.alloc(520);
+    const count = kernel.symbols.GetSystemDirectoryW(ptr(buffer), 260);
+    requireRecovery(count > 0 && count < 260, 'Windows system directory unavailable');
+
+    return buffer.toString('utf16le', 0, count * 2);
+  } finally {
+    kernel.close();
+  }
+}
+
+function windowsLocalApplicationData() {
+  const shell = dlopen(path.join(windowsSystemDirectory(), 'shell32.dll'), {
+    SHGetFolderPathW: { args: ['ptr', 'i32', 'ptr', 'u32', 'ptr'], returns: 'i32' },
+  });
+
+  try {
+    const buffer = Buffer.alloc(520);
+    const localAppData = 0x001c;
+    const status = shell.symbols.SHGetFolderPathW(null, localAppData, null, 0, ptr(buffer));
+    const folder = buffer.toString('utf16le').split('\0')[0];
+    requireRecovery(status === 0 && folder && path.isAbsolute(folder), 'Windows local application data unavailable');
+
+    return folder;
+  } finally {
+    shell.close();
+  }
+}
+
 export function verifyWindowsAdapterReceipt(
-  profile: string,
+  localData: string,
   install: { path: string; sha256: string; path_added?: unknown },
 ) {
-  const bin = 'AppData/Local/Programs/vida-agent/bin';
+  const bin = 'Programs/vida-agent/bin';
   const diagnostic = 'Windows adapter receipt differs from the installed executable';
   requireRecovery(
-    isBooleanValue(install.path_added) && install.path === path.join(profile, bin, 'vida-agent.exe'),
+    isBooleanValue(install.path_added) && install.path === path.join(localData, bin, 'vida-agent.exe'),
     diagnostic,
   );
-  const bytes = readReleaseBytes(profile, bin + '/installation.json', 4096);
+  const bytes = readReleaseBytes(localData, bin + '/installation.json', 4096);
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   const receipt = parseRecoveryJson(bytes, 'Windows adapter receipt');
   requireRecovery(isPlainRecord(receipt), diagnostic);
@@ -688,7 +722,7 @@ function verifyPairedInstallOwner(
       registered.install_basis?.mode === 'publication',
     diagnostic,
   );
-  verifyWindowsAdapterReceipt(userInfo().homedir, install);
+  verifyWindowsAdapterReceipt(windowsLocalApplicationData(), install);
 }
 
 function verifyPairedNativeEndpoint(input: {
