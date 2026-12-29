@@ -1374,7 +1374,7 @@ CC у `runtimeImports` для `loader` знизилася з 13 до 5, для `
 Для цього потрібні підтверджений перехід конфігурації та докази встановлення
 Runtime. Обидва маршрути перевірки інсталяції використовують спільні умови
 для маніфесту, виконуваного файлу й оновлення. CC `verifyConfiguredNativeEndpoint`
-знизилася з 33 до 10, `readInitialSourceFrontierNativeEndpoint` — зі 113 до 90.
+знизилася з 33 до 6, `readInitialSourceFrontierNativeEndpoint` — зі 113 до 65.
 
 Для парного релізу зібрати `--system-update` через
 `runtime-code --basis installation-checkpoint --mode inspect` за
