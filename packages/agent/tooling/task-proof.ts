@@ -9,7 +9,7 @@ import { architecture } from './task-architecture.js';
 import { requireTaskPair } from './task-pair.pure.js';
 import type { StagedGitSnapshotContext } from './staged-git-snapshot.js';
 import { validateReleaseSourceJUnit } from './windows-push-profile.js';
-import { taskShardReports, taskShardJobs, validateTaskShards } from './task-shards.js';
+import { hostSuite, taskShardReports, taskShardJobs, validateTaskShards } from './task-shards.js';
 import { junitOutcome, observeJUnitCases } from './mutation-evidence.js';
 import { junitTitle } from './coverage-test-cases.js';
 import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
@@ -141,6 +141,7 @@ type Registration = {
   platform?: string | undefined;
   matrix: string[] | undefined;
   conditional: boolean;
+  activeHostGuard?: boolean;
   identity: string;
   fingerprint: string;
 };
@@ -456,6 +457,19 @@ function forwardedPlatform(
   if (conditionalRows(bound, call.arguments[0])) return bound;
 }
 
+function activeHostGuard(file: string, factory: Node) {
+  if (file !== hostSuite || process.platform !== 'linux' || factory.type !== 'CallExpression') return false;
+  const [condition] = factory.arguments;
+
+  return (
+    !!platformGuard(factory) &&
+    condition?.type === 'BinaryExpression' &&
+    condition.operator === '===' &&
+    condition.right.type === 'StringLiteral' &&
+    condition.right.value === 'win32'
+  );
+}
+
 function inspectSuite(
   file: string,
   text: string,
@@ -549,6 +563,11 @@ function inspectSuite(
     registrations.push({
       matrix,
       platform: direct ? platformGuard(factory) : undefined,
+      activeHostGuard:
+        directBun &&
+        ancestors[1]?.type === 'Program' &&
+        ancestors[0]?.type === 'ExpressionStatement' &&
+        activeHostGuard(file, node.callee),
       line: site.line,
       column: site.column,
       title: text.slice(site.title_start, site.title_end),
@@ -1150,6 +1169,13 @@ export function requireReusedCases(reports: readonly string[], files: string[], 
   if (remaining.size) throw new Error('Reused test case is missing: ' + [...remaining].join(', '));
 }
 
+export function stagedSuitePlan(file: string, text: string, env: NodeJS.ProcessEnv, capacity: number) {
+  const inventory = inspectSuite(file, text, undefined, env);
+  const serial = inventory.registrations.some((entry) => (entry.conditional && !entry.activeHostGuard) || entry.matrix);
+
+  return { inventory, jobs: serial ? 1 : capacity };
+}
+
 export function runTaskProof(
   proof: NonNullable<ReturnType<typeof stagedTaskProof>>,
   root: string,
@@ -1202,10 +1228,10 @@ export function runTaskProof(
     };
 
     const inspect = () =>
-      inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'), undefined, environment);
+      stagedSuitePlan(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'), environment, capacity);
 
-    const inventory = capacity > 1 ? inspect() : undefined;
-    const jobs = inventory?.registrations.some((entry) => entry.conditional || entry.matrix) ? 1 : capacity;
+    const planForShards = capacity > 1 ? inspect() : undefined;
+    const jobs = planForShards?.jobs ?? 1;
     const directory = report + '.shards';
 
     if (jobs > 1) mkdirSync(directory);
@@ -1237,7 +1263,7 @@ export function runTaskProof(
     const plan = proof.registrations.find((entry) => entry.file === file);
     const plannedCount = cases?.length ?? plan?.after;
 
-    const suite = file && (!cases || reusedCases) ? (inventory ?? inspect()) : undefined;
+    const suite = file && (!cases || reusedCases) ? (planForShards ?? inspect()).inventory : undefined;
 
     const registered = (plannedCount ?? suite?.count ?? 1) - (cases ? 0 : (suite?.inactive ?? 0));
 

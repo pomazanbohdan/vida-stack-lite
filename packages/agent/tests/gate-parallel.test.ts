@@ -8,7 +8,7 @@ import {
   targetedCorrection,
 } from '../tooling/gate-isolation.js';
 import { focusedGateFiles } from '../tooling/gate-focused.js';
-import { requireReusedCases } from '../tooling/task-proof.js';
+import { requireReusedCases, stagedSuitePlan } from '../tooling/task-proof.js';
 import {
   isolatedTaskSuite,
   runTaskQueue,
@@ -270,6 +270,40 @@ test('failed staged worker stops dispatch and waits for active peers', async () 
 
   await expect(run).rejects.toThrow('shard failed');
   expect(events).toEqual(['failure', 'ready', 'peer', 'finished']);
+});
+
+test('only a complete Linux staged Host run splits expensive histories and retains new cases', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const file = 'tests/bun/host-state.test.ts';
+  const suite = 'packages/agent/' + file;
+  const full = parallelPlan([file], readShardPlan(root));
+
+  expect(full).toHaveLength(1);
+  expect(full[0]!.pattern).toBeUndefined();
+  expect(taskShardJobs(suite, '8', undefined, {})).toBe(process.platform === 'linux' ? 4 : 1);
+  expect(taskShardJobs(suite, '1')).toBe(1);
+  expect(taskShardJobs(suite, '4', undefined, { AGENT_RUNTIME_MUTATION_PART: 'bun' })).toBe(1);
+  expect(taskShardJobs(suite, '4', undefined, { AGENT_RUNTIME_V8_COVERAGE: '1' })).toBe(1);
+  const source = readFileSync(path.join(root, file), 'utf8');
+  const guard = "process.platform === 'win32'";
+  expect(stagedSuitePlan(file, source, {}, 4).jobs).toBe(process.platform === 'linux' ? 4 : 1);
+
+  for (const other of ['runtimeFlag()', "process.platform !== 'win32'", "process.platform === 'linux'"])
+    expect(stagedSuitePlan(file, source.replace(guard, other), {}, 4).jobs).toBe(1);
+  expect(stagedSuitePlan('tests/other.test.ts', source, {}, 4).jobs).toBe(1);
+
+  for (const jobs of [2, 3, 4]) {
+    const patterns = taskUnits(root, file, jobs).map((unit) => new RegExp(unit.pattern!));
+    const owners = (title: string) => patterns.flatMap((pattern, i) => (pattern.test(title) ? [i] : []));
+
+    expect(patterns).toHaveLength(jobs);
+    expect(owners('new Host case')).toEqual([jobs - 1]);
+
+    for (const kind of ['jump', 'ambiguous-parent', 'duplicate-parent'])
+      expect(
+        owners('corrupted no-effect ' + kind + ' history cannot authorize a completed Source report'),
+      ).toHaveLength(1);
+  }
 });
 
 test('staged rebind splits profile cases from the complement without splitting the delivery canary', () => {

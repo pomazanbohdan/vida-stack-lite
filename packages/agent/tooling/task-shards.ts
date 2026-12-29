@@ -11,15 +11,18 @@ import {
   recoverySuite,
   runUnit,
   shardCoverageFailures,
+  shardPatterns,
 } from './gate-parallel.js';
 
 const retargetSuite = 'tests/release-retarget-state.test.ts';
 const rebindSuite = 'tests/runtime-config-rebind.test.ts';
+export const hostSuite = 'tests/bun/host-state.test.ts';
 
 const stagedSuites = [
   recoverySuite,
   retargetSuite,
   rebindSuite,
+  hostSuite,
   'tests/stopped-source-capture.test.ts',
   correctionSuite,
   'tests/bun/historical-corrective-rebind.test.ts',
@@ -42,14 +45,17 @@ export function taskShardJobs(
   env: NodeJS.ProcessEnv = process.env,
 ): number {
   const recovery = file === 'packages/agent/' + recoverySuite;
+  const host = file === 'packages/agent/' + hostSuite;
 
-  if (recovery && skipCopiedBundleRecovery(env)) return 1;
+  if (host && process.platform !== 'linux') return 1;
+
+  if ((recovery || host) && skipCopiedBundleRecovery(env)) return 1;
 
   if (retainedPair && file === 'packages/agent/' + retargetSuite) return 1;
 
   if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
 
-  const limit = recovery || file === 'packages/agent/' + rebindSuite ? 4 : 3;
+  const limit = recovery || host || file === 'packages/agent/' + rebindSuite ? 4 : 3;
 
   return Math.min(limit, jobCount(freemem(), availableParallelism(), requested));
 }
@@ -70,12 +76,50 @@ function rebindPatterns(jobs = 2) {
   return [...prefixes.map((prefix) => '^' + prefix), '^(?!' + prefixes.join('|') + ')'];
 }
 
+function hostPatterns(jobs = 2) {
+  if (jobs === 1) return ['^'];
+
+  const history = (kind: string) =>
+    'corrupted no-effect ' + kind + ' history cannot authorize a completed Source report';
+
+  const final = [
+    'Host final assurance binds issued pairs and exact delivery evidence without changing the Journal',
+    history('duplicate-parent'),
+  ];
+
+  const correction = [
+    'Host corrective authorization preserves all three CAS boundaries and only authorizes the failed closure',
+    history('jump'),
+  ];
+
+  const rebind = 'native focused runtime rebind preserves correction history through CAS denial, rollback and restart';
+  const ambiguous = history('ambiguous-parent');
+
+  if (jobs === 2) return shardPatterns([[...final, ...correction]]);
+
+  if (jobs === 3)
+    return shardPatterns([
+      [...final, rebind],
+      [...correction, ambiguous],
+    ]);
+
+  return shardPatterns([
+    final,
+    correction,
+    [
+      rebind,
+      ambiguous,
+      'captured native research predecessors remain completed through historical review continuation',
+    ],
+  ]);
+}
+
 export function taskUnits(root: string, file: string, jobs?: number): readonly GateUnit[] {
   const plan = readShardPlan(root);
 
-  // Only staged proof runs this file alone. Full gates keep the ordered delivery canary.
-  if (file === rebindSuite) {
-    const patterns = rebindPatterns(jobs);
+  // Full gates keep the ordered delivery canary and Host isolation.
+  if (file === rebindSuite || file === hostSuite) {
+    const patterns = file === hostSuite ? hostPatterns(jobs) : rebindPatterns(jobs);
 
     return patterns.map((pattern, index) => ({
       files: [file],

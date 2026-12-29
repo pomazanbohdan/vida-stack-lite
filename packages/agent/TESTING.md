@@ -167,7 +167,8 @@ unless paired runs preserve the same cases and assertions with sufficient
 time remaining before every deadline.
 A name shard repeats the file's hooks. The last
 shard selects every unlisted case. JUnit must show exactly one execution per
-registered case across the shards. Keep suites with platform skips unsharded.
+registered case across the shards. Keep suites with platform skips unsharded
+in full and focused gates.
 
 Cases without an explicit deadline get 30 seconds, up from 5 in the serial phase
 scripts. Explicit case and hook deadlines are unchanged. The pool uses at most 8
@@ -235,7 +236,13 @@ and the original test deadlines. The parent checks identical JUnit inventories
 and exactly one execution per case before counting passes across workers.
 Set `VIDA_TEST_JOBS=1` to run serially. Focused, generated and mutation runs
 stay serial, as do suites with detected conditional registrations or
-conditional matrices. Setting `VIDA_RETAINED_PAIR_FIXTURE` keeps the staged
+conditional matrices, with one staged exception. On Linux a complete
+`bun/host-state.test.ts` run can use up to four processes because its direct
+`test.skipIf(process.platform === 'win32')` case runs on Linux. Other
+conditional guards and matrices still force serial execution. The staged
+workers must all report the same inventory and execute every case exactly
+once between them. Windows, coverage and mutation keep Host serial.
+Setting `VIDA_RETAINED_PAIR_FIXTURE` keeps the staged
 retarget suite serial to isolate retained publication evidence.
 
 Strict compilation suffices for erased declarations with no runtime change.
