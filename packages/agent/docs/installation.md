@@ -321,8 +321,8 @@ For example, append `--repository-path docs.changelog.jsonl` to a project scope
 command when that file is repository-shared. The snapshot is read-only and grants
 no source-writing rights.
 
-Run `vida-agent run --inspect true` with the existing exact identity and selection
-arguments before a lease operation. Pass its returned current state version and
+Before a lease operation, add `--inspect true` to the complete `vida-agent run`
+command with the existing identity and selection. Pass the returned state version and
 fence through the same public launcher. Add `--renew-lease true` only while the
 same owner's lease is live. For expired accepted readonly work whose next wave
 is unissued, use `--recover-expired-lease true --rebind-current-bundle true` under

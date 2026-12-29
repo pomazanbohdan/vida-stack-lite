@@ -15,10 +15,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: packages/agent/.bun-version
       - name: Check documentation
+        env:
+          DOCS_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD' }}
         run: bun run docs:check
       - name: Test documentation rules
         run: bun test ./tests/agent/check-documentation.test.ts

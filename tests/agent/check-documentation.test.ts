@@ -4,6 +4,42 @@ import path from 'node:path';
 import { checkDocumentation, headingAnchors } from '../../tooling/agent/check-documentation.ts';
 import { checkExamples } from '../../tooling/agent/documentation-examples.ts';
 import { auditDocumentation } from '../../tooling/agent/audit-documentation.ts';
+import { argumentErrors, instructionChecks } from '../../tooling/agent/instruction-checks.ts';
+
+test('documented arguments follow command arity, selectors and modes', () => {
+  expect(argumentErrors('configure', ['apply', '--repository', 'slug'])).toContain('unexpected argument --repository');
+  expect(argumentErrors('init', ['--project-root'])).toEqual(['missing value for --project-root']);
+  expect(argumentErrors('instructions', ['--paths', 'example'])).toContain('missing --path');
+  expect(argumentErrors('configure', ['--help', 'typo'])).toEqual(['invalid help selector']);
+  expect(argumentErrors('instructions', ['--path', 'development-lifecycle'])).toEqual([]);
+});
+
+test('wrapped invocations and explicit symbol references are checked outside code fences', () => {
+  const rules = instructionChecks(new Set(['Known']), new Map());
+  rules.check('a.md', 'type `Known` and `unknownFn()`\n\n`vida-agent init\n--bad-flag`\n~~~ts\n`ignored()`\n~~~');
+  expect(rules.failures).toEqual(['a.md: unknown symbol unknownFn', 'a.md: init unexpected argument --bad-flag']);
+});
+
+test('duplicate paragraphs survive line wrapping and exclude the rendered template pair', () => {
+  const rules = instructionChecks(new Set(), new Map([['AGENTS.md', 500]]));
+  const paragraph = 'Check the result before continuing. '.repeat(5);
+  rules.check('AGENTS.md', paragraph);
+  rules.check('packages/agent/templates/AGENTS.template.md', paragraph);
+  rules.check('other.md', paragraph.replaceAll('. ', '.\n'));
+  expect(rules.failures).toHaveLength(1);
+  expect(rules.failures[0]).toContain('other.md: duplicate of AGENTS.md');
+});
+
+test('context ceilings count UTF-8 bytes per file without charging Windows line endings', () => {
+  const rules = instructionChecks(new Set(), new Map([['AGENTS.md', 3]]));
+  rules.check('AGENTS.md', 'і\r\n');
+  rules.check('AGENTS.md', 'іі');
+  rules.check('.agents/skills/new/SKILL.md', 'x');
+  expect(rules.failures).toEqual([
+    'AGENTS.md: context budget 4 > 3 bytes',
+    '.agents/skills/new/SKILL.md: context budget 1 > 0 bytes',
+  ]);
+});
 
 test('audit rejects empty selections and reports missing documents without Git metadata', () => {
   expect(() => auditDocumentation([])).toThrow('Empty documentation corpus');
@@ -16,7 +52,10 @@ test('examples reject stale paths, scripts, CLI names and pins without executing
   const contracts = {
     paths: new Set(['packages/agent/src']),
     scripts: new Set(['test']),
-    versions: new Map([['bun', '1.5.0'], ['vex', '1.27.4']]),
+    versions: new Map([
+      ['bun', '1.5.0'],
+      ['vex', '1.27.4'],
+    ]),
   };
   const source = [
     '`packages/agent/src` `bun run test` `vida-agent version` Bun 1.5.0',
@@ -41,8 +80,11 @@ const root = path.resolve('/repo');
 const a = path.join(root, 'a.md');
 
 test('root instructions match the rendered Agent template', () => {
-  const read = (file: string) => readFileSync(path.resolve(import.meta.dir, '../..', file), 'utf8').replaceAll('\r\n', '\n');
-  expect(read('AGENTS.md')).toBe(read('packages/agent/templates/AGENTS.template.md').replaceAll('{{BUNDLE}}', 'vida-agent'));
+  const read = (file: string) =>
+    readFileSync(path.resolve(import.meta.dir, '../..', file), 'utf8').replaceAll('\r\n', '\n');
+  expect(read('AGENTS.md')).toBe(
+    read('packages/agent/templates/AGENTS.template.md').replaceAll('{{BUNDLE}}', 'vida-agent'),
+  );
 });
 
 test('documentation anchors preserve Unicode and duplicate heading identity', () => {

@@ -3,6 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { checkDocumentation } from './check-documentation.ts';
 import { checkExamples } from './documentation-examples.ts';
+import { contextLimits, instructionChecks, symbolIndex } from './instruction-checks.ts';
 import agent from '../../packages/agent/package.json' with { type: 'json' };
 import repo from '../../package.json' with { type: 'json' };
 import lock from '../../.codex/cloud-tooling.lock.json' with { type: 'json' };
@@ -38,6 +39,10 @@ export function auditDocumentation(selection?: readonly string[]) {
     report.failures.push('packages/agent/package.json Bun pins disagree with .bun-version');
   const scripts = new Set([...Object.keys(repo.scripts), ...Object.keys(agent.scripts)]);
   const examples = { documents: 0, paths: 0, commands: 0, versions: 2 };
+  const rules = instructionChecks(
+    symbolIndex(root, [...paths]),
+    selection ? new Map() : contextLimits(root, process.env.DOCS_BASE || 'HEAD'),
+  );
   for (const file of docs) {
     if (!paths.has(file)) continue;
     if (
@@ -46,14 +51,17 @@ export function auditDocumentation(selection?: readonly string[]) {
       )
     )
       continue;
-    const result = checkExamples(file, readFileSync(path.join(root, file), 'utf8'), { paths, scripts, versions });
+    const source = readFileSync(path.join(root, file), 'utf8');
+    rules.check(file, source);
+    const result = checkExamples(file, source, { paths, scripts, versions });
     examples.documents++;
     examples.paths += result.counts.paths;
     examples.commands += result.counts.commands;
     examples.versions += result.counts.versions;
     report.failures.push(...result.failures);
   }
-  return { ...report, examples };
+  report.failures.push(...rules.failures);
+  return { ...report, examples, instructions: rules.counts };
 }
 
 if (import.meta.main) {
