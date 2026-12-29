@@ -257,50 +257,89 @@ function normalizeRepositoryPath(value: string): string {
   return normalized;
 }
 
+const nativePathPlatform = process.platform === 'win32' ? 'win32' : 'posix';
+
+type PathCandidate = Required<Pick<ProjectPathResolutionEntry, 'project_id' | 'project_root' | 'product_paths'>> & {
+  readonly specificity: number;
+};
+
+function configuredRoot(project: ProjectPathResolutionEntry): string | undefined {
+  return project.project_root ?? project.path_overrides?.project_root;
+}
+
 /** Resolve membership at the deepest matching configured project root. */
 export function resolveProjectPathMembership(
   projects: readonly ProjectPathResolutionEntry[],
   repositoryPath: string,
   options: ProjectPathResolutionOptions = {},
 ): ProjectPathMembership {
+  return resolvePathIndex(projects, repositoryPath, options).membership;
+}
+
+function configuredProductPaths(project: ProjectPathResolutionEntry): string[] {
+  return (project.product_paths ?? []).map((entry) => normalizeProjectRoot(entry, 'product path'));
+}
+
+function resolvePathIndex(
+  projects: readonly ProjectPathResolutionEntry[],
+  repositoryPath: string,
+  options: ProjectPathResolutionOptions,
+) {
   enforce(projects.length > 0, 'projects must be non-empty');
-  const platform: 'win32' | 'posix' = options.platform ?? (process.platform === 'win32' ? 'win32' : 'posix');
+  const platform = options.platform ?? nativePathPlatform;
   const fold = (value: string): string => (platform === 'win32' ? value.toLowerCase() : value);
-  const ids = new Set<string>();
+  const roots = new Map<string, string>();
 
   const candidates = projects.map((project) => {
-    enforce(
-      isStringValue(project.project_id) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(project.project_id),
-      'project id is invalid',
-    );
-    enforce(!ids.has(project.project_id), 'project id is duplicated: ' + project.project_id);
-    ids.add(project.project_id);
-    enforce(
-      project.project_root !== undefined || project.path_overrides?.project_root !== undefined || projects.length === 1,
-      'multi-project entries require explicit project roots',
-    );
-    const root = normalizeProjectRoot(project.project_root ?? project.path_overrides?.project_root, 'project root');
-    const productPaths = (project.product_paths ?? []).map((entry) => normalizeProjectRoot(entry, 'product path'));
+    const id = identity(project.project_id, 'project id');
+    enforce(!roots.has(id), 'project id is duplicated: ' + id);
+    const configured = configuredRoot(project);
+    enforce(configured !== undefined || projects.length === 1, 'multi-project entries require explicit project roots');
+    const root = normalizeProjectRoot(configured, 'project root');
+    roots.set(id, root);
 
     return {
-      project_id: project.project_id,
+      project_id: id,
+      configured,
       project_root: root,
       specificity: root === '.' ? 0 : root.split('/').length,
-      product_paths: productPaths,
+      product_paths: configuredProductPaths(project),
     };
   });
 
-  const target = normalizeRepositoryPath(repositoryPath);
+  const target = fold(normalizeRepositoryPath(repositoryPath));
   const hasProductPaths = candidates.some((candidate) => candidate.product_paths.length > 0);
 
-  if (hasProductPaths) return productMembership(candidates, fold(target), platform);
+  const membership = hasProductPaths
+    ? productMembership(candidates, target, platform)
+    : rootMembership(candidates, target, fold);
 
-  const matches = candidates.filter(
-    (candidate) =>
-      candidate.project_root === '.' ||
-      fold(target) === fold(candidate.project_root) ||
-      fold(target).startsWith(fold(candidate.project_root) + '/'),
-  );
+  enforce(projects.length === candidates.length, 'projects changed during membership resolution');
+  candidates.forEach((candidate, index) => {
+    const project = projects[index];
+    enforce(project !== undefined, 'selected project is not configured');
+    const paths = configuredProductPaths(project);
+    enforce(
+      paths.length === candidate.product_paths.length && paths.every((path, i) => path === candidate.product_paths[i]),
+      'product paths changed during membership resolution',
+    );
+    enforce(project.project_id === candidate.project_id, 'selected project is not configured');
+    enforce(configuredRoot(project) === candidate.configured, 'project root changed during membership resolution');
+  });
+
+  return { membership, roots };
+}
+
+function rootMembership(
+  candidates: readonly PathCandidate[],
+  target: string,
+  fold: (value: string) => string,
+): ProjectPathMembership {
+  const matches = candidates.filter((candidate) => {
+    const root = fold(candidate.project_root);
+
+    return root === '.' || target === root || target.startsWith(root + '/');
+  });
 
   if (matches.length === 0)
     return Object.freeze({ project_ids: Object.freeze([]), project_root: null, specificity: -1 });
@@ -315,7 +354,7 @@ export function resolveProjectPathMembership(
 }
 
 function productMembership(
-  projects: readonly Required<Pick<ProjectPathResolutionEntry, 'project_id' | 'project_root' | 'product_paths'>>[],
+  projects: readonly PathCandidate[],
   target: string,
   platform: 'win32' | 'posix',
 ): ProjectPathMembership {
@@ -380,11 +419,8 @@ export function projectMayScopeRepositoryPath(
   projectId: string,
   options: ProjectPathResolutionOptions = {},
 ): boolean {
-  const membership = resolveProjectPathMembership(projects, repositoryPath, options);
-  enforce(
-    projects.some((project) => project.project_id === projectId),
-    'selected project is not configured',
-  );
+  const { membership, roots } = resolvePathIndex(projects, repositoryPath, options);
+  enforce(roots.has(projectId), 'selected project is not configured');
 
   return membership.project_ids.length === 0 || membership.project_ids.includes(projectId);
 }
@@ -397,31 +433,19 @@ export function resolveSelectedProjectForRepositoryPath(
   options: ProjectPathResolutionOptions = {},
 ): ProjectPathResolution {
   const ids = normalizeProjectIds(selectedProjectIds);
-  const membership = resolveProjectPathMembership(projects, repositoryPath, options);
+  const { membership, roots } = resolvePathIndex(projects, repositoryPath, options);
   enforce(
-    ids.every((projectId) => projects.some((project) => project.project_id === projectId)),
+    ids.every((projectId) => roots.has(projectId)),
     'selected project is not configured',
   );
 
-  const candidates =
-    membership.project_ids.length === 0 ? ids : ids.filter((projectId) => membership.project_ids.includes(projectId));
+  const members = new Set(membership.project_ids);
+  const candidates = members.size === 0 ? ids : ids.filter((projectId) => members.has(projectId));
 
   enforce(candidates.length > 0, 'repository path is outside the selected projects');
   enforce(candidates.length === 1, 'repository path has ambiguous selected project membership');
-  const selectedProject = projects.find((project) => project.project_id === candidates[0]);
 
-  if (!selectedProject) failPath('selected project is not configured');
-
-  const projectRoot = normalizeProjectRoot(
-    selectedProject.project_root ?? selectedProject.path_overrides?.project_root,
-    'project root',
-  );
-
-  return Object.freeze({
-    project_id: candidates[0]!,
-    project_root: projectRoot,
-    specificity: membership.specificity,
-  });
+  return selectedPath(candidates[0]!, roots, membership.specificity);
 }
 
 /** Resolve the deepest project root, requiring an explicit member for shared equal-depth roots. */
@@ -430,7 +454,7 @@ export function resolveProjectForRepositoryPath(
   repositoryPath: string,
   options: ProjectPathResolutionOptions = {},
 ): ProjectPathResolution {
-  const membership = resolveProjectPathMembership(projects, repositoryPath, options);
+  const { membership, roots } = resolvePathIndex(projects, repositoryPath, options);
   enforce(membership.project_ids.length > 0, 'repository path is not covered by a configured project');
   const selectedProjectId = options.selected_project_id;
 
@@ -441,27 +465,30 @@ export function resolveProjectForRepositoryPath(
 
   enforce(candidates.length === 1, 'repository path has ambiguous project roots at equal specificity');
 
-  return Object.freeze({
-    project_id: candidates[0]!,
-    project_root: membership.project_root!,
-    specificity: membership.specificity,
-  });
+  return selectedPath(candidates[0]!, roots, membership.specificity);
+}
+
+function selectedPath(
+  project_id: string,
+  roots: ReadonlyMap<string, string>,
+  specificity: number,
+): ProjectPathResolution {
+  const project_root = roots.get(project_id);
+  enforce(project_root !== undefined, 'selected project is not configured');
+
+  return Object.freeze({ project_id, project_root, specificity });
 }
 
 /** Canonical project membership for task and maintenance bindings. */
 export function normalizeProjectIds(projectIds: readonly string[]): readonly string[] {
   enforce(Array.isArray(projectIds) && projectIds.length > 0, 'project ids must be non-empty');
 
-  const values = projectIds.map((id) => {
-    enforce(isStringValue(id) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id), 'project id is invalid');
-
-    return id;
-  });
+  const values = projectIds.map((id) => identity(id, 'project id'));
 
   return Object.freeze([...new Set(values)].sort());
 }
 
-function enforce(condition: boolean, message: string): void {
+function enforce(condition: boolean, message: string): asserts condition {
   choose(condition, noop, () => failPath(message));
 }
 
@@ -649,7 +676,8 @@ function pathConfigurationHash(config: AgentRuntimeConfig): string {
 }
 
 function identity(value: unknown, label: string): string {
-  if (!isStringValue(value) || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(value)) failPath(label + ' is invalid');
+  enforce(isStringValue(value), label + ' is invalid');
+  enforce(/^[a-z0-9][a-z0-9-]{0,63}$/.test(value), label + ' is invalid');
 
   return value;
 }

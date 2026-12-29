@@ -128,13 +128,17 @@ describe('project context path boundary', () => {
   });
 
   test('denies a caller-owned project identity that drifts after membership admission', () => {
-    let reads = 0;
+    let id = 'selected';
 
     const projects: Entry[] = [
       {
         get project_id() {
-          // Membership and configured-ID admission see the same identity; final lookup sees drift.
-          return ++reads <= 7 ? 'selected' : 'drifted';
+          return id;
+        },
+        get product_paths() {
+          id = 'drifted';
+
+          return [];
         },
         project_root: 'products',
       },
@@ -145,7 +149,7 @@ describe('project context path boundary', () => {
       (error) =>
         error instanceof PathProfileError && error.message === pathProfileGap + ': selected project is not configured',
     );
-    assert.ok(reads > 7, 'the caller-owned identity must actually drift after configured-ID admission');
+    assert.equal(id, 'drifted');
   });
 
   test('binds an exact multi-project context without a primary project', () => {

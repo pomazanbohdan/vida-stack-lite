@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  projectMayScopeRepositoryPath,
+  resolveProjectForRepositoryPath,
   resolveProjectPathMembership,
   resolveSelectedProjectForRepositoryPath,
 } from '../src/config/project-context.js';
@@ -64,6 +66,56 @@ describe('product context path membership', () => {
       project_root: 'packages/codex',
       specificity: 2,
     });
+    expect(resolveProjectForRepositoryPath(projects, path, { selected_project_id: 'codex' })).toEqual({
+      project_id: 'codex',
+      project_root: 'packages/codex',
+      specificity: 2,
+    });
+  });
+
+  it('denies selection when the configured root changes during membership resolution', () => {
+    function changingProject() {
+      let root = 'pkg';
+
+      return {
+        project_id: 'agent',
+        get project_root() {
+          return root;
+        },
+        get product_paths() {
+          root = 'elsewhere';
+
+          return [];
+        },
+      };
+    }
+
+    expect(() => resolveProjectPathMembership([changingProject()], 'pkg/readme')).toThrow(/project root changed/);
+    expect(() => resolveProjectForRepositoryPath([changingProject()], 'pkg/readme')).toThrow(/project root changed/);
+    expect(() => projectMayScopeRepositoryPath([changingProject()], 'pkg/readme', 'agent')).toThrow(
+      /project root changed/,
+    );
+    expect(() => resolveSelectedProjectForRepositoryPath([changingProject()], 'pkg/readme', ['agent'])).toThrow(
+      /project root changed/,
+    );
+  });
+
+  it('denies selection when a shared product path disappears during resolution', () => {
+    let shared = true;
+
+    const project = {
+      project_id: 'agent',
+      project_root: 'pkg',
+      get product_paths() {
+        const paths = shared ? ['shared/**'] : [];
+
+        shared = false;
+
+        return paths;
+      },
+    };
+
+    expect(() => resolveProjectForRepositoryPath([project], 'shared/readme')).toThrow(/product paths changed/);
   });
 
   it('matches star within one path segment and double-star across segments', () => {
