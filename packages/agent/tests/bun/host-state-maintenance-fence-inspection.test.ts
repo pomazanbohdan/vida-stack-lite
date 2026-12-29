@@ -6,7 +6,9 @@ import path from 'node:path';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { HostStateStore } from '../../src/host-state.ts';
 import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
+import { reserveRequiredOperation } from '../helpers/continuation-fixture.ts';
 import {
+  approvalBinding,
   commitHostState,
   commitHostStateOn,
   databasePath,
@@ -33,9 +35,13 @@ const suite = registerHostStateFixture();
 function observeFenceReads() {
   const nativeQuery = suite.database.query.bind(suite.database);
   let fenceReads = 0;
+  let operationScans = 0;
 
   const observedQuery: typeof suite.database.query = (sql) => {
     if (sql.includes(' FROM agent_host_maintenance WHERE workspace_id=?')) fenceReads++;
+
+    if (sql.startsWith('SELECT record_key FROM agent_host_governance WHERE workspace_id=? AND store_id=?'))
+      operationScans++;
 
     return nativeQuery(sql);
   };
@@ -50,10 +56,32 @@ function observeFenceReads() {
     return result;
   };
 
-  return { query, readOnce };
+  return { query, readOnce, counts: () => [fenceReads, operationScans] };
 }
 
 describe('host-owned durable maintenance fence', () => {
+  test('governance checks maintenance and both producer stores once per transaction across approval effects', async () => {
+    const { query, counts } = observeFenceReads();
+
+    try {
+      const reservation = reserveRequiredOperation(suite.store, 'operations', operationKey, requestDigest);
+      const observed = [counts()];
+      suite.store.transitionOperation(reservation, 'aborted');
+      observed.push(counts());
+      await suite.store.consumeApproval('approvals', approvalBinding(), async () => {
+        observed.push(counts());
+      });
+      observed.push(counts());
+      expect(observed).toEqual([
+        [1, 2],
+        [2, 4],
+        [4, 8],
+        [5, 10],
+      ]);
+    } finally {
+      query.mockRestore();
+    }
+  });
   test('maintenance acquisition rejects asynchronous or boolean owner checks before fence effects', () => {
     suite.preserveRoot = 'case failed or timed out';
     const deadline = performance.now() + 5_000;

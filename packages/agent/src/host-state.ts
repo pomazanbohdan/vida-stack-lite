@@ -11785,6 +11785,17 @@ export class HostStateStore {
     return this.#transitionRecoveryReview(handle, observed);
   }
 
+  #governanceWriteTransaction<T>(operation: () => T, expectedGeneration: number | undefined): T {
+    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
+
+    return this.#transactionWithProducerFence(() => {
+      const generation = this.#assertMaintenanceAvailable();
+      this.#assertReconciliationGateWritable();
+      this.#assertMaintenanceGeneration(expectedGeneration, generation);
+
+      return operation();
+    }).immediate();
+  }
   reserveOperation(
     storeId: string,
     key: string,
@@ -11796,12 +11807,8 @@ export class HostStateStore {
       'protected session producer namespace or recovery review namespace',
     );
     requireState(isStringValue(requestDigest) && hashPattern.test(requestDigest), 'governance request digest invalid');
-    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
-    return this.#transactionWithProducerFence(() => {
-      this.#assertReconciliationWritesAllowed();
-      this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
-
+    return this.#governanceWriteTransaction(() => {
       if (this.#governanceRead(storeId, 'operation', key)) return null;
       this.#governanceGeneration(storeId, true);
 
@@ -11819,7 +11826,7 @@ export class HostStateStore {
       this.#governanceWrite('operation', key, record, null);
 
       return snapshot(record);
-    }).immediate();
+    }, expectedMaintenanceGeneration);
   }
   inspectOperation(storeId: string, key: string): OperationReservation | null {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
@@ -11851,10 +11858,7 @@ export class HostStateStore {
           : resultDigest === undefined),
       'governance transition invalid',
     );
-    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
-    this.#transactionWithProducerFence(() => {
-      this.#assertReconciliationWritesAllowed();
-      this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+    this.#governanceWriteTransaction(() => {
       const stored = this.#governanceReadOperation(token.store_id, token.operation_key);
 
       requireState(stored !== null, 'governance reservation missing');
@@ -11887,7 +11891,7 @@ export class HostStateStore {
       if (resultDigest !== undefined) Object.assign(next, { result_digest: resultDigest });
 
       this.#governanceWrite('operation', token.operation_key, next, stored);
-    }).immediate();
+    }, expectedMaintenanceGeneration);
   }
   async consumeApproval(
     storeId: string,
@@ -11899,11 +11903,8 @@ export class HostStateStore {
       key = canonicalJsonDigest(bound);
 
     requireState(isFunctionValue(apply), 'workflow approval callback required');
-    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
-    const reserved = this.#transactionWithProducerFence(() => {
-      this.#assertReconciliationWritesAllowed();
-      this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+    const reserved = this.#governanceWriteTransaction(() => {
       requireState(
         this.#governanceRead(storeId, 'approval', key) === null,
         'workflow approval receipt replay or commit unknown',
@@ -11924,13 +11925,10 @@ export class HostStateStore {
       this.#governanceWrite('approval', key, record, null);
 
       return snapshot(record);
-    }).immediate();
+    }, expectedMaintenanceGeneration);
 
     const transition = (from: 'reserved' | 'commit_unknown', status: 'commit_unknown' | 'applied'): void => {
-      requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
-      this.#transactionWithProducerFence(() => {
-        this.#assertReconciliationWritesAllowed();
-        this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+      this.#governanceWriteTransaction(() => {
         const current = this.#governanceReadApproval(storeId, key);
 
         requireState(current !== null, 'workflow approval reservation missing');
@@ -11944,7 +11942,7 @@ export class HostStateStore {
           'workflow approval fencing conflict',
         );
         this.#governanceWrite('approval', key, { ...value, status, terminal_at: new Date().toISOString() }, current);
-      }).immediate();
+      }, expectedMaintenanceGeneration);
     };
 
     transition('reserved', 'commit_unknown');
@@ -12809,6 +12807,10 @@ export class HostStateStore {
   #assertReconciliationWritesAllowed(): ReconciliationGate['status'] | undefined {
     this.#assertMaintenanceAvailable();
     this.assertSessionProducerWriteAllowed();
+
+    return this.#assertReconciliationGateWritable();
+  }
+  #assertReconciliationGateWritable(): ReconciliationGate['status'] | undefined {
     const status = this.#readReconciliationGate()?.status;
     requireState(
       status !== 'restoring' && status !== 'restored',

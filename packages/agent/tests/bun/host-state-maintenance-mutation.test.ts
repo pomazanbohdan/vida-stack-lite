@@ -281,6 +281,20 @@ describe('host-owned durable maintenance fence', () => {
     });
 
     expect(saved.maintenanceGeneration).toBe(1);
+    expect(() => suite.store.reserveOperation('operations', operationKey, requestDigest)).toThrow(
+      'maintenance generation is stale or missing',
+    );
+
+    const reservation = requiredValue(
+      suite.store.reserveOperation('operations', operationKey, requestDigest, current.maintenanceGeneration),
+      'current generation reservation',
+    );
+
+    expect(() => suite.store.transitionOperation(reservation, 'aborted', undefined, 0)).toThrow(
+      'maintenance generation is stale or missing',
+    );
+    suite.store.transitionOperation(reservation, 'aborted', undefined, current.maintenanceGeneration);
+    expect(suite.store.inspectOperation('operations', operationKey)?.status).toBe('aborted');
   });
 
   test('rejects pre-fence attempt requests and receipts after lease revocation and release', async () => {
