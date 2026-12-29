@@ -87,13 +87,13 @@ function runtimeBin(root: string): string {
   return bin;
 }
 
-function commit(root: string) {
+function commit(root: string, proofFile?: string) {
   const result = spawnSync(
     'git',
     ['-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture', 'commit', '-qm', 'check staged snapshot'],
     {
       cwd: root,
-      env: prependEnvironmentPath({ ...process.env }, runtimeBin(root)),
+      env: prependEnvironmentPath({ ...process.env, VIDA_TASK_PROOF_FILE: proofFile }, runtimeBin(root)),
       encoding: 'utf8',
       timeout: 30_000,
       windowsHide: true,
@@ -191,6 +191,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     writeFileSync(path.join(root, 'untracked.txt'), 'untracked bytes\n');
 
     const proofFile = path.join(root, 'task-proof.json');
+    const commitProof = path.join(root, 'commit-proof.json');
 
     const runTask = () =>
       spawnSync(process.execPath, [path.join(packageRoot, 'tooling/git-quality-hooks.ts'), 'task'], {
@@ -213,6 +214,10 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     expect(skipped.status, skipped.stdout + skipped.stderr).toBe(1);
     expect(skipped.stderr).toContain('New disabled tests');
     expect(existsSync(proofFile)).toBe(false);
+    const rejected = commit(root, commitProof);
+    expect(rejected.status).toBe(1);
+    expect(rejected.stderr).toContain('New disabled tests');
+    expect(existsSync(commitProof)).toBe(false);
     writeFileSync(suite, valid);
     fixtureGit(root, ['add', '--', suite]);
     const task = runTask();
@@ -221,8 +226,10 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     expect(task.stdout).toContain('"gateControls":[{"file":');
     expect(task.stdout.trimEnd().split(/\r?\n/u).at(-1)).toBe(readFileSync(proofFile, 'utf8').trimEnd());
 
-    const result = commit(root);
-    expect(result.status).toBe(0);
+    const result = commit(root, commitProof);
+    expect(result.status, result.stderr).toBe(0);
+    const stableProof = (file: string) => readFileSync(file, 'utf8').replaceAll(/"elapsedMs":\d+/gu, '"elapsedMs":0');
+    expect(stableProof(commitProof)).toBe(stableProof(proofFile));
     const empty = runTask();
     expect(empty.status).toBe(1);
     expect(empty.stderr).toContain('Stage one Agent implementation task');

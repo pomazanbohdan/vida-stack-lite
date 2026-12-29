@@ -267,11 +267,21 @@ reuse, `quality:task` and pre-commit use the same executable proof. Keep the
 declaration in the command environment through commit. Independent review binds
 each named case to the changed behavior and its regression risk.
 
-When review can finish after local commit, run the proof once. With explicit
-`VIDA_TASK_REUSE`, save the successful commit hook's combined output and extract
-the single JSON report with `scope` equal to `staged-task`. Bind the review to
-its `deltaSha256` and the committed tree before push. If the report is missing,
-stop publication and verify the exact delta. Use a separate `quality:task`
+When review can finish after local commit, run the proof once. With the repository
+hooks installed, set `VIDA_TASK_PROOF_FILE` for that commit only. Choose a new
+absolute path outside the checkout. This requests the same staged checks and
+selected suites as `quality:task`, including when an existing suite changed and
+no reuse declaration is needed. Keep any required `VIDA_TASK_REUSE` declarations.
+
+```sh
+proof_dir=$(mktemp -d) || exit 1
+VIDA_TASK_PROOF_FILE="$proof_dir/task.json" git commit -m "Describe the implementation"
+```
+
+Check that the commit succeeded and the report has `scope` equal to `staged-task`.
+Bind review to its `deltaSha256` and the committed tree before push. Explicit
+`VIDA_TASK_REUSE` alone still prints the report in the hook output. If proof is
+missing, stop publication and verify the exact delta. Run `quality:task` separately
 when proof is required before commit or the hook does not run the selected suite.
 
 For a slow clean-init change, assign the recovery suite to the staged proof

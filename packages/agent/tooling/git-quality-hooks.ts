@@ -639,7 +639,7 @@ async function main(mode: string | undefined, hookRoot: string | undefined): Pro
       repositoryRoot: root,
       bunExecutable: bun,
       rejectFocusedTests,
-      requireImplementation: mode !== 'pre-commit',
+      requireImplementation: mode !== 'pre-commit' || process.env.VIDA_TASK_PROOF_FILE !== undefined,
       mutate: mode === 'task-mutation',
     });
 
