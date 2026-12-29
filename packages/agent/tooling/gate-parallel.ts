@@ -11,12 +11,14 @@
 // or in a separate two-worker phase qualified on Windows, before the pool.
 // Every shard but the last selects listed case names;
 // the last selects the complement, so a new or renamed case still runs.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { interferenceCanaryPair, isolationPlan, phaseTestFiles, prepareGateInputs } from './gate-isolation.js';
+import { readQualityInputs, repositoryTestContextFiles } from './bun-coverage-evidence.js';
+import { cleanupOwnedWorkspace, ownedTempWorkspace } from './owned-staging.js';
 import { observeJUnitCases } from './mutation-evidence.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -297,6 +299,46 @@ export function gateFiles(
   return discovered.filter((file) => !Object.hasOwn(excluded, file));
 }
 
+// These suites only need the captured consumer files. A shared root also shares the config CAS lock.
+const isolatedConsumers = new Set([
+  'tests/fuzz-config.test.ts',
+  'tests/property.test.ts',
+  'tests/zombies.test.ts',
+  'tests/fuzz-authorization.test.ts',
+  'tests/cedar-validation.test.ts',
+  'tests/smoke.test.ts',
+]);
+
+export async function withGateTestContext<T>(
+  files: readonly string[],
+  root: string,
+  env: NodeJS.ProcessEnv,
+  run: (child: NodeJS.ProcessEnv) => Promise<T>,
+): Promise<T> {
+  if (files.length !== 1 || !isolatedConsumers.has(files[0]!)) return run(env);
+
+  if (env.AGENT_RUNTIME_TEST_CONTEXT_ROOT !== undefined || env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT !== undefined)
+    return run(env);
+
+  // Never hide a project activation or unfinished upgrade behind the four-file fixture.
+  if (readdirSync(root).some((entry) => entry.toLowerCase() === '.vida')) return run(env);
+
+  const inputs = await readQualityInputs(root, repositoryTestContextFiles, 'snapshot');
+  const workspace = ownedTempWorkspace('vida-gate-context-');
+
+  try {
+    for (const [file, bytes] of inputs) {
+      const target = path.join(workspace.dir, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, bytes, { flag: 'wx', mode: 0o600 });
+    }
+
+    return await run({ ...env, AGENT_RUNTIME_TEST_CONTEXT_ROOT: workspace.dir });
+  } finally {
+    cleanupOwnedWorkspace(workspace);
+  }
+}
+
 export async function runUnit(
   unit: GateUnit,
   report: string,
@@ -310,21 +352,23 @@ export async function runUnit(
   const targets = unit.files.map((file) => (unit.ordered || outside ? path.resolve(packageRoot, file) : `./${file}`));
   const start = performance.now();
 
-  const proc = Bun.spawn(
-    [
-      process.execPath,
-      'test',
-      '--timeout',
-      String(timeout),
-      ...(unit.pattern ? ['--test-name-pattern', unit.pattern] : []),
-      '--reporter=junit',
-      `--reporter-outfile=${report}`,
-      ...targets,
-    ],
-    { cwd, stdout: Bun.file(`${report}.out.log`), stderr: Bun.file(`${report}.log`), stdin: 'ignore' },
-  );
+  const code = await withGateTestContext(unit.files, repositoryRoot, process.env, async (env) => {
+    const proc = Bun.spawn(
+      [
+        process.execPath,
+        'test',
+        '--timeout',
+        String(timeout),
+        ...(unit.pattern ? ['--test-name-pattern', unit.pattern] : []),
+        '--reporter=junit',
+        `--reporter-outfile=${report}`,
+        ...targets,
+      ],
+      { cwd, env, stdout: Bun.file(`${report}.out.log`), stderr: Bun.file(`${report}.log`), stdin: 'ignore' },
+    );
 
-  const code = await proc.exited;
+    return proc.exited;
+  });
 
   return { code, elapsed: (performance.now() - start) / 1000 };
 }
