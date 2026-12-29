@@ -7189,6 +7189,746 @@ function isRuntimeCodeRebindHistory(value: unknown): value is RuntimeCodeRebindH
   );
 }
 
+interface StoredWorkReplay {
+  readonly database: Database;
+  readonly workspaceId: string;
+  readonly candidate: WorkState;
+  readonly bindings: Map<string, WorkState['binding']>;
+  readonly admissionReferences: LifecycleArtifactReference[];
+  readonly admissionArtifacts: WorkArtifactReference[];
+  readonly bindingCheckpoints: InitialSourceBindingCheckpointCollector | undefined;
+  readonly hasResourceHistory: boolean;
+}
+
+function rewindQualifiedWorkBinding(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  receipt: QualifiedRuntimeCodeContinuationReceipt,
+): WorkState['binding'] {
+  const { candidate, bindings } = replay;
+  const request = receipt.request;
+  requireState(
+    sameJson(request.identity, workIdentity(candidate)) &&
+      request.originalSourceScopeDigest === expected.work_source_revision &&
+      receipt.protected_work_digest ===
+        runtimeCodeContinuationProtectedWorkDigest({ ...candidate, binding: expected }) &&
+      receipt.work_version.revision <= candidate.revision &&
+      expected.runtime_code_digest === request.currentRuntimeCodeDigest &&
+      expected.runtime_source_revision === request.currentRuntimeCodeDigest &&
+      (candidate.revision !== receipt.work_version.revision ||
+        canonicalJsonDigest(candidate) === receipt.work_version.digest),
+    'qualified runtime code binding history is not continuous',
+  );
+
+  const priorBinding = {
+    ...expected,
+    runtime_code_digest: request.oldRuntimeCodeDigest,
+    runtime_source_revision: request.oldRuntimeCodeDigest,
+  };
+
+  retainQualifiedTerminalBindings(candidate, receipt, priorBinding, bindings);
+
+  return priorBinding;
+}
+
+function checkFailedPrewriterBinding(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  receipt: FailedPrewriterRecoveryReceipt,
+): WorkState['binding'] {
+  const { candidate, workspaceId } = replay;
+  validateLifecycleReferencePreservation(receipt.successor_work.lifecycle.references, candidate.lifecycle.references);
+  requireState(
+    receipt.prior_work.workspace_id === workspaceId &&
+      sameJson(receipt.request.identity, workIdentity(candidate)) &&
+      sameJson(receipt.successor_work.binding, expected) &&
+      sameJson(candidate.contracts, receipt.prior_work.contracts),
+    'failed prewriter binding history is not continuous',
+  );
+
+  return expected;
+}
+
+function retainRecoveryBindings(
+  { candidate, bindings }: StoredWorkReplay,
+  transition: CompletedSourceReportRecoveryReceipt['record'],
+) {
+  const { prior_work: original, successor_work: successor, request } = transition;
+
+  for (const attempt of original.execution.assignment_attempts) {
+    const current = candidate.execution.assignment_attempts.find((entry) => entry.attempt_id === attempt.attempt_id),
+      successorAttempt = successor.execution.assignment_attempts.find(
+        (entry) => entry.attempt_id === attempt.attempt_id,
+      ),
+      expectedAttempt = attempt.attempt_id === request.hostAttemptId ? transition.completed_attempt : attempt;
+
+    if (
+      !(
+        successorAttempt &&
+        sameJson(successorAttempt, expectedAttempt) &&
+        current &&
+        sameJson(current, expectedAttempt)
+      )
+    )
+      throw new HostStateError('completed Source report recovery assignment transition changed');
+    bindings.set(attempt.attempt_id, original.binding);
+  }
+}
+
+function rewindReportRecoveryBinding(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  receipt: CompletedSourceReportRecoveryReceipt,
+): WorkState['binding'] {
+  const { database, candidate, workspaceId } = replay;
+  // The history reader validated the stored receipt. Check its join to this Work snapshot.
+
+  const transition = receipt.record,
+    request = transition.request,
+    original = transition.prior_work,
+    successor = transition.successor_work,
+    targetBefore = original.execution.assignment_attempts.find(
+      (attempt) => attempt.attempt_id === request.hostAttemptId,
+    ),
+    targetAfter = successor.execution.assignment_attempts.find(
+      (attempt) => attempt.attempt_id === request.hostAttemptId,
+    ),
+    reservation = transition.original_reservation,
+    journalItem = [
+      ...transition.prior_journal.items,
+      ...transition.prior_journal.completed.flatMap((wave) => wave.items),
+    ].find((item) => item.request.action_id === request.actionId);
+
+  const stagedWork: WorkState = {
+      ...original,
+      revision: original.revision + 1,
+      lifecycle: { ...original.lifecycle, revision: original.lifecycle.revision + 1 },
+      execution: {
+        ...original.execution,
+        assignment_attempts: original.execution.assignment_attempts.map((attempt) =>
+          attempt.attempt_id === request.hostAttemptId ? transition.completed_attempt : attempt,
+        ),
+      },
+    },
+    progressProjection: WorkState = {
+      ...successor,
+      binding: original.binding,
+      lifecycle: {
+        ...successor.lifecycle,
+        source_revision: original.lifecycle.source_revision,
+        config_binding: original.lifecycle.config_binding,
+      },
+    };
+
+  const sameRequest = () =>
+    sameJson(request.identity, workIdentity(candidate)) &&
+    request.attempt === receipt.attempt &&
+    request.actionId === receipt.action_id &&
+    request.issueId === receipt.issue_id &&
+    receipt.request_digest === canonicalJsonDigest(request);
+
+  const samePriorWork = () =>
+    original.workspace_id === workspaceId &&
+    original.revision === transition.prior_work_version.revision &&
+    canonicalJsonDigest(original) === transition.prior_work_version.digest &&
+    sameJson(transition.prior_work_version, request.expectedWork);
+
+  const sameReservation = () =>
+    targetBefore?.status === 'started' &&
+    targetBefore.result === null &&
+    targetBefore.result_digest === null &&
+    sameJson(targetBefore.lease, reservation?.receipt.attempt.lease) &&
+    targetBefore.request_digest === reservation?.receipt.attempt.request_digest;
+
+  const onlyTargetCompleted = () =>
+    targetAfter?.status === 'completed' &&
+    sameJson(targetAfter, transition.completed_attempt) &&
+    successor.execution.assignment_attempts.length === original.execution.assignment_attempts.length &&
+    sameJson(
+      successor.execution.assignment_attempts,
+      original.execution.assignment_attempts.map((attempt) =>
+        attempt.attempt_id === request.hostAttemptId ? transition.completed_attempt : attempt,
+      ),
+    );
+
+  const sameJournalAndTicket = () =>
+    journalItem?.issue_id === request.issueId &&
+    journalItem.observation === null &&
+    sameJson(journalItem.host_reservation, reservation) &&
+    transition.original_source_ticket.thread_id === transition.verified_current.terminal.ownerThreadId &&
+    transition.original_source_ticket.generation === request.leaseGeneration &&
+    transition.original_source_ticket.ticket_id === original.lease?.ticket_id &&
+    hasAssignmentPrefix(candidate, successor);
+
+  requireState(
+    sameRequest() && samePriorWork() && sameReservation() && onlyTargetCompleted() && sameJournalAndTicket(),
+    'completed Source report recovery binding history is not continuous',
+  );
+
+  if (database.inTransaction && (sameJson(candidate, stagedWork) || sameJson(candidate, progressProjection))) {
+    // The only permitted pre-successor image is the started/null attempt completed
+    // inside this same producer-fenced transaction. The receipt row rolls back with it.
+    return original.binding;
+  }
+
+  requireState(
+    sameJson(successor.binding, expected),
+    'completed Source report recovery successor binding is not current',
+  );
+  retainRecoveryBindings(replay, transition);
+
+  return original.binding;
+}
+
+function rewindInitialFrontierBinding(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  receipt: InitialSourceFrontierCodeRebindReceipt,
+): WorkState['binding'] {
+  const { database, workspaceId, bindings, candidate } = replay;
+
+  const transition = receipt.record,
+    request = transition.request,
+    original = transition.prior_work,
+    successor = transition.successor_work,
+    initialRow = database
+      .query<{ payload: string; digest: string; attempt: number }, [string, string, number]>(
+        'SELECT payload,digest,attempt FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
+      )
+      .get(workspaceId, request.identity.work_id, request.attempt);
+
+  requireState(initialRow?.attempt === request.attempt, 'frontier rebind initial-source receipt is missing');
+
+  const initial = readInitialSourceContinuationRecord(initialRow!.payload, initialRow!.digest),
+    initialItem = initial.successor_journal.items[0],
+    frontierItem = transition.prior_journal.items.find((item) => item.request.action_id === request.actionId);
+
+  const matchesInitialSource = () =>
+    sameJson(request.identity, workIdentity(candidate)) &&
+    request.attempt === initial.request.attempt &&
+    transition.original_receipt_id === initial.continuation_id &&
+    request.initialContinuationId === initial.continuation_id &&
+    request.initialContinuationRequestDigest === initial.request_digest &&
+    initial.request.currentRuntimeCodeDigest === request.oldRuntimeCodeDigest &&
+    initial.successor_work.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
+    request.configDigest === original.binding.config_digest &&
+    request.sourceScopeDigest === original.binding.work_source_revision;
+
+  const matchesPriorVersions = () =>
+    original.revision === transition.prior_work_version.revision &&
+    canonicalJsonDigest(original) === transition.prior_work_version.digest &&
+    transition.prior_ledger.revision === transition.prior_ledger_version.revision &&
+    coordinationLedgerDigest(transition.prior_ledger) === transition.prior_ledger_version.digest &&
+    canonicalJsonDigest(transition.prior_journal) === transition.prior_journal_version.digest &&
+    sameJson(transition.prior_work_version, request.expectedWork) &&
+    sameJson(transition.prior_ledger_version, request.expectedLedger) &&
+    sameJson(transition.prior_journal_version, request.expectedJournal);
+
+  const onlyRuntimeCodeChanged = () =>
+    sameJson(successor.binding, expected) &&
+    sameJson(successor.binding, {
+      ...original.binding,
+      runtime_code_digest: request.newRuntimeCodeDigest,
+      runtime_source_revision: request.newRuntimeCodeDigest,
+    }) &&
+    successor.lifecycle.config_binding.runtime_code_digest === request.newRuntimeCodeDigest &&
+    sameJson(
+      initialSourceFrontierCodeRebindWorkProjection(original),
+      initialSourceFrontierCodeRebindWorkProjection(successor),
+    );
+
+  const matchesRevisionAndJournal = () =>
+    transition.work_version.revision === original.revision + 1 &&
+    successor.revision === transition.work_version.revision &&
+    successor.lifecycle.revision === original.lifecycle.revision + 1 &&
+    transition.work_version.digest === canonicalJsonDigest(successor) &&
+    transition.prior_journal.workspace_id === workspaceId &&
+    transition.prior_journal.work_id === request.identity.work_id &&
+    transition.prior_journal.attempt === request.attempt &&
+    transition.prior_journal.run_id === original.execution.run_id;
+
+  const initialItemCompleted = () =>
+    initialItem !== undefined &&
+    transition.prior_journal.completed.some((wave) =>
+      wave.items.some(
+        (item) =>
+          sameJson(item.request, initialItem.request) &&
+          item.issue_id !== null &&
+          item.observation?.status === 'reported_complete' &&
+          item.observation.issue_id === item.issue_id &&
+          item.observation.action_id === item.request.action_id &&
+          item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
+      ),
+    );
+
+  const frontierUnissued = () =>
+    frontierItem !== undefined &&
+    frontierItem.request.run_id === original.execution.run_id &&
+    frontierItem.request.scope_digest === original.binding.work_source_revision &&
+    frontierItem.request.config_digest === original.binding.config_digest &&
+    frontierItem.issue_id === null &&
+    frontierItem.observation === null &&
+    frontierItem.research_activation === undefined &&
+    frontierItem.research_normalization === undefined &&
+    frontierItem.host_reservation === undefined;
+
+  requireState(
+    matchesInitialSource() &&
+      matchesPriorVersions() &&
+      onlyRuntimeCodeChanged() &&
+      matchesRevisionAndJournal() &&
+      initialItemCompleted() &&
+      frontierUnissued(),
+    'initial-source frontier code rebind history is not continuous',
+  );
+  requireState(
+    hasAssignmentPrefix(candidate, original),
+    'initial-source frontier code rebind assignment history differs',
+  );
+
+  retainAssignmentBindings(bindings, original);
+
+  return original.binding;
+}
+
+function retainInitialAdmission({ admissionReferences, admissionArtifacts }: StoredWorkReplay, original: WorkState) {
+  for (const reference of original.lifecycle.references) {
+    if (
+      matchesHistoricalAdmissionReference(original.binding, reference) &&
+      !admissionReferences.some((entry) => sameJson(entry, reference))
+    )
+      admissionReferences.push(reference);
+  }
+
+  for (const artifact of original.artifacts) {
+    if (
+      matchesHistoricalAdmissionArtifact(original.binding, artifact) &&
+      !admissionArtifacts.some((entry) => sameJson(entry, artifact))
+    )
+      admissionArtifacts.push(artifact);
+  }
+}
+
+function rewindInitialSourceBinding(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  receipt: InitialSourceContinuationReceipt,
+): WorkState['binding'] {
+  const { candidate, bindingCheckpoints, hasResourceHistory } = replay;
+
+  const request = receipt.request,
+    original = receipt.prior_work,
+    successor = receipt.successor_work;
+
+  const matchesOriginalRequest = () =>
+    sameJson(request.identity, workIdentity(candidate)) &&
+    request.attempt === receipt.prior_journal.attempt &&
+    sameJson(request.expectedWork, receipt.prior_work_version) &&
+    sameJson(request.expectedLedger, receipt.prior_ledger_version) &&
+    sameJson(request.expectedJournal, receipt.prior_journal_version) &&
+    receipt.request_digest === canonicalJsonDigest(request);
+
+  const matchesPriorVersions = () =>
+    original.revision === receipt.prior_work_version.revision &&
+    canonicalJsonDigest(original) === receipt.prior_work_version.digest &&
+    receipt.prior_ledger.revision === receipt.prior_ledger_version.revision &&
+    coordinationLedgerDigest(receipt.prior_ledger) === receipt.prior_ledger_version.digest;
+
+  const matchesSourceTransition = () =>
+    sameJson(successor.binding, expected) &&
+    sameJson(successor.binding, {
+      ...original.binding,
+      work_source_revision: request.currentSourceScope.digest,
+      runtime_code_digest: request.currentRuntimeCodeDigest,
+      runtime_source_revision: request.currentRuntimeCodeDigest,
+    }) &&
+    original.binding.config_digest === request.configDigest &&
+    original.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
+    successor.binding.config_digest === original.binding.config_digest;
+
+  const preservesExecution = () =>
+    sameJson(successor.contracts, original.contracts) &&
+    sameJson(successor.lifecycle.scope, original.lifecycle.scope) &&
+    sameJson(successor.lifecycle.references, original.lifecycle.references) &&
+    sameJson(successor.artifacts, original.artifacts) &&
+    sameExecutionIdentity(successor, original) &&
+    sameJson(successor.execution.assignment_attempts, original.execution.assignment_attempts);
+
+  requireState(
+    matchesOriginalRequest() && matchesPriorVersions() && matchesSourceTransition() && preservesExecution(),
+    'initial Source continuation binding history is not continuous',
+  );
+  captureInitialSourceBindingCheckpoint(bindingCheckpoints, hasResourceHistory, candidate, receipt, expected);
+  retainInitialAdmission(replay, original);
+
+  return original.binding;
+}
+
+function retainContinuationBindings(
+  { candidate, bindings }: StoredWorkReplay,
+  original: WorkState,
+  diagnostic: string,
+) {
+  for (const attempt of original.execution.assignment_attempts) {
+    const current = candidate.execution.assignment_attempts.find((entry) => entry.attempt_id === attempt.attempt_id);
+
+    if (!(current && sameJson(current, attempt))) throw new HostStateError(diagnostic);
+    bindings.set(attempt.attempt_id, original.binding);
+  }
+}
+
+function matchesDeliveredBinding(receipt: DeliveredWorkContinuationReceipt, expected: WorkState['binding']) {
+  const { request, prior_work: original, successor_binding: successor } = receipt;
+
+  return (
+    sameJson(successor, expected) &&
+    sameJson(successor, {
+      ...original.binding,
+      config_digest: request.targetConfigDigest,
+      work_source_revision: request.currentSourceScope.digest,
+      runtime_source_revision: request.targetRuntimeCodeDigest,
+      runtime_code_digest: request.targetRuntimeCodeDigest,
+      schema_digest: request.targetSchemaDigest,
+    }) &&
+    original.binding.config_digest === request.priorConfigDigest &&
+    original.binding.runtime_code_digest === request.priorRuntimeCodeDigest
+  );
+}
+
+function retainConfiguredAdmission({ admissionReferences, admissionArtifacts }: StoredWorkReplay, original: WorkState) {
+  for (const reference of original.lifecycle.references) {
+    if (matchesHistoricalAdmissionReference(original.binding, reference)) admissionReferences.push(reference);
+  }
+
+  for (const artifact of original.artifacts) {
+    if (matchesHistoricalAdmissionArtifact(original.binding, artifact)) admissionArtifacts.push(artifact);
+  }
+}
+
+function compareContinuationScope({ prior_journal: journal, request }: DeliveredWorkContinuationReceipt) {
+  return journal?.source_scope && request?.currentSourceScope
+    ? compareScopedSourceSnapshots(journal.source_scope, request.currentSourceScope)
+    : null;
+}
+
+function rewindConfiguredFrontierBinding(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  receipt: DeliveredWorkContinuationReceipt,
+): WorkState['binding'] {
+  const { candidate, workspaceId } = replay;
+  const { request, prior_work: original, successor_work: successorWork } = receipt;
+  assertConfiguredFrontierReceipt(receipt);
+  validateConfiguredFrontierReceiptStructure({ receipt });
+  requireState(
+    sameJson(request.identity, workIdentity(candidate)) &&
+      original.workspace_id === workspaceId &&
+      matchesDeliveredBinding(receipt, expected) &&
+      receipt.work_version.revision === original.revision + 1 &&
+      successorWork.lifecycle.revision === successorWork.revision &&
+      sameJson(successorWork.execution.assignment_attempts, original.execution.assignment_attempts),
+    'configured-frontier binding history is not continuous',
+  );
+
+  retainConfiguredAdmission(replay, original);
+  // The receipt validator requires terminal attempts and preserves this
+  // exact prefix. Report recovery never changes an already terminal attempt.
+  retainContinuationBindings(replay, original, 'configured-frontier terminal assignment history differs');
+
+  return original.binding;
+}
+
+function rewindDeliveredWorkBinding(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  receipt: DeliveredWorkContinuationReceipt,
+): WorkState['binding'] {
+  const { candidate, workspaceId } = replay;
+
+  const request = receipt.request,
+    original = receipt.prior_work,
+    successorWork = receipt.successor_work,
+    successor = receipt.successor_binding,
+    journal = receipt.prior_journal,
+    successorJournal = receipt.successor_journal,
+    capture = receipt.historical_capture,
+    action = request?.action;
+
+  const scopedChanges = compareContinuationScope(receipt);
+
+  if (action?.kind === 'configured_frontier') return rewindConfiguredFrontierBinding(replay, expected, receipt);
+  requireState(
+    capture !== null && receipt.frontier_snapshot === undefined,
+    'historical continuation capture or receipt shape differs',
+  );
+
+  const matchesRequest = () =>
+    receipt.schema === 'DeliveredWorkContinuationReceipt/v1' &&
+    receipt.status === 'action_ready' &&
+    receipt.rights_granted === false &&
+    receipt.accepted_result === false &&
+    receipt.runtime_acceptance === false &&
+    receipt.request_digest === canonicalJsonDigest(request) &&
+    request.schema === 'DeliveredWorkContinuationRequest/v1' &&
+    sameJson(request.identity, workIdentity(candidate)) &&
+    request.attempt === receipt.attempt &&
+    sameJson(request.expectedWork, receipt.prior_work_version);
+
+  const matchesPriorVersions = () =>
+    receipt.prior_ledger.revision === request.expectedLedger.revision &&
+    coordinationLedgerDigest(receipt.prior_ledger) === request.expectedLedger.digest &&
+    receipt.prior_journal_version.revision === request.expectedJournal.revision &&
+    canonicalJsonDigest(receipt.prior_journal) === request.expectedJournal.digest &&
+    receipt.prior_work_version.revision === original.revision &&
+    canonicalJsonDigest(original) === receipt.prior_work_version.digest &&
+    receipt.prior_ledger.revision === receipt.prior_ledger_version.revision &&
+    coordinationLedgerDigest(receipt.prior_ledger) === receipt.prior_ledger_version.digest;
+
+  const matchesOriginalJournal = () =>
+    journal.workspace_id === workspaceId &&
+    journal.work_id === request.identity.work_id &&
+    journal.attempt === request.attempt &&
+    canonicalJsonDigest(journal) === receipt.prior_journal_version.digest;
+
+  const matchesCapture = () =>
+    capture.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
+    action?.kind === 'historical_terminal_review' &&
+    canonicalJsonDigest(capture) === action?.capture?.receipt_digest &&
+    capture.identity.work_id === request.identity.work_id &&
+    capture.attempt === request.attempt &&
+    capture.action_id === action?.capture?.action_id &&
+    capture.issue_id === action?.capture?.issue_id;
+
+  const terminalWithoutRights = () =>
+    capture.terminal_status === 'known_terminal_unaccepted' &&
+    capture.task_status === 'unfinished' &&
+    capture.accepted_result === false &&
+    capture.rights_granted === false &&
+    capture.runtime_acceptance === false &&
+    isStringValue(capture.body_base64) &&
+    historicalTerminalSynthesisCaptureBodyMatches(capture);
+
+  const matchesReviewAction = () =>
+    action?.kind === 'historical_terminal_review' &&
+    action.original_request_pointer === capture.request.user_request_pointer &&
+    action.capture.body_sha256 === capture.body_sha256 &&
+    action.capture.body_ref === capture.provenance.body_ref &&
+    action.request.config_digest === request.targetConfigDigest &&
+    action.request.scope_digest === request.currentSourceScope.digest;
+
+  const matchesSuccessorJournal = () =>
+    action?.kind === 'historical_terminal_review' &&
+    successorJournal.workspace_id === workspaceId &&
+    successorJournal.work_id === request.identity.work_id &&
+    successorJournal.attempt === request.attempt &&
+    successorJournal.run_id === original.execution.run_id &&
+    successorJournal.step_id === action.request.stage_id &&
+    successorJournal.source_scope?.digest === request.currentSourceScope.digest &&
+    successorJournal.items.length === 1 &&
+    canonicalJsonDigest(successorJournal.items[0]?.request) === canonicalJsonDigest(action.request);
+
+  const noIssueAtSuccessor = () =>
+    successorJournal.items[0]?.issue_id === null &&
+    successorJournal.items[0]?.observation === null &&
+    receipt.journal_version.revision === request.expectedJournal.revision + 1 &&
+    canonicalJsonDigest(successorJournal) === receipt.journal_version.digest;
+
+  const matchesSuccessorVersions = () =>
+    receipt.work_version.revision === receipt.prior_work_version.revision + 1 &&
+    successorWork.revision === receipt.work_version.revision &&
+    successorWork.lifecycle.revision === successorWork.revision &&
+    canonicalJsonDigest(successorWork) === receipt.work_version.digest &&
+    receipt.ledger_version.revision === request.expectedLedger.revision + 1 &&
+    receipt.successor_ledger.revision === receipt.ledger_version.revision &&
+    coordinationLedgerDigest(receipt.successor_ledger) === receipt.ledger_version.digest;
+
+  const matchesSuccessorBinding = () =>
+    successorWork.binding && sameJson(successorWork.binding, successor) && matchesDeliveredBinding(receipt, expected);
+
+  const preservesSuspendedWork = () =>
+    original.execution.status === 'suspended' &&
+    original.lease === null &&
+    original.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status)) &&
+    successorWork.execution.assignment_attempts.length === original.execution.assignment_attempts.length &&
+    sameJson(successorWork.execution.assignment_attempts, original.execution.assignment_attempts);
+
+  const matchesAuthorization = () =>
+    scopedChanges !== null &&
+    sameJson(scopedChanges, request.authorizedSourceChanges) &&
+    receipt.authorization.schema === 'VidaDeliveredWorkContinuationAuthorization/v1' &&
+    receipt.authorization.request_digest === receipt.request_digest &&
+    receipt.authorization.transition_digest === request.sourceTransition.transition_digest &&
+    receipt.authorization.action_digest === canonicalJsonDigest(action) &&
+    isStringValue(receipt.authorization.principal) &&
+    receipt.authorization.principal.trim().length > 0;
+
+  const diagnostic = 'delivered-work continuation binding history is not continuous';
+  requireState(matchesRequest() && matchesPriorVersions() && matchesOriginalJournal(), diagnostic);
+  requireState(matchesCapture() && terminalWithoutRights() && matchesReviewAction(), diagnostic);
+  requireState(
+    matchesSuccessorJournal() && noIssueAtSuccessor() && matchesSuccessorVersions() && matchesSuccessorBinding(),
+    diagnostic,
+  );
+  requireState(preservesSuspendedWork(), diagnostic);
+  requireState(matchesAuthorization(), diagnostic);
+  assertHistoricalContinuationJournal(receipt, capture);
+  retainContinuationBindings(replay, original, 'delivered-work terminal assignment result changed');
+
+  return original.binding;
+}
+
+function assertRuntimeHistoryJournal(
+  { candidate, workspaceId }: StoredWorkReplay,
+  receipt: RuntimeCodeRebindReceipt,
+  history: RuntimeCodeRebindHistory,
+) {
+  const original = history.original_work;
+  const journal = history.original_journal;
+  requireState(
+    canonicalJsonDigest(journal) === receipt.journal_version.digest &&
+      journal.workspace_id === workspaceId &&
+      journal.work_id === candidate.binding.lifecycle_work_id &&
+      journal.attempt === receipt.attempt &&
+      journal.run_id === (journal.corrective_execution?.engine_run_id ?? original.execution.run_id),
+    'runtime binding history journal differs',
+  );
+
+  const selected = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)].find(
+    (item) => item.request.action_id === receipt.action_id,
+  );
+
+  if (
+    !(
+      selected &&
+      (receipt.request.synthesisCorrection ? selected.issue_id === null : selected.issue_id === receipt.issue_id)
+    )
+  )
+    throw new HostStateError('runtime binding history original issue differs');
+}
+
+function retainRuntimeRebindAttempts({ candidate, bindings }: StoredWorkReplay, history: RuntimeCodeRebindHistory) {
+  const original = history.original_work;
+  requireState(
+    sameJson(
+      history.terminal_attempt_ids,
+      original.execution.assignment_attempts
+        .filter((attempt) => ['completed', 'no_effect'].includes(attempt.status))
+        .map((attempt) => attempt.attempt_id),
+    ) && original.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status)),
+    'runtime binding history contains unknown or unlisted attempts',
+  );
+
+  for (const id of history.terminal_attempt_ids) {
+    const old = original.execution.assignment_attempts.find((attempt) => attempt.attempt_id === id),
+      current = candidate.execution.assignment_attempts.find((attempt) => attempt.attempt_id === id);
+
+    if (!(old && current && sameJson(old, current)))
+      throw new HostStateError('runtime binding history terminal result changed');
+    bindings.set(id, original.binding);
+  }
+}
+
+function rewindRuntimeRebindBinding(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  receipt: RuntimeCodeRebindReceipt,
+): WorkState['binding'] {
+  const { candidate, workspaceId } = replay;
+  const historyValue: unknown = receipt.binding_history;
+
+  requireState(isRuntimeCodeRebindHistory(historyValue), 'runtime binding history authority differs');
+  const history = historyValue;
+
+  const matchesIdentity = () =>
+    receipt.schema === 'VidaRuntimeCodeRebindAuthorization/v1' &&
+    sameJson(receipt.identity, workIdentity(candidate)) &&
+    receipt.request_digest === canonicalJsonDigest(receipt.request) &&
+    sameJson(receipt.request.identity, receipt.identity);
+
+  const matchesRequest = () =>
+    receipt.request.attempt === receipt.attempt &&
+    receipt.request.actionId === receipt.action_id &&
+    receipt.request.issueId === receipt.issue_id &&
+    sameJson(receipt.request.expectedWork, receipt.prior_work_version) &&
+    receipt.prior_work_version.revision < candidate.revision &&
+    sameJson(receipt.request.expectedJournal, receipt.journal_version);
+
+  requireState(matchesIdentity() && matchesRequest(), 'runtime binding history authority differs');
+
+  const original = history.original_work,
+    successor = history.successor_binding;
+
+  const matchesOriginal = () =>
+    original?.schema === 'WorkState/v1' &&
+    original.workspace_id === workspaceId &&
+    sameJson(workIdentity(original), receipt.identity) &&
+    canonicalJsonDigest(original) === receipt.prior_work_version.digest &&
+    original.revision === receipt.prior_work_version.revision &&
+    candidate.revision > original.revision;
+
+  const matchesRuntimeChange = () =>
+    sameJson(successor, expected) &&
+    sameJson(successor, {
+      ...original.binding,
+      runtime_code_digest: receipt.new_runtime_code_digest,
+      runtime_source_revision: receipt.new_runtime_code_digest,
+    }) &&
+    original.binding.runtime_code_digest === receipt.old_runtime_code_digest;
+
+  requireState(matchesOriginal() && matchesRuntimeChange(), 'runtime binding history transition is not continuous');
+  assertRuntimeHistoryJournal(replay, receipt, history);
+  retainRuntimeRebindAttempts(replay, history);
+
+  return original.binding;
+}
+
+function rewindStoredWorkRecord(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  record: StoredWorkHistoryRecord,
+): WorkState['binding'] {
+  if (record.kind === 'continuation') return rewindDeliveredWorkBinding(replay, expected, record.receipt);
+
+  return rewindWorkTransition(replay, expected, record);
+}
+
+function rewindWorkTransition(
+  replay: StoredWorkReplay,
+  expected: WorkState['binding'],
+  record: Exclude<StoredWorkHistoryRecord, { kind: 'continuation' }>,
+): WorkState['binding'] {
+  const { candidate, bindings } = replay;
+
+  switch (record.kind) {
+    case 'expired-lease-runtime':
+      return rewindExpiredLeaseRuntimeBinding(candidate, expected, record.receipt, bindings);
+    case 'task-source-resource':
+      return rewindTaskSourceWorkHistory(candidate, expected, record.receipt, bindings);
+    case 'historical-corrective':
+      return rewindHistoricalCorrectiveBinding(candidate, expected, record.receipt, bindings);
+    case 'qualified-runtime-code':
+      return rewindQualifiedWorkBinding(
+        replay,
+        expected,
+        validateQualifiedRuntimeCodeContinuationReceipt(record.receipt),
+      );
+    case 'failed-prewriter':
+      return checkFailedPrewriterBinding(replay, expected, record.receipt);
+    case 'completed-source-report-recovery':
+      return rewindReportRecoveryBinding(replay, expected, record.receipt);
+    case 'initial-frontier-code':
+      return rewindInitialFrontierBinding(
+        replay,
+        expected,
+        validateInitialSourceFrontierCodeRebindReceipt(record.receipt),
+      );
+    case 'initial-source':
+      return rewindInitialSourceBinding(replay, expected, validateInitialSourceContinuationReceipt(record.receipt));
+    case 'runtime':
+      return rewindRuntimeRebindBinding(replay, expected, record.receipt);
+  }
+}
+
 function checkedStoredWork(
   database: Database,
   workspaceId: string,
@@ -7223,581 +7963,21 @@ function checkedStoredWork(
   if (pendingReceipt) records.push(pendingWorkHistoryRecord(pendingReceipt));
   const hasResourceHistory = assertTaskSourceResourceHistoryOrder(records);
   records.sort((a, b) => storedWorkHistoryRevision(b) - storedWorkHistoryRevision(a));
+
+  const replay = {
+    candidate,
+    database,
+    workspaceId,
+    bindings,
+    admissionReferences,
+    admissionArtifacts,
+    hasResourceHistory,
+    bindingCheckpoints,
+  };
+
   let expected = candidate.binding;
 
-  for (const record of records) {
-    if (record.kind === 'expired-lease-runtime') {
-      expected = rewindExpiredLeaseRuntimeBinding(candidate, expected, record.receipt, bindings);
-      continue;
-    }
-
-    if (record.kind === 'task-source-resource') {
-      expected = rewindTaskSourceWorkHistory(candidate, expected, record.receipt, bindings);
-      continue;
-    }
-
-    if (record.kind === 'historical-corrective') {
-      expected = rewindHistoricalCorrectiveBinding(candidate, expected, record.receipt, bindings);
-      continue;
-    }
-
-    if (record.kind === 'qualified-runtime-code') {
-      const receipt = validateQualifiedRuntimeCodeContinuationReceipt(record.receipt),
-        request = receipt.request;
-
-      requireState(
-        sameJson(request.identity, workIdentity(candidate)) &&
-          request.originalSourceScopeDigest === expected.work_source_revision &&
-          receipt.protected_work_digest ===
-            runtimeCodeContinuationProtectedWorkDigest({ ...candidate, binding: expected }) &&
-          receipt.work_version.revision <= candidate.revision &&
-          expected.runtime_code_digest === request.currentRuntimeCodeDigest &&
-          expected.runtime_source_revision === request.currentRuntimeCodeDigest &&
-          (candidate.revision !== receipt.work_version.revision ||
-            canonicalJsonDigest(candidate) === receipt.work_version.digest),
-        'qualified runtime code binding history is not continuous',
-      );
-
-      const priorBinding = {
-        ...expected,
-        runtime_code_digest: request.oldRuntimeCodeDigest,
-        runtime_source_revision: request.oldRuntimeCodeDigest,
-      };
-
-      retainQualifiedTerminalBindings(candidate, receipt, priorBinding, bindings);
-      expected = priorBinding;
-      continue;
-    }
-
-    if (record.kind === 'failed-prewriter') {
-      const receipt = record.receipt;
-      validateLifecycleReferencePreservation(
-        receipt.successor_work.lifecycle.references,
-        candidate.lifecycle.references,
-      );
-      requireState(
-        receipt.prior_work.workspace_id === workspaceId &&
-          sameJson(receipt.request.identity, workIdentity(candidate)) &&
-          sameJson(receipt.successor_work.binding, expected) &&
-          sameJson(candidate.contracts, receipt.prior_work.contracts),
-        'failed prewriter binding history is not continuous',
-      );
-      continue;
-    }
-
-    if (record.kind === 'completed-source-report-recovery') {
-      // The history reader validated the stored receipt. Check its join to this Work snapshot.
-      const receipt = record.receipt,
-        transition = receipt.record,
-        request = transition.request,
-        original = transition.prior_work,
-        successor = transition.successor_work,
-        targetBefore = original.execution.assignment_attempts.find(
-          (attempt) => attempt.attempt_id === request.hostAttemptId,
-        ),
-        targetAfter = successor.execution.assignment_attempts.find(
-          (attempt) => attempt.attempt_id === request.hostAttemptId,
-        ),
-        reservation = transition.original_reservation,
-        journalItem = [
-          ...transition.prior_journal.items,
-          ...transition.prior_journal.completed.flatMap((wave) => wave.items),
-        ].find((item) => item.request.action_id === request.actionId);
-
-      const stagedWork: WorkState = {
-          ...original,
-          revision: original.revision + 1,
-          lifecycle: { ...original.lifecycle, revision: original.lifecycle.revision + 1 },
-          execution: {
-            ...original.execution,
-            assignment_attempts: original.execution.assignment_attempts.map((attempt) =>
-              attempt.attempt_id === request.hostAttemptId ? transition.completed_attempt : attempt,
-            ),
-          },
-        },
-        progressProjection: WorkState = {
-          ...successor,
-          binding: original.binding,
-          lifecycle: {
-            ...successor.lifecycle,
-            source_revision: original.lifecycle.source_revision,
-            config_binding: original.lifecycle.config_binding,
-          },
-        };
-
-      requireState(
-        sameJson(request.identity, workIdentity(candidate)) &&
-          request.attempt === receipt.attempt &&
-          request.actionId === receipt.action_id &&
-          request.issueId === receipt.issue_id &&
-          receipt.request_digest === canonicalJsonDigest(request) &&
-          original.workspace_id === workspaceId &&
-          original.revision === transition.prior_work_version.revision &&
-          canonicalJsonDigest(original) === transition.prior_work_version.digest &&
-          sameJson(transition.prior_work_version, request.expectedWork) &&
-          targetBefore?.status === 'started' &&
-          targetBefore.result === null &&
-          targetBefore.result_digest === null &&
-          sameJson(targetBefore.lease, reservation?.receipt.attempt.lease) &&
-          targetBefore.request_digest === reservation?.receipt.attempt.request_digest &&
-          targetAfter?.status === 'completed' &&
-          sameJson(targetAfter, transition.completed_attempt) &&
-          successor.execution.assignment_attempts.length === original.execution.assignment_attempts.length &&
-          sameJson(
-            successor.execution.assignment_attempts,
-            original.execution.assignment_attempts.map((attempt) =>
-              attempt.attempt_id === request.hostAttemptId ? transition.completed_attempt : attempt,
-            ),
-          ) &&
-          journalItem?.issue_id === request.issueId &&
-          journalItem.observation === null &&
-          sameJson(journalItem.host_reservation, reservation) &&
-          transition.original_source_ticket.thread_id === transition.verified_current.terminal.ownerThreadId &&
-          transition.original_source_ticket.generation === request.leaseGeneration &&
-          transition.original_source_ticket.ticket_id === original.lease?.ticket_id &&
-          hasAssignmentPrefix(candidate, successor),
-        'completed Source report recovery binding history is not continuous',
-      );
-
-      if (database.inTransaction && (sameJson(candidate, stagedWork) || sameJson(candidate, progressProjection))) {
-        // The only permitted pre-successor image is the started/null attempt completed
-        // inside this same producer-fenced transaction. The receipt row rolls back with it.
-        expected = original.binding;
-        continue;
-      }
-
-      requireState(
-        sameJson(successor.binding, expected),
-        'completed Source report recovery successor binding is not current',
-      );
-
-      for (const attempt of original.execution.assignment_attempts) {
-        const current = candidate.execution.assignment_attempts.find(
-            (entry) => entry.attempt_id === attempt.attempt_id,
-          ),
-          successorAttempt = successor.execution.assignment_attempts.find(
-            (entry) => entry.attempt_id === attempt.attempt_id,
-          ),
-          expectedAttempt = attempt.attempt_id === request.hostAttemptId ? transition.completed_attempt : attempt;
-
-        if (
-          !(
-            successorAttempt &&
-            sameJson(successorAttempt, expectedAttempt) &&
-            current &&
-            sameJson(current, expectedAttempt)
-          )
-        )
-          throw new HostStateError('completed Source report recovery assignment transition changed');
-        bindings.set(attempt.attempt_id, original.binding);
-      }
-
-      expected = original.binding;
-      continue;
-    }
-
-    if (record.kind === 'initial-frontier-code') {
-      const receipt = validateInitialSourceFrontierCodeRebindReceipt(record.receipt),
-        transition = receipt.record,
-        request = transition.request,
-        original = transition.prior_work,
-        successor = transition.successor_work,
-        initialRow = database
-          .query<{ payload: string; digest: string; attempt: number }, [string, string, number]>(
-            'SELECT payload,digest,attempt FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
-          )
-          .get(workspaceId, request.identity.work_id, request.attempt);
-
-      requireState(initialRow?.attempt === request.attempt, 'frontier rebind initial-source receipt is missing');
-
-      const initial = readInitialSourceContinuationRecord(initialRow!.payload, initialRow!.digest),
-        initialItem = initial.successor_journal.items[0],
-        frontierItem = transition.prior_journal.items.find((item) => item.request.action_id === request.actionId);
-
-      requireState(
-        sameJson(request.identity, workIdentity(candidate)) &&
-          request.attempt === initial.request.attempt &&
-          transition.original_receipt_id === initial.continuation_id &&
-          request.initialContinuationId === initial.continuation_id &&
-          request.initialContinuationRequestDigest === initial.request_digest &&
-          initial.request.currentRuntimeCodeDigest === request.oldRuntimeCodeDigest &&
-          initial.successor_work.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
-          request.configDigest === original.binding.config_digest &&
-          request.sourceScopeDigest === original.binding.work_source_revision &&
-          original.revision === transition.prior_work_version.revision &&
-          canonicalJsonDigest(original) === transition.prior_work_version.digest &&
-          transition.prior_ledger.revision === transition.prior_ledger_version.revision &&
-          coordinationLedgerDigest(transition.prior_ledger) === transition.prior_ledger_version.digest &&
-          canonicalJsonDigest(transition.prior_journal) === transition.prior_journal_version.digest &&
-          sameJson(transition.prior_work_version, request.expectedWork) &&
-          sameJson(transition.prior_ledger_version, request.expectedLedger) &&
-          sameJson(transition.prior_journal_version, request.expectedJournal) &&
-          sameJson(successor.binding, expected) &&
-          sameJson(successor.binding, {
-            ...original.binding,
-            runtime_code_digest: request.newRuntimeCodeDigest,
-            runtime_source_revision: request.newRuntimeCodeDigest,
-          }) &&
-          successor.lifecycle.config_binding.runtime_code_digest === request.newRuntimeCodeDigest &&
-          sameJson(
-            initialSourceFrontierCodeRebindWorkProjection(original),
-            initialSourceFrontierCodeRebindWorkProjection(successor),
-          ) &&
-          transition.work_version.revision === original.revision + 1 &&
-          successor.revision === transition.work_version.revision &&
-          successor.lifecycle.revision === original.lifecycle.revision + 1 &&
-          transition.work_version.digest === canonicalJsonDigest(successor) &&
-          transition.prior_journal.workspace_id === workspaceId &&
-          transition.prior_journal.work_id === request.identity.work_id &&
-          transition.prior_journal.attempt === request.attempt &&
-          transition.prior_journal.run_id === original.execution.run_id &&
-          initialItem !== undefined &&
-          transition.prior_journal.completed.some((wave) =>
-            wave.items.some(
-              (item) =>
-                sameJson(item.request, initialItem.request) &&
-                item.issue_id !== null &&
-                item.observation?.status === 'reported_complete' &&
-                item.observation.issue_id === item.issue_id &&
-                item.observation.action_id === item.request.action_id &&
-                item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
-            ),
-          ) &&
-          frontierItem !== undefined &&
-          frontierItem.request.run_id === original.execution.run_id &&
-          frontierItem.request.scope_digest === original.binding.work_source_revision &&
-          frontierItem.request.config_digest === original.binding.config_digest &&
-          frontierItem.issue_id === null &&
-          frontierItem.observation === null &&
-          frontierItem.research_activation === undefined &&
-          frontierItem.research_normalization === undefined &&
-          frontierItem.host_reservation === undefined,
-        'initial-source frontier code rebind history is not continuous',
-      );
-      requireState(
-        hasAssignmentPrefix(candidate, original),
-        'initial-source frontier code rebind assignment history differs',
-      );
-
-      retainAssignmentBindings(bindings, original);
-      expected = original.binding;
-      continue;
-    }
-
-    if (record.kind === 'initial-source') {
-      const receipt = validateInitialSourceContinuationReceipt(record.receipt),
-        request = receipt.request,
-        original = receipt.prior_work,
-        successor = receipt.successor_work;
-
-      requireState(
-        sameJson(request.identity, workIdentity(candidate)) &&
-          request.attempt === receipt.prior_journal.attempt &&
-          sameJson(request.expectedWork, receipt.prior_work_version) &&
-          sameJson(request.expectedLedger, receipt.prior_ledger_version) &&
-          sameJson(request.expectedJournal, receipt.prior_journal_version) &&
-          receipt.request_digest === canonicalJsonDigest(request) &&
-          original.revision === receipt.prior_work_version.revision &&
-          canonicalJsonDigest(original) === receipt.prior_work_version.digest &&
-          receipt.prior_ledger.revision === receipt.prior_ledger_version.revision &&
-          coordinationLedgerDigest(receipt.prior_ledger) === receipt.prior_ledger_version.digest &&
-          sameJson(successor.binding, expected) &&
-          sameJson(successor.binding, {
-            ...original.binding,
-            work_source_revision: request.currentSourceScope.digest,
-            runtime_code_digest: request.currentRuntimeCodeDigest,
-            runtime_source_revision: request.currentRuntimeCodeDigest,
-          }) &&
-          original.binding.config_digest === request.configDigest &&
-          original.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
-          successor.binding.config_digest === original.binding.config_digest &&
-          sameJson(successor.contracts, original.contracts) &&
-          sameJson(successor.lifecycle.scope, original.lifecycle.scope) &&
-          sameJson(successor.lifecycle.references, original.lifecycle.references) &&
-          sameJson(successor.artifacts, original.artifacts) &&
-          sameExecutionIdentity(successor, original) &&
-          sameJson(successor.execution.assignment_attempts, original.execution.assignment_attempts),
-        'initial Source continuation binding history is not continuous',
-      );
-      captureInitialSourceBindingCheckpoint(bindingCheckpoints, hasResourceHistory, candidate, receipt, expected);
-
-      for (const reference of original.lifecycle.references) {
-        if (
-          matchesHistoricalAdmissionReference(original.binding, reference) &&
-          !admissionReferences.some((entry) => sameJson(entry, reference))
-        )
-          admissionReferences.push(reference);
-      }
-
-      for (const artifact of original.artifacts) {
-        if (
-          matchesHistoricalAdmissionArtifact(original.binding, artifact) &&
-          !admissionArtifacts.some((entry) => sameJson(entry, artifact))
-        )
-          admissionArtifacts.push(artifact);
-      }
-
-      expected = original.binding;
-      continue;
-    }
-
-    if (record.kind === 'continuation') {
-      const receipt = record.receipt,
-        request = receipt.request,
-        original = receipt.prior_work,
-        successorWork = receipt.successor_work,
-        successor = receipt.successor_binding,
-        journal = receipt.prior_journal,
-        successorJournal = receipt.successor_journal,
-        capture = receipt.historical_capture,
-        action = request?.action;
-
-      const scopedChanges =
-        journal?.source_scope && request?.currentSourceScope
-          ? compareScopedSourceSnapshots(journal.source_scope, request.currentSourceScope)
-          : null;
-
-      if (action?.kind === 'configured_frontier') {
-        assertConfiguredFrontierReceipt(receipt);
-        validateConfiguredFrontierReceiptStructure({ receipt });
-        requireState(
-          sameJson(request.identity, workIdentity(candidate)) &&
-            original.workspace_id === workspaceId &&
-            sameJson(successor, expected) &&
-            sameJson(successor, {
-              ...original.binding,
-              config_digest: request.targetConfigDigest,
-              work_source_revision: request.currentSourceScope.digest,
-              runtime_source_revision: request.targetRuntimeCodeDigest,
-              runtime_code_digest: request.targetRuntimeCodeDigest,
-              schema_digest: request.targetSchemaDigest,
-            }) &&
-            original.binding.config_digest === request.priorConfigDigest &&
-            original.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
-            receipt.work_version.revision === original.revision + 1 &&
-            successorWork.lifecycle.revision === successorWork.revision &&
-            sameJson(successorWork.execution.assignment_attempts, original.execution.assignment_attempts),
-          'configured-frontier binding history is not continuous',
-        );
-
-        for (const reference of original.lifecycle.references) {
-          if (matchesHistoricalAdmissionReference(original.binding, reference)) admissionReferences.push(reference);
-        }
-
-        for (const artifact of original.artifacts) {
-          if (matchesHistoricalAdmissionArtifact(original.binding, artifact)) admissionArtifacts.push(artifact);
-        }
-        // The receipt validator requires terminal attempts and preserves this
-        // exact prefix. Report recovery never changes an already terminal attempt.
-
-        for (const attempt of original.execution.assignment_attempts) {
-          const current = candidate.execution.assignment_attempts.find(
-            (entry) => entry.attempt_id === attempt.attempt_id,
-          );
-
-          if (!(current && sameJson(current, attempt)))
-            throw new HostStateError('configured-frontier terminal assignment history differs');
-          bindings.set(attempt.attempt_id, original.binding);
-        }
-
-        expected = original.binding;
-        continue;
-      }
-
-      requireState(
-        capture !== null && receipt.frontier_snapshot === undefined,
-        'historical continuation capture or receipt shape differs',
-      );
-      requireState(
-        receipt.schema === 'DeliveredWorkContinuationReceipt/v1' &&
-          receipt.status === 'action_ready' &&
-          receipt.rights_granted === false &&
-          receipt.accepted_result === false &&
-          receipt.runtime_acceptance === false &&
-          receipt.request_digest === canonicalJsonDigest(request) &&
-          request.schema === 'DeliveredWorkContinuationRequest/v1' &&
-          sameJson(request.identity, workIdentity(candidate)) &&
-          request.attempt === receipt.attempt &&
-          sameJson(request.expectedWork, receipt.prior_work_version) &&
-          receipt.prior_ledger.revision === request.expectedLedger.revision &&
-          coordinationLedgerDigest(receipt.prior_ledger) === request.expectedLedger.digest &&
-          receipt.prior_journal_version.revision === request.expectedJournal.revision &&
-          canonicalJsonDigest(receipt.prior_journal) === request.expectedJournal.digest &&
-          receipt.prior_work_version.revision === original.revision &&
-          canonicalJsonDigest(original) === receipt.prior_work_version.digest &&
-          receipt.prior_ledger.revision === receipt.prior_ledger_version.revision &&
-          coordinationLedgerDigest(receipt.prior_ledger) === receipt.prior_ledger_version.digest &&
-          journal.workspace_id === workspaceId &&
-          journal.work_id === request.identity.work_id &&
-          journal.attempt === request.attempt &&
-          canonicalJsonDigest(journal) === receipt.prior_journal_version.digest &&
-          capture.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
-          action?.kind === 'historical_terminal_review' &&
-          canonicalJsonDigest(capture) === action?.capture?.receipt_digest &&
-          capture.identity.work_id === request.identity.work_id &&
-          capture.attempt === request.attempt &&
-          capture.action_id === action?.capture?.action_id &&
-          capture.issue_id === action?.capture?.issue_id &&
-          capture.terminal_status === 'known_terminal_unaccepted' &&
-          capture.task_status === 'unfinished' &&
-          capture.accepted_result === false &&
-          capture.rights_granted === false &&
-          capture.runtime_acceptance === false &&
-          isStringValue(capture.body_base64) &&
-          historicalTerminalSynthesisCaptureBodyMatches(capture) &&
-          action?.kind === 'historical_terminal_review' &&
-          action.original_request_pointer === capture.request.user_request_pointer &&
-          action.capture.body_sha256 === capture.body_sha256 &&
-          action.capture.body_ref === capture.provenance.body_ref &&
-          action.request.config_digest === request.targetConfigDigest &&
-          action.request.scope_digest === request.currentSourceScope.digest &&
-          successorJournal.workspace_id === workspaceId &&
-          successorJournal.work_id === request.identity.work_id &&
-          successorJournal.attempt === request.attempt &&
-          successorJournal.run_id === original.execution.run_id &&
-          successorJournal.step_id === action.request.stage_id &&
-          successorJournal.source_scope?.digest === request.currentSourceScope.digest &&
-          successorJournal.items.length === 1 &&
-          canonicalJsonDigest(successorJournal.items[0]?.request) === canonicalJsonDigest(action.request) &&
-          successorJournal.items[0]?.issue_id === null &&
-          successorJournal.items[0]?.observation === null &&
-          receipt.journal_version.revision === request.expectedJournal.revision + 1 &&
-          canonicalJsonDigest(successorJournal) === receipt.journal_version.digest &&
-          receipt.work_version.revision === receipt.prior_work_version.revision + 1 &&
-          successorWork.revision === receipt.work_version.revision &&
-          successorWork.lifecycle.revision === successorWork.revision &&
-          canonicalJsonDigest(successorWork) === receipt.work_version.digest &&
-          receipt.ledger_version.revision === request.expectedLedger.revision + 1 &&
-          receipt.successor_ledger.revision === receipt.ledger_version.revision &&
-          coordinationLedgerDigest(receipt.successor_ledger) === receipt.ledger_version.digest &&
-          successorWork.binding &&
-          sameJson(successorWork.binding, successor) &&
-          sameJson(successor, expected) &&
-          sameJson(successor, {
-            ...original.binding,
-            config_digest: request.targetConfigDigest,
-            work_source_revision: request.currentSourceScope.digest,
-            runtime_source_revision: request.targetRuntimeCodeDigest,
-            runtime_code_digest: request.targetRuntimeCodeDigest,
-            schema_digest: request.targetSchemaDigest,
-          }) &&
-          original.binding.config_digest === request.priorConfigDigest &&
-          original.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
-          original.execution.status === 'suspended' &&
-          original.lease === null &&
-          original.execution.assignment_attempts.every((attempt) =>
-            ['completed', 'no_effect'].includes(attempt.status),
-          ) &&
-          successorWork.execution.assignment_attempts.length === original.execution.assignment_attempts.length &&
-          sameJson(successorWork.execution.assignment_attempts, original.execution.assignment_attempts) &&
-          scopedChanges !== null &&
-          sameJson(scopedChanges, request.authorizedSourceChanges) &&
-          receipt.authorization.schema === 'VidaDeliveredWorkContinuationAuthorization/v1' &&
-          receipt.authorization.request_digest === receipt.request_digest &&
-          receipt.authorization.transition_digest === request.sourceTransition.transition_digest &&
-          receipt.authorization.action_digest === canonicalJsonDigest(action) &&
-          isStringValue(receipt.authorization.principal) &&
-          receipt.authorization.principal.trim().length > 0,
-        'delivered-work continuation binding history is not continuous',
-      );
-      assertHistoricalContinuationJournal(receipt, capture);
-
-      for (const attempt of original.execution.assignment_attempts) {
-        const current = candidate.execution.assignment_attempts.find(
-          (entry) => entry.attempt_id === attempt.attempt_id,
-        );
-
-        if (!(current && sameJson(current, attempt)))
-          throw new HostStateError('delivered-work terminal assignment result changed');
-        bindings.set(attempt.attempt_id, original.binding);
-      }
-
-      expected = original.binding;
-      continue;
-    }
-
-    const receipt = record.receipt;
-    const historyValue: unknown = receipt.binding_history;
-
-    requireState(isRuntimeCodeRebindHistory(historyValue), 'runtime binding history authority differs');
-    const history = historyValue;
-    requireState(
-      receipt.schema === 'VidaRuntimeCodeRebindAuthorization/v1' &&
-        sameJson(receipt.identity, workIdentity(candidate)) &&
-        receipt.request_digest === canonicalJsonDigest(receipt.request) &&
-        sameJson(receipt.request.identity, receipt.identity) &&
-        receipt.request.attempt === receipt.attempt &&
-        receipt.request.actionId === receipt.action_id &&
-        receipt.request.issueId === receipt.issue_id &&
-        sameJson(receipt.request.expectedWork, receipt.prior_work_version) &&
-        receipt.prior_work_version.revision < candidate.revision &&
-        sameJson(receipt.request.expectedJournal, receipt.journal_version),
-      'runtime binding history authority differs',
-    );
-
-    const original = history.original_work,
-      successor = history.successor_binding;
-
-    requireState(
-      original?.schema === 'WorkState/v1' &&
-        original.workspace_id === workspaceId &&
-        sameJson(workIdentity(original), receipt.identity) &&
-        canonicalJsonDigest(original) === receipt.prior_work_version.digest &&
-        original.revision === receipt.prior_work_version.revision &&
-        candidate.revision > original.revision &&
-        sameJson(successor, expected) &&
-        sameJson(successor, {
-          ...original.binding,
-          runtime_code_digest: receipt.new_runtime_code_digest,
-          runtime_source_revision: receipt.new_runtime_code_digest,
-        }) &&
-        original.binding.runtime_code_digest === receipt.old_runtime_code_digest,
-      'runtime binding history transition is not continuous',
-    );
-    const journal = history.original_journal;
-    requireState(
-      canonicalJsonDigest(journal) === receipt.journal_version.digest &&
-        journal.workspace_id === workspaceId &&
-        journal.work_id === candidate.binding.lifecycle_work_id &&
-        journal.attempt === receipt.attempt &&
-        journal.run_id === (journal.corrective_execution?.engine_run_id ?? original.execution.run_id),
-      'runtime binding history journal differs',
-    );
-
-    const selected = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)].find(
-      (item) => item.request.action_id === receipt.action_id,
-    );
-
-    if (
-      !(
-        selected &&
-        (receipt.request.synthesisCorrection ? selected.issue_id === null : selected.issue_id === receipt.issue_id)
-      )
-    )
-      throw new HostStateError('runtime binding history original issue differs');
-    requireState(
-      sameJson(
-        history.terminal_attempt_ids,
-        original.execution.assignment_attempts
-          .filter((attempt) => ['completed', 'no_effect'].includes(attempt.status))
-          .map((attempt) => attempt.attempt_id),
-      ) &&
-        original.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status)),
-      'runtime binding history contains unknown or unlisted attempts',
-    );
-
-    for (const id of history.terminal_attempt_ids) {
-      const old = original.execution.assignment_attempts.find((attempt) => attempt.attempt_id === id),
-        current = candidate.execution.assignment_attempts.find((attempt) => attempt.attempt_id === id);
-
-      if (!(old && current && sameJson(old, current)))
-        throw new HostStateError('runtime binding history terminal result changed');
-      bindings.set(id, original.binding);
-    }
-
-    expected = original.binding;
-  }
-
+  for (const record of records) expected = rewindStoredWorkRecord(replay, expected, record);
   const admissionHistory = { references: admissionReferences, artifacts: admissionArtifacts };
   const checked = checkedWork(value, bindings, admissionHistory);
   observeAdmissionHistory?.(admissionHistory);
