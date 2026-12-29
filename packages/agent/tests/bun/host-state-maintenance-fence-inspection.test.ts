@@ -30,6 +30,29 @@ import { expectRejection } from '../helpers/expect-rejection.ts';
 
 const suite = registerHostStateFixture();
 
+function observeFenceReads() {
+  const nativeQuery = suite.database.query.bind(suite.database);
+  let fenceReads = 0;
+
+  const observedQuery: typeof suite.database.query = (sql) => {
+    if (sql.includes(' FROM agent_host_maintenance WHERE workspace_id=?')) fenceReads++;
+
+    return nativeQuery(sql);
+  };
+
+  const query = spyOn(suite.database, 'query').mockImplementation(observedQuery);
+
+  const readOnce = <T>(operation: () => T): T => {
+    fenceReads = 0;
+    const result = operation();
+    expect(fenceReads).toBe(1);
+
+    return result;
+  };
+
+  return { query, readOnce };
+}
+
 describe('host-owned durable maintenance fence', () => {
   test('maintenance acquisition rejects asynchronous or boolean owner checks before fence effects', () => {
     suite.preserveRoot = 'case failed or timed out';
@@ -361,15 +384,28 @@ describe('host-owned durable maintenance fence', () => {
         () => ++rollbacks,
       );
 
-    expect(write(0)).toBe(1);
-    const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
-    expect(() => write(0)).toThrow(/working access blocked by maintenance fence/);
-    expect(effects).toBe(1);
-    expect(rollbacks).toBe(0);
-    await suite.store.releaseMaintenanceFence(receipt);
-    expect(() => write(0)).toThrow(/maintenance generation is stale/);
-    expect(effects).toBe(1);
-    expect(write(1)).toBe(2);
+    const { query, readOnce } = observeFenceReads();
+
+    try {
+      expect(readOnce(() => write(0))).toBe(1);
+      const receipt = suite.store.acquireMaintenanceFence(maintenanceBinding());
+      expect(() => write(0)).toThrow(/working access blocked by maintenance fence/);
+      expect(effects).toBe(1);
+      expect(rollbacks).toBe(0);
+      await suite.store.releaseMaintenanceFence(receipt);
+      expect(() => write(0)).toThrow(/maintenance generation is stale/);
+      expect(effects).toBe(1);
+      expect(readOnce(() => write(1))).toBe(2);
+      const admit = () => suite.store.recordAdmissionAttempt('after-maintenance', 1, { revision: 1 });
+
+      readOnce(admit);
+      readOnce(admit);
+      expect(() => suite.store.recordAdmissionAttempt('after-maintenance', 1, { revision: 2 })).toThrow(
+        'admission attempt retry differs',
+      );
+    } finally {
+      query.mockRestore();
+    }
   });
 
   test.each(['absent', 'released', 'held'] as const)(
@@ -408,24 +444,7 @@ describe('host-owned durable maintenance fence', () => {
       expect(suite.store.readReconciliationGate()).toBeNull();
       expect(suite.database.inTransaction).toBe(false);
 
-      const nativeQuery = suite.database.query.bind(suite.database);
-      let fenceReads = 0;
-
-      const observedQuery: typeof suite.database.query = (sql) => {
-        if (sql.includes(' FROM agent_host_maintenance WHERE workspace_id=?')) fenceReads++;
-
-        return nativeQuery(sql);
-      };
-
-      const query = spyOn(suite.database, 'query').mockImplementation(observedQuery);
-
-      const readOnce = <T>(operation: () => T): T => {
-        fenceReads = 0;
-        const result = operation();
-        expect(fenceReads).toBe(1);
-
-        return result;
-      };
+      const { query, readOnce } = observeFenceReads();
 
       try {
         if (receipt) {

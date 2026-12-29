@@ -9733,6 +9733,12 @@ export function initializeTaskSourceBindingWorkProjectionSchema(database: Databa
     .immediate();
 }
 
+const recoverableJournalModes: ReadonlySet<string | undefined> = new Set(['wal', 'delete', 'truncate', 'persist']);
+
+function maintenanceGenerationOf(fence: MaintenanceFence | null): number {
+  return fence?.generation ?? 0;
+}
+
 export class HostStateStore {
   readonly #database: Database;
   #storedWorkHistoryReadCache: StoredWorkHistoryReadCache | undefined;
@@ -9929,9 +9935,7 @@ export class HostStateStore {
     );
     requireState(!this.#database.inTransaction, 'nested admission attempt transaction forbidden');
     this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceAvailable();
-
-      const generation = this.#maintenanceGeneration(),
+      const generation = this.#assertMaintenanceAvailable(),
         requestDigest = canonicalJsonDigest(request);
 
       const prior = this.#database
@@ -10917,8 +10921,8 @@ export class HostStateStore {
     };
 
     return this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceAvailable();
-      this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration);
+      const observedGeneration = this.#assertMaintenanceAvailable();
+      this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration, observedGeneration);
 
       const before = this.#read(request.identity),
         ledger = before.ledger;
@@ -11945,10 +11949,7 @@ export class HostStateStore {
   #assertDatabaseSupport(): void {
     const mode = this.#database.query<{ journal_mode: string }, []>('PRAGMA journal_mode').get()?.journal_mode;
 
-    requireState(
-      mode === 'wal' || mode === 'delete' || mode === 'truncate' || mode === 'persist',
-      'recoverable database journal mode required',
-    );
+    requireState(recoverableJournalModes.has(mode), 'recoverable database journal mode required');
     requireState(
       Number(this.#database.query<{ synchronous: number }, []>('PRAGMA synchronous').get()?.synchronous) === 2,
       'FULL database synchronization required',
@@ -11990,10 +11991,10 @@ export class HostStateStore {
     const current = this.#readMaintenanceFence();
     requireState(current?.status !== 'held', 'working access blocked by maintenance fence');
 
-    return current?.generation ?? 0;
+    return maintenanceGenerationOf(current);
   }
   #maintenanceGeneration(): number {
-    return this.#readMaintenanceFence()?.generation ?? 0;
+    return maintenanceGenerationOf(this.#readMaintenanceFence());
   }
   #assertMaintenanceGeneration(expected: number | undefined, observedGeneration?: number): void {
     const value = expected === undefined ? 0 : expected;
@@ -12077,7 +12078,7 @@ export class HostStateStore {
 
     if (hasReceipt) this.#assertMaintenanceReceipt(receipt, current);
 
-    return current?.generation ?? 0;
+    return maintenanceGenerationOf(current);
   }
   #assertMaintenanceGateBinding(
     receipt: MaintenanceFenceReceipt | undefined,
@@ -12164,7 +12165,7 @@ export class HostStateStore {
         schema: 'MaintenanceFence/v1',
         workspace_id: this.#workspaceId,
         revision: (prior?.revision ?? 0) + 1,
-        generation: (prior?.generation ?? 0) + 1,
+        generation: maintenanceGenerationOf(prior) + 1,
         status: 'held',
         binding: input,
         token_digest: '0'.repeat(64),
@@ -12399,7 +12400,7 @@ export class HostStateStore {
         schema: 'MaintenanceFence/v1',
         workspace_id: this.#workspaceId,
         revision: (prior?.revision ?? 0) + 1,
-        generation: (prior?.generation ?? 0) + 1,
+        generation: maintenanceGenerationOf(prior) + 1,
         status: 'held',
         binding: input,
         token_digest: '0'.repeat(64),
@@ -12512,8 +12513,7 @@ export class HostStateStore {
 
     try {
       return this.#transactionWithProducerFence(() => {
-        this.#assertMaintenanceAvailable();
-        this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+        this.#assertMaintenanceGeneration(expectedMaintenanceGeneration, this.#assertMaintenanceAvailable());
         entered = true;
 
         try {
@@ -14317,7 +14317,7 @@ export class HostStateStore {
       return {
         work: state,
         workVersion: { revision: row.revision, digest: row.digest },
-        maintenanceGeneration: maintenance?.generation ?? 0,
+        maintenanceGeneration: maintenanceGenerationOf(maintenance),
       };
     });
     // The shared ledger and maintenance state are read once in the same SQLite snapshot.
@@ -18307,8 +18307,8 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested runtime-code rebind transaction forbidden');
 
     return this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceAvailable();
-      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
+      const observedGeneration = this.#assertMaintenanceAvailable();
+      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration, observedGeneration);
       const current = this.#read(input.identity);
       matchesExpected(current.workVersion, input.expectedWork);
       matchesExpected(current.ledgerVersion, input.expectedLedger);
@@ -24672,8 +24672,8 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested Source retirement forbidden');
 
     return this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceAvailable();
-      this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration);
+      const observedGeneration = this.#assertMaintenanceAvailable();
+      this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration, observedGeneration);
 
       const before = this.#read(request.identity),
         work = before.work,
