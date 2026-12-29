@@ -2390,6 +2390,13 @@ The Host commits the current binding and same-owner resource reacquisition in
 one immediate transaction under fresh Work, Ledger, Journal and maintenance CAS.
 It preserves the original attempt, contracts, request pointer and history.
 
+For a closed Source correction, the historical continuation uses the same
+operation ID for the Source transition and the forward operation. The verified
+old Source snapshot must match the original Work runtime digest. The new
+snapshot must match both the closed transition and the executing package.
+The released fence supplies the Host manifest bindings. This route requires
+an absent active selector. Ordinary forward updates still verify the selector.
+
 A captured known terminal synthesis returns a historical-terminal review action
 over its exact retained receipt and body. It does not reissue synthesis or invent
 an observation. A persisted unissued frontier may return its exact configured
