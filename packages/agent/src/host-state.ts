@@ -22242,6 +22242,13 @@ export class HostStateStore {
     throw new HostStateError('current corrective assignment authority unavailable');
   }
 
+  #assertWorkflowRetry(existing: AssignmentAttempt, input: WorkflowAttemptRequest): void {
+    requireState(existing.status === 'no_effect', 'attempt outcome requires reconciliation before replay');
+    requireState(
+      canonicalJsonDigest(existing.reconciliation!.retry_lease) === canonicalJsonDigest(input.lease),
+      'retry fence differs from authorization',
+    );
+  }
   #claimWorkflowAttemptInTransaction(
     input: WorkflowAttemptRequest,
     reserve?: (before: HostStateSnapshot, attempt: AssignmentAttempt) => WorkflowApprovalConsumptionRecord,
@@ -22300,11 +22307,7 @@ export class HostStateStore {
     );
 
     if (existing && sameGeneration) {
-      requireState(existing.status === 'no_effect', 'attempt outcome requires reconciliation before replay');
-      requireState(
-        canonicalJsonDigest(existing.reconciliation!.retry_lease) === canonicalJsonDigest(input.lease),
-        'retry fence differs from authorization',
-      );
+      this.#assertWorkflowRetry(existing, input);
     }
 
     if (existing && !sameGeneration)
@@ -22391,33 +22394,28 @@ export class HostStateStore {
       (entry) => entry.assignment_id === assignmentId,
     );
 
-    if (completed?.status === 'completed') {
-      requireState(completed.request_digest === requestDigest, 'attempt request changed');
+    const expectedWork = (): StateVersion => {
+      if (completed?.status === 'completed') {
+        requireState(completed.request_digest === requestDigest, 'attempt request changed');
+        requireState(
+          canonicalJsonDigest(completed.lease) === canonicalJsonDigest(lease),
+          'completed replay lease binding invalid',
+        );
+
+        return before.workVersion!;
+      }
+
       requireState(
-        canonicalJsonDigest(completed.lease) === canonicalJsonDigest(lease),
-        'completed replay lease binding invalid',
+        before.ledgerVersion!.revision === context.permit.lease.ledger_revision,
+        'assignment ledger revision is stale',
       );
 
-      return {
-        identity,
-        expectedWork: before.workVersion!,
-        expectedLedger: before.ledgerVersion!,
-        expectedMaintenanceGeneration: before.maintenanceGeneration,
-        stageId: invocation.stage.id,
-        assignmentIndex: invocation.assignmentIndex,
-        requestDigest,
-        lease,
-      };
-    }
-
-    requireState(
-      before.ledgerVersion!.revision === context.permit.lease.ledger_revision,
-      'assignment ledger revision is stale',
-    );
+      return { revision: context.permit.checkpoint_revision, digest: context.permit.checkpoint_digest };
+    };
 
     return {
       identity,
-      expectedWork: { revision: context.permit.checkpoint_revision, digest: context.permit.checkpoint_digest },
+      expectedWork: expectedWork(),
       expectedLedger: before.ledgerVersion!,
       expectedMaintenanceGeneration: before.maintenanceGeneration,
       stageId: invocation.stage.id,
@@ -22428,6 +22426,26 @@ export class HostStateStore {
   }
   claimWorkflowAssignment(invocation: TrustedWorkflowAssignment, requestDigest: string): WorkflowAttemptReceipt {
     return this.claimWorkflowAttempt(this.#workflowAttemptRequest(invocation, requestDigest));
+  }
+  #assertWorkflowApprovalReceipt(
+    receipt: EdictumWorkflowApprovalReceipt | null,
+    input: WorkflowAttemptRequest,
+    approvalRequest: WorkflowAttemptApprovalRequest,
+  ): asserts receipt is EdictumWorkflowApprovalReceipt {
+    requireState(receipt !== null, 'workflow approval denied');
+    const { evidence_digest: _evidenceDigest, ...unsigned } = receipt;
+    requireState(
+      receipt.schema === 'EdictumWorkflowApproval/v1' &&
+        receipt.stage_id === input.stageId &&
+        receipt.approver === this.#workflowApprovalPrincipal &&
+        receipt.tenant === input.identity.repository_id &&
+        input.identity.project_ids.includes(receipt.project) &&
+        receipt.operation_hash === approvalRequest.operation_hash &&
+        receipt.evidence_digest === computeEdictumWorkflowApprovalEvidenceDigest(unsigned) &&
+        timestamp(receipt.approved_at) <= Date.now() &&
+        timestamp(receipt.expires_at) > Date.now(),
+      'workflow approval receipt binding invalid',
+    );
   }
   async claimWorkflowAssignmentWithApproval(
     invocation: TrustedWorkflowAssignment,
@@ -22465,11 +22483,7 @@ export class HostStateStore {
 
     if (previous && previous.correction_generation === authority.generation) {
       requireState(previous.request_digest === requestDigest, 'attempt request changed');
-      requireState(previous.status === 'no_effect', 'attempt outcome requires reconciliation before replay');
-      requireState(
-        canonicalJsonDigest(previous.reconciliation!.retry_lease) === canonicalJsonDigest(input.lease),
-        'retry fence differs from authorization',
-      );
+      this.#assertWorkflowRetry(previous, input);
     }
 
     requireState(!!this.#verifyWorkflowApproval, 'trusted workflow approval verifier required');
@@ -22502,47 +22516,38 @@ export class HostStateStore {
     });
 
     const receipt = snapshot(await this.#verifyWorkflowApproval!(approvalRequest));
-    requireState(receipt !== null, 'workflow approval denied');
-    const { evidence_digest: _evidenceDigest, ...unsigned } = receipt!;
-    requireState(
-      receipt!.schema === 'EdictumWorkflowApproval/v1' &&
-        receipt!.stage_id === input.stageId &&
-        receipt!.approver === this.#workflowApprovalPrincipal &&
-        receipt!.tenant === input.identity.repository_id &&
-        input.identity.project_ids.includes(receipt!.project) &&
-        receipt!.operation_hash === approvalRequest.operation_hash &&
-        receipt!.evidence_digest === computeEdictumWorkflowApprovalEvidenceDigest(unsigned) &&
-        timestamp(receipt!.approved_at) <= Date.now() &&
-        timestamp(receipt!.expires_at) > Date.now(),
-      'workflow approval receipt binding invalid',
-    );
+    this.#assertWorkflowApprovalReceipt(receipt, input, approvalRequest);
 
     const binding: WorkflowApprovalBinding = {
-      stage_id: receipt!.stage_id,
-      approval_id: receipt!.approval_id,
-      operation_hash: receipt!.operation_hash,
-      tenant: receipt!.tenant,
-      project: receipt!.project,
+      stage_id: receipt.stage_id,
+      approval_id: receipt.approval_id,
+      operation_hash: receipt.operation_hash,
+      tenant: receipt.tenant,
+      project: receipt.project,
+    };
+
+    const assertCurrentApproval = (current: HostStateSnapshot, attempt: AssignmentAttempt): void => {
+      requireState(
+        attempt.attempt_id === approvalRequest.attempt_id &&
+          assignmentIdentity(
+            current.work!,
+            input.stageId,
+            input.assignmentIndex,
+            authority.generation,
+            authority.reference,
+          ) === approvalRequest.assignment_id &&
+          current.work!.binding.config_digest === approvalRequest.config_digest &&
+          current.work!.binding.workflow_id === approvalRequest.workflow_id &&
+          timestamp(receipt.expires_at) > Date.now(),
+        'workflow approval changed before attempt reservation',
+      );
     };
 
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#transactionWithProducerFence(() =>
       this.#claimWorkflowAttemptInTransaction(input, (current, attempt) => {
-        requireState(
-          attempt.attempt_id === approvalRequest.attempt_id &&
-            assignmentIdentity(
-              current.work!,
-              input.stageId,
-              input.assignmentIndex,
-              authority.generation,
-              authority.reference,
-            ) === approvalRequest.assignment_id &&
-            current.work!.binding.config_digest === approvalRequest.config_digest &&
-            current.work!.binding.workflow_id === approvalRequest.workflow_id &&
-            timestamp(receipt!.expires_at) > Date.now(),
-          'workflow approval changed before attempt reservation',
-        );
+        assertCurrentApproval(current, attempt);
         this.#assertReconciliationWritesAllowed();
 
         if (action === 'source.write' && authority.generation > 0) {
@@ -22561,7 +22566,7 @@ export class HostStateStore {
           fencing_token: randomUUID(),
           status: 'reserved',
           reserved_at: new Date().toISOString(),
-          approval_expires_at: receipt!.expires_at,
+          approval_expires_at: receipt.expires_at,
           attempt_id: attempt.attempt_id,
         };
 
@@ -22571,11 +22576,7 @@ export class HostStateStore {
       }),
     ).immediate();
   }
-  #storedWorkflowApproval(
-    authorization: WorkflowAttemptApprovalAuthorization,
-    status: 'reserved' | 'commit_unknown',
-    expectedAttemptStatus: 'started' | 'uncertain' = 'started',
-  ) {
+  #readApprovalAttempt(authorization: WorkflowAttemptApprovalAuthorization, status: 'reserved' | 'commit_unknown') {
     const token = authorization.approval;
     requireState(token !== null && token.status === status, 'workflow approval reservation receipt invalid');
     const before = this.#read(authorization.receipt.identity);
@@ -22585,6 +22586,14 @@ export class HostStateStore {
       (entry) => entry.attempt_id === authorization.receipt.attempt.attempt_id,
     );
 
+    return { token, before, attempt };
+  }
+  #assertPendingApprovalAttempt(
+    authorization: WorkflowAttemptApprovalAuthorization,
+    attempt: AssignmentAttempt | undefined,
+    status: 'reserved' | 'commit_unknown',
+    expectedAttemptStatus: 'started' | 'uncertain',
+  ): void {
     requireState(
       authorization.receipt.attempt.status === 'started' &&
         (expectedAttemptStatus === 'started' || status === 'commit_unknown') &&
@@ -22592,27 +22601,29 @@ export class HostStateStore {
         sameJson(attempt, { ...authorization.receipt.attempt, status: expectedAttemptStatus }),
       'workflow approval attempt binding invalid',
     );
-    const stored = this.#governanceRead(token!.store_id, 'approval', canonicalJsonDigest(token!.binding));
+  }
+  #storedWorkflowApproval(
+    authorization: WorkflowAttemptApprovalAuthorization,
+    status: 'reserved' | 'commit_unknown',
+    expectedAttemptStatus: 'started' | 'uncertain' = 'started',
+  ) {
+    const { token, before, attempt } = this.#readApprovalAttempt(authorization, status);
+
+    this.#assertPendingApprovalAttempt(authorization, attempt, status, expectedAttemptStatus);
+    const stored = this.#governanceRead(token.store_id, 'approval', canonicalJsonDigest(token.binding));
     requireState(
       stored !== null && canonicalJsonDigest(stored.record) === canonicalJsonDigest(token),
       'workflow approval fencing conflict',
     );
-    requireState(token!.attempt_id === authorization.receipt.attempt.attempt_id, 'workflow approval attempt mismatch');
+    requireState(token.attempt_id === authorization.receipt.attempt.attempt_id, 'workflow approval attempt mismatch');
 
-    return { before, stored: stored!, approval: token! };
+    return { before, stored, approval: token };
   }
   /** Approval read for an attempt already retained as completed by the trusted session completer. */
   #storedRetainedWorkflowApproval(
     authorization: WorkflowAttemptApprovalAuthorization,
   ): WorkflowApprovalConsumptionRecord {
-    const token = authorization.approval;
-    requireState(token !== null && token.status === 'commit_unknown', 'workflow approval reservation receipt invalid');
-    const before = this.#read(authorization.receipt.identity);
-    this.#assertMaintenanceGeneration(authorization.receipt.maintenanceGeneration);
-
-    const attempt = before.work?.execution.assignment_attempts.find(
-      (entry) => entry.attempt_id === authorization.receipt.attempt.attempt_id,
-    );
+    const { token, attempt } = this.#readApprovalAttempt(authorization, 'commit_unknown');
 
     requireState(
       attempt?.status === 'completed' &&
@@ -22632,6 +22643,20 @@ export class HostStateStore {
 
     return approval;
   }
+  #providerEntryTicket(before: HostStateSnapshot, token: WorkflowAttemptApprovalAuthorization): CoordinationTicket {
+    const lease = token.receipt.attempt.lease;
+    const ticket = before.ledger?.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
+    requireState(
+      before.work?.execution.status === 'active' &&
+        canonicalJsonDigest(before.work.lease) === canonicalJsonDigest(lease) &&
+        ticket?.expires_at !== null &&
+        ticket?.expires_at !== undefined &&
+        timestamp(ticket.expires_at) > Date.now(),
+      'workflow approval lease expired before provider entry',
+    );
+
+    return ticket;
+  }
   beginWorkflowAttemptEffect(
     authorization: WorkflowAttemptApprovalAuthorization,
   ): WorkflowAttemptApprovalAuthorization {
@@ -22649,16 +22674,7 @@ export class HostStateStore {
         canonicalJsonDigest(before.workVersion) === canonicalJsonDigest(token.receipt.workVersion),
         'workflow approval work version changed before provider entry',
       );
-      const lease = token.receipt.attempt.lease;
-      const ticket = before.ledger?.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
-      requireState(
-        before.work?.execution.status === 'active' &&
-          canonicalJsonDigest(before.work.lease) === canonicalJsonDigest(lease) &&
-          ticket?.expires_at !== null &&
-          ticket?.expires_at !== undefined &&
-          timestamp(ticket.expires_at) > Date.now(),
-        'workflow approval lease expired before provider entry',
-      );
+      const ticket = this.#providerEntryTicket(before, token);
 
       if (
         token.receipt.attempt.correction_generation > 0 &&
