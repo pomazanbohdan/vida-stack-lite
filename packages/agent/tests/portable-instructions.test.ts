@@ -9,6 +9,50 @@ import { isObjectValue, isStringValue } from '../src/contracts/predicate-primiti
 
 const bundleRoot = path.resolve(import.meta.dirname, '..');
 
+test('section discovery, isolation and invalid selectors after relocation', () => {
+  const { consumer, bundle } = fixtures.get('npm-package')!;
+
+  const run = (...args: string[]) =>
+    boundedSpawnSync(
+      spawnSync,
+      process.execPath,
+      [path.join(bundle, 'bin/vida-agent.ts'), 'instructions', '--path', 'agent-allocation', '--section', ...args],
+      {
+        cwd: consumer,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 5000,
+        budget: phaseBudget.child(5000, 250),
+        diagnostics: true,
+      },
+      'instruction section',
+    );
+
+  const list = run('list');
+  expect(list.status).toBe(0);
+  expect(JSON.parse(String(list.stdout))).toEqual({
+    schema: 'VidaAgentInstructionSection/v1',
+    instruction: 'agent-allocation',
+    sections: ['overview', 'configuration'],
+  });
+  const source = readFileSync(path.join(bundle, 'instructions/agent-allocation.md'), 'utf8');
+
+  for (const [index, slug] of ['overview', 'configuration'].entries()) {
+    const result = run(slug);
+    expect(result.status).toBe(0);
+    expect(JSON.parse(String(result.stdout))).toMatchObject({
+      section: slug,
+      content: source.split(/(?=^## Configuration)/m)[index]!.trim(),
+    });
+  }
+
+  for (const args of [[], ['missing'], ['../overview'], ['overview', '--section', 'configuration']]) {
+    const result = run(...args);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+  }
+});
+
 const required = [
   'development-lifecycle',
   'agent-allocation',

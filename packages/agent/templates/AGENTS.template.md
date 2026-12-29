@@ -11,9 +11,9 @@ project-specific-content: forbidden
 Read `./AGENT.sidecar.md` before planning, writing, delegating or creating work records.
 If unavailable, disclose the gap and stay read-only. Follow scoped `AGENTS.md` files.
 
-Before the relevant decision, run `vida-agent instructions --path NAME` and read
-only the applicable sections of the returned file. Missing guidance blocks only
-dependent actions.
+First run `vida-agent instructions --path NAME --section list`.
+Use needed slugs. Older CLI: omit --section list and read relevant sections.
+If missing, block dependent steps.
 
 - Changes, risk, recovery, delivery → `development-lifecycle`
 - Intent and acceptance → `requirement-routing`

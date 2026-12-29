@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { INITIALIZED_PROJECT_PATHS } from '../../packages/agent/src/config/project-paths.ts';
 import { checkDocumentation, headingAnchors } from '../../tooling/agent/check-documentation.ts';
 import { checkExamples } from '../../tooling/agent/documentation-examples.ts';
 import { auditDocumentation } from '../../tooling/agent/audit-documentation.ts';
@@ -55,6 +56,16 @@ test('duplicate paragraphs survive line wrapping and exclude the rendered templa
   expect(rules.failures[0]).toContain('other.md: duplicate of AGENTS.md');
 });
 
+test('CLI sections charge headings and UTF-8 bytes independently after CRLF normalization', () => {
+  const rules = instructionChecks(new Set(), new Map());
+  const file = 'packages/agent/instructions/example.md';
+  const body = 'і'.repeat(1533);
+  rules.check(file, '# Intro\r\ntext\r\n## A\r\n' + body + 'x\r\n## B\r\n' + body + 'xx');
+  expect(rules.counts.sections).toBe(3);
+  expect(rules.counts.maxSectionBytes).toBe(3073);
+  expect(rules.failures).toEqual([file + '#b: section budget 3073 > 3072 bytes']);
+});
+
 test('context ceilings count UTF-8 bytes per file without charging Windows line endings', () => {
   const rules = instructionChecks(new Set(), new Map([['AGENTS.md', 3]]));
   rules.check('AGENTS.md', 'і\r\n');
@@ -103,6 +114,36 @@ test('examples reject stale paths, scripts, CLI names and pins without executing
 
 const root = path.resolve('/repo');
 const a = path.join(root, 'a.md');
+
+function checkRootSidecar(source: string, sidecar: string) {
+  expect(/^project-sidecar: (.+)$/m.exec(source)?.[1]).toBe(sidecar);
+  const references = [...source.matchAll(/\x60([^\x60\r\n]*agent\.sidecar\.md)\x60/gi)];
+  expect(references.length).toBeGreaterThan(0);
+  for (const [, reference] of references) expect(reference?.replace(/^\.\//, '')).toBe(sidecar);
+}
+
+test('source bootstrap and initialized project use their own canonical paths', () => {
+  const read = (file: string) => readFileSync(path.resolve(import.meta.dir, '../..', file), 'utf8');
+  const config = Bun.YAML.parse(read('agent-runtime.config.v1.yaml')) as {
+    repository: { policy: string; sidecar: string };
+  };
+  const { policy, sidecar } = config.repository;
+  expect([policy, sidecar]).toEqual(['AGENTS.md', 'AGENT.sidecar.md']);
+  expect(read(sidecar).trim()).not.toBe('');
+  checkRootSidecar(read(policy), sidecar);
+  const spec = read('packages/agent/docs/system-specification.md');
+  for (const key of ['instructions', 'sidecar'] as const) {
+    expect(spec).toContain('`' + INITIALIZED_PROJECT_PATHS[key] + '`');
+  }
+});
+
+test('a valid initialized path cannot replace the source sidecar', () => {
+  const name = 'AGENT.sidecar.md';
+  const nested = INITIALIZED_PROJECT_PATHS.sidecar;
+  for (const [header, reference] of [[nested, name], [name, nested], [name, '.vida\\\\AGENT.sidecar.md']]) {
+    expect(() => checkRootSidecar('project-sidecar: ' + header + '\nRead `' + reference + '`', name)).toThrow();
+  }
+});
 
 test('root instructions match the rendered Agent template', () => {
   const read = (file: string) =>

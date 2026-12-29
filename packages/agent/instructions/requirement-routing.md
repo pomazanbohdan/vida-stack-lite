@@ -8,6 +8,8 @@ verifiable conditions and proof or unresolved gaps. The living specification
 owns accepted state. An approved work order bounds its delta. Before mutation
 the source plan binds sources, fingerprint, impact, scope, checks and recovery.
 
+## Evidence
+
 Decision, Code, Static and Runtime evidence retain separate attribution.
 Runtime requires attributable observed behavior. Defects need expected and actual results,
 reproduction, impact, evidence, cause or hypotheses, options, acceptance and gaps.

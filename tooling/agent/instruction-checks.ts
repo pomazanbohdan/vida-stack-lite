@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { instructionSections } from '../../packages/agent/bin/instruction-sections.ts';
 import { cliMetadataResult } from '../../packages/agent/bin/cli-metadata.ts';
 import { cliCommandNames, parseInitArguments } from '../../packages/agent/bin/cli-command-contracts.ts';
 import { markdownText } from './check-documentation.ts';
@@ -75,9 +76,18 @@ export function symbolIndex(root: string, files: readonly string[]) {
 
 export function instructionChecks(symbols: Set<string>, limits: Map<string, number>) {
   const owners = new Map<string, string>();
-  const counts = { invocations: 0, symbols: 0, paragraphs: 0, budgets: 0 };
+  const counts = { invocations: 0, symbols: 0, paragraphs: 0, budgets: 0, sections: 0, maxSectionBytes: 0 };
   const failures: string[] = [];
   function check(file: string, source: string) {
+    if (/^packages\/agent\/instructions\/[^/]+\.md$/.test(file)) {
+      const limit = 3072;
+      for (const [slug, content] of instructionSections(source)) {
+        const bytes = Buffer.byteLength(content);
+        counts.sections++;
+        counts.maxSectionBytes = Math.max(counts.maxSectionBytes, bytes);
+        if (bytes > limit) failures.push(file + '#' + slug + ': section budget ' + bytes + ' > ' + limit + ' bytes');
+      }
+    }
     if (file === 'AGENTS.md' || file.startsWith('.agents/skills/')) {
       counts.budgets++;
       const size = Buffer.byteLength(source.replaceAll('\r\n', '\n'));

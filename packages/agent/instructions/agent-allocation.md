@@ -9,6 +9,8 @@ Plan, correctness, security and evidence reviews use fresh history-isolated
 agents on sealed inputs. Reviewers cannot author the reviewed change.
 Implementation packets bind the current project verification contract and affected suites.
 
+## Configuration
+
 Project YAML owns roles, models, tools, operations, stages and write policy.
 Valid assignments must match configured role and operation, work, project, host
 checkpoint and trusted issued capability. Configuration drift blocks until rebind.

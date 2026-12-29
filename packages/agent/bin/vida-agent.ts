@@ -12,6 +12,7 @@ import {
   resolveCliCommand,
   type CliManifest,
 } from './cli-metadata.ts';
+import { instructionSections } from './instruction-sections.ts';
 import { cliCommandContracts } from './cli-command-contracts.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
@@ -158,11 +159,32 @@ function assertInstructionFile(directory: string, name: string, target: string) 
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('instruction must be a package-owned regular file');
 }
 
+function instructionSection(source: string, section: string) {
+  const sections = instructionSections(source);
+
+  if (section === 'list') return { sections: [...sections.keys()] };
+  const content = sections.get(section);
+
+  if (!content) throw new Error('unknown instruction section; use --section list');
+
+  return { section, content };
+}
+
 function instructionResult({ packageRoot, manifest }: ReturnType<typeof cliContext>, args: readonly string[]) {
-  const name = instructionName(args);
+  const section = args[3];
+  const selected = args.length === 4 && args[2] === '--section' && !!section;
+  const name = instructionName(selected ? args.slice(0, 2) : args);
   const directory = path.join(packageRoot, 'instructions');
   const target = path.join(directory, name + '.md');
   assertInstructionFile(directory, name, target);
+
+  if (selected) {
+    return {
+      schema: 'VidaAgentInstructionSection/v1',
+      instruction: name,
+      ...instructionSection(readFileSync(target, 'utf8'), section),
+    };
+  }
 
   return { schema: 'VidaAgentInstruction/v1', package: manifest.name, version: manifest.version, path: target };
 }

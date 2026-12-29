@@ -68,6 +68,8 @@ An unknown native outcome remains blocked until an observed terminal result,
 no-effect proof or explicit reconciliation exists. An interruption request
 alone is not proof of quiescence. Retry must not repeat a possible side effect.
 
+## Session ownership
+
 The orchestrating session alone invokes built-in collaboration spawn or follow-up,
 send, wait and interruption tools. Prepare or resume the same work, attempt,
 selection and scope; use the returned `state_version` compare-and-swap values
@@ -95,6 +97,8 @@ retry returns the persisted successor; changed intent conflicts. Status and
 continuation requests retain their request group. Ambiguity, reservations,
 issued/unknown source effects or stale versions deny ordinary absorption; an
 interruption request alone is not quiescence.
+
+## Read-only intake and file release
 
 Read-only intake owns no future implementation files. Its ordinary active
 ticket owns one real same-work execution resource, claim and lease expiry;
@@ -128,6 +132,8 @@ proof only. Live/unobserved/started/uncertain/unknown/foreign/mismatched effects
 stay fenced pending existing explicit terminal/quiescence reconciliation; agent
 done, expiry and old Code packets cannot substitute.
 
+## Reconciliation and continuation
+
 Use one reconciliation at report/intake/recovery/suspend/successor with exact
 retry/restart idempotency. The Source atomic report seam and historical cleanup
 now use `commitCompletedSourceReport` and `reconcileCompletedSourceOwnership`;
@@ -158,6 +164,8 @@ nor no-effect proof. Current source drift alone does not prevent relinquishing
 the old rights. A replacement or new writer needs fresh source and authority
 bindings, and a late old reply cannot advance the replacement generation.
 
+## Suspension and lease renewal
+
 Ordinary suspension requires a current exact-owner lease. An expired ticket and
 claim may be released only for active unsealed INTAKE preparation with a current
 bound unissued journal, no completed waves, observations, reservations, host
@@ -182,6 +190,8 @@ all archived and current writer results match. The Journal revision advances
 with the same payload. Ordinary resume advances the workflow using those reports.
 The executing package is explicitly rebound; no prior approval or observation is
 rewritten as new evidence. The system specification owns the detailed contract.
+
+## Partial work and forward correction
 
 Known terminal partial Source work uses the public stopped-source capture route:
 record the exact failed observation and unverified candidate, settle the matching
@@ -211,6 +221,8 @@ remains normalization pending; it does not accept canonical research or advance
 Mastra. Keep the overlay across partial-success recovery and reject ordinary
 normalization before effects. Obtain global HostState maintenance and publish
 the bundle only after exact owner release and current quiescence checks.
+
+## Inspection and independent evidence
 
 The public `--inspect true` launcher mode reads persisted work, pending native
 issues, and lease expiry without renewing a lease or issuing a tool. A paused
@@ -252,6 +264,8 @@ effects. This CLI invokes no external provider, Desktop/API, App Server, MCP,
 plugin or agent-host service. Runtime acceptance remains attributable to the
 user's testing of the delivered version.
 
+## Native delivery repair
+
 One strict current v1 schema and reader per active artifact. No transitional
 successors, version matrices, dual reads or archived input. Active changes
 require a shipped temporary bundle-owned repair covering affected files and
@@ -288,6 +302,9 @@ idempotent; unknown/inflight state denies effects. Interrupted restore keeps its
 fence/restoring state for exact-operation resume. Current helper and
 repository-only deployment adapter evidence is required before deployment; no
 migration CLI is implied. SQL/filesystem effects are not claimed atomic and old tasks are not migrated.
+
+## Research repair and fixture isolation
+
 Use the existing executing package root for research-repair validators,
 dependencies and schemas; consumer artifacts stay rooted in the explicit project.
 Do not use a copied consumer package or alias fallback. Optional missing journal
@@ -299,6 +316,8 @@ Source.
 Read dynamic version/readiness, qualification, installation and Runtime status
 from public release state and current work/operation evidence, not living
 instruction snapshots.
+
+## Source edits and runtime reconciliation
 
 An authorized in-scope source edit continues the same work attempt and
 invalidates only evidence bound to its prior bytes. Configuration, schema or
@@ -326,6 +345,8 @@ record `abandoned_no_effect`, `rollback_performed:false`. It restores no source,
 receipt, bundle or snapshot. Actual rollback is unsupported; forward resume is
 required after a configuration/receipt effect. These are cooperative local
 bindings, not physical exclusion or user Runtime acceptance.
+
+## Scope and cutover rollback
 
 The exact `AGENT.sidecar.md` and root YAML manifest pair may retire deployment
 ownership together while both local files remain. Other omissions are rejected.
@@ -378,6 +399,8 @@ invocation under its original bound model; never rewrite its configuration or
 report a different model retroactively. A configured model conflict requires
 the supported typed configuration/rebind route before a new dispatch.
 
+## Configuration drift and SDK inputs
+
 For delivered-configuration drift, preserve desired repository bytes, local
 accepted initialization and historical work bindings as distinct identities.
 Use the recovery-control boundary before ordinary execution admission; load
@@ -414,6 +437,8 @@ unblocking and installation prerequisites precede migration and new features.
 Overlapping writes have one owner. Independent research and reviews are bounded
 by responsibility. Source smoke cannot establish installed readiness.
 
+## Consumer recovery and emergency authority
+
 Ordinary consumer and host runtime Source work uses the configured VIDA runtime lifecycle. When
 that lifecycle is blocked, repair its cause locally as an architectural Source
 code change under the applicable authorization. Qualify and update the whole
@@ -448,6 +473,8 @@ operation before Source tool calls. Use the returned `SourceExecutionContext/v1`
 working directory for those calls. Keep configuration, intake and operational
 state in the canonical Host root. The projection does not grant Source rights;
 current ownership and policy checks still apply at the effect boundary.
+
+## Optimization and verification
 
 Optimization preserves authorization, CAS, recovery, failure states,
 reviews, security, data and numeric gates. Mechanical batching requires
@@ -484,7 +511,7 @@ or UNKNOWN effects and historical evidence. Reconcile uncertainty before retry.
 New dependent effects wait for the actual installed byte/version/PATH proof.
 This checkpoint does not grant user Runtime acceptance or registry publication.
 
-### Formation and installation policy
+## Formation and installation policy
 
 Development SDK compilation with `build-package.ts --test-inputs` emits only
 `CandidateSdkTestInputs/v1` with `purpose: development-tests`. Its Source version
@@ -509,6 +536,8 @@ An exact completed retry returns the existing artifact; it does not form another
 package with the same version. Serialize version selection through the existing
 release owner. Preserve historical operations and receipts. Installing an
 already selected artifact does not advance its version or require a new build.
+
+## CI evidence and release recovery
 
 Separately, complete canonical direct readback of the owned annotated tag, claim,
 non-draft release and exact assets consumes the published SemVer even if local
@@ -535,6 +564,8 @@ for that one-time recovery. It reads a bounded local consistency proposal and
 revalidates it under the existing owner lock before version preparation. The
 proposal grants no Source or Runtime rights. Normal `--prepare` uses the current
 operation and confirmed baseline; it does not discover historical requests.
+
+## Native qualification and publication
 
 This section is the single owner of this policy. Package qualification consists
 of actual successful formation provenance, declared Source and version, target
@@ -575,6 +606,8 @@ exact artifact integrity. It emits a distinct publication receipt and never
 claims that its still-running workflow completed. The existing completed-workflow
 observer retains its actual completed/success requirement for later closeout.
 
+## Windows pre-push and release assurance
+
 For native Windows development without symlink creation, the maintained pre-push
 profile checks pinned tools, full current typecheck/lint and its nonempty declared
 release/native tests under the existing HEAD/index/lock and terminal-evidence
@@ -609,6 +642,8 @@ separate maintained development tasks with existing budgets and targets; old GAP
 FAIL and UNKNOWN remain unchanged. This profile claims no global test coverage.
 Build-only formation and installation run no test suite.
 
+## Physical delivery and installation receipts
+
 Use four delivery steps: publish changed reviewed Source, issue one cached CI
 build, retrieve and qualify its exact artifact, then run the maintained installer.
 On every build or installation change, remove repeated work and duplicate
@@ -640,6 +675,8 @@ Project configuration, recovery and work-admission inspection are separate
 operations, started only when the current task needs them. They are not
 installation postchecks or reasons to reinstall a successfully updated asset.
 
+## Delivery checkpoints and timing
+
 After every successful whole-system runtime update, notify the configured
 TeamLead through the authorized coordination channel. Reuse the current delivery
 result. State the installed artifact/version, tasks and fixes delivered, actual
@@ -664,6 +701,8 @@ Record elapsed time separately for build, artifact acquisition and verification,
 installer execution and the required readiness check when those phases run.
 When the required checks pass within their hard bounds, record a missed
 performance target for follow-up and continue from the verified result.
+
+## CLI contracts and research
 
 Public CLI declarations, help and parity checks change together. Root and
 command help expose required values and valid combinations before initialization
@@ -692,6 +731,8 @@ unavailable evidence. Approved local contracts retain authority.
 Closure requires an affected-contour check of helpers, callers, analogous
 transitions, actual effects and cleanup. Findings identify confirmed analogues,
 limits, one responsible owner, corrected callers and a behavioral regression.
+
+## Defect handling and local checks
 
 Existing primitives and supported Bun or Web APIs are preferred after caller
 and official contract checks. Necessary compatibility adapters preserve
@@ -727,6 +768,8 @@ No repeated tests or reviews solely for those operations. Actual runner versions
 adapter, Source, installed evidence and acceptance remain distinct. Causal defects,
 Source rights, integrity, CAS and UNKNOWN controls remain binding.
 
+## Standing authorization and public delivery
+
 An explicit human standing instruction scoped to a Source repository may satisfy
 its Git commit/push permission requirement. Apply that repository's Sidecar
 exception and release order; do not transfer it to a consumer project or infer
@@ -759,6 +802,8 @@ partial or tampered resources without weakening native attestation, Cedar,
 fs-safe, ProjectContext, CAS, maintenance or Mastra/LibSQL. Use actual full-product
 native target checks, not a thin probe or assumed loader ABI.
 
+## Release recovery and manifest integrity
+
 Use the formation and installation policy above for the current delivery.
 An explicitly authorized first-baseline independent successor may take the
 pending pointer at the same version after the cooperative owner observes no
@@ -787,6 +832,8 @@ retained names and disabled ambient configuration need measured evidence for
 optimization claims. Prepared CI/release notes/publication scripts create no
 registry/GitHub publication authority or Runtime acceptance. Fresh final three
 reviews, reverse validation and CLEAR bind the changed final source and assets.
+
+## Controlled Source installation
 
 For controlled Source self-development, use the bundle-owned prepare/inspect/verify and
 controlled-execution seam with a qualified immutable current-candidate controller

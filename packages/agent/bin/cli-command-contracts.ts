@@ -252,8 +252,11 @@ export const cliCommandContracts = freezeCliDeclaration({
   },
   instructions: {
     purpose: 'Resolve a package-owned instruction file.',
-    syntax: 'vida-agent instructions --path NAME',
-    options: [{ name: '--path', arity: 1, type: 'instruction-name', required: true }],
+    syntax: 'vida-agent instructions --path NAME [--section list|SLUG]',
+    options: [
+      { name: '--path', arity: 1, type: 'instruction-name', required: true },
+      { name: '--section', arity: 1, type: 'section-slug' },
+    ],
     example: 'vida-agent instructions --path development-lifecycle',
   },
   version: {

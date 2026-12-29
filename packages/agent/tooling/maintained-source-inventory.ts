@@ -40,6 +40,7 @@ export const standaloneDiscoveryFiles = [
   'bin/clean-init.ts',
   'bin/cli-metadata.ts',
   'bin/cli-command-contracts.ts',
+  'bin/instruction-sections.ts',
   'bin/run-cli-options.ts',
   'bin/reconcile-cli-contracts.ts',
   'bin/cli-error-properties.ts',
