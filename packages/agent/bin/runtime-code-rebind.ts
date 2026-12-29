@@ -1679,6 +1679,77 @@ function buildDeliveredContinuationPlan(
   return { ...body, digest: canonicalJsonDigest(body) };
 }
 
+type ContinuationSession = ReturnType<typeof captureContinuationSession>;
+
+function readConfiguredContinuationIntake(
+  { root, nativeHandle }: ConfiguredFrontierPlanInput,
+  work: ContinuationSession['work'],
+) {
+  const access = requireSafeRepositoryAccess(root),
+    intakeRef = work.artifacts.find(
+      (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
+    );
+
+  requireRebind(intakeRef, 'original protected intake is missing');
+
+  const intakeFile = validatedJson(access, intakeRef.path, 'original protected intake'),
+    intake = parseRebindIntake(intakeFile.value);
+
+  requireRebind(
+    sha(intakeFile.bytes) === intakeRef.sha256 &&
+      intake.schema === 'VidaLocalSessionIntake/v1' &&
+      intake.native_session_handle === nativeHandle &&
+      canonicalJsonDigest(intake.work_item) === work.binding.work_item_digest,
+    'original intake bytes, task or native owner differ',
+  );
+
+  return { access, intake, intakeRef };
+}
+
+function requireConfiguredSourceAuthority(
+  { root, workId, attempt, nativeHandle, ownerNoCallPointer }: ConfiguredFrontierPlanInput,
+  work: ContinuationSession['work'],
+  intake: RebindIntake,
+) {
+  const sourceApproval = work.lifecycle.references.find(
+    (ref) =>
+      ref.kind === 'execution_approval' &&
+      ref.disposition === 'current' &&
+      ref.decision === 'approved' &&
+      ref.artifact_schema === 'LocalSourceWriteAuthorization/v1' &&
+      ref.path === intake.source_authorization_path,
+  );
+
+  requireRebind(sourceApproval, 'original accepted human Source instruction is unavailable');
+
+  const mismatch = 'original accepted human instruction, scope or owner binding differs';
+
+  const sourceAuthority = readLocalSourceWriteAuthorization(root, sourceApproval.path),
+    authority = sourceAuthority.authorization;
+
+  requireRebind(
+    sourceAuthority.sha256 === sourceApproval.sha256 &&
+      authority.work_id === workId &&
+      authority.attempt === attempt &&
+      authority.native_session_handle === nativeHandle,
+    mismatch,
+  );
+  requireRebind(
+    authority.scope_digest === work.binding.work_source_revision &&
+      authority.config_digest === work.binding.config_digest &&
+      authority.workflow_id === work.binding.workflow_id,
+    mismatch,
+  );
+  requireRebind(
+    authority.user_instruction_ref === sourceApproval.record_id &&
+      authority.user_instruction_ref === ownerNoCallPointer &&
+      sourceApproval.principal === 'local-session:' + canonicalJsonDigest(nativeHandle) &&
+      canonicalJsonDigest([...authority.implementation_paths].sort()) ===
+        canonicalJsonDigest([...work.binding.implementation_paths].sort()),
+    mismatch,
+  );
+}
+
 /** Plan a same-attempt unissued continuation from actual config and native endpoint evidence. */
 
 function planConfiguredFrontierContinuation(input: ConfiguredFrontierPlanInput): DeliveredContinuationPlan {
@@ -1716,53 +1787,8 @@ function planConfiguredFrontierContinuation(input: ConfiguredFrontierPlanInput):
     mismatch,
   );
 
-  const access = requireSafeRepositoryAccess(root),
-    intakeRef = work.artifacts.find(
-      (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
-    );
-
-  requireRebind(intakeRef, 'original protected intake is missing');
-
-  const intakeFile = validatedJson(access, intakeRef.path, 'original protected intake'),
-    intake = parseRebindIntake(intakeFile.value);
-
-  requireRebind(
-    sha(intakeFile.bytes) === intakeRef.sha256 &&
-      intake.schema === 'VidaLocalSessionIntake/v1' &&
-      intake.native_session_handle === nativeHandle &&
-      canonicalJsonDigest(intake.work_item) === work.binding.work_item_digest,
-    'original intake bytes, task or native owner differ',
-  );
-
-  const sourceApproval = work.lifecycle.references.find(
-    (ref) =>
-      ref.kind === 'execution_approval' &&
-      ref.disposition === 'current' &&
-      ref.decision === 'approved' &&
-      ref.artifact_schema === 'LocalSourceWriteAuthorization/v1' &&
-      ref.path === intake.source_authorization_path,
-  );
-
-  requireRebind(sourceApproval, 'original accepted human Source instruction is unavailable');
-
-  const sourceAuthority = readLocalSourceWriteAuthorization(root, sourceApproval.path),
-    authority = sourceAuthority.authorization;
-
-  requireRebind(
-    sourceAuthority.sha256 === sourceApproval.sha256 &&
-      authority.work_id === workId &&
-      authority.attempt === attempt &&
-      authority.native_session_handle === nativeHandle &&
-      authority.scope_digest === work.binding.work_source_revision &&
-      authority.config_digest === work.binding.config_digest &&
-      authority.workflow_id === work.binding.workflow_id &&
-      authority.user_instruction_ref === sourceApproval.record_id &&
-      authority.user_instruction_ref === ownerNoCallPointer &&
-      sourceApproval.principal === 'local-session:' + canonicalJsonDigest(nativeHandle) &&
-      canonicalJsonDigest([...authority.implementation_paths].sort()) ===
-        canonicalJsonDigest([...work.binding.implementation_paths].sort()),
-    'original accepted human instruction, scope or owner binding differs',
-  );
+  const { access, intake, intakeRef } = readConfiguredContinuationIntake(input, work);
+  requireConfiguredSourceAuthority(input, work, intake);
 
   const {
     edge,
@@ -1841,6 +1867,113 @@ function planConfiguredFrontierContinuation(input: ConfiguredFrontierPlanInput):
   return buildDeliveredContinuationPlan(input, runtimePaths, request);
 }
 
+function readContinuationCapture(
+  { attempt, actionId, issueId, nativeHandle, ownerNoCallPointer }: DeliveredContinuationPlanInput,
+  store: ContinuationSession['store'],
+  identity: WorkIdentity,
+) {
+  const capture = store.readHistoricalTerminalSynthesisCapture(identity, attempt, actionId);
+  requireRebind(
+    capture?.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
+      capture.issue_id === issueId &&
+      capture.request.native_session_handle === nativeHandle &&
+      capture.request.user_request_pointer === ownerNoCallPointer &&
+      capture.terminal_status === 'known_terminal_unaccepted' &&
+      capture.task_status === 'unfinished' &&
+      capture.accepted_result === false &&
+      capture.rights_granted === false &&
+      capture.runtime_acceptance === false,
+    'exact retained terminal body, owner or original request pointer is unavailable',
+  );
+
+  return capture;
+}
+
+function readHistoricalContinuationIntake(
+  { root, config, nativeHandle }: DeliveredContinuationPlanInput,
+  work: ContinuationSession['work'],
+) {
+  const sourceAccess = requireSafeRepositoryAccess(root),
+    intakeRef = work.artifacts.find(
+      (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
+    );
+
+  requireRebind(intakeRef, 'original local session intake is missing');
+
+  const intakeBytes = sourceAccess.readBytes(intakeRef.path, 'original local session intake'),
+    intake = parseRebindIntake(JSON.parse(intakeBytes.toString('utf8')));
+
+  requireRebind(
+    sha(intakeBytes) === intakeRef.sha256 &&
+      intake.schema === 'VidaLocalSessionIntake/v1' &&
+      intake.native_session_handle === nativeHandle &&
+      Array.isArray(intake.runtime_code_paths) &&
+      canonicalJsonDigest(intake.work_item) === work.binding.work_item_digest,
+    'original intake bytes or owner binding changed',
+  );
+  const runtimePaths = runtimePackageCodePaths(config.runtime.bundle);
+  requireRebind(
+    runtimePaths.length > 0 && canonicalJsonDigest(intake.runtime_code_paths) === canonicalJsonDigest(runtimePaths),
+    'original intake runtime inventory differs from the current canonical bundle',
+  );
+
+  return { sourceAccess, intake, runtimePaths };
+}
+
+function verifyHistoricalContinuationScope(
+  { root, config, forwardOperationId }: DeliveredContinuationPlanInput,
+  { work, sourceScope }: ContinuationSession,
+  sourceAccess: SafeRepositoryAccess,
+  targetDigest: string,
+  sourceTransition: ReturnType<typeof validateClosedConfigTransitionProof>,
+) {
+  const lineage = readHistoricalContinuationLineage(
+      root,
+      config,
+      forwardOperationId,
+      work.binding.runtime_code_digest,
+      targetDigest,
+      sourceTransition,
+    ),
+    allowedScopePaths = [...work.lifecycle.scope.allowed_paths].sort(),
+    currentSourceScope = snapshotDeclaredSources(sourceAccess, allowedScopePaths);
+
+  requireRebind(
+    allowedScopePaths.length > 0 &&
+      canonicalJsonDigest(currentSourceScope.entries.map((entry) => entry.path)) ===
+        canonicalJsonDigest(sourceScope.entries.map((entry) => entry.path)),
+    'current Source snapshot no longer covers the exact original Work scope',
+  );
+  const authorizedSourceChanges = compareScopedSourceSnapshots(sourceScope, currentSourceScope);
+  requireRebind(
+    canonicalJsonDigest(authorizedSourceChanges) ===
+      canonicalJsonDigest(lineage.sourceChanges.filter((change) => allowedScopePaths.includes(change.path))),
+    'current Work source changes differ from the exact accepted Source beforeimage transition',
+  );
+
+  return { lineage, currentSourceScope, authorizedSourceChanges };
+}
+
+function requireContinuationReviewStage(config: AgentRuntimeConfig, workflowId: string) {
+  const workflow = config.workflows[workflowId],
+    reviewStage = workflow?.stages.find((stage) => stage.id === 'validate_parallel'),
+    reviewAssignment = reviewStage?.assignments[0],
+    reviewProfile = reviewAssignment && config.agents.profiles[reviewAssignment.profile],
+    reviewTools = reviewProfile && config.agents.tool_policies[reviewProfile.tools_policy];
+
+  requireRebind(
+    reviewStage?.kind === 'validate' &&
+      reviewStage.mode === 'parallel' &&
+      reviewAssignment?.role === 'correctness-validator' &&
+      reviewProfile?.mutation_scope === 'none' &&
+      reviewProfile.tools_policy === 'read_only' &&
+      reviewTools?.source_write === false,
+    'current configured first review is not the read-only Core correctness validator',
+  );
+
+  return reviewStage;
+}
+
 async function planDeliveredWorkContinuation(
   input: DeliveredContinuationPlanInput,
 ): Promise<DeliveredContinuationPlan> {
@@ -1867,10 +2000,8 @@ async function planDeliveredWorkContinuation(
 
   const mismatch = 'original unfinished owner or journal no longer matches the continuation basis';
 
-  const { project, identity, store, versions, work, journal, sourceScope } = captureContinuationSession(
-    input,
-    mismatch,
-  );
+  const session = captureContinuationSession(input, mismatch);
+  const { project, identity, store, versions, work, journal } = session;
 
   requireRebind(
     work.execution.phase === 'awaiting_followup' &&
@@ -1879,47 +2010,13 @@ async function planDeliveredWorkContinuation(
     mismatch,
   );
 
-  const capture = store.readHistoricalTerminalSynthesisCapture(identity, attempt, actionId);
-  requireRebind(
-    capture?.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
-      capture.issue_id === issueId &&
-      capture.request.native_session_handle === nativeHandle &&
-      capture.request.user_request_pointer === ownerNoCallPointer &&
-      capture.terminal_status === 'known_terminal_unaccepted' &&
-      capture.task_status === 'unfinished' &&
-      capture.accepted_result === false &&
-      capture.rights_granted === false &&
-      capture.runtime_acceptance === false,
-    'exact retained terminal body, owner or original request pointer is unavailable',
-  );
+  const capture = readContinuationCapture(input, store, identity);
 
   const sourceTransition = validateClosedConfigTransitionProof(
     await readClosedSourceConfigTransition(root, config, sourceTransitionId, store),
   );
 
-  const sourceAccess = requireSafeRepositoryAccess(root),
-    intakeRef = work.artifacts.find(
-      (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
-    );
-
-  requireRebind(intakeRef, 'original local session intake is missing');
-
-  const intakeBytes = sourceAccess.readBytes(intakeRef.path, 'original local session intake'),
-    intake = parseRebindIntake(JSON.parse(intakeBytes.toString('utf8')));
-
-  requireRebind(
-    sha(intakeBytes) === intakeRef.sha256 &&
-      intake.schema === 'VidaLocalSessionIntake/v1' &&
-      intake.native_session_handle === nativeHandle &&
-      Array.isArray(intake.runtime_code_paths) &&
-      canonicalJsonDigest(intake.work_item) === work.binding.work_item_digest,
-    'original intake bytes or owner binding changed',
-  );
-  const runtimePaths = runtimePackageCodePaths(config.runtime.bundle);
-  requireRebind(
-    runtimePaths.length > 0 && canonicalJsonDigest(intake.runtime_code_paths) === canonicalJsonDigest(runtimePaths),
-    'original intake runtime inventory differs from the current canonical bundle',
-  );
+  const { sourceAccess, intake, runtimePaths } = readHistoricalContinuationIntake(input, work);
 
   const targetRuntimeCode = snapshotRuntimePackageSources(runtimePackageAccess(), config.runtime.bundle, runtimePaths),
     targetConfigDigest = runtimeConfigDigest(config);
@@ -1930,29 +2027,14 @@ async function planDeliveredWorkContinuation(
     'current installed configuration or runtime bytes differ from the accepted Source transition',
   );
 
-  const lineage = readHistoricalContinuationLineage(
-      root,
-      config,
-      forwardOperationId,
-      work.binding.runtime_code_digest,
-      targetRuntimeCode.digest,
-      sourceTransition,
-    ),
-    allowedScopePaths = [...work.lifecycle.scope.allowed_paths].sort(),
-    currentSourceScope = snapshotDeclaredSources(sourceAccess, allowedScopePaths);
+  const { lineage, currentSourceScope, authorizedSourceChanges } = verifyHistoricalContinuationScope(
+    input,
+    session,
+    sourceAccess,
+    targetRuntimeCode.digest,
+    sourceTransition,
+  );
 
-  requireRebind(
-    allowedScopePaths.length > 0 &&
-      canonicalJsonDigest(currentSourceScope.entries.map((entry) => entry.path)) ===
-        canonicalJsonDigest(sourceScope.entries.map((entry) => entry.path)),
-    'current Source snapshot no longer covers the exact original Work scope',
-  );
-  const authorizedSourceChanges = compareScopedSourceSnapshots(sourceScope, currentSourceScope);
-  requireRebind(
-    canonicalJsonDigest(authorizedSourceChanges) ===
-      canonicalJsonDigest(lineage.sourceChanges.filter((change) => allowedScopePaths.includes(change.path))),
-    'current Work source changes differ from the exact accepted Source beforeimage transition',
-  );
   const selection = parseWorkItemSelection(intake.work_item, work.binding.team_id);
   requireRebind(
     project.project_ids.includes(intake.work_item.project_id) &&
@@ -1960,21 +2042,7 @@ async function planDeliveredWorkContinuation(
     'current config no longer selects the original Work workflow and project',
   );
 
-  const workflow = config.workflows[work.binding.workflow_id],
-    reviewStage = workflow?.stages.find((stage) => stage.id === 'validate_parallel'),
-    reviewAssignment = reviewStage?.assignments[0],
-    reviewProfile = reviewAssignment && config.agents.profiles[reviewAssignment.profile],
-    reviewTools = reviewProfile && config.agents.tool_policies[reviewProfile.tools_policy];
-
-  requireRebind(
-    reviewStage?.kind === 'validate' &&
-      reviewStage.mode === 'parallel' &&
-      reviewAssignment?.role === 'correctness-validator' &&
-      reviewProfile?.mutation_scope === 'none' &&
-      reviewProfile.tools_policy === 'read_only' &&
-      reviewTools?.source_write === false,
-    'current configured first review is not the read-only Core correctness validator',
-  );
+  const reviewStage = requireContinuationReviewStage(config, work.binding.workflow_id);
 
   const compiled = compileDevelopmentWorkflow(config, selection.team, work.binding.workflow_id, selection.risk_flags),
     reviewWaveIndex = compiled.waves.findIndex((wave) => wave.some((stage) => stage.id === reviewStage.id));

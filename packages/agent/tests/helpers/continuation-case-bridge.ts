@@ -7,7 +7,7 @@ import {
 import { expect, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { CoordinationLedger, ContractReference, StateVersion, WorkState } from '../../src/host-state.ts';
 import { retryPendingWorkspaceDatabaseCloses } from '../../src/config/workspace-database-raw.js';
@@ -914,6 +914,38 @@ export const continuationPlannerInputs = async (basis: string) => {
   expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
 
   if (basis === 'delivered-config-continuation') {
+    const directory = path.join(fixture.root, '.agent/work/transition-check');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path.join(directory, 'runtime-config-delivery-operation.v1.json'), '{}', { flag: 'wx' });
+
+    const captured = [
+      ...args,
+      '--mode',
+      'plan',
+      '--action-id',
+      f.capture.action_id,
+      '--issue-id',
+      f.capture.issue_id,
+      '--forward-operation-id',
+      'transition-check',
+      '--native-handle',
+      f.threadId,
+      '--owner-no-call-ref',
+    ];
+
+    await expectRejection(
+      runRuntimeCodeRebind([...captured, 'WORK.md#different-owner']),
+      'exact retained terminal body, owner or original request pointer is unavailable',
+    );
+    await expectRejection(
+      runRuntimeCodeRebind([...captured, 'WORK.md#accepted-request']),
+      'frozen operation invalid or foreign',
+    );
+    expect(
+      existsSync(path.join(fixture.root, '.agent/work/continuation-check/delivered-work-continuation-plan.v1.json')),
+    ).toBe(false);
+    expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
+
     const request = continuationRequestFor(f);
     const result = await f.store.continueDeliveredWork(request);
     expect(result.status).toBe('continued');
