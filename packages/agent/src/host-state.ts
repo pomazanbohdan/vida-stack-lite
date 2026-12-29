@@ -4535,6 +4535,16 @@ function matchesHistoricalTaskOwner(binding: TaskSourceBinding, input: Historica
   );
 }
 
+type TaskSourceVerificationInput = {
+  readonly request: TaskSourceBindingRequest;
+  readonly identity: WorkIdentity;
+  readonly verifyCurrent: (context: {
+    readonly work: WorkState;
+    readonly ledger: CoordinationLedger;
+    readonly journal: MastraSessionLedgerState;
+  }) => { readonly source_authorization_sha256: string; readonly source_scope_digest: string };
+};
+
 type TaskSourceOperation = {
   readonly row: TaskSourceOperationRow;
   readonly request: TaskSourceBindingRequest;
@@ -5123,13 +5133,14 @@ function decodeHostOwnedSqlPayloadRow(
   return { ...row, payload: decoded.payload, value: decoded.value };
 }
 
-function decodeHostOwnedSqlPayloadRowOrNull(
+function decodeTaskSourceOperationRowOrNull(
   database: Database,
   input: unknown,
   expected: readonly string[],
-  table: string,
 ): (Record<string, unknown> & { readonly value: unknown }) | null {
-  return input === null ? null : decodeHostOwnedSqlPayloadRow(database, input, expected, table);
+  return input === null
+    ? null
+    : decodeHostOwnedSqlPayloadRow(database, input, expected, 'agent_host_task_source_binding_operation');
 }
 
 function decodeTaskSourceActionRow(database: Database, input: unknown): TaskSourceActionRow {
@@ -14703,23 +14714,14 @@ export class HostStateStore {
     ).immediate();
   }
 
-  /** Persist preparation metadata only after the current Host owner and CAS are verified. */
-  prepareTaskSourceBindingOperation(input: {
-    readonly request: TaskSourceBindingRequest;
-    readonly identity: WorkIdentity;
-    readonly verifyCurrent: (context: {
-      readonly work: WorkState;
-      readonly ledger: CoordinationLedger;
-      readonly journal: MastraSessionLedgerState;
-    }) => { readonly source_authorization_sha256: string; readonly source_scope_digest: string };
-  }): Readonly<Record<string, CanonicalJsonValue>> {
+  #taskSourceVerificationInput(input: TaskSourceVerificationInput, message: string) {
     requireState(
       input !== null &&
         isObjectValue(input) &&
         Object.keys(input).sort().join(',') === 'identity,request,verifyCurrent' &&
         isFunctionValue(input.verifyCurrent) &&
         input.verifyCurrent.constructor.name !== 'AsyncFunction',
-      'task source preparation input invalid',
+      message,
     );
 
     const request = validateTaskSourceBindingRequest(input.request),
@@ -14732,29 +14734,51 @@ export class HostStateStore {
       'task source request identity differs from the Host identity',
     );
 
-    const readJournal = (
-      work: WorkState,
-    ): {
-      attempt: number;
-      version: StateVersion;
-      state: MastraSessionLedgerState;
-    } => {
-      const row = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id);
+    return { request, identity };
+  }
+  #checkTaskSourceJournal(
+    state: MastraSessionLedgerState,
+    identity: WorkIdentity,
+    row: NonNullable<ReturnType<typeof readLatestWorkspaceMastraSqlRow>>,
+    message: string,
+  ): void {
+    requireState(
+      state.schema === 'MastraSessionLedger/v1' &&
+        state.workspace_id === this.#workspaceId &&
+        state.work_id === identity.work_id &&
+        state.attempt === row.attempt &&
+        canonicalJsonDigest(state) === row.digest,
+      message,
+    );
+  }
+  #readTaskSourceJournal(work: WorkState, identity: WorkIdentity, phase: 'preparation' | 'inspection') {
+    const row = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id);
 
-      if (!row) throw new HostStateError('task source preparation requires the current Host journal');
-      const state = parseMastraSessionLedgerState(row.value);
-      validateWorkSessionBinding(work, state, this.#repositoryRoot);
-      requireState(
-        state.schema === 'MastraSessionLedger/v1' &&
-          state.workspace_id === this.#workspaceId &&
-          state.work_id === identity.work_id &&
-          state.attempt === row.attempt &&
-          canonicalJsonDigest(state) === row.digest,
-        'task source preparation journal integrity differs',
-      );
+    if (!row) throw new HostStateError(`task source ${phase} requires the current Host journal`);
+    const state = parseMastraSessionLedgerState(row.value);
+    validateWorkSessionBinding(work, state, this.#repositoryRoot);
+    this.#checkTaskSourceJournal(state, identity, row, `task source ${phase} journal integrity differs`);
 
-      return snapshot({ attempt: row.attempt, version: { revision: row.revision, digest: row.digest }, state });
-    };
+    return snapshot({ attempt: row.attempt, version: { revision: row.revision, digest: row.digest }, state });
+  }
+  #assertTaskSourceAuthority(
+    checked: ReturnType<TaskSourceVerificationInput['verifyCurrent']>,
+    work: WorkState,
+    message: string,
+  ): void {
+    requireState(
+      checked !== null &&
+        isObjectValue(checked) &&
+        Object.keys(checked).sort().join(',') === 'source_authorization_sha256,source_scope_digest' &&
+        hashPattern.test(checked.source_authorization_sha256) &&
+        checked.source_scope_digest === work.binding.work_source_revision,
+      message,
+    );
+  }
+
+  /** Persist preparation metadata only after the current Host owner and CAS are verified. */
+  prepareTaskSourceBindingOperation(input: TaskSourceVerificationInput): Readonly<Record<string, CanonicalJsonValue>> {
+    const { request, identity } = this.#taskSourceVerificationInput(input, 'task source preparation input invalid');
 
     const tableExists = (): boolean =>
       Boolean(
@@ -14799,7 +14823,10 @@ export class HostStateStore {
       return { operation, state_version: { revision: row.revision, digest: row.digest } };
     };
 
-    const checkOwnerAndAuthority = (before: HostStateSnapshot, journal: ReturnType<typeof readJournal>) => {
+    const checkOwnerAndAuthority = (
+      before: HostStateSnapshot,
+      journal: { readonly state: MastraSessionLedgerState; readonly attempt: number; readonly version: StateVersion },
+    ) => {
       const work = before.work,
         ledger = before.ledger;
 
@@ -14814,14 +14841,7 @@ export class HostStateStore {
         journal: journal.state,
       });
 
-      requireState(
-        checked !== null &&
-          isObjectValue(checked) &&
-          Object.keys(checked).sort().join(',') === 'source_authorization_sha256,source_scope_digest' &&
-          hashPattern.test(checked.source_authorization_sha256) &&
-          checked.source_scope_digest === work.binding.work_source_revision,
-        'task source preparation authorization is invalid',
-      );
+      this.#assertTaskSourceAuthority(checked, work, 'task source preparation authorization is invalid');
 
       return checked;
     };
@@ -14846,7 +14866,7 @@ export class HostStateStore {
 
       if (!before.work) throw new HostStateError('task source preparation Host work is missing');
 
-      const journal = readJournal(before.work),
+      const journal = this.#readTaskSourceJournal(before.work, identity, 'preparation'),
         authority = checkOwnerAndAuthority(before, journal),
         stored = readRecord(request.operation_id),
         requestDigest = canonicalJsonDigest(request);
@@ -14915,33 +14935,8 @@ export class HostStateStore {
   }
 
   /** Read a prepared task source operation without creating its lazy operation table. */
-  inspectTaskSourceBindingOperation(input: {
-    readonly request: TaskSourceBindingRequest;
-    readonly identity: WorkIdentity;
-    readonly verifyCurrent: (context: {
-      readonly work: WorkState;
-      readonly ledger: CoordinationLedger;
-      readonly journal: MastraSessionLedgerState;
-    }) => { readonly source_authorization_sha256: string; readonly source_scope_digest: string };
-  }): Readonly<Record<string, CanonicalJsonValue>> {
-    requireState(
-      input !== null &&
-        isObjectValue(input) &&
-        Object.keys(input).sort().join(',') === 'identity,request,verifyCurrent' &&
-        isFunctionValue(input.verifyCurrent) &&
-        input.verifyCurrent.constructor.name !== 'AsyncFunction',
-      'task source inspection input invalid',
-    );
-
-    const request = validateTaskSourceBindingRequest(input.request),
-      identity = snapshot(input.identity);
-
-    requireState(
-      request.work_id === identity.work_id &&
-        request.repository_id === identity.repository_id &&
-        sameJson(request.project_ids, identity.project_ids),
-      'task source request identity differs from the Host identity',
-    );
+  inspectTaskSourceBindingOperation(input: TaskSourceVerificationInput): Readonly<Record<string, CanonicalJsonValue>> {
+    const { request, identity } = this.#taskSourceVerificationInput(input, 'task source inspection input invalid');
     requireState(!this.#database.inTransaction, 'nested task source operation inspection forbidden');
 
     return this.#database
@@ -14950,65 +14945,55 @@ export class HostStateStore {
         const before = this.#read(identity);
 
         if (!before.work) throw new HostStateError('task source inspection Host work is missing');
-        const journalRow = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id);
+        const journal = this.#readTaskSourceJournal(before.work, identity, 'inspection');
 
-        if (!journalRow) throw new HostStateError('task source inspection requires the current Host journal');
-        const journalState = parseMastraSessionLedgerState(journalRow.value);
-        validateWorkSessionBinding(before.work, journalState, this.#repositoryRoot);
-        requireState(
-          journalState.schema === 'MastraSessionLedger/v1' &&
-            journalState.workspace_id === this.#workspaceId &&
-            journalState.work_id === identity.work_id &&
-            journalState.attempt === journalRow.attempt &&
-            canonicalJsonDigest(journalState) === journalRow.digest,
-          'task source inspection journal integrity differs',
-        );
+        const work = before.work;
 
-        const journal = snapshot({
-          attempt: journalRow.attempt,
-          version: { revision: journalRow.revision, digest: journalRow.digest },
-          state: journalState,
-        });
+        const requireOwner = () => {
+          const ledger = before.ledger;
+          requireState(
+            !!(
+              ledger &&
+              before.workVersion &&
+              before.ledgerVersion &&
+              work.execution.status === 'active' &&
+              work.lease &&
+              work.lease.thread_id === request.thread_id &&
+              journal.attempt === request.attempt &&
+              work.binding.lifecycle_work_id === request.work_id &&
+              work.binding.repository_id === request.repository_id &&
+              sameJson(work.binding.project_ids, request.project_ids)
+            ),
+            'task source inspection has no matching active Host owner',
+          );
 
-        const work = before.work,
-          ledger = before.ledger;
+          return { ledger, lease: work.lease };
+        };
 
-        if (
-          !(
-            ledger &&
-            before.workVersion &&
-            before.ledgerVersion &&
-            work.execution.status === 'active' &&
-            work.lease &&
-            work.lease.thread_id === request.thread_id &&
-            journal.attempt === request.attempt &&
-            work.binding.lifecycle_work_id === request.work_id &&
-            work.binding.repository_id === request.repository_id &&
-            sameJson(work.binding.project_ids, request.project_ids)
-          )
-        )
-          throw new HostStateError('task source inspection has no matching active Host owner');
+        const { ledger, lease } = requireOwner();
 
-        const ticket = ledger.tickets.find((entry) => entry.ticket_id === work.lease!.ticket_id),
-          claims = ledger.claims.filter(
-            (entry) => entry.ticket_id === work.lease!.ticket_id && entry.status === 'active',
-          ),
+        const ticket = ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
+          claims = ledger.claims.filter((entry) => entry.ticket_id === lease.ticket_id && entry.status === 'active'),
           journalScope = validateTaskSourceJournalScope(journal.state.source_scope);
 
         assertTaskSourceJournalScopeWithinWork(journalScope, work);
-        requireState(
+
+        const liveTicket = (): boolean =>
           ticket?.status === 'active' &&
-            ticket.work_id === identity.work_id &&
-            ticket.thread_id === request.thread_id &&
-            ticket.generation === work.lease.generation &&
-            ticket.repository_id === identity.repository_id &&
-            sameCoordinationStrings(ticket.project_ids, identity.project_ids) &&
-            ticket.expires_at !== null &&
-            timestamp(ticket.expires_at) > Date.now() &&
+          ticket.work_id === identity.work_id &&
+          ticket.thread_id === request.thread_id &&
+          ticket.generation === lease.generation &&
+          ticket.repository_id === identity.repository_id &&
+          sameCoordinationStrings(ticket.project_ids, identity.project_ids) &&
+          ticket.expires_at !== null &&
+          timestamp(ticket.expires_at) > Date.now();
+
+        requireState(
+          liveTicket() &&
             claims.length === 1 &&
-            claims[0]!.ticket_id === work.lease.ticket_id &&
+            claims[0]!.ticket_id === lease.ticket_id &&
             claims[0]!.thread_id === request.thread_id &&
-            claims[0]!.generation === work.lease.generation &&
+            claims[0]!.generation === lease.generation &&
             timestamp(claims[0]!.lease_expires_at) > Date.now() &&
             journalScope.digest.length === 64,
           'task source inspection owner, lease or current scope differs',
@@ -15020,14 +15005,7 @@ export class HostStateStore {
           journal: journal.state,
         });
 
-        requireState(
-          authority !== null &&
-            isObjectValue(authority) &&
-            Object.keys(authority).sort().join(',') === 'source_authorization_sha256,source_scope_digest' &&
-            hashPattern.test(authority.source_authorization_sha256) &&
-            authority.source_scope_digest === work.binding.work_source_revision,
-          'task source inspection authorization is invalid',
-        );
+        this.#assertTaskSourceAuthority(authority, work, 'task source inspection authorization is invalid');
 
         const table = this.#database
           .query(
@@ -15035,8 +15013,8 @@ export class HostStateStore {
           )
           .get();
 
-        if (!table)
-          return snapshot({
+        const notFound = () =>
+          snapshot({
             schema: 'TaskSourceBindingOperationResult/v1',
             status: 'not_found' as const,
             operation_id: request.operation_id,
@@ -15044,6 +15022,8 @@ export class HostStateStore {
             operation: null,
             state_version: null,
           });
+
+        if (!table) return notFound();
 
         const operationInput = queryWorkspaceRowUnknown(
           this.#database,
@@ -15053,15 +15033,7 @@ export class HostStateStore {
           [this.#workspaceId, request.operation_id],
         );
 
-        if (operationInput === null)
-          return snapshot({
-            schema: 'TaskSourceBindingOperationResult/v1',
-            status: 'not_found' as const,
-            operation_id: request.operation_id,
-            request_id: request.request_id,
-            operation: null,
-            state_version: null,
-          });
+        if (operationInput === null) return notFound();
 
         const row = decodeHostOwnedSqlPayloadRow(
           this.#database,
@@ -15098,62 +15070,63 @@ export class HostStateStore {
       .deferred();
   }
 
-  /** Recovery observation is read-only and never returns an issued argv for replay. */
-  inspectTaskSourceBindingAction(input: {
-    readonly request: TaskSourceBindingRequest;
-    readonly identity: WorkIdentity;
-    readonly verifyCurrent: Parameters<HostStateStore['inspectTaskSourceBindingOperation']>[0]['verifyCurrent'];
-  }): Readonly<Record<string, CanonicalJsonValue>> {
-    const prepared = this.inspectTaskSourceBindingOperation(input);
-
-    if (prepared.status === 'not_found')
-      return snapshot({
-        schema: 'TaskSourceBindingActionResult/v1',
-        status: 'not_found',
-        operation_id: input.request.operation_id,
-        request_id: input.request.request_id,
-        action: null,
-        state_version: null,
-        command_argv: null,
-      });
-
-    const table = this.#database
-      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_action'")
-      .get();
-
-    if (!table)
-      return snapshot({
-        schema: 'TaskSourceBindingActionResult/v1',
-        status: 'prepared',
-        operation_id: input.request.operation_id,
-        request_id: input.request.request_id,
-        action: null,
-        state_version: null,
-        command_argv: null,
-      });
-
+  #hasTaskSourceActionTable(): boolean {
+    return Boolean(
+      this.#database
+        .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_action'")
+        .get(),
+    );
+  }
+  #readTaskSourceActionRow(operationId: string) {
     const actionInput = queryWorkspaceRowUnknown(
       this.#database,
       'SELECT operation_id,request_id,revision,digest,' +
         boundedWorkspacePayloadProjection +
         ' FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?',
-      [this.#workspaceId, input.request.operation_id],
+      [this.#workspaceId, operationId],
     );
 
-    const actionRowValue = decodeHostOwnedSqlPayloadRowOrNull(
+    if (actionInput === null) return null;
+
+    return decodeTaskSourceActionRow(this.#database, actionInput);
+  }
+  #requireTaskSourceOperationRow(operationId: string, missing: string) {
+    const operationInput = queryWorkspaceRowUnknown(
       this.#database,
-      actionInput,
-      ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
-      'agent_host_task_source_binding_action',
+      'SELECT operation_id,revision,digest,request_id,request_digest,' +
+        boundedWorkspacePayloadProjection +
+        ' FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
+      [this.#workspaceId, operationId],
     );
 
-    if (actionRowValue) assertTaskSourceActionRow(actionRowValue);
-    const actionRow = actionRowValue;
+    const operationRowValue = decodeTaskSourceOperationRowOrNull(this.#database, operationInput, [
+      'operation_id',
+      'revision',
+      'digest',
+      'request_id',
+      'request_digest',
+      'payload',
+      'raw_payload_bytes',
+    ]);
 
-    if (!actionRow)
-      return snapshot({
+    if (!operationRowValue) throw new HostStateError(missing);
+    assertTaskSourceOperationPayloadForPair(operationRowValue, taskSourceActionPairDiagnostics.preparation);
+
+    return operationRowValue;
+  }
+
+  /** Recovery observation is read-only and never returns an issued argv for replay. */
+  inspectTaskSourceBindingAction(input: {
+    readonly request: TaskSourceBindingRequest;
+    readonly identity: WorkIdentity;
+    readonly verifyCurrent: TaskSourceVerificationInput['verifyCurrent'];
+  }): Readonly<Record<string, CanonicalJsonValue>> {
+    const prepared = this.inspectTaskSourceBindingOperation(input);
+
+    const empty = (status: 'prepared' | 'not_found') =>
+      snapshot({
         schema: 'TaskSourceBindingActionResult/v1',
-        status: 'prepared',
+        status,
         operation_id: input.request.operation_id,
         request_id: input.request.request_id,
         action: null,
@@ -15161,26 +15134,17 @@ export class HostStateStore {
         command_argv: null,
       });
 
-    const operationInput = queryWorkspaceRowUnknown(
-      this.#database,
-      'SELECT operation_id,revision,digest,request_id,request_digest,' +
-        boundedWorkspacePayloadProjection +
-        ' FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
-      [this.#workspaceId, input.request.operation_id],
+    if (prepared.status === 'not_found') return empty('not_found');
+
+    if (!this.#hasTaskSourceActionTable()) return empty('prepared');
+    const actionRow = this.#readTaskSourceActionRow(input.request.operation_id);
+
+    if (!actionRow) return empty('prepared');
+
+    const operationRow = this.#requireTaskSourceOperationRow(
+      input.request.operation_id,
+      'task source recovery action has no prepared operation',
     );
-
-    const operationRowValue = decodeHostOwnedSqlPayloadRowOrNull(
-      this.#database,
-      operationInput,
-      ['operation_id', 'revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
-      'agent_host_task_source_binding_operation',
-    );
-
-    if (operationRowValue)
-      assertTaskSourceOperationPayloadForPair(operationRowValue, taskSourceActionPairDiagnostics.preparation);
-    const operationRow = operationRowValue;
-
-    if (!operationRow) throw new HostStateError('task source recovery action has no prepared operation');
 
     const pair = validateTaskSourceActionPair(operationRow, actionRow, taskSourceActionPairDiagnostics, input.request),
       action = pair.action;
@@ -15705,45 +15669,16 @@ export class HostStateStore {
   }): Promise<Readonly<Record<string, unknown>>> {
     const { request, identity, repositoryRoot } = this.#taskSourceIssueInput(input);
 
-    const tableExists = (): boolean =>
-      Boolean(
-        this.#database
-          .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_action'")
-          .get(),
-      );
-
     const readAction = (operationId: string) => {
-      const actionInput = queryWorkspaceRowUnknown(
-        this.#database,
-        'SELECT operation_id,request_id,revision,digest,' +
-          boundedWorkspacePayloadProjection +
-          ' FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?',
-        [this.#workspaceId, operationId],
+      const actionRow = this.#readTaskSourceActionRow(operationId);
+
+      if (!actionRow) return null;
+
+      const operationRow = this.#requireTaskSourceOperationRow(
+        operationId,
+        'task source action has no prepared operation',
       );
 
-      if (actionInput === null) return null;
-      const actionRow = decodeTaskSourceActionRow(this.#database, actionInput);
-
-      const operationInput = queryWorkspaceRowUnknown(
-        this.#database,
-        'SELECT operation_id,revision,digest,request_id,request_digest,' +
-          boundedWorkspacePayloadProjection +
-          ' FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
-        [this.#workspaceId, operationId],
-      );
-
-      const operationRowValue = decodeHostOwnedSqlPayloadRowOrNull(
-        this.#database,
-        operationInput,
-        ['operation_id', 'revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
-        'agent_host_task_source_binding_operation',
-      );
-
-      if (operationRowValue)
-        assertTaskSourceOperationPayloadForPair(operationRowValue, taskSourceActionPairDiagnostics.preparation);
-      const operationRow = operationRowValue;
-
-      if (!operationRow) throw new HostStateError('task source action has no prepared operation');
       const pair = validateTaskSourceActionPair(operationRow, actionRow, taskSourceActionPairDiagnostics);
 
       return {
@@ -15768,22 +15703,26 @@ export class HostStateStore {
         command_argv: argv,
       });
 
+    const assertRetry = (action: NonNullable<ReturnType<typeof readAction>>) => {
+      const row = action.operationRow;
+      const prepared = action.operation;
+      requireState(
+        prepared.request_id === request.request_id &&
+          sameJson(prepared.request, request) &&
+          action.action.operation_digest === row.digest,
+        'task source action retry changed its prepared request',
+      );
+    };
+
     const existing = this.#database
       .transaction(() => {
         this.#assertMaintenanceAvailable();
 
-        if (!tableExists()) return null;
+        if (!this.#hasTaskSourceActionTable()) return null;
         const action = readAction(request.operation_id);
 
         if (!action) return null;
-        const row = action.operationRow;
-        const prepared = action.operation;
-        requireState(
-          prepared.request_id === request.request_id &&
-            sameJson(prepared.request, request) &&
-            action.action.operation_digest === row.digest,
-          'task source action retry changed its prepared request',
-        );
+        assertRetry(action);
 
         return action;
       })
@@ -15828,12 +15767,14 @@ export class HostStateStore {
         [this.#workspaceId, request.operation_id],
       );
 
-      const rowValue = decodeHostOwnedSqlPayloadRowOrNull(
-        this.#database,
-        rowInput,
-        ['revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
-        'agent_host_task_source_binding_operation',
-      );
+      const rowValue = decodeTaskSourceOperationRowOrNull(this.#database, rowInput, [
+        'revision',
+        'digest',
+        'request_id',
+        'request_digest',
+        'payload',
+        'raw_payload_bytes',
+      ]);
 
       if (rowValue) assertTaskSourcePreparedOperationRowColumns(rowValue);
       const row = rowValue;
@@ -16026,7 +15967,7 @@ export class HostStateStore {
     };
 
     const checkPreviousActions = () => {
-      const previousActions = tableExists()
+      const previousActions = this.#hasTaskSourceActionTable()
         ? this.#database
             .query<{ operation_id: string }, [string, string]>(
               'SELECT operation_id FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id<>?',
@@ -16209,42 +16150,14 @@ export class HostStateStore {
   }
 
   #taskSourceReportPair(request: TaskSourceBindingRequest, report: TaskSourceBindingReport) {
-    const actionInput = queryWorkspaceRowUnknown(
-      this.#database,
-      'SELECT operation_id,request_id,revision,digest,' +
-        boundedWorkspacePayloadProjection +
-        ' FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?',
-      [this.#workspaceId, request.operation_id],
+    const actionRow = this.#readTaskSourceActionRow(request.operation_id);
+
+    if (!actionRow) throw new HostStateError('task source report has no issued Host action');
+
+    const operationRowValue = this.#requireTaskSourceOperationRow(
+      request.operation_id,
+      'task source report has no prepared operation',
     );
-
-    const actionRowValue = decodeHostOwnedSqlPayloadRowOrNull(
-      this.#database,
-      actionInput,
-      ['operation_id', 'request_id', 'revision', 'digest', 'payload', 'raw_payload_bytes'],
-      'agent_host_task_source_binding_action',
-    );
-
-    if (!actionRowValue) throw new HostStateError('task source report has no issued Host action');
-    assertTaskSourceActionRow(actionRowValue);
-    const actionRow = actionRowValue;
-
-    const operationInput = queryWorkspaceRowUnknown(
-      this.#database,
-      'SELECT operation_id,revision,digest,request_id,request_digest,' +
-        boundedWorkspacePayloadProjection +
-        ' FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?',
-      [this.#workspaceId, request.operation_id],
-    );
-
-    const operationRowValue = decodeHostOwnedSqlPayloadRowOrNull(
-      this.#database,
-      operationInput,
-      ['operation_id', 'revision', 'digest', 'request_id', 'request_digest', 'payload', 'raw_payload_bytes'],
-      'agent_host_task_source_binding_operation',
-    );
-
-    if (!operationRowValue) throw new HostStateError('task source report has no prepared operation');
-    assertTaskSourceOperationPayloadForPair(operationRowValue, taskSourceActionPairDiagnostics.preparation);
 
     const { action } = validateTaskSourceActionPair(
       operationRowValue,
