@@ -891,6 +891,23 @@ recoveryCases.push([
       /interrupt before ACK/,
     );
     assert.equal(existsSync(path.join(moved.root, folder + '/retarget/custody/publication.tgz')), false);
+    const phasePath = folder + '/retarget/state.json';
+    const custody = obj(moved.root, phasePath);
+    const { digest: _custodyDigest, ...reservation } = custody;
+    rmSync(path.join(moved.root, phasePath));
+    await expectUnchangedRepair(moved, /missing phase after effects/);
+
+    for (const [phase, reason] of [
+      ['planning', /planning phase effects UNKNOWN/],
+      ['release', /mixed repair phase UNKNOWN/],
+      ['complete', /complete postcondition changed/],
+    ] as const) {
+      const body = { ...reservation, phase };
+      write(moved.root, phasePath, { ...body, digest: sha(json(body)) });
+      await expectUnchangedRepair(moved, reason);
+    }
+
+    write(moved.root, phasePath, custody);
     write(moved.root, folder + '/release.json', retargetPlan(moved.root).release_after);
     await expectUnchangedRepair(moved, /mixed repair phase UNKNOWN/);
 

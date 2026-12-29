@@ -337,6 +337,7 @@ test('completed handoff yields a frozen receipt and changed archive is held read
     const thirdBefore: unknown = beforeEntries[2];
 
     if (!isPlainRecord(thirdBefore)) throw new Error('Retarget plan fixture has no third before entry');
+    const originalPointer = thirdBefore.sha256;
     thirdBefore.sha256 = digest('false original release pointer');
     const resealedPlan = reseal(plan);
     const stateValue: unknown = JSON.parse(stateBytes.toString('utf8'));
@@ -350,7 +351,37 @@ test('completed handoff yields a frozen receipt and changed archive is held read
     write(value.root, statePath, releaseJSON(reseal(state)));
     const tampered = snapshot(value.root);
     await assert.rejects(verifyCompletedReleaseRetargetHandoff(value.input), /previous release custody differs/);
+    await assert.rejects(applyReleaseRetarget(value.input), /previous release custody differs/);
     assert.deepEqual(snapshot(value.root), tampered);
+    thirdBefore.sha256 = originalPointer;
+    const entries = plan.custody;
+
+    if (!Array.isArray(entries)) throw new Error('Retarget custody missing');
+
+    const receipt: unknown = entries.find(
+      (entry: CanonicalJsonValue) => isPlainRecord(entry) && entry.path === archive,
+    );
+
+    if (!isPlainRecord(receipt)) throw new Error('Original archive receipt missing');
+    const decoy = '.tmp/other-archive.tgz';
+    write(value.root, decoy, value.oldBytes);
+    receipt.path = decoy;
+    const sealPath = folder + '/retarget/custody/seal.json';
+    const sealBytes = readFileSync(path.join(value.root, sealPath));
+    const redirected = reseal(plan);
+    state.plan_digest = redirected.digest;
+    write(value.root, planPath, releaseJSON(redirected));
+    write(value.root, statePath, releaseJSON(reseal(state)));
+    write(
+      value.root,
+      sealPath,
+      releaseJSON(reseal({ schema: 'VidaReleaseRetargetCustody/v1', operation_id: operation, entries })),
+    );
+    const redirectedBefore = snapshot(value.root, [...tracked, sealPath, decoy]);
+    await assert.rejects(verifyCompletedReleaseRetargetHandoff(value.input), /previous archive receipt differs/);
+    await assert.rejects(applyReleaseRetarget(value.input), /previous archive receipt differs/);
+    assert.deepEqual(snapshot(value.root, [...tracked, sealPath, decoy]), redirectedBefore);
+    write(value.root, sealPath, sealBytes);
     write(value.root, planPath, planBytes);
     write(value.root, statePath, stateBytes);
 
