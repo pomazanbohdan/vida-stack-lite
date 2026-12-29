@@ -210,10 +210,14 @@ async function checkClockFailures() {
   });
 
   const invalidEnd = await timed((options) => invokeTimed('readConfig', () => 'ok', options), {
-    clock: clock(0n, new Error('clock')),
+    clock: clock(5n, new Error('clock')),
   });
 
-  expect(eventAt(invalidEnd.events).clock_error).toBe('CLOCK_READ_FAILED');
+  expect(eventAt(invalidEnd.events)).toMatchObject({
+    clock_error: 'CLOCK_READ_FAILED',
+    elapsed_ns: '0',
+    within_budget: false,
+  });
 }
 
 async function checkTimingSafeguards() {
@@ -236,28 +240,27 @@ async function checkTimingSafeguards() {
 
   expect(eventAt(huge.events).elapsed_ms).toBe(Number.MAX_VALUE);
 
-  const hostile = new Proxy(
-    {},
-    {
-      getOwnPropertyDescriptor: () => {
-        throw new Error('hostile descriptor');
-      },
-    },
-  );
+  const unreadable = (...blocked: string[]) =>
+    new Proxy(
+      { code: 'revision', message: 'approval' },
+      {
+        getOwnPropertyDescriptor(target, key) {
+          if (blocked.includes(String(key))) throw new Error('unreadable metadata');
 
-  for (const failure of [hostile, 'plain failure']) {
-    expect(
-      await rejectionReason(
-        invokeTimed(
-          'readConfig',
-          () => {
-            throw failure;
-          },
-          { clock: clock(0n, 1n) },
-        ),
-      ),
-    ).toBe(failure);
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+      },
+    );
+
+  const inherited = {};
+  Object.setPrototypeOf(inherited, { message: 'authorization denied' });
+
+  for (const failure of [unreadable('code', 'message'), inherited, 'plain failure', null, undefined]) {
+    expect(eventAt(await rejectedWrite(failure)).error_code).toBe('UNEXPECTED_ERROR');
   }
+
+  expect(eventAt(await rejectedWrite(unreadable('message'))).error_code).toBe('CAS_FAILURE');
+  expect(eventAt(await rejectedWrite(unreadable('code'))).error_code).toBe('DENIED');
 
   const defaultClock = defaultRuntimeClock();
   expect(defaultClock).toBe(defaultRuntimeClock());

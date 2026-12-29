@@ -1,4 +1,4 @@
-import { isBigIntValue, isFunctionValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
+import { isBigIntValue, isStringValue } from './contracts/predicate-primitives.js';
 
 export const RUNTIME_TIMING_THRESHOLD_MS = 2_000;
 
@@ -85,23 +85,24 @@ function classificationText(value: string): string {
   return value.slice(0, 256).toLowerCase();
 }
 
-function ownErrorText(error: unknown, property: 'message' | 'code'): string {
-  if (error === null || (!isObjectValue(error) && !isFunctionValue(error))) return '';
-  const descriptor = Object.getOwnPropertyDescriptor(error, property);
+function ownErrorText(error: unknown, property: 'message' | 'code'): string | undefined {
+  const descriptor = Object.getOwnPropertyDescriptor(error ?? {}, property);
 
-  if (!descriptor || !Object.hasOwn(descriptor, 'value')) return '';
-
+  if (!descriptor || !Object.hasOwn(descriptor, 'value')) return undefined;
   const value: unknown = descriptor.value;
 
-  return isStringValue(value) ? classificationText(value) : '';
+  return isStringValue(value) ? classificationText(value) : undefined;
 }
 
-async function safeStringProperty(error: unknown, property: 'message' | 'code'): Promise<string> {
+function ignoreObservationFailure(): undefined {
+  // Missing error metadata and failed sinks must never replace the action's result.
+  return undefined;
+}
+
+async function safeStringProperty(error: unknown, property: 'message' | 'code'): Promise<string | undefined> {
   const read = () => ownErrorText(error, property);
 
-  return Promise.resolve()
-    .then(read)
-    .catch(() => '');
+  return Promise.resolve().then(read).catch(ignoreObservationFailure);
 }
 
 async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
@@ -110,7 +111,7 @@ async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
     : safeStringProperty(error, 'message'));
 
   const code = await safeStringProperty(error, 'code');
-  const details = `${code} ${message}`;
+  const details = [code, message].join(' ');
 
   const rules: readonly [RuntimeErrorCode, readonly string[]][] = [
     ['DENIED', ['denied', 'authorization', 'approval']],
@@ -134,9 +135,7 @@ function elapsedMilliseconds(elapsedNs: bigint): number {
 function emit(sink: RuntimeTimingSink, event: RuntimeTimingEvent): void {
   void Promise.resolve()
     .then(() => sink.record(event))
-    .catch(() => {
-      /* timing emission is observational; a failing sink must not fail the operation being timed */ return undefined;
-    });
+    .catch(ignoreObservationFailure);
 }
 
 function timingInterval(started: ClockReading, ended: ClockReading, thresholdMs: number, optimizationReason: string) {
