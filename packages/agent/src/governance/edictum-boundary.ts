@@ -94,7 +94,21 @@ function plainRecordOrEmpty(value: unknown): Record<string, CanonicalJsonValue> 
   return canonical as Record<string, CanonicalJsonValue>;
 }
 
-const reservationTerminalStatusSet = new Set<string>(['commit_unknown', 'applied', 'aborted']);
+const approvalStatuses = new Set(['reserved', 'commit_unknown', 'applied', 'aborted']);
+
+const reservedApprovalKeys = [
+  'schema',
+  'store_id',
+  'store_generation',
+  'binding',
+  'fencing_token',
+  'status',
+  'reserved_at',
+  'approval_expires_at',
+  'attempt_id',
+];
+
+const terminalApprovalKeys = [...reservedApprovalKeys, 'terminal_at'];
 
 function hasDescriptorValue(descriptor: PropertyDescriptor | undefined): descriptor is PropertyDescriptor {
   return descriptor !== undefined && 'value' in descriptor;
@@ -910,32 +924,7 @@ function readWorkflowApprovalMarker(
 
     const record = plainRecordOrEmpty(parsed);
 
-    const expectedKeys = pick(
-      record.status === 'reserved',
-      [
-        'schema',
-        'store_id',
-        'store_generation',
-        'binding',
-        'fencing_token',
-        'status',
-        'reserved_at',
-        'approval_expires_at',
-        'attempt_id',
-      ],
-      [
-        'schema',
-        'store_id',
-        'store_generation',
-        'binding',
-        'fencing_token',
-        'status',
-        'reserved_at',
-        'approval_expires_at',
-        'attempt_id',
-        'terminal_at',
-      ],
-    );
+    const expectedKeys = pick(record.status === 'reserved', reservedApprovalKeys, terminalApprovalKeys);
 
     requireCondition(
       all(
@@ -944,7 +933,7 @@ function readWorkflowApprovalMarker(
         validWorkflowApprovalBinding(record.binding),
         Boolean(record.fencing_token),
         Boolean(record.store_generation),
-        reservationTerminalStatusSet.has(stringValue(record.status)) || record.status === 'reserved',
+        approvalStatuses.has(stringValue(record.status)),
         hasExactOwnKeys(record, expectedKeys),
         WORKFLOW_STORE_ID_PATTERN.test(stringValue(record.store_id)),
         RESERVATION_FENCING_TOKEN.test(stringValue(record.store_generation)),
@@ -1582,6 +1571,17 @@ function reservationStorageIsTrusted(store: OperationReservationStore): boolean 
   );
 }
 
+function terminalReservation(
+  current: OperationReservation,
+  status: OperationReservationStatus,
+  step: 1 | 2,
+  resultDigest: string | undefined,
+): OperationReservation {
+  const terminal = { ...current, status, terminal_revision: current.revision + step };
+
+  return isStringValue(resultDigest) ? { ...terminal, result_digest: resultDigest } : terminal;
+}
+
 /** @internal Test-only in-memory issuer; never re-export from the package root. */
 export function createTestOperationReservationStore(
   repositoryRoot: string,
@@ -1636,15 +1636,8 @@ export function createTestOperationReservationStore(
       'test reservation fencing or revision mismatch',
     );
 
-    const terminal: OperationReservation = {
-      ...current!,
-      status,
-      terminal_revision: current!.revision + 1,
-    };
-
-    const withResult = isStringValue(resultDigest) ? { ...terminal, result_digest: resultDigest } : terminal;
-
-    records.set(reservation.operation_key, Object.freeze(withResult));
+    const terminal = terminalReservation(current!, status, 1, resultDigest);
+    records.set(reservation.operation_key, Object.freeze(terminal));
   };
 
   const store: OperationReservationStore = Object.freeze({
@@ -1844,16 +1837,9 @@ async function writeReservationTransition(
   const { root: reservationRoot, file } = location;
   const recovery = all(current.status === 'commit_unknown', status === 'applied');
 
-  const terminal = {
-    ...current,
-    status,
-    terminal_revision: current.revision + pick(recovery, 2, 1),
-  };
-
-  const withResult = resultDigest ? { ...terminal, result_digest: resultDigest } : terminal;
-
+  const terminal = terminalReservation(current, status, pick(recovery, 2, 1), resultDigest);
   const marker = pick(recovery, `${file}.final`, `${file}.terminal`);
-  await ResultAsync.fromPromise(writeExclusiveJson(reservationRoot, marker, withResult), (error) => error).match(
+  await ResultAsync.fromPromise(writeExclusiveJson(reservationRoot, marker, terminal), (error) => error).match(
     () => undefined,
     (error) => {
       requireCondition(hasErrorCode(error), 'durable reservation terminal write failed');

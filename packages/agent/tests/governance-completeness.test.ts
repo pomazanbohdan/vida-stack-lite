@@ -231,7 +231,17 @@ describe('governed write completeness', () => {
       await store.markCommitStarted(first);
       expect(await store.inspect(fixture.operationHash)).toMatchObject({ status: 'commit_unknown' });
       await store.complete(first);
-      expect(await store.inspect(fixture.operationHash)).toMatchObject({ status: 'applied' });
+      const applied = await store.inspect(fixture.operationHash);
+      expect(applied).toMatchObject({ status: 'applied', terminal_revision: first.revision + 1 });
+      expect(applied).not.toHaveProperty('result_digest');
+      expect(Object.isFrozen(applied)).toBe(true);
+
+      const empty = evidence();
+      const reservation = await store.reserve(empty.operationHash, empty.request);
+
+      if (reservation === null) throw new Error('empty result reservation was not created');
+      await store.complete(reservation, '');
+      expect(await store.inspect(empty.operationHash)).toMatchObject({ status: 'applied', result_digest: '' });
 
       const secondFixture = evidence();
       const second = await store.reserve(secondFixture.operationHash, secondFixture.request);

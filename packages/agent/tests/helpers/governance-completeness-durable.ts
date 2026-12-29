@@ -100,6 +100,7 @@ async function transitions(store: OperationReservationStore, temporaryRoot: stri
   await store.complete(first, 'a'.repeat(64));
   expect(await store.inspect(firstFixture.operationHash)).toMatchObject({
     status: 'applied',
+    terminal_revision: first.revision + 2,
     result_digest: 'a'.repeat(64),
   });
   await Promise.resolve(expect(store.abort(first)).rejects.toThrow(/abort|transition/));
