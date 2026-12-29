@@ -57,7 +57,10 @@ test('replaceAtomicAsync replaces on a matching hash and denies on a mismatch', 
   withRepository(async (access, root) => {
     await access.writeExclusiveAsync('state.json', 'initial', 'state');
 
-    await access.replaceAtomicAsync('state.json', sha256('initial'), 'replaced', 'state-replace');
+    const multiChunk = 'a'.repeat(64 * 1024) + 'b';
+    await access.replaceAtomicAsync('state.json', sha256('initial'), multiChunk, 'state-grow');
+    expect(readFileSync(path.join(root, 'state.json'), 'utf8')).toBe(multiChunk);
+    await access.replaceAtomicAsync('state.json', sha256(multiChunk), 'replaced', 'state-replace');
     expect(readFileSync(path.join(root, 'state.json'), 'utf8')).toBe('replaced');
 
     await expect(access.replaceAtomicAsync('state.json', sha256('stale'), 'again', 'state-stale')).rejects.toThrow();

@@ -2938,38 +2938,87 @@ async function releaseExclusiveLockAsync(parentFd: number, name: string, fd: num
   );
 }
 
+class BoundedRead {
+  readonly #chunks: Buffer[] = [];
+  readonly #limit: number;
+  readonly #label: string;
+  readonly #positional: boolean;
+  #buffer: Buffer;
+  #total = 0;
+  #used = 0;
+
+  constructor(
+    label: string,
+    limit = maxRepositoryReadBytes,
+    positional = false,
+    initialSize = boundedReadChunkBytes - 1,
+  ) {
+    this.#label = label;
+    this.#limit = limit;
+    this.#positional = positional;
+    // The hint only sizes the first buffer. Read to EOF, probing one byte beyond the limit.
+    this.#buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit + 1, Math.max(1, initialSize + 1)));
+  }
+
+  get #position(): number | null {
+    return this.#positional ? this.#total : null;
+  }
+
+  #append(bytesRead: number): boolean {
+    this.#total += bytesRead;
+    this.#used += bytesRead;
+    reject(
+      exceedsBoundedByteBudget(this.#total, this.#limit),
+      this.#label + ' exceeds the bounded repository read size',
+    );
+
+    if (bytesRead === 0) return false;
+
+    if (this.#used === this.#buffer.length) {
+      this.#chunks.push(this.#buffer);
+      this.#buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, this.#limit - this.#total + 1));
+      this.#used = 0;
+    }
+
+    return true;
+  }
+
+  #finish(): Buffer {
+    if (this.#used > 0) this.#chunks.push(this.#buffer.subarray(0, this.#used));
+
+    return Buffer.concat(this.#chunks, this.#total);
+  }
+
+  readSync(fd: number): Buffer {
+    let count: number;
+
+    do {
+      count = readSync(fd, this.#buffer, this.#used, this.#buffer.length - this.#used, this.#position);
+    } while (this.#append(count));
+
+    return this.#finish();
+  }
+
+  async readAsync(fd: number): Promise<Buffer> {
+    let count: number;
+
+    do {
+      const result = await readAsync(fd, this.#buffer, this.#used, this.#buffer.length - this.#used, this.#position);
+      count = asyncIoCount(result, this.#label);
+    } while (this.#append(count));
+
+    return this.#finish();
+  }
+}
+
 function readBoundedBuffer(
   fd: number,
   label: string,
-  limit = maxRepositoryReadBytes,
-  positional = false,
-  initialSize = boundedReadChunkBytes - 1,
+  limit?: number,
+  positional?: boolean,
+  initialSize?: number,
 ): Buffer {
-  // Size is an allocation hint only: continue to EOF to include growth and
-  // retain the one-byte overflow probe after accepting exactly the bound.
-  let buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit + 1, Math.max(1, initialSize + 1)));
-  const chunks: Buffer[] = [];
-  let total = 0;
-  let used = 0;
-
-  while (true) {
-    const bytesRead = readSync(fd, buffer, used, buffer.length - used, positional ? total : null);
-    total += bytesRead;
-    used += bytesRead;
-    reject(exceedsBoundedByteBudget(total, limit), label + ' exceeds the bounded repository read size');
-
-    if (bytesRead === 0) {
-      if (used > 0) chunks.push(buffer.subarray(0, used));
-
-      return Buffer.concat(chunks, total);
-    }
-
-    if (used === buffer.length) {
-      chunks.push(buffer);
-      buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit - total + 1));
-      used = 0;
-    }
-  }
+  return new BoundedRead(label, limit, positional, initialSize).readSync(fd);
 }
 
 // Await-safe fd lifecycle family (tsuka-async DESIGN §3.3-f2): async mirrors of the
@@ -3016,41 +3065,14 @@ async function writeDescriptorAsync(fd: number, bytes: Buffer, label: string): P
   }
 }
 
-/** Exact async mirror of readBoundedBuffer: same allocation hint, same total > limit bound, same one-byte overflow probe, same positional semantics and 0=EOF termination. */
 async function readBoundedBufferAsync(
   fd: number,
   label: string,
-  limit = maxRepositoryReadBytes,
-  positional = false,
-  initialSize = boundedReadChunkBytes - 1,
+  limit?: number,
+  positional?: boolean,
+  initialSize?: number,
 ): Promise<Buffer> {
-  let buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit + 1, Math.max(1, initialSize + 1)));
-  const chunks: Buffer[] = [];
-  let total = 0;
-  let used = 0;
-
-  while (true) {
-    const bytesRead = asyncIoCount(
-      await readAsync(fd, buffer, used, buffer.length - used, positional ? total : null),
-      label,
-    );
-
-    total += bytesRead;
-    used += bytesRead;
-    reject(exceedsBoundedByteBudget(total, limit), label + ' exceeds the bounded repository read size');
-
-    if (bytesRead === 0) {
-      if (used > 0) chunks.push(buffer.subarray(0, used));
-
-      return Buffer.concat(chunks, total);
-    }
-
-    if (used === buffer.length) {
-      chunks.push(buffer);
-      buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit - total + 1));
-      used = 0;
-    }
-  }
+  return new BoundedRead(label, limit, positional, initialSize).readAsync(fd);
 }
 
 function digestPinnedFile(
