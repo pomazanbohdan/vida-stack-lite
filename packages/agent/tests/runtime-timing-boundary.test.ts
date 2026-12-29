@@ -1,3 +1,6 @@
+import { assertCliSubprocess } from '../tooling/mutation-cli-child.ts';
+import { inheritedValueProbe } from './helpers/timing-inherited-value.ts';
+import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
 import { isUnknownFunction } from './helpers/untrusted-call.ts';
 import { expectAsyncReturned, rejectionReason } from './helpers/expect-rejection.ts';
 import { describe, expect, spyOn, test } from 'bun:test';
@@ -133,39 +136,26 @@ async function checkErrorClassification() {
     expect(eventAt(events)).not.toHaveProperty('optimization_reason');
   }
 
-  const structuredFailure = {};
-  Object.setPrototypeOf(structuredFailure, null);
-  Object.defineProperty(structuredFailure, 'message', { value: 'authorization denied', enumerable: true });
-  const functionFailure = Object.assign(() => undefined, { message: 'topology config changed' });
-  const nonStringMessage = {};
-  Object.setPrototypeOf(nonStringMessage, null);
-  Object.defineProperty(nonStringMessage, 'message', {
-    value: { slice: () => 'authorization denied' },
-    enumerable: true,
-  });
-  const codeOnlyFailure = {};
-  Object.setPrototypeOf(codeOnlyFailure, null);
-  Object.defineProperty(codeOnlyFailure, 'code', { value: 'authorization denied', enumerable: true });
   const longFailure = 'x'.repeat(300) + ' authorization denied';
-  const longMessageFailure = {};
-  Object.setPrototypeOf(longMessageFailure, null);
-  Object.defineProperty(longMessageFailure, 'message', {
-    value: 'x'.repeat(300) + ' authorization denied',
-    enumerable: true,
-  });
 
   for (const [failure, code] of [
-    [structuredFailure, 'DENIED'],
-    [functionFailure, 'CONFIG_CHANGED'],
-    [nonStringMessage, 'UNEXPECTED_ERROR'],
-    [codeOnlyFailure, 'DENIED'],
+    [{ __proto__: null, message: 'authorization denied' }, 'DENIED'],
+    [Object.assign(() => undefined, { message: 'topology config changed' }), 'CONFIG_CHANGED'],
+    [{ __proto__: null, message: { slice: () => 'authorization denied' } }, 'UNEXPECTED_ERROR'],
+    [{ __proto__: null, code: 'authorization denied' }, 'DENIED'],
     [{ code: 'de', message: 'nied' }, 'UNEXPECTED_ERROR'],
     ['authorization denied', 'DENIED'],
     [longFailure, 'UNEXPECTED_ERROR'],
-    [longMessageFailure, 'UNEXPECTED_ERROR'],
+    [{ __proto__: null, message: longFailure }, 'UNEXPECTED_ERROR'],
   ] as const) {
     expect(eventAt(await rejectedWrite(failure)).error_code).toBe(code);
   }
+
+  assertCliSubprocess(inheritedValueProbe, (child) => {
+    requireSynchronousChildSuccess(child, 'observed:');
+    expect(child.stderr).toBe('');
+    expect(child.stdout.trim()).toBe('observed:true:0:UNEXPECTED_ERROR');
+  });
 }
 
 async function checkClockFailures() {
