@@ -12877,6 +12877,23 @@ export class HostStateStore {
 
     requireState(result.changes === 1, 'reconciliation gate compare-and-swap conflict');
   }
+  #readGateForWrite(
+    generation: number,
+    binding: ReconciliationGateBinding,
+    receipt: MaintenanceFenceReceipt | undefined,
+    expectedGeneration: number | undefined,
+  ): ReconciliationGate | null {
+    this.#assertMaintenanceGateBinding(receipt, binding);
+
+    if (!receipt) this.#assertMaintenanceGeneration(expectedGeneration, generation);
+
+    return this.#readReconciliationGate();
+  }
+  #loadReconciliationWork(key: string): WorkState | null {
+    const loaded = this.#load('work', key);
+
+    return loaded?.schema === 'WorkState/v1' ? loaded : null;
+  }
   openReconciliationGate(
     binding: ReconciliationGateBinding,
     maintenanceReceipt?: MaintenanceFenceReceipt,
@@ -12887,10 +12904,7 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const generation = this.#assertMaintenanceControl(maintenanceReceipt);
-      this.#assertMaintenanceGateBinding(maintenanceReceipt, input);
-
-      if (!maintenanceReceipt) this.#assertMaintenanceGeneration(expectedMaintenanceGeneration, generation);
-      const existing = this.#readReconciliationGate();
+      const existing = this.#readGateForWrite(generation, input, maintenanceReceipt, expectedMaintenanceGeneration);
       this.#assertGovernanceQuiescent();
 
       if (existing) {
@@ -12908,8 +12922,7 @@ export class HostStateStore {
         const key = identityKey(item.identity);
         requireState(!keys.has(key), 'reconciliation gate work identity duplicate');
         keys.add(key);
-        const loadedWork = this.#load('work', key);
-        const current: WorkState | null = loadedWork?.schema === 'WorkState/v1' ? loadedWork : null;
+        const current = this.#loadReconciliationWork(key);
 
         requireState(current !== null, 'reconciliation gate work state missing');
         matchesExpected(version(current), item.version);
@@ -13093,10 +13106,7 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const generation = this.#assertMaintenanceControl(maintenanceReceipt);
-      this.#assertMaintenanceGateBinding(maintenanceReceipt, input);
-
-      if (!maintenanceReceipt) this.#assertMaintenanceGeneration(expectedMaintenanceGeneration, generation);
-      const gate = this.#readReconciliationGate();
+      const gate = this.#readGateForWrite(generation, input, maintenanceReceipt, expectedMaintenanceGeneration);
 
       if (!(gate && canonicalJsonDigest(gate.binding) === canonicalJsonDigest(input)))
         throw new HostStateError('restore gate binding mismatch');
@@ -13106,8 +13116,7 @@ export class HostStateStore {
       this.#assertGovernanceQuiescent();
 
       for (const item of gate.binding.work) {
-        const loadedWork = this.#load('work', identityKey(item.identity));
-        const current: WorkState | null = loadedWork?.schema === 'WorkState/v1' ? loadedWork : null;
+        const current = this.#loadReconciliationWork(identityKey(item.identity));
 
         matchesExpected(version(current), item.version);
       }
@@ -13128,10 +13137,13 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const generation = this.#assertMaintenanceControl(maintenanceReceipt);
-      this.#assertMaintenanceGateBinding(maintenanceReceipt, receipt.binding);
 
-      if (!maintenanceReceipt) this.#assertMaintenanceGeneration(expectedMaintenanceGeneration, generation);
-      const gate = this.#readReconciliationGate();
+      const gate = this.#readGateForWrite(
+        generation,
+        receipt.binding,
+        maintenanceReceipt,
+        expectedMaintenanceGeneration,
+      );
 
       if (
         !(
