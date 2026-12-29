@@ -161,7 +161,9 @@ of the four repository context files so concurrent readers use separate config
 locks. It removes the copy when the child settles. Add a suite only after
 verifying that it needs no other repository files. An explicit
 `AGENT_RUNTIME_TEST_CONTEXT_ROOT` or `AGENT_RUNTIME_TEST_REPOSITORY_ROOT`,
-a checkout containing `.vida`, or a multi-file unit keeps the original context.
+or a multi-file unit keeps the original context. A checkout with `.vida`
+also keeps it unless the only entry is the regular reader control file
+`storage-admission.v1.sqlite`. The runner never copies that database.
 
 [Scheduling data](tooling/gate-shards.json) holds duration estimates, name shards
 of the longest files and concurrency limits. Files in `exclusive` run alone
