@@ -171,12 +171,12 @@ export function admitSuccessorWithControlledLedgerFailure(
   const { first, journal, request } = stage;
 
   database.exec(
-    "CREATE TEMP TRIGGER fixture_successor_ledger_failure BEFORE UPDATE ON agent_host_state WHEN NEW.kind='ledger' BEGIN SELECT RAISE(ABORT, 'fixture successor ledger failure'); END",
+    "CREATE TEMP TRIGGER fixture_successor_ledger_failure BEFORE UPDATE ON agent_host_state WHEN NEW.kind='ledger' BEGIN SELECT RAISE(IGNORE); END",
   );
   let primaryFailure: { error: unknown } | undefined;
 
   try {
-    expect(() => store.admitSuccessorWork(request)).toThrow('fixture successor ledger failure');
+    expect(() => store.admitSuccessorWork(request)).toThrow('successor ledger CAS conflict');
     expect(database.inTransaction).toBe(false);
     expect(store.readHostStateSnapshot(identity)).toEqual(first);
     expect(store.readHostStateSnapshot({ ...identity, work_id: 'successor' }).work).toBeNull();

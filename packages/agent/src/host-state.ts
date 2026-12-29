@@ -17805,210 +17805,205 @@ export class HostStateStore {
     );
     requireState(!this.#database.inTransaction, 'nested successor admission forbidden');
 
-    return this.#transactionWithProducerFence(() => {
-      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
-      const gate = this.#readReconciliationGate();
-      requireState(!gate || gate.status === 'closed', 'successor admission blocked by current reconciliation');
-      const before = this.#read(workIdentity(successor));
+    type Predecessor = (typeof input.predecessors)[number];
 
-      if (before.work) {
-        requireState(
-          sameJson(before.work.binding, successor.binding) &&
-            sameJson(before.work.contracts, successor.contracts) &&
-            before.work.execution.run_id === successor.execution.run_id &&
-            before.work.execution.input_digest === successor.execution.input_digest &&
-            before.work.request_transition?.request_pointer === input.requestPointer &&
-            before.work.request_transition.native_session_handle === input.nativeSessionHandle &&
-            sameJson(
-              before.work.request_transition.predecessor_work_ids,
-              input.predecessors.map((entry) => entry.identity.work_id).sort(),
-            ),
-          'successor retry differs from admitted intent',
-        );
+    type WorkUpdate = { before: HostStateSnapshot; next: WorkState };
 
-        return before;
-      }
-
-      matchesExpected(before.workVersion, null);
-      matchesExpected(before.ledgerVersion, input.expectedLedger);
-      requireSynchronousVerification(input.verifySuccessor(), 'successor proof must finish synchronously');
-      validatePair(successor, incomingLedger);
-      this.#validateProgress(before, successor, incomingLedger);
-      const baseline = before.ledger;
-      requireState(input.predecessors.length === 0 || baseline !== null, 'predecessors need existing coordination');
-      unique(
-        input.predecessors.map((entry) => identityKey(entry.identity)),
-        'successor predecessors',
+    const verifyRetry = (existing: WorkState): void => {
+      requireState(
+        sameJson(existing.binding, successor.binding) &&
+          sameJson(existing.contracts, successor.contracts) &&
+          existing.execution.run_id === successor.execution.run_id &&
+          existing.execution.input_digest === successor.execution.input_digest &&
+          existing.request_transition?.request_pointer === input.requestPointer &&
+          existing.request_transition.native_session_handle === input.nativeSessionHandle &&
+          sameJson(
+            existing.request_transition.predecessor_work_ids,
+            input.predecessors.map((entry) => entry.identity.work_id).sort(),
+          ),
+        'successor retry differs from admitted intent',
       );
-      const now = new Date().toISOString();
-      let ledger = incomingLedger;
-      const updates: { before: HostStateSnapshot; next: WorkState }[] = [];
+    };
 
-      for (const candidate of input.predecessors) {
-        const prior = this.#read(candidate.identity);
-        matchesExpected(prior.workVersion, candidate.expectedWork);
+    const sameSuccessorScope = (work: WorkState): boolean =>
+      work.binding.repository_id === successor.binding.repository_id &&
+      sameJson(work.binding.project_ids, successor.binding.project_ids) &&
+      work.binding.integrations_digest === successor.binding.integrations_digest;
 
-        if (
-          !(
-            prior.work &&
-            baseline &&
-            prior.workVersion &&
-            prior.work.binding.repository_id === successor.binding.repository_id &&
-            sameJson(prior.work.binding.project_ids, successor.binding.project_ids) &&
-            prior.work.binding.integrations_digest === successor.binding.integrations_digest &&
-            candidate.identity.work_id !== successor.binding.lifecycle_work_id &&
-            candidate.requestPointer.length > 0 &&
-            candidate.requestPointer !== input.requestPointer &&
-            prior.work.request_transition?.successor_work_id == null &&
-            prior.work.execution.status !== 'complete' &&
-            prior.work.lifecycle.phase !== 'COMPLETE' &&
-            !prior.work.execution.assignment_attempts.some((entry) => ['started', 'uncertain'].includes(entry.status))
-          )
+    const canSuspend = (work: WorkState): boolean =>
+      work.request_transition?.successor_work_id == null &&
+      work.execution.status !== 'complete' &&
+      work.lifecycle.phase !== 'COMPLETE' &&
+      !work.execution.assignment_attempts.some((entry) => ['started', 'uncertain'].includes(entry.status));
+
+    const verifyJournal = (candidate: Predecessor, work: WorkState): void => {
+      const journalRow = readWorkspaceMastraSqlRow(
+        this.#database,
+        this.#workspaceId,
+        candidate.identity.work_id,
+        candidate.attempt,
+      );
+
+      if (
+        !(
+          journalRow &&
+          journalRow.revision === candidate.expectedJournal.revision &&
+          journalRow.digest === candidate.expectedJournal.digest
         )
-          throw new HostStateError('predecessor authority or active source effect prevents absorption');
-        const work = prior.work;
+      )
+        throw new HostStateError('predecessor journal CAS changed');
+      const journal = parseMastraSessionLedgerState(journalRow.value);
+      requireState(
+        canonicalJsonDigest(journal) === journalRow.digest &&
+          journal.schema === 'MastraSessionLedger/v1' &&
+          journal.workspace_id === this.#workspaceId &&
+          journal.work_id === candidate.identity.work_id &&
+          journal.attempt === candidate.attempt &&
+          journal.run_id === work.execution.run_id,
+        'predecessor journal identity invalid',
+      );
+      const journalItems = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)];
+      requireState(
+        journalItems.every((item) => !item.host_reservation || completedSourceJournalObservationMatches(work, item)),
+        'reserved source action prevents absorption',
+      );
+      requireSynchronousVerification(
+        input.verifyCurrent(snapshot(work), snapshot(journal), candidate.requestPointer),
+        'predecessor proof must finish synchronously',
+      );
+    };
 
-        const tickets = baseline.tickets.filter(
-          (ticket) =>
-            identityKey(ticketIdentity(ticket)) === identityKey(candidate.identity) &&
-            ['active', 'queued', 'blocked'].includes(ticket.status),
-        );
+    const checkPredecessor = (candidate: Predecessor, baseline: CoordinationLedger | null) => {
+      const prior = this.#read(candidate.identity);
+      matchesExpected(prior.workVersion, candidate.expectedWork);
 
-        requireState(
-          tickets.length > 0 && tickets.every((ticket) => ticket.thread_id === input.nativeSessionHandle),
-          'predecessor owner or ticket differs',
-        );
-
-        const journalRow = readWorkspaceMastraSqlRow(
-          this.#database,
-          this.#workspaceId,
-          candidate.identity.work_id,
-          candidate.attempt,
-        );
-
-        if (
-          !(
-            journalRow &&
-            journalRow.revision === candidate.expectedJournal.revision &&
-            journalRow.digest === candidate.expectedJournal.digest
-          )
+      if (
+        !(
+          prior.work &&
+          baseline &&
+          prior.workVersion &&
+          sameSuccessorScope(prior.work) &&
+          candidate.identity.work_id !== successor.binding.lifecycle_work_id &&
+          candidate.requestPointer.length > 0 &&
+          candidate.requestPointer !== input.requestPointer &&
+          canSuspend(prior.work)
         )
-          throw new HostStateError('predecessor journal CAS changed');
-        const journal = parseMastraSessionLedgerState(journalRow.value);
-        requireState(
-          canonicalJsonDigest(journal) === journalRow.digest &&
-            journal.schema === 'MastraSessionLedger/v1' &&
-            journal.workspace_id === this.#workspaceId &&
-            journal.work_id === candidate.identity.work_id &&
-            journal.attempt === candidate.attempt &&
-            journal.run_id === work.execution.run_id,
-          'predecessor journal identity invalid',
-        );
-        const journalItems = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)];
-        requireState(
-          journalItems.every((item) => !item.host_reservation || completedSourceJournalObservationMatches(work, item)),
-          'reserved source action prevents absorption',
-        );
-        requireSynchronousVerification(
-          input.verifyCurrent(snapshot(work), snapshot(journal), candidate.requestPointer),
-          'predecessor proof must finish synchronously',
-        );
-        const ids = new Set(tickets.map((ticket) => ticket.ticket_id));
+      )
+        throw new HostStateError('predecessor authority or active source effect prevents absorption');
+      const work = prior.work;
 
-        const next = this.#checkedWork({
-          ...work,
-          revision: work.revision + 1,
-          lease: null,
-          request_transition: {
-            schema: 'WorkRequestTransition/v1',
-            request_pointer: candidate.requestPointer,
-            native_session_handle: input.nativeSessionHandle,
-            predecessor_work_ids: work.request_transition?.predecessor_work_ids ?? [],
-            successor_work_id: successor.binding.lifecycle_work_id,
-          },
-          execution: { ...work.execution, status: 'suspended' },
-          lifecycle: {
-            ...work.lifecycle,
-            revision: work.lifecycle.revision + 1,
-            next_action: 'Continue unfinished intent through successor ' + successor.binding.lifecycle_work_id + '.',
-          },
-        });
+      const tickets = baseline.tickets.filter(
+        (ticket) =>
+          identityKey(ticketIdentity(ticket)) === identityKey(candidate.identity) &&
+          ['active', 'queued', 'blocked'].includes(ticket.status),
+      );
 
-        const releaseTickets = (values: CoordinationLedger['tickets']) =>
-          values.map((ticket) =>
-            ids.has(ticket.ticket_id)
-              ? {
-                  ...ticket,
-                  status: 'released' as const,
-                  expires_at: null,
-                  active_resources: [],
-                  blocked_resources: [],
-                }
-              : ticket,
-          );
+      requireState(
+        tickets.length > 0 && tickets.every((ticket) => ticket.thread_id === input.nativeSessionHandle),
+        'predecessor owner or ticket differs',
+      );
 
-        const releaseClaims = (values: CoordinationLedger['claims']) =>
-          values.map((claim) =>
-            ids.has(claim.ticket_id) && claim.status === 'active'
-              ? { ...claim, status: 'released' as const, renewed_at: now }
-              : claim,
-          );
+      verifyJournal(candidate, work);
 
-        const operations = tickets.map((ticket) => ({
-          schema: 'CoordinationOperation/v1' as const,
-          operation_id:
-            'absorb-' +
-            canonicalJsonDigest({ successor: successor.binding.lifecycle_work_id, ticket: ticket.ticket_id }).slice(
-              0,
-              40,
-            ),
-          kind: 'release' as const,
-          ticket_id: ticket.ticket_id,
-          work_id: ticket.work_id,
-          thread_id: ticket.thread_id,
-          source_revision: ticket.source_revision,
-          resources: ticket.exclusive_resources,
-          from_ledger_revision: baseline.revision,
-          to_ledger_revision: incomingLedger.revision,
-          decided_by: input.nativeSessionHandle,
-          decision_pointer: input.requestPointer,
-          created_at: now,
-        }));
+      return { prior, work, tickets, baseline };
+    };
 
-        const projection = checkedLedger({
-          ...baseline,
-          revision: baseline.revision + 1,
-          tickets: releaseTickets(baseline.tickets),
-          claims: releaseClaims(baseline.claims),
-          operations: [...baseline.operations, ...operations],
-        });
+    const releasePredecessor = (
+      candidate: Predecessor,
+      original: CoordinationLedger | null,
+      ledger: CoordinationLedger,
+      now: string,
+    ) => {
+      const { prior, work, tickets, baseline } = checkPredecessor(candidate, original);
+      const ids = new Set(tickets.map((ticket) => ticket.ticket_id));
 
-        validatePair(next, projection);
-        this.#validateProgress(prior, { ...next, request_transition: work.request_transition ?? null }, projection);
-        ledger = checkedLedger({
-          ...ledger,
-          tickets: releaseTickets(ledger.tickets),
-          claims: releaseClaims(ledger.claims),
-          operations: [...ledger.operations, ...operations],
-        });
-        updates.push({ before: prior, next });
-      }
-
-      const nextSuccessor = this.#checkedWork({
-        ...successor,
+      const next = this.#checkedWork({
+        ...work,
+        revision: work.revision + 1,
+        lease: null,
         request_transition: {
           schema: 'WorkRequestTransition/v1',
-          request_pointer: input.requestPointer,
+          request_pointer: candidate.requestPointer,
           native_session_handle: input.nativeSessionHandle,
-          predecessor_work_ids: input.predecessors.map((entry) => entry.identity.work_id).sort(),
-          successor_work_id: null,
+          predecessor_work_ids: work.request_transition?.predecessor_work_ids ?? [],
+          successor_work_id: successor.binding.lifecycle_work_id,
+        },
+        execution: { ...work.execution, status: 'suspended' },
+        lifecycle: {
+          ...work.lifecycle,
+          revision: work.lifecycle.revision + 1,
+          next_action: 'Continue unfinished intent through successor ' + successor.binding.lifecycle_work_id + '.',
         },
       });
 
-      validatePair(nextSuccessor, ledger);
+      const releaseTickets = (values: CoordinationLedger['tickets']) =>
+        values.map((ticket) =>
+          ids.has(ticket.ticket_id)
+            ? {
+                ...ticket,
+                status: 'released' as const,
+                expires_at: null,
+                active_resources: [],
+                blocked_resources: [],
+              }
+            : ticket,
+        );
 
-      for (const { next } of updates) validatePair(next, ledger);
+      const releaseClaims = (values: CoordinationLedger['claims']) =>
+        values.map((claim) =>
+          ids.has(claim.ticket_id) && claim.status === 'active'
+            ? { ...claim, status: 'released' as const, renewed_at: now }
+            : claim,
+        );
 
+      const operations = tickets.map((ticket) => ({
+        schema: 'CoordinationOperation/v1' as const,
+        operation_id:
+          'absorb-' +
+          canonicalJsonDigest({ successor: successor.binding.lifecycle_work_id, ticket: ticket.ticket_id }).slice(
+            0,
+            40,
+          ),
+        kind: 'release' as const,
+        ticket_id: ticket.ticket_id,
+        work_id: ticket.work_id,
+        thread_id: ticket.thread_id,
+        source_revision: ticket.source_revision,
+        resources: ticket.exclusive_resources,
+        from_ledger_revision: baseline.revision,
+        to_ledger_revision: incomingLedger.revision,
+        decided_by: input.nativeSessionHandle,
+        decision_pointer: input.requestPointer,
+        created_at: now,
+      }));
+
+      const projection = checkedLedger({
+        ...baseline,
+        revision: baseline.revision + 1,
+        tickets: releaseTickets(baseline.tickets),
+        claims: releaseClaims(baseline.claims),
+        operations: [...baseline.operations, ...operations],
+      });
+
+      validatePair(next, projection);
+      this.#validateProgress(prior, { ...next, request_transition: work.request_transition ?? null }, projection);
+
+      const updatedLedger = checkedLedger({
+        ...ledger,
+        tickets: releaseTickets(ledger.tickets),
+        claims: releaseClaims(ledger.claims),
+        operations: [...ledger.operations, ...operations],
+      });
+
+      return { update: { before: prior, next }, ledger: updatedLedger };
+    };
+
+    const persistAdmission = (
+      before: HostStateSnapshot,
+      nextSuccessor: WorkState,
+      updates: readonly WorkUpdate[],
+      ledger: CoordinationLedger,
+    ): void => {
       for (const entry of [...updates, { before, next: nextSuccessor }]) {
         const id = identityKey(workIdentity(entry.next));
         const priorVersion = entry.before.workVersion;
@@ -18057,6 +18052,58 @@ export class HostStateStore {
             .run(ledger.revision, coordinationLedgerJson(ledger), coordinationLedgerDigest(ledger), this.#workspaceId);
 
       requireState(result.changes === 1, 'successor ledger CAS conflict');
+    };
+
+    return this.#transactionWithProducerFence(() => {
+      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
+      const gate = this.#readReconciliationGate();
+      requireState(!gate || gate.status === 'closed', 'successor admission blocked by current reconciliation');
+      const before = this.#read(workIdentity(successor));
+
+      if (before.work) {
+        verifyRetry(before.work);
+
+        return before;
+      }
+
+      matchesExpected(before.workVersion, null);
+      matchesExpected(before.ledgerVersion, input.expectedLedger);
+      requireSynchronousVerification(input.verifySuccessor(), 'successor proof must finish synchronously');
+      validatePair(successor, incomingLedger);
+      this.#validateProgress(before, successor, incomingLedger);
+      const baseline = before.ledger;
+      requireState(input.predecessors.length === 0 || baseline !== null, 'predecessors need existing coordination');
+      unique(
+        input.predecessors.map((entry) => identityKey(entry.identity)),
+        'successor predecessors',
+      );
+      const now = new Date().toISOString();
+      let ledger = incomingLedger;
+      const updates: WorkUpdate[] = [];
+
+      for (const candidate of input.predecessors) {
+        const released = releasePredecessor(candidate, baseline, ledger, now);
+        ledger = released.ledger;
+        updates.push(released.update);
+      }
+
+      const nextSuccessor = this.#checkedWork({
+        ...successor,
+        request_transition: {
+          schema: 'WorkRequestTransition/v1',
+          request_pointer: input.requestPointer,
+          native_session_handle: input.nativeSessionHandle,
+          predecessor_work_ids: input.predecessors.map((entry) => entry.identity.work_id).sort(),
+          successor_work_id: null,
+        },
+      });
+
+      const validateFinal = ledgerPairValidator(ledger);
+      validateFinal(nextSuccessor);
+
+      for (const { next } of updates) validateFinal(next);
+
+      persistAdmission(before, nextSuccessor, updates, ledger);
 
       return this.#read(workIdentity(nextSuccessor));
     }).immediate();
