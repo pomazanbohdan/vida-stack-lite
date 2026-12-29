@@ -12030,10 +12030,11 @@ export class HostStateStore {
   #maintenanceGeneration(): number {
     return maintenanceGenerationOf(this.#readMaintenanceFence());
   }
-  #assertMaintenanceGeneration(expected: number | undefined, observedGeneration?: number): void {
-    const value = expected === undefined ? 0 : expected;
+  #assertMaintenanceGeneration(expected = 0, observedGeneration?: number): void {
     requireState(
-      Number.isSafeInteger(value) && value >= 0 && value === (observedGeneration ?? this.#maintenanceGeneration()),
+      Number.isSafeInteger(expected) &&
+        expected >= 0 &&
+        expected === (observedGeneration ?? this.#maintenanceGeneration()),
       'maintenance generation is stale or missing',
     );
   }
@@ -12043,7 +12044,10 @@ export class HostStateStore {
   ) {
     this.#assertGovernanceQuiescent(works);
 
-    for (const work of works) requireState(work.lease === null, 'active work lease blocks maintenance');
+    requireState(
+      works.every((work) => work.lease === null),
+      'active work lease blocks maintenance',
+    );
     const { ledger, version } = state ?? this.#readLedgerState();
     requireState(
       !ledger?.claims.some((claim) => claim.status === 'active') &&
