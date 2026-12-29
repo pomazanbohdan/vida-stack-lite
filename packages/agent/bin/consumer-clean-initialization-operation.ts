@@ -836,12 +836,6 @@ async function withAcquiredPendingCleanInitialization<T>(
       expectedPendingBytes: pending.bytes,
       closeHostOwner,
       operation: async (capability, proof) => {
-        assertCleanInitializationHostAdmission(
-          capability,
-          root,
-          pending.operation.workspace_id,
-          pending.operation.operation_id,
-        );
         const { operation, bytes } = pending;
         const currentContext = assertCurrentOperation(root, operation, bytes);
         requireOperation(

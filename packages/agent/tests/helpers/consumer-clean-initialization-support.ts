@@ -449,16 +449,25 @@ export async function assertInitialIntentDriftDenial(
 export function observeAdmittedPendingReads(repositoryRoot: string) {
   let admitted = false;
   let reads = 0;
+  let admittedHost: string | undefined;
+  let hostReadsBeforePending = 0;
+  const admit = cleanInitializationAdmission.withCleanInitializationHostAdmission;
   const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
 
   const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
     const access = originalRequire(root);
     const capture = access.readVerifiedCaptureBytes;
+    const identify = access.observeFileIdentity;
 
-    if (root !== repositoryRoot || !capture) return access;
+    if (root !== repositoryRoot || !capture || !identify) return access;
 
     return {
       ...access,
+      observeFileIdentity(target, label) {
+        if (target === admittedHost && reads === 0) hostReadsBeforePending++;
+
+        return identify(target, label);
+      },
       readVerifiedCaptureBytes: Object.assign((...args: Parameters<typeof capture>) => {
         if (admitted && args[0] === pendingPath) reads++;
 
@@ -467,15 +476,25 @@ export function observeAdmittedPendingReads(repositoryRoot: string) {
     };
   });
 
-  const admissionSpy = spyOn(cleanInitializationAdmission, 'assertCleanInitializationHostAdmission').mockImplementation(
-    (...args) => {
-      assertCleanInitializationHostAdmission(...args);
+  const admissionSpy = spyOn(cleanInitializationAdmission, 'withCleanInitializationHostAdmission').mockImplementation(
+    (request) =>
+      admit({
+        ...request,
+        operation(capability, proof) {
+          if (request.repositoryRoot === repositoryRoot) {
+            admitted = true;
+            admittedHost = request.hostRelative;
+          }
 
-      if (args[1] === repositoryRoot) admitted = true;
-    },
+          return request.operation(capability, proof);
+        },
+      }),
   );
 
   return {
+    get hostReadsBeforePending() {
+      return hostReadsBeforePending;
+    },
     get admitted() {
       return admitted;
     },

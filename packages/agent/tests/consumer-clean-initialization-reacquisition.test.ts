@@ -87,6 +87,7 @@ test(
               assertCleanInitializationHostAdmission(capability, fixture.root, fixture.workspaceId, operationId);
               expect(observation.admitted).toBe(true);
               expect(observation.reads).toBe(1);
+              expect(observation.hostReadsBeforePending).toBe(0);
               expect(Buffer.from(admittedBytes)).toEqual(pendingBefore);
 
               return current.binding;
