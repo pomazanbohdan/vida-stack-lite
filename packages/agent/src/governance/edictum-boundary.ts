@@ -151,9 +151,12 @@ const workflowHostAuthenticationProofBrand: unique symbol = Symbol(
   'candidate-edictum-workflow-host-authentication-proof',
 );
 
-const trustedWorkflowHostAuthenticationProofs = new WeakSet<object>();
-const workflowHostAuthenticationProofBindings = new WeakMap<object, WorkflowHostAuthenticationProofBindings>();
-const composingWorkflowHostAuthenticationProofs = new WeakSet<object>();
+const workflowHostAuthenticationProofBindings = new WeakMap<
+  WorkflowHostAuthenticationProof,
+  WorkflowHostAuthenticationProofBindings
+>();
+
+const composingWorkflowHostAuthenticationProofs = new WeakSet<WorkflowHostAuthenticationProof>();
 
 const trustedWorkflowHostCapabilities = new WeakSet<object>();
 const workflowHostCapabilityBindings = new WeakMap<object, WorkflowHostBindings>();
@@ -1324,8 +1327,6 @@ function issueWorkflowHostProof(
 
   const proof: WorkflowHostAuthenticationProof = Object.freeze(proofCarrier);
 
-  trustedWorkflowHostAuthenticationProofs.add(proof);
-
   const proofBindings: WorkflowHostAuthenticationProofBindings = {
     repositoryRoot: root,
     authenticatedPrincipal,
@@ -1343,16 +1344,9 @@ export { issueWorkflowHostProof as createWorkflowHostAuthenticationProofForCompo
 function workflowHostBindingsFromAuthenticationProof(
   proof: WorkflowHostAuthenticationProof,
 ): WorkflowHostAuthenticationProofBindings {
-  requireCondition(
-    isObjectValue(proof) && proof !== null && trustedWorkflowHostAuthenticationProofs.has(proof),
-    'Edictum workflow host authentication proof is required',
-  );
-
-  if (!isObjectValue(proof) || proof === null)
-    throw new Error('Edictum workflow host authentication proof is required');
   const bindings = workflowHostAuthenticationProofBindings.get(proof);
 
-  if (bindings === undefined) throw new Error('Edictum workflow host authentication proof is invalid');
+  if (bindings === undefined) throw new Error('Edictum workflow host authentication proof is required');
 
   return bindings;
 }
@@ -1362,13 +1356,12 @@ export async function createFileWorkflowHostCapabilityWithProof(
   proof: WorkflowHostAuthenticationProof,
   storageCapability?: HostGovernanceCapability,
 ): Promise<WorkflowHostCapability> {
-  const proofObject: object = proof;
   const bindings = workflowHostBindingsFromAuthenticationProof(proof);
   requireCondition(
-    !composingWorkflowHostAuthenticationProofs.has(proofObject),
+    !composingWorkflowHostAuthenticationProofs.has(proof),
     'Edictum workflow host authentication proof composition is already in progress',
   );
-  composingWorkflowHostAuthenticationProofs.add(proofObject);
+  composingWorkflowHostAuthenticationProofs.add(proof);
 
   try {
     const capability =
@@ -1380,12 +1373,11 @@ export async function createFileWorkflowHostCapabilityWithProof(
           )
         : createHostWorkflowCapability(bindings, storageCapability);
 
-    trustedWorkflowHostAuthenticationProofs.delete(proofObject);
-    workflowHostAuthenticationProofBindings.delete(proofObject);
+    workflowHostAuthenticationProofBindings.delete(proof);
 
     return capability;
   } finally {
-    composingWorkflowHostAuthenticationProofs.delete(proofObject);
+    composingWorkflowHostAuthenticationProofs.delete(proof);
   }
 }
 

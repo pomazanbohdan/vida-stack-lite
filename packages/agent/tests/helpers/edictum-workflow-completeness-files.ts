@@ -268,6 +268,11 @@ export async function proof() {
   );
 
   try {
+    await Promise.resolve(
+      expect(createFileWorkflowHostCapabilityWithProof({ ...proof })).rejects.toThrow(
+        /authentication proof is required/,
+      ),
+    );
     mkdirSync(storeRoot, { recursive: true });
     const identityPath = path.join(storeRoot, '.identity.json');
     writeFileSync(identityPath, '{', 'utf8');
@@ -275,9 +280,22 @@ export async function proof() {
       expect(createFileWorkflowHostCapabilityWithProof(proof)).rejects.toThrow(/identity|JSON|parse/i),
     );
     rmSync(identityPath, { force: true });
-    await Promise.resolve(expect(createFileWorkflowHostCapabilityWithProof(proof)).resolves.toBeDefined());
+
+    const [issued, concurrent] = await Promise.allSettled([
+      createFileWorkflowHostCapabilityWithProof(proof),
+      createFileWorkflowHostCapabilityWithProof(proof),
+    ]);
+
+    expect(issued).toMatchObject({
+      status: 'fulfilled',
+      value: { storeId, authenticatedPrincipal: 'human:workflow-reviewer' },
+    });
+    expect(concurrent).toEqual({
+      status: 'rejected',
+      reason: new Error('Edictum workflow host authentication proof composition is already in progress'),
+    });
     await Promise.resolve(
-      expect(createFileWorkflowHostCapabilityWithProof(proof)).rejects.toThrow(/authentication proof/),
+      expect(createFileWorkflowHostCapabilityWithProof(proof)).rejects.toThrow(/authentication proof is required/),
     );
   } finally {
     rmSync(storeRoot, { recursive: true, force: true });
