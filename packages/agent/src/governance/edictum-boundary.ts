@@ -158,7 +158,6 @@ const workflowHostAuthenticationProofBindings = new WeakMap<
 
 const composingWorkflowHostAuthenticationProofs = new WeakSet<WorkflowHostAuthenticationProof>();
 
-const trustedWorkflowHostCapabilities = new WeakSet<object>();
 const workflowHostCapabilityBindings = new WeakMap<object, WorkflowHostBindings>();
 
 export interface EdictumWorkflowApprovalReceipt {
@@ -689,7 +688,6 @@ function issueWorkflowHostCapability(bindings: WorkflowHostBindings): WorkflowHo
     Object.assign(capabilityFields, { consumeApproval: bindings.consumeApproval }),
   );
 
-  trustedWorkflowHostCapabilities.add(capability);
   workflowHostCapabilityBindings.set(capability, Object.freeze({ ...bindings }));
 
   return capability;
@@ -712,17 +710,19 @@ function validateWorkflowHostBindings(bindings: WorkflowHostBindings): void {
   );
 }
 
+function requireIssuedBindings<T extends object>(bindings: T | undefined, message: string): T {
+  if (bindings === undefined) throw new Error(message);
+
+  return bindings;
+}
+
 function workflowHostBindingsFromCapability(value: WorkflowHostCapability): WorkflowHostBindings {
   requireCondition(value !== null && isObjectValue(value), 'Edictum workflow host capability is required');
-  const capabilityObject: object = value;
-  requireCondition(
-    trustedWorkflowHostCapabilities.has(capabilityObject),
+
+  return requireIssuedBindings(
+    workflowHostCapabilityBindings.get(value),
     'Edictum workflow host capability must be issued by a trusted host and remain opaque',
   );
-  const bindings = workflowHostCapabilityBindings.get(capabilityObject);
-  requireCondition(Boolean(bindings), 'Edictum workflow host capability binding is unavailable');
-
-  return bindings!;
 }
 
 function validateWorkflowIdentity(value: string): void {
@@ -1533,7 +1533,6 @@ const guardIngressCapabilities = new WeakMap<
 const trustedReservationStores = new WeakSet<object>();
 const sqliteReservationCapabilities = new WeakMap<object, HostGovernanceCapability>();
 const controlKernelBrand: unique symbol = Symbol('candidate-control-kernel');
-const trustedControlKernels = new WeakSet<object>();
 const controlKernelBindings = new WeakMap<object, GovernanceBindings>();
 
 /** @internal Composition adapter over the same SQLite owner as workflow attempts. */
@@ -2028,14 +2027,13 @@ export function createCompositionRootControlKernel(bindings: GovernanceBindings)
   const kernelCarrier: GovernanceControlKernel = { [controlKernelBrand]: true };
   const kernel: GovernanceControlKernel = Object.freeze(kernelCarrier);
 
-  trustedControlKernels.add(kernel);
   controlKernelBindings.set(kernel, bindings);
 
   return kernel;
 }
 
 export function isTrustedGovernanceControlKernel(value: unknown): value is GovernanceControlKernel {
-  return isObjectValue(value) && value !== null && trustedControlKernels.has(value);
+  return isObjectValue(value) && controlKernelBindings.has(value);
 }
 
 function createGuardFromBindings(bindings: GovernanceBindings): OperationPolicyGuard {
@@ -2081,16 +2079,13 @@ function createGuardFromBindings(bindings: GovernanceBindings): OperationPolicyG
 /**
  * Internal composition-root entry point.  A plain object that merely matches
  * the TypeScript shape is rejected because the kernel must be issued by this
- * module's private WeakSet/WeakMap pair.
+ * module and registered in its private bindings map.
  */
 export function createGovernanceGuard(kernel: GovernanceControlKernel): OperationPolicyGuard {
-  requireCondition(
-    all(Boolean(kernel), trustedControlKernels.has(kernel)),
+  const bindings = requireIssuedBindings(
+    controlKernelBindings.get(kernel),
     'governance guard requires a control-kernel capability',
   );
-  const bindings = controlKernelBindings.get(kernel);
-
-  if (bindings === undefined) throw new Error('governance control-kernel bindings are unavailable');
 
   return createGuardFromBindings(bindings);
 }

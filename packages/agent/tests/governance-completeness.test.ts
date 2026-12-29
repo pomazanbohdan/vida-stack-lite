@@ -59,6 +59,9 @@ describe('governed write completeness', () => {
       expect(isTrustedGovernanceControlKernel(null)).toBe(false);
       expect(isTrustedGovernanceControlKernel({})).toBe(false);
       const kernel = createCompositionRootControlKernel(configured);
+      const copy = Object.freeze({ ...kernel });
+      expect(isTrustedGovernanceControlKernel(copy)).toBe(false);
+      expect(() => createGovernanceGuard(copy)).toThrow('governance guard requires a control-kernel capability');
       expect(isTrustedGovernanceControlKernel(kernel)).toBe(true);
       expect(createGovernanceGuard(kernel)).toBeDefined();
       expect(createTestGovernanceGuard(bindings(evidence()))).toBeDefined();

@@ -185,6 +185,7 @@ export async function capability() {
   expect(() => createTestWorkflowHostCapability(repositoryRoot, '')).toThrow(/principal|invalid/);
   const host = createTestWorkflowHostCapability(repositoryRoot);
   expect(() => createConfiguredEdictumWorkflow(repositoryRoot, '', host)).toThrow(/session/);
+  expect(() => createConfiguredEdictumWorkflow(repositoryRoot, 'copy', Object.freeze({ ...host }))).toThrow(/opaque/);
 
   if (!isFunctionValue(createConfiguredEdictumWorkflow))
     throw new Error('Configured Edictum workflow factory is unavailable');
