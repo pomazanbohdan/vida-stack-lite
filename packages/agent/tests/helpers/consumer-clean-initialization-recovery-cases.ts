@@ -49,6 +49,9 @@ export async function recoverLostAcknowledgements(
   let failed = false;
   let failure: unknown;
   const injected = new Set<string>();
+  let watchConfigIssue = false;
+  let changedParent = false;
+  let movesAfterChange = 0;
   let faultStage: 'archive' | 'archive-before' | 'initializer' | 'retire' | null = null;
   let restore: (() => void) | undefined;
 
@@ -78,7 +81,29 @@ export async function recoverLostAcknowledgements(
 
       return {
         ...nativeAccess,
+        async replaceAtomicAsync(target, hash, bytes, label, expectedRoot) {
+          await nativeAccess.replaceAtomicAsync(target, hash, bytes, label, expectedRoot);
+
+          if (watchConfigIssue && target === pendingPath) {
+            const journal = parseCleanInitializationOperationJson(bytes);
+            changedParent = journal.moves.some(
+              (entry) => entry.source === 'agent-runtime.config.v1.yaml' && entry.state === 'issued',
+            );
+          }
+        },
+        directoryIdentity(target, label) {
+          const identity = nativeAccess.directoryIdentity(target, label);
+
+          return changedParent && target === '.' && label === 'clean initialization input parent'
+            ? identity + ':changed'
+            : identity;
+        },
         moveNoReplaceAsync: async (source, target, expectedHash, label) => {
+          if (changedParent) {
+            movesAfterChange++;
+            throw new Error('unexpected native move after parent change');
+          }
+
           if (faultStage === 'archive-before' && label === 'clean initialization file archive') {
             faultStage = null;
             injected.add('archive-before');
@@ -211,6 +236,17 @@ export async function recoverLostAcknowledgements(
     const firstArchivedBytes = readFileSync(path.join(fixture.root, moved.target));
     expect(firstArchivedBytes).toEqual(previousReceipt);
     const secondSourceBytes = readFileSync(path.join(fixture.root, 'agent-runtime.config.v1.yaml'));
+    watchConfigIssue = true;
+    await Promise.resolve(
+      expect(recover('resume', hash)).rejects.toThrow('source parent identity changed before archive move'),
+    );
+    expect(changedParent).toBe(true);
+    expect(movesAfterChange).toBe(0);
+    watchConfigIssue = false;
+    changedParent = false;
+    pending = readFileSync(path.join(fixture.root, pendingPath));
+    hash = createHash('sha256').update(pending).digest('hex');
+    expect(readFileSync(path.join(fixture.root, 'agent-runtime.config.v1.yaml'))).toEqual(secondSourceBytes);
     faultStage = 'archive-before';
     await Promise.resolve(
       expect(recover('resume', hash)).rejects.toThrow('injected failure before native archive move'),

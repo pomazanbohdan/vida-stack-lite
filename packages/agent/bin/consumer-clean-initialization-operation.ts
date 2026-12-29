@@ -211,12 +211,7 @@ function fileReader(access: ReturnType<typeof requireSafeRepositoryAccess>, purp
   return { identify, capture };
 }
 
-function verifyFile(
-  root: string,
-  expected: ObservedFile,
-  purpose: ObservationPurpose,
-  relative = expected.path,
-): Buffer {
+function verifyFile(root: string, expected: ObservedFile, purpose: ObservationPurpose, relative = expected.path) {
   const access = requireSafeRepositoryAccess(root);
   const input = purpose !== 'archive-target';
   const description = input ? 'clean initialization input' : 'clean initialization file';
@@ -242,15 +237,15 @@ function verifyFile(
     input ? 'input file identity or bytes changed' : 'file identity or bytes changed',
   );
 
-  return bytes;
+  return { bytes, parentIdentity };
 }
 
-function assertArchiveSource(root: string, entry: ObservedFile): void {
-  verifyFile(root, entry, 'archive-source');
+function assertArchiveSource(root: string, entry: ObservedFile): string {
+  return verifyFile(root, entry, 'archive-source').parentIdentity;
 }
 
 function assertFileObservationAt(root: string, relative: string, expected: ObservedFile): Buffer {
-  return verifyFile(root, expected, 'archive-target', relative);
+  return verifyFile(root, expected, 'archive-target', relative).bytes;
 }
 
 function assertPublishableHostDatabase(
@@ -1049,26 +1044,20 @@ function exactMoveObservation(
   root: string,
   operation: ConsumerCleanInitializationOperationV2,
   move: ConsumerCleanInitializationOperationV2['moves'][number],
+  inventory: ObservedFile,
 ) {
   const source = pathEntryExists(root, move.source);
   const target = pathEntryExists(root, move.target);
-
-  if (source) {
-    const inventory = operation.inventory.find((item) => item.path === move.source);
-    requireOperation(inventory !== undefined, 'archive source inventory is missing');
-    assertArchiveSource(root, inventory);
-  }
+  const sourceParent = source ? assertArchiveSource(root, inventory) : null;
 
   if (target) {
-    const inventory = operation.inventory.find((item) => item.path === move.source);
-    requireOperation(inventory !== undefined, 'archive target inventory is missing');
     const targetParent = path.posix.dirname(move.target);
     const identity = completedContainerIdentity(operation, targetParent, 'archive target parent is not owned');
     assertDirectoryIdentity(root, targetParent, identity);
     assertFileObservationAt(root, move.target, inventory);
   }
 
-  return { source, target };
+  return { source, target, sourceParent };
 }
 
 function recordMove(root: string, owner: PendingJournal, source: string, state: 'issued' | 'completed') {
@@ -1097,7 +1086,7 @@ async function archiveFile(
   );
 
   assertDirectoryIdentity(root, targetParent, targetIdentity);
-  const observation = exactMoveObservation(root, owner.operation, move);
+  const observation = exactMoveObservation(root, owner.operation, move, inventory);
   reportCleanInitializationPhase(`archive-observe-${move.source}`, startedAt);
 
   if (move.state === 'completed') {
@@ -1122,8 +1111,6 @@ async function archiveFile(
     'archive move has both, neither, or foreign path outcomes',
   );
   const sourceParent = path.posix.dirname(move.source);
-  const sourceParentBefore = access.directoryIdentity(sourceParent, 'clean initialization source parent');
-  assertArchiveSource(root, inventory);
   reportCleanInitializationPhase(`archive-source-capture-${move.source}`, startedAt);
 
   if (move.state === 'not-started') {
@@ -1132,14 +1119,17 @@ async function archiveFile(
   }
 
   assertDirectoryIdentity(root, targetParent, targetIdentity);
-  assertArchiveSource(root, inventory);
+  requireOperation(
+    assertArchiveSource(root, inventory) === observation.sourceParent,
+    'source parent identity changed before archive move',
+  );
   await access.moveNoReplaceAsync(move.source, move.target, inventory.sha256, 'clean initialization file archive');
   reportCleanInitializationPhase(`archive-native-move-${move.source}`, startedAt);
   requireOperation(
-    access.directoryIdentity(sourceParent, 'clean initialization source parent') === sourceParentBefore,
+    access.directoryIdentity(sourceParent, 'clean initialization source parent') === observation.sourceParent,
     'source parent identity changed during archive move',
   );
-  const after = exactMoveObservation(root, owner.operation, move);
+  const after = exactMoveObservation(root, owner.operation, move, inventory);
   requireOperation(!after.source && after.target, 'native archive move did not produce exact target-only custody');
   owner = await recordMove(root, owner, move.source, 'completed');
   reportCleanInitializationPhase(`archive-complete-cas-${move.source}`, startedAt);
