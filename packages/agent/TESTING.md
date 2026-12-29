@@ -230,6 +230,9 @@ Complete staged runs of `runtime-config-rebind` use up to four processes.
 The scheduler groups title prefixes by measured duration for the available
 worker count. The last worker runs every remaining case. Full gates still
 run rebind and delivery together in order.
+On Linux a complete staged `bun/host-state-expired-issued-source-report-recovery.test.ts`
+run uses up to three processes. Each process owns its fixtures and clock.
+The last group includes unlisted cases. Full gates keep this file intact.
 On failure the queue stops dispatching and waits for active workers.
 Each worker inherits the staged environment
 and the original test deadlines. The parent checks identical JUnit inventories

@@ -275,15 +275,33 @@ test('failed staged worker stops dispatch and waits for active peers', async () 
 test('only a complete Linux staged Host run splits expensive histories and retains new cases', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const file = 'tests/bun/host-state.test.ts';
-  const suite = 'packages/agent/' + file;
-  const full = parallelPlan([file], readShardPlan(root));
+  const expired = 'tests/bun/host-state-expired-issued-source-report-recovery.test.ts';
 
-  expect(full).toHaveLength(1);
-  expect(full[0]!.pattern).toBeUndefined();
-  expect(taskShardJobs(suite, '8', undefined, {})).toBe(process.platform === 'linux' ? 4 : 1);
-  expect(taskShardJobs(suite, '1')).toBe(1);
-  expect(taskShardJobs(suite, '4', undefined, { AGENT_RUNTIME_MUTATION_PART: 'bun' })).toBe(1);
-  expect(taskShardJobs(suite, '4', undefined, { AGENT_RUNTIME_V8_COVERAGE: '1' })).toBe(1);
+  for (const [selected, limit] of [
+    [file, 4],
+    [expired, 3],
+  ] as const) {
+    const suite = 'packages/agent/' + selected;
+    const full = parallelPlan([selected], readShardPlan(root));
+
+    expect(full).toHaveLength(1);
+    expect(full[0]!.pattern).toBeUndefined();
+    expect(taskShardJobs(suite, '8', undefined, {})).toBe(process.platform === 'linux' ? limit : 1);
+    expect(taskShardJobs(suite, '1')).toBe(1);
+    expect(taskShardJobs(suite, '4', undefined, { AGENT_RUNTIME_MUTATION_PART: 'bun' })).toBe(1);
+    expect(taskShardJobs(suite, '4', undefined, { AGENT_RUNTIME_V8_COVERAGE: '1' })).toBe(1);
+  }
+
+  for (const jobs of [2, 3]) {
+    const units = taskUnits(root, expired, jobs);
+    const owners = (title: string) => units.flatMap((unit, i) => (new RegExp(unit.pattern!).test(title) ? [i] : []));
+
+    expect(units).toHaveLength(jobs);
+    expect(owners('ordinary Mastra session report rejects a caller-supplied recovery marker')).toEqual([0]);
+    expect(owners('expired issued Source report recovery requires the retained Host attempt outcome')).toEqual([1]);
+    expect(owners('new Source recovery case')).toEqual([jobs - 1]);
+  }
+
   const source = readFileSync(path.join(root, file), 'utf8');
   const guard = "process.platform === 'win32'";
   expect(stagedSuitePlan(file, source, {}, 4).jobs).toBe(process.platform === 'linux' ? 4 : 1);

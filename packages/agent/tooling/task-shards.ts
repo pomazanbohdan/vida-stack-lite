@@ -17,12 +17,18 @@ import {
 const retargetSuite = 'tests/release-retarget-state.test.ts';
 const rebindSuite = 'tests/runtime-config-rebind.test.ts';
 export const hostSuite = 'tests/bun/host-state.test.ts';
+const expiredReportSuite = 'tests/bun/host-state-expired-issued-source-report-recovery.test.ts';
+
+const stagedPatterns = new Map([
+  [rebindSuite, rebindPatterns],
+  [hostSuite, hostPatterns],
+  [expiredReportSuite, expiredReportPatterns],
+]);
 
 const stagedSuites = [
   recoverySuite,
   retargetSuite,
-  rebindSuite,
-  hostSuite,
+  ...stagedPatterns.keys(),
   'tests/stopped-source-capture.test.ts',
   correctionSuite,
   'tests/bun/historical-corrective-rebind.test.ts',
@@ -46,10 +52,11 @@ export function taskShardJobs(
 ): number {
   const recovery = file === 'packages/agent/' + recoverySuite;
   const host = file === 'packages/agent/' + hostSuite;
+  const isolatedHost = host || file === 'packages/agent/' + expiredReportSuite;
 
-  if (host && process.platform !== 'linux') return 1;
+  if (isolatedHost && process.platform !== 'linux') return 1;
 
-  if ((recovery || host) && skipCopiedBundleRecovery(env)) return 1;
+  if ((recovery || isolatedHost) && skipCopiedBundleRecovery(env)) return 1;
 
   if (retainedPair && file === 'packages/agent/' + retargetSuite) return 1;
 
@@ -114,12 +121,31 @@ function hostPatterns(jobs = 2) {
   ]);
 }
 
+function expiredReportPatterns(jobs = 2) {
+  if (jobs === 1) return ['^'];
+
+  const prefix = 'expired issued Source report recovery ';
+
+  const first = [
+    prefix + 'denies missing report evidence, foreign conflicts, and live leases',
+    'ordinary Mastra session report rejects a caller-supplied recovery marker',
+  ];
+
+  const second = [
+    prefix + 'rejects a completed attempt without applied approval',
+    prefix + 'requires the retained Host attempt outcome',
+  ];
+
+  return shardPatterns(jobs === 2 ? [[...first, second[0]!]] : [first, second]);
+}
+
 export function taskUnits(root: string, file: string, jobs?: number): readonly GateUnit[] {
   const plan = readShardPlan(root);
+  const select = stagedPatterns.get(file);
 
   // Full gates keep the ordered delivery canary and Host isolation.
-  if (file === rebindSuite || file === hostSuite) {
-    const patterns = file === hostSuite ? hostPatterns(jobs) : rebindPatterns(jobs);
+  if (select) {
+    const patterns = select(jobs);
 
     return patterns.map((pattern, index) => ({
       files: [file],
