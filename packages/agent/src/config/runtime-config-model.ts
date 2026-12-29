@@ -733,69 +733,62 @@ function assertUnique(values: readonly string[], label: string): void {
   assertCondition(new Set(values).size === values.length, label + ' contains duplicates');
 }
 
+function assertProjectPaths(project: RuntimeProjectConfig): void {
+  const prefix = 'project ' + project.project_id + ' ';
+  const { documents } = project;
+  assertRelativeSafe(project.project_root, prefix + 'root');
+  assertRelativeSafe(documents.root, prefix + 'documents root');
+  assertRelativeSafe(documents.index, prefix + 'documents index');
+  assertRelativeSafe(documents.requirements.root, prefix + 'requirements root');
+
+  const label = prefix + 'requirements area';
+
+  for (const area of Object.values(documents.requirements.areas)) {
+    assertRelativeSafe(area.business, label);
+    assertRelativeSafe(area.system, label);
+    assertRelativeSafe(area.acceptance, label);
+    assertRelativeSafe(area.test_cases, label);
+  }
+
+  assertRelativeSafe(documents.research, prefix + 'research root');
+  assertRelativeSafe(documents.decisions, prefix + 'decisions root');
+  assertRelativeSafe(project.work_items.storage_root, prefix + 'work items root');
+
+  if (!project.path_overrides) return;
+
+  for (const [key, value] of Object.entries(project.path_overrides)) {
+    if (value !== undefined) assertRelativeSafe(value, prefix + 'path override ' + key);
+  }
+}
+
 function assertConfiguredPaths(config: AgentRuntimeConfig): void {
-  const base: [string, string][] = [
-    [config.repository.sidecar, 'repository sidecar'],
-    [config.repository.policy, 'repository policy'],
-    [config.runtime.bundle, 'runtime bundle'],
-    [config.runtime.schema_root, 'runtime schema root'],
-    [config.runtime.instruction_root, 'runtime instruction root'],
-    [config.runtime.tooling_root, 'runtime tooling root'],
-    [config.control.work_root, 'control work root'],
-    [config.control.coordination_ledger, 'coordination ledger'],
-    ...Object.entries(config.paths.defaults).map(([key, value]): [string, string] => [value, 'path default ' + key]),
-    [config.research_decision.paths.research_records, 'research records path'],
-    [config.research_decision.paths.decision_records, 'decision records path'],
-    [config.research_decision.paths.changelog, 'research decision changelog path'],
-    [config.research_decision.paths.cache, 'research decision cache path'],
-    [config.research_decision.paths.activation_history, 'activation history path'],
-  ];
-
-  const markerPaths = config.repository.root_markers.map((marker): [string, string] => [
-    marker,
-    'repository marker ' + marker,
-  ]);
-
-  const repositoryPaths: [string, string][] = [[config.repository.project_root, 'repository project root']];
-
-  const projectPaths = config.projects.flatMap((project): [string, string][] => {
-    const overrideSource = project.path_overrides ?? {};
-
-    const overrides = Object.entries(overrideSource).flatMap(([key, value]): [string, string][] =>
-      value === undefined ? [] : [[value, 'project ' + project.project_id + ' path override ' + key]],
-    );
-
-    const areaPaths = Object.values(project.documents.requirements.areas).flatMap((area) => [
-      area.business,
-      area.system,
-      area.acceptance,
-      area.test_cases,
-    ]);
-
-    return [
-      [project.project_root, 'project ' + project.project_id + ' root'],
-      [project.documents.root, 'project ' + project.project_id + ' documents root'],
-      [project.documents.index, 'project ' + project.project_id + ' documents index'],
-      [project.documents.requirements.root, 'project ' + project.project_id + ' requirements root'],
-      ...areaPaths.map((value): [string, string] => [value, 'project ' + project.project_id + ' requirements area']),
-      [project.documents.research, 'project ' + project.project_id + ' research root'],
-      [project.documents.decisions, 'project ' + project.project_id + ' decisions root'],
-      [project.work_items.storage_root, 'project ' + project.project_id + ' work items root'],
-      ...overrides,
-    ];
-  });
-
-  const knowledgePaths = config.knowledge.sources.flatMap((source): [string, string][] => {
-    if (source.kind === 'local') return [[source.location, 'knowledge source ' + source.id]];
+  // Check remote sources before reporting any repository-relative path error.
+  const local = config.knowledge.sources.filter((source) => {
+    if (source.kind === 'local') return true;
 
     assertCondition(source.location.startsWith('https://'), 'knowledge source ' + source.id + ' is not HTTPS');
 
-    return [];
+    return false;
   });
 
-  [...base, ...markerPaths, ...repositoryPaths, ...projectPaths, ...knowledgePaths].forEach(([value, label]) =>
-    assertRelativeSafe(value, label),
-  );
+  assertRelativeSafe(config.repository.sidecar, 'repository sidecar');
+  assertRelativeSafe(config.repository.policy, 'repository policy');
+  assertRelativeSafe(config.runtime.bundle, 'runtime bundle');
+  assertRelativeSafe(config.runtime.schema_root, 'runtime schema root');
+  assertRelativeSafe(config.runtime.instruction_root, 'runtime instruction root');
+  assertRelativeSafe(config.runtime.tooling_root, 'runtime tooling root');
+  assertRelativeSafe(config.control.work_root, 'control work root');
+  assertRelativeSafe(config.control.coordination_ledger, 'coordination ledger');
+  Object.entries(config.paths.defaults).forEach(([key, value]) => assertRelativeSafe(value, 'path default ' + key));
+  assertRelativeSafe(config.research_decision.paths.research_records, 'research records path');
+  assertRelativeSafe(config.research_decision.paths.decision_records, 'decision records path');
+  assertRelativeSafe(config.research_decision.paths.changelog, 'research decision changelog path');
+  assertRelativeSafe(config.research_decision.paths.cache, 'research decision cache path');
+  assertRelativeSafe(config.research_decision.paths.activation_history, 'activation history path');
+  config.repository.root_markers.forEach((marker) => assertRelativeSafe(marker, 'repository marker ' + marker));
+  assertRelativeSafe(config.repository.project_root, 'repository project root');
+  config.projects.forEach(assertProjectPaths);
+  local.forEach((source) => assertRelativeSafe(source.location, 'knowledge source ' + source.id));
 }
 
 export type RuntimeConfigReferenceObservation = Pick<SafeRepositoryObservation, 'fileExists' | 'readText'>;
@@ -1008,7 +1001,14 @@ function assertWorkflowArtifacts(
   const available = new Set(['WorkItem/v1']);
   const outputs = new Map<string, Set<string>>();
 
-  for (const stage of ordered) {
+  function retainStageOutputs(stage: WorkflowStage, produced: string[], inherited: Set<string>): void {
+    if (!outgoing.get(stage.id)!.size) return;
+
+    produced.forEach((artifact) => inherited.add(artifact));
+    outputs.set(stage.id, inherited);
+  }
+
+  ordered.forEach((stage) => {
     [...stage.consumes, ...stage.produces].forEach((artifact) =>
       assertCondition(
         Object.hasOwn(config.artifact_contracts, artifact),
@@ -1033,13 +1033,10 @@ function assertWorkflowArtifacts(
         );
       });
 
-    if (outgoing.get(stage.id)!.size) {
-      produced.forEach((artifact) => inherited.add(artifact));
-      outputs.set(stage.id, inherited);
-    }
+    retainStageOutputs(stage, produced, inherited);
 
     stage.produces.forEach((artifact) => available.add(artifact));
-  }
+  });
 
   assertCondition(outputs.size === 0, 'workflow prerequisites changed');
 }

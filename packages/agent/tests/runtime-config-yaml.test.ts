@@ -11,6 +11,7 @@ import {
   loadRuntimeConfig as loadRuntimeConfigSource,
   parseRuntimeConfigYaml,
   requireConfiguredOperation,
+  validateRuntimeConfig,
   validateWorkflowConfiguration,
   selectWorkflow as selectWorkflowSource,
 } from '../src/config/runtime-config.ts';
@@ -53,6 +54,26 @@ function researchFlow() {
 
   return { config, workflow, root, join };
 }
+
+test('rejects remote knowledge before unsafe repository paths and local sources after them', () => {
+  const config = mutableClone(parseRuntimeConfigYaml(authorityText));
+  const source = required(config.knowledge.sources[0], 'knowledge source');
+  const markers = config.repository.root_markers;
+  setFixtureField(config.repository, 'root_markers', ['../outside']);
+  setFixtureField(source, 'kind', 'official');
+  setFixtureField(source, 'location', 'http://example.test');
+
+  expect(() => validateRuntimeConfig(config)).toThrow('knowledge source ' + source.id + ' is not HTTPS');
+
+  setFixtureField(source, 'kind', 'local');
+  setFixtureField(source, 'location', '../source');
+  expect(() => validateRuntimeConfig(config)).toThrow('repository marker ../outside contains an unsafe path segment');
+
+  setFixtureField(config.repository, 'root_markers', markers);
+  expect(() => validateRuntimeConfig(config)).toThrow(
+    'knowledge source ' + source.id + ' contains an unsafe path segment',
+  );
+});
 
 test('workflow artifacts cannot cross sibling branches before they join', () => {
   const { config, workflow, root, join } = researchFlow();
