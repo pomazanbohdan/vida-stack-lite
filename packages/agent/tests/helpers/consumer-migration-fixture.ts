@@ -163,8 +163,11 @@ async function runWrapperArc(
   const run = async (phase: 'baseline' | 'restore', hasBackup: boolean) => {
     if (performance.now() >= state.deadline) throw new Error('Migration wrapper fixture exhausted its case deadline');
 
-    const result = await runConsumerMigrationState({ ...input, mode: phase }, (files) => {
+    const request = { ...input, mode: phase };
+
+    const pending = runConsumerMigrationState(request, (files) => {
       calls.value++;
+      request.operationId = 'changed-during-file-callback';
       expect(files.database_path).toBe(path.join(root, config.control.work_root, 'session-handoff.v1.sqlite'));
       expect(files.workflow_database_path).toBe(workflowPath);
 
@@ -175,6 +178,12 @@ async function runWrapperArc(
 
       return calls.value;
     });
+
+    request.operationId = 'changed-after-dispatch';
+    request.repositoryRoot = '';
+    request.actor = ' ';
+    request.mode = phase === 'baseline' ? 'restore' : 'baseline';
+    const result = await pending;
 
     expect(result).toEqual({
       schema: 'ConsumerMigrationState/v1',

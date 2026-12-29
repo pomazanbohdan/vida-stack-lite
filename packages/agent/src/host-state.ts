@@ -90,7 +90,11 @@ import {
   openAdmittedWorkspaceDatabase,
   openDatabaseWithStorageAdmission,
 } from './config/storage-read-admission.js';
-import { withWorkspaceDatabaseClose } from './config/workspace-database-raw.js';
+import {
+  type DatabaseWorkOutcome,
+  finishWorkspaceDatabaseClose,
+  withWorkspaceDatabaseClose,
+} from './config/workspace-database-raw.js';
 import { validateWorkState as validateWork } from './contracts/work-state-schema.js';
 import { validateImplementationScope } from './contracts/implementation-scope.js';
 import { validateAcceptanceManifestSchema } from './contracts/acceptance-manifest-schema.js';
@@ -9442,6 +9446,17 @@ export function withHostStateExclusiveTransaction<T>(
   );
 }
 
+function assertConsumerMigrationAttribution(operationId: string, actor: string): void {
+  requireState(
+    isStringValue(operationId) &&
+      /^[a-z0-9][a-z0-9-]{0,79}$/.test(operationId) &&
+      isStringValue(actor) &&
+      actor.trim().length > 0 &&
+      !/\p{Cc}/u.test(actor),
+    'consumer migration attribution invalid',
+  );
+}
+
 /** Package-owned consumer migration permission: local state consistency, never lifecycle acceptance. */
 export async function runConsumerMigrationState<T>(
   input: {
@@ -9461,32 +9476,32 @@ export async function runConsumerMigrationState<T>(
   readonly status: 'baseline' | 'restored';
   readonly result: T;
 }> {
+  const { repositoryRoot, operationId, actor, mode } = input;
+  assertConsumerMigrationAttribution(operationId, actor);
   requireState(
-    /^[a-z0-9][a-z0-9-]{0,79}$/.test(input.operationId) &&
-      input.actor.trim().length > 0 &&
-      !/\p{Cc}/u.test(input.actor),
-    'consumer migration attribution invalid',
+    ['baseline', 'restore'].includes(mode) && isFunctionValue(files),
+    'consumer migration operation invalid',
   );
-  const { loadRuntimeConfig, runtimeConfigDigest, runtimePackageAccess } = await import('./config/runtime-config.js');
-  const { requireSafeRepositoryAccess } = await import('./config/safe-repository-access.js');
-  const { loadProjectSetContext } = await import('./config/project-context.js');
+  requireState(isStringValue(repositoryRoot), 'consumer migration repository root invalid');
+
+  const { runtimePackageAccess } = await import('./config/runtime-config.js');
   const { snapshotRuntimePackageSources } = await import('./orchestration/scoped-source-snapshot.js');
 
-  const config = loadRuntimeConfig(input.repositoryRoot),
-    access = requireSafeRepositoryAccess(input.repositoryRoot);
+  const config = loadRuntimeConfig(repositoryRoot),
+    access = requireSafeRepositoryAccess(repositoryRoot);
 
   const projectIds = config.projects.map((project) => project.project_id).sort();
-  loadProjectSetContext(input.repositoryRoot, config, config.repository.repository_id, projectIds);
-  const databasePath = sessionHandoffDatabasePath(input.repositoryRoot, config);
+  loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, projectIds);
+  const databasePath = sessionHandoffDatabasePath(repositoryRoot, config);
   const relativeDatabase = sessionHandoffDatabaseRelativePath(config);
 
-  if (input.mode === 'restore') access.readBytes(relativeDatabase, 'existing consumer migration canonical database');
+  if (mode === 'restore') access.readBytes(relativeDatabase, 'existing consumer migration canonical database');
   else access.ensureDirectory(config.control.work_root, 'consumer migration canonical state root');
   assertHostStateDatabasePathSafe(databasePath);
-  const workspaceId = deriveWorkspaceId(config.repository.repository_id, input.repositoryRoot);
+  const workspaceId = deriveWorkspaceId(config.repository.repository_id, repositoryRoot);
 
   if (access.fileExists(relativeDatabase, 'consumer migration canonical database')) {
-    const probe = openAdmittedWorkspaceDatabase(input.repositoryRoot, relativeDatabase, workspaceId, true);
+    const probe = openAdmittedWorkspaceDatabase(repositoryRoot, relativeDatabase, workspaceId, true);
 
     try {
       assertConsumerAdmissionMetadata(probe, workspaceId);
@@ -9495,9 +9510,8 @@ export async function runConsumerMigrationState<T>(
     }
   }
 
-  const database = openHostStateDatabase(input.repositoryRoot, relativeDatabase, workspaceId);
-  const errors: unknown[] = [];
-  let result!: Awaited<ReturnType<typeof runConsumerMigrationState<T>>>;
+  const database = openHostStateDatabase(repositoryRoot, relativeDatabase, workspaceId);
+  let outcome: DatabaseWorkOutcome<Awaited<ReturnType<typeof runConsumerMigrationState<T>>>>;
 
   try {
     const packageSource = snapshotRuntimePackageSources(
@@ -9511,20 +9525,22 @@ export async function runConsumerMigrationState<T>(
     const context = {
       repository_id: config.repository.repository_id,
       project_ids: projectIds,
-      repository_root: input.repositoryRoot,
-      operation_id: input.operationId,
-      actor: input.actor,
+      repository_root: repositoryRoot,
+      operation_id: operationId,
+      actor,
       config_digest: runtimeConfigDigest(config),
     };
+
+    const contextDigest = canonicalJsonDigest(context);
 
     const binding: MaintenanceFenceBinding = {
       schema: 'MaintenanceFenceBinding/v1',
       project_ids: projectIds,
-      operation_id: input.operationId,
+      operation_id: operationId,
       manifest_digest: canonicalJsonDigest({ kind: 'consumer-migration', context }),
-      request_digest: canonicalJsonDigest(context),
-      bindings_digest: canonicalJsonDigest(context),
-      closure_digest: canonicalJsonDigest({ operation_id: input.operationId, closure: 'settled-consumer-state' }),
+      request_digest: contextDigest,
+      bindings_digest: contextDigest,
+      closure_digest: canonicalJsonDigest({ operation_id: operationId, closure: 'settled-consumer-state' }),
       bundle_digest: packageSource.digest,
     };
 
@@ -9536,7 +9552,7 @@ export async function runConsumerMigrationState<T>(
           .query<{ payload: string; digest: string }, [string, string]>(
             'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
           )
-          .get(workspaceId, input.operationId);
+          .get(workspaceId, operationId);
 
         if (!row) return null;
         const stateValue: unknown = JSON.parse(row.payload);
@@ -9563,17 +9579,9 @@ export async function runConsumerMigrationState<T>(
       },
     };
 
-    const store = new HostStateStore(
-      database,
-      workspaceId,
-      undefined,
-      undefined,
-      undefined,
-      verifier,
-      input.repositoryRoot,
-    );
+    const store = new HostStateStore(database, workspaceId, undefined, undefined, undefined, verifier, repositoryRoot);
 
-    const token = canonicalJsonDigest(context).slice(0, 32);
+    const token = contextDigest.slice(0, 32);
     // Persisted operation identity deterministically recovers the same held fence after interruption.
 
     const receipt = store.acquireMaintenanceFenceWithRecordedToken(
@@ -9581,7 +9589,7 @@ export async function runConsumerMigrationState<T>(
       `${token.slice(0, 8)}-${token.slice(8, 12)}-4${token.slice(13, 16)}-8${token.slice(17, 20)}-${token.slice(20, 32)}`,
     );
 
-    const workflowDatabasePath = sessionBridgeDatabasePath(input.repositoryRoot, config);
+    const workflowDatabasePath = sessionBridgeDatabasePath(repositoryRoot, config);
 
     const verifyWorkflowStore = (): void => {
       const relative = sessionBridgeDatabaseRelativePath(config);
@@ -9633,37 +9641,34 @@ export async function runConsumerMigrationState<T>(
       }
     };
 
-    result = store.consumerMigrationState(receipt, input.mode, () => {
+    const result = store.consumerMigrationState(receipt, mode, () => {
       verifyWorkflowStore();
 
       return files({
         database_path: databasePath,
-        workflow_database_path: sessionBridgeDatabasePath(input.repositoryRoot, config),
+        workflow_database_path: workflowDatabasePath,
         backup:
-          input.mode === 'baseline' &&
+          mode === 'baseline' &&
           !database
             .query('SELECT operation_id FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?')
-            .get(workspaceId, input.operationId)
+            .get(workspaceId, operationId)
             ? database.serialize()
             : null,
       });
     });
+
     await store.releaseMaintenanceFence(receipt);
+    outcome = { ok: true, value: result };
   } catch (error) {
-    errors.push(error);
+    outcome = { ok: false, error };
   }
 
-  try {
-    closeWorkspaceDatabaseWithAdmission(database);
-  } catch (error) {
-    errors.push(error);
-  }
-
-  if (errors.length === 1) throw errors[0];
-
-  if (errors.length > 1) throw new AggregateError(errors, 'consumer migration and database close failed');
-
-  return result;
+  return finishWorkspaceDatabaseClose(
+    database,
+    outcome,
+    closeWorkspaceDatabaseWithAdmission,
+    'consumer migration and database close failed',
+  );
 }
 
 /** Empty schema initialization only. It creates no workspace, work, lease or authorization records. */

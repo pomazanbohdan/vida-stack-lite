@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import type { HostStateStore } from '../../src/host-state.ts';
+import { type HostStateStore, runConsumerMigrationState } from '../../src/host-state.ts';
+import { invokeUntrusted } from '../helpers/untrusted-call.ts';
 import {
   consumerMigrationRow,
   runBaselineWrapperArc,
@@ -18,6 +19,20 @@ import {
   withFixtureCleanup,
   workspace,
 } from '../helpers/host-state-test-shared.ts';
+
+test('consumer migration rejects invalid inputs before resolving the repository', async () => {
+  const input = { repositoryRoot: '', actor: 'fixture', operationId: 'fixture', mode: 'baseline' };
+
+  for (const [request, callback, reason] of [
+    [{ ...input, operationId: 123 }, () => {}, 'attribution'],
+    [{ ...input, actor: 123 }, () => {}, 'attribution'],
+    [{ ...input, mode: 'other' }, () => {}, 'operation'],
+    [input, null, 'operation'],
+  ] as const) {
+    const result = invokeUntrusted(runConsumerMigrationState, [request, callback]);
+    await expect(result).rejects.toThrow('consumer migration ' + reason + ' invalid');
+  }
+});
 
 test.each(['baseline-restore', 'callback-retry', 'inflight-denial', 'absent-workflow'] as const)(
   'consumer migration wrapper %s preserves private workflow bytes and exact operation identity',
