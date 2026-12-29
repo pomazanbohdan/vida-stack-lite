@@ -58,11 +58,13 @@ export function taskShardJobs(
 
   if ((recovery || isolatedHost) && skipCopiedBundleRecovery(env)) return 1;
 
-  if (retainedPair && file === 'packages/agent/' + retargetSuite) return 1;
+  const retarget = file === 'packages/agent/' + retargetSuite;
+
+  if (retainedPair && retarget) return 1;
 
   if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
 
-  const limit = recovery || host || file === 'packages/agent/' + rebindSuite ? 4 : 3;
+  const limit = recovery || host || retarget || file === 'packages/agent/' + rebindSuite ? 4 : 3;
 
   return Math.min(limit, jobCount(freemem(), availableParallelism(), requested));
 }

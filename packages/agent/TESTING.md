@@ -223,10 +223,11 @@ replace missing titles. Recognized platform and environment guards select
 the active branch. Unresolved conditions still require evidence. Focused
 runs check the selected cases separately.
 
-Complete staged runs of `release-retarget-state`, `stopped-source-capture`, `automatic-work-correction`,
+Complete staged runs of `stopped-source-capture`, `automatic-work-correction`,
 `bun/historical-corrective-rebind`, `bun/persistent-session-handoff` and `run-entrypoint-mutation` use
 the full gate's name groups and complement with at most three workers.
-Complete staged runs of `run-entrypoint-recovery` use up to four workers.
+Complete staged runs of `release-retarget-state` and `run-entrypoint-recovery` use up to four workers.
+Retarget uses three measured name groups and a fourth group for every unlisted case.
 Each recovery shard uses one process and one copied package. With fewer
 than four workers, routes in the same shard run sequentially. The staged
 report reader uses the same worker count as the scheduler.
