@@ -449,30 +449,39 @@ function archiveName(value: [PackMetadataEntry]): string {
 
 type NativeReleaseTarget = 'bun-linux-x64' | 'bun-windows-x64';
 
-function candidateFolder(operation: string, target?: NativeReleaseTarget): string {
-  require(target === undefined ||
-    target === 'bun-linux-x64' ||
-    target === 'bun-windows-x64', 'candidate target invalid');
+function candidateLayout(operation: string, target?: NativeReleaseTarget) {
+  if (target === undefined)
+    return {
+      folder: repair(operation) + '/candidate',
+      header: { schema: 'VidaNativeRetargetStage/v1' },
+      fields: candidateSealFields,
+    };
 
-  return target === undefined ? repair(operation) + '/candidate' : repair(operation) + '/candidates/' + target;
+  require(target === 'bun-linux-x64' || target === 'bun-windows-x64', 'candidate target invalid');
+
+  return {
+    folder: repair(operation) + '/candidates/' + target,
+    header: { schema: 'VidaNativeRetargetStage/v2', target },
+    fields: [...candidateSealFields, 'target'],
+  };
 }
 
-function candidateSeal(root: string, operation: string, target?: NativeReleaseTarget, capture?: InventoryCapture) {
-  const folder = candidateFolder(operation, target);
+function candidateSeal(
+  root: string,
+  operation: string,
+  layout = candidateLayout(operation),
+  capture?: InventoryCapture,
+) {
+  const { folder, header, fields } = layout;
   const sealPath = folder + '/seal.json';
   const sealBytes = read(root, sealPath);
+  const sealValue = unseal(JSON.parse(sealBytes.toString('utf8')), header.schema, fields);
 
-  const sealValue = unseal(
-    JSON.parse(sealBytes.toString('utf8')),
-    target === undefined ? 'VidaNativeRetargetStage/v1' : 'VidaNativeRetargetStage/v2',
-    target === undefined ? candidateSealFields : [...candidateSealFields, 'target'],
-  );
-
-  if (target !== undefined) require(sealValue.target === target, 'candidate sealed target differs');
+  require(sealValue.target === header.target, 'candidate sealed target differs');
   assertCandidateSealFields(sealValue, operation);
   const entries = inventory(root, folder, { capture });
   const sealObservation = entries.find((entry) => entry.path === sealPath);
-  require(sealObservation && sealObservation.sha256 === sha(sealBytes), 'candidate seal changed during inventory');
+  require(sealObservation?.sha256 === sha(sealBytes), 'candidate seal changed during inventory');
   const actual = entries.filter((entry) => entry.path !== sealPath);
   require(json(actual.map(({ path: file, sha256 }) => ({ path: file, sha256 }))) ===
     json(sealValue.entries), 'candidate stage changed');
@@ -663,9 +672,10 @@ export function readNativeRetargetCandidate({
     target === undefined ? [] : targetEligibility(root, operation, sourceTree, committedSource);
 
   if (published) assertReleaseRetargetSettled(root, operation);
-  const folder = candidateFolder(operation, target);
+  const layout = candidateLayout(operation, target);
+  const { folder } = layout;
   const metadata = captureNativeMetadata(folder);
-  const { seal, observations } = candidateSeal(root, operation, target, metadata.files);
+  const { seal, observations } = candidateSeal(root, operation, layout, metadata.files);
   observations.push(...eligibilityObservations);
   const source = committedSource || boundSource ? null : releaseSourceBinding(sourceTree, true);
 
@@ -871,7 +881,8 @@ export async function stageNativeRetargetCandidate({
   const files = candidate.pack_metadata[0].files;
   const { fileSizes, directories } = candidateArchiveLayout(files);
 
-  const folder = candidateFolder(operation, candidate.target),
+  const layout = candidateLayout(operation, candidate.target),
+    { folder } = layout,
     api = await access(root);
 
   guard?.();
@@ -879,7 +890,7 @@ export async function stageNativeRetargetCandidate({
   sameObservations(root, [input]);
 
   if (identity(root, folder + '/seal.json')) {
-    const { seal } = candidateSeal(root, operation, candidate.target);
+    const { seal } = candidateSeal(root, operation, layout);
     require(seal.source_binding === candidate.source_binding &&
       json(seal.pack_metadata) === json(candidate.pack_metadata) &&
       seal.archive_sha256 === input.sha256, 'existing candidate stage differs');
@@ -959,18 +970,15 @@ export async function stageNativeRetargetCandidate({
   const entries = inventory(root, folder, { validated }).map(({ path: file, sha256 }) => ({ path: file, sha256 }));
 
   const staged = {
-    schema: candidate.target === undefined ? 'VidaNativeRetargetStage/v1' : 'VidaNativeRetargetStage/v2',
-  };
-
-  if (candidate.target !== undefined) Object.assign(staged, { target: candidate.target });
-  Object.assign(staged, {
+    ...layout.header,
     operation_id: operation,
     version: candidate.version,
     source_binding: candidate.source_binding,
     pack_metadata: candidate.pack_metadata,
     archive_sha256: archive.sha256,
     entries,
-  });
+  };
+
   await api.create(folder + '/seal.json', json(sealed(staged)));
 
   return { status: 'staged', operation_id: operation, version: candidate.version };

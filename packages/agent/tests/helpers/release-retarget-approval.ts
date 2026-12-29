@@ -388,6 +388,17 @@ const approvalCases: RetargetCase[] = [
         const windows = await targetCandidateFixture(value.root, 'bun-windows-x64');
         await stageNativeRetargetCandidate({ ...value.input, candidateFile: linux.candidatePath });
         await stageNativeRetargetCandidate({ ...value.input, candidateFile: windows.candidatePath });
+        const sealPath = folder + '/retarget/candidates/bun-linux-x64/seal.json';
+        const original = read(value.root, sealPath);
+        const body = fixtureJSONRecord(original.toString('utf8'), 'missing Linux stage seal');
+        delete body.digest;
+        body.target = 'bun-windows-x64';
+        write(value.root, sealPath, { ...body, digest: sha(json(body)) });
+        assert.throws(
+          () => readNativeRetargetCandidate({ ...value.input, target: 'bun-linux-x64' }),
+          /candidate sealed target differs/,
+        );
+        write(value.root, sealPath, original);
         const l = readNativeRetargetCandidate({ ...value.input, target: 'bun-linux-x64' });
         const w = readNativeRetargetCandidate({ ...value.input, target: 'bun-windows-x64' });
         assert.equal(l.manifest.target, 'bun-linux-x64');
