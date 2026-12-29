@@ -6932,6 +6932,30 @@ function windowsWriteExclusiveOwned(
   });
 }
 
+async function verifyWindowsReplacement(
+  parentFd: number,
+  name: string,
+  identity: BigIntStats,
+  expected: { hash: string } | { bytes: Buffer },
+  label: string,
+  failure: string,
+): Promise<void> {
+  const fd = windowsNativeBinding()!.openBeneath(parentFd, name, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
+
+  try {
+    const actual = fstatSync(fd, { bigint: true });
+    reject(
+      !actual.isFile() || actual.nlink !== 1n || actual.dev !== identity.dev || actual.ino !== identity.ino,
+      failure,
+    );
+    const observed = await readBoundedBufferAsync(fd, label);
+    const matches = 'hash' in expected ? rawHash(observed) === expected.hash : observed.equals(expected.bytes);
+    reject(!matches, failure);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Async Windows CAS replacement: same pinned-native opens, same staged/committed verification order; bounded reads and staging write/fsync await, descriptor-bound native ops stay sync. */
 async function windowsReplaceAtomicUnlockedAsync(
   root: string,
@@ -6984,29 +7008,15 @@ async function windowsReplaceAtomicUnlockedAsync(
     );
     const inputChanged = label + ' replacement input identity or content changed';
 
-    for (const [name, identity] of [
-      [opened.basename, currentIdentity],
-      [tempName, stagedIdentity],
-    ] as const) {
-      const fd = windowsNativeBinding()!.openBeneath(
-        opened.parentFd,
-        name,
-        windowsNativeOpenFlags(fsConstants.O_RDONLY),
-      ).fd;
-
-      try {
-        const actual = fstatSync(fd, { bigint: true });
-        reject(
-          !actual.isFile() || actual.nlink !== 1n || actual.dev !== identity.dev || actual.ino !== identity.ino,
-          inputChanged,
-        );
-        const observed = await readBoundedBufferAsync(fd, label);
-        const matches = name === tempName ? observed.equals(bytes) : rawHash(observed) === expectedHash;
-        reject(!matches, inputChanged);
-      } finally {
-        closeSync(fd);
-      }
-    }
+    await verifyWindowsReplacement(
+      opened.parentFd,
+      opened.basename,
+      currentIdentity,
+      { hash: expectedHash },
+      label,
+      inputChanged,
+    );
+    await verifyWindowsReplacement(opened.parentFd, tempName, stagedIdentity, { bytes }, label, inputChanged);
 
     try {
       windowsNativeBinding()!.renameReplace(opened.parentFd, tempName, opened.parentFd, opened.basename);
@@ -7018,25 +7028,14 @@ async function windowsReplaceAtomicUnlockedAsync(
     }
 
     try {
-      const resultFd = windowsNativeBinding()!.openBeneath(
+      await verifyWindowsReplacement(
         opened.parentFd,
         opened.basename,
-        windowsNativeOpenFlags(fsConstants.O_RDONLY),
-      ).fd;
-
-      try {
-        const resultIdentity = fstatSync(resultFd, { bigint: true });
-        reject(
-          !resultIdentity.isFile() ||
-            resultIdentity.nlink !== 1n ||
-            resultIdentity.dev !== stagedIdentity.dev ||
-            resultIdentity.ino !== stagedIdentity.ino ||
-            !(await readBoundedBufferAsync(resultFd, label)).equals(bytes),
-          label + ' replacement verification failed',
-        );
-      } finally {
-        closeSync(resultFd);
-      }
+        stagedIdentity,
+        { bytes },
+        label,
+        label + ' replacement verification failed',
+      );
     } catch (error) {
       throw new Error(
         `${label} replacement outcome unknown; retry prohibited until authoritative reconciliation: ${String(error)}`,

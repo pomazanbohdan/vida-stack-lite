@@ -353,6 +353,26 @@ safeRepositorySuite('safe repository access completeness', () => {
     expect(read(base, 'alias.txt')).toBe('before');
   });
 
+  test('Windows replacement preserves same-size target edits after the initial hash', async () => {
+    if (!windows) return;
+
+    const { target, replace } = replacement('edited.txt');
+    const before = fs.statSync(target, { bigint: true });
+    let opens = 0;
+    faults.inject(target, (binding, original) => {
+      binding.openBeneath = (fd, relative, flags) => {
+        if (relative === 'edited.txt' && ++opens === 2) fs.writeFileSync(target, 'drift!');
+
+        return original.openBeneath(fd, relative, flags);
+      };
+    });
+
+    await expectRejection(replace(), /identity or content changed/);
+    const after = fs.statSync(target, { bigint: true });
+    expect([after.dev, after.ino, after.size]).toEqual([before.dev, before.ino, before.size]);
+    expect(fs.readFileSync(target, 'utf8')).toBe('drift!');
+  });
+
   test.each([
     ['target', 'identity'],
     ['staging', 'identity'],
