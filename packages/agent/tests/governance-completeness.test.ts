@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { evidence, bindings, repositoryRoot, sequence, wrapped } from './helpers/governance-completeness-fixture.ts';
 import * as policy from './helpers/governance-completeness-policy.ts';
 import { hostPersistence } from './helpers/governance-completeness-host.ts';
-import { afterCommit, cleanupFailure } from './helpers/governance-completeness-drift.ts';
+import { afterCommit, cleanupFailure, synchronousAdmissionFailure } from './helpers/governance-completeness-drift.ts';
 import { peerWrites } from './helpers/governance-completeness-peer.ts';
 import { durableTransitions, durableDeadlineMs } from './helpers/governance-completeness-durable.ts';
 import { expectAsyncReturned, expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
@@ -293,6 +293,7 @@ describe('governed write completeness', () => {
   );
 
   test.skipIf(!nativeNoFollowAvailable)('failed reservation transition aborts before any commit begins', async () => {
+    await synchronousAdmissionFailure();
     const abortFixture = evidence();
 
     const abortStore = createTestOperationReservationStore(repositoryRoot, 'quality-store-' + sequence, () => {

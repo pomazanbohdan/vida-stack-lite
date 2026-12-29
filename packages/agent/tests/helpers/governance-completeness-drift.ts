@@ -1,4 +1,4 @@
-import { expect, mock } from 'bun:test';
+import { expect, mock, spyOn } from 'bun:test';
 import { rejectionReason } from './expect-rejection.ts';
 import { evidence, bindings, wrapped, repositoryRoot, sequence } from './governance-completeness-fixture.ts';
 import {
@@ -110,4 +110,31 @@ export async function cleanupFailure(phase: 'config' | 'revision') {
   expect(abort).toHaveBeenCalledTimes(1);
   expect(write).toHaveBeenCalledTimes(0);
   expect(await store.inspect(fixture.operationHash)).toMatchObject({ status: 'reserved' });
+}
+
+export async function synchronousAdmissionFailure() {
+  const fixture = evidence();
+  const abort = mock(() => {});
+  const casWriter = mock(() => ({ applied: true }));
+  const reservationStore = createTestOperationReservationStore(repositoryRoot, 'sync-admission', undefined, abort);
+  const configured = bindings(fixture, { reservationStore, casWriter });
+  const guard = createTestGovernanceGuard(configured);
+  const failure = new Error('admission snapshot unavailable');
+
+  const admission = spyOn(guard, 'run').mockImplementation(() => {
+    throw failure;
+  });
+
+  try {
+    expect(await rejectionReason(runGovernedWrite(guard, wrapped(fixture)))).toBe(failure);
+    expect(abort).toHaveBeenCalledTimes(1);
+    expect(casWriter).not.toHaveBeenCalled();
+    expect(await reservationStore.inspect(fixture.operationHash)).toMatchObject({ status: 'aborted' });
+    const [, args] = admission.mock.calls[0]!;
+    expect((await guard.evaluate('runtime.write', args)).denyReasons).toContain(
+      'governed write must originate from the canonical Cedar ingress',
+    );
+  } finally {
+    admission.mockRestore();
+  }
 }

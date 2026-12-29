@@ -2251,47 +2251,54 @@ async function prepareGovernedWrite(
   }
 }
 
-async function executeGovernedWrite(
+function consumeGovernedWriteCapability(
+  guard: OperationPolicyGuard,
+  prepared: GovernedWritePreparation,
   bindings: GovernanceBindings | undefined,
-  args: Record<string, CanonicalJsonValue>,
-  request: GovernedWriteRequest,
+) {
+  const { args, ingressToken } = prepared;
+
+  if (!bindings || args.ingress_token !== ingressToken) throw new Error('canonical governance request is not trusted');
+
+  const capabilities = guardIngressCapabilities.get(guard);
+  const capability = capabilities?.get(ingressToken);
+
+  if (!capability || !capabilities?.delete(ingressToken))
+    throw new Error('canonical governance capability was already consumed or is not bound');
+
+  return { bindings, capability };
+}
+
+async function executeGovernedWrite(
+  configured: GovernanceBindings | undefined,
+  prepared: GovernedWritePreparation,
   guard: OperationPolicyGuard,
   commitStarted: { value: boolean },
 ): Promise<unknown> {
-  requireCondition(
-    all(Boolean(bindings), isStringValue(args.ingress_token)),
-    'canonical governance request is not trusted',
-  );
-
-  const capabilities = guardIngressCapabilities.get(guard);
-  const ingressToken = isStringValue(args.ingress_token) ? args.ingress_token : undefined;
-  const capability = ingressToken === undefined ? undefined : capabilities?.get(ingressToken);
-  requireCondition(Boolean(capability), 'canonical governance capability was already consumed or is not bound');
-
-  if (capabilities !== undefined && ingressToken !== undefined) capabilities.delete(ingressToken);
-  const sanitized: GovernedWriteRequest = { ...request };
+  const { bindings, capability } = consumeGovernedWriteCapability(guard, prepared, configured);
+  const sanitized: GovernedWriteRequest = { ...prepared.request };
 
   const expectedRevision: RuntimeEnvelopeRevisionBinding = {
-    sourceRevision: capability!.sourceRevision,
-    currentRevision: capability!.expectedRevision,
+    sourceRevision: capability.sourceRevision,
+    currentRevision: capability.expectedRevision,
   };
 
-  bindings!.assertRuntimeConfigCurrent();
-  requireMatchingRuntimeRevision(expectedRevision, await bindings!.runtimeRevision());
-  bindings!.assertRuntimeConfigCurrent();
-  await bindings!.reservationStore.markCommitStarted(capability!.reservation);
+  bindings.assertRuntimeConfigCurrent();
+  requireMatchingRuntimeRevision(expectedRevision, await bindings.runtimeRevision());
+  bindings.assertRuntimeConfigCurrent();
+  await bindings.reservationStore.markCommitStarted(capability.reservation);
   commitStarted.value = true;
-  bindings!.assertRuntimeConfigCurrent();
-  requireMatchingRuntimeRevision(expectedRevision, await bindings!.runtimeRevision());
-  bindings!.assertRuntimeConfigCurrent();
+  bindings.assertRuntimeConfigCurrent();
+  requireMatchingRuntimeRevision(expectedRevision, await bindings.runtimeRevision());
+  bindings.assertRuntimeConfigCurrent();
 
-  return bindings!.casWriter(sanitized, {
-    operation_hash: capability!.operationHash,
-    request_digest: capability!.requestDigest,
-    reservation_revision: capability!.reservation.revision,
-    fencing_token: capability!.reservation.fencing_token,
-    source_revision: capability!.sourceRevision,
-    expected_revision: capability!.expectedRevision,
+  return bindings.casWriter(sanitized, {
+    operation_hash: capability.operationHash,
+    request_digest: capability.requestDigest,
+    reservation_revision: capability.reservation.revision,
+    fencing_token: capability.reservation.fencing_token,
+    source_revision: capability.sourceRevision,
+    expected_revision: capability.expectedRevision,
   });
 }
 
@@ -2356,27 +2363,27 @@ export async function runGovernedWrite(guard: OperationPolicyGuard, input: unkno
   const preparation = prepared.value;
   const commitStarted = { value: false };
 
-  return guard
-    .run('runtime.write', preparation.args, () =>
-      executeGovernedWrite(bindings, preparation.args, preparation.request, guard, commitStarted),
-    )
-    .then((result) =>
-      finalizeGovernedWrite(bindings, preparation.reservation, result, {
-        sourceRevision: preparation.sourceRevision,
-        currentRevision: preparation.expectedRevision,
-      }),
-    )
-    .catch((error) =>
-      abortGovernedWrite(
-        guard,
-        bindings,
-        preparation.reservation,
-        preparation.operationKey,
-        commitStarted.value,
-        error,
-      ),
-    )
-    .finally(() => cleanupGovernedWrite(guard, preparation.ingressToken));
+  try {
+    const result = await guard.run('runtime.write', preparation.args, () =>
+      executeGovernedWrite(bindings, preparation, guard, commitStarted),
+    );
+
+    return await finalizeGovernedWrite(bindings, preparation.reservation, result, {
+      sourceRevision: preparation.sourceRevision,
+      currentRevision: preparation.expectedRevision,
+    });
+  } catch (error) {
+    return await abortGovernedWrite(
+      guard,
+      bindings,
+      preparation.reservation,
+      preparation.operationKey,
+      commitStarted.value,
+      error,
+    );
+  } finally {
+    cleanupGovernedWrite(guard, preparation.ingressToken);
+  }
 }
 
 export function isGovernanceDenied(error: unknown): error is GovernanceDenied {
