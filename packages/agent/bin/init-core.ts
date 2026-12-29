@@ -194,14 +194,21 @@ function configPrefix(value: string): string {
   return /^[A-Z]/.test(cleaned) ? cleaned : 'P' + cleaned;
 }
 
-/** @param {AgentRuntimeConfig} config @param {readonly ProjectMapping[]} mappings @returns {AgentRuntimeConfig} */
-function expandProjectSet(config: AgentRuntimeConfig, mappings: readonly ProjectMapping[]): AgentRuntimeConfig {
+function parseProjectTemplate(content: string) {
+  const config = requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(content);
+
   if (config.schema !== 'AgentRuntimeConfig/v1')
     throw new Error('Project mapping expansion requires a legacy neutral template');
   const projectTemplate = config.projects[0];
   const integrationTemplate = config.integrations.providers[0];
 
   if (!projectTemplate || !integrationTemplate) throw new Error('Neutral template must define one project integration');
+
+  return { config, projectTemplate, integrationTemplate };
+}
+
+function expandProjectSet(content: string, mappings: readonly ProjectMapping[]): AgentRuntimeConfig {
+  const { config, projectTemplate, integrationTemplate } = parseProjectTemplate(content);
 
   const projects = mappings.map(({ id: project, root }) => {
     const defaults = structuredClone(projectTemplate);
@@ -495,8 +502,7 @@ export function initializationObservationContext(request: {
 
       const configReader = requireRuntimeModule(runtimeConfig);
       const content = context.packageAccess.readText(`templates/${template}`, 'initialization template');
-      const input = configReader.parseRuntimeConfigYaml(render(content, values));
-      const expanded = expandProjectSet(input, context.selectedProjects);
+      const expanded = expandProjectSet(render(content, values), context.selectedProjects);
 
       return configReader.parseRuntimeConfigYaml(requireRuntimeModule(yaml).stringify(expanded));
     },
@@ -616,8 +622,7 @@ function configureRenderedTemplates(
   archivedConfig?: AgentRuntimeConfig,
 ) {
   const configTemplate = requireEntry(rendered, 2, 'Runtime configuration template');
-  const templateConfig = requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(configTemplate.content);
-  const expanded = expandProjectSet(templateConfig, selectedProjects);
+  const expanded = expandProjectSet(configTemplate.content, selectedProjects);
   const config = applyInitializationOverrides(expanded, request, executorModel, archivedConfig);
 
   configTemplate.content = requireRuntimeModule(yaml).stringify(config);

@@ -1,10 +1,12 @@
 import path from 'node:path';
+import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
 import * as workspaceIdentity from '../src/workspace-identity.ts';
 import { expect, spyOn, test } from 'bun:test';
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import {
   pendingPath,
+  HISTORY_ROOT,
   CLEAN_INIT_CASE_TIMEOUT_MS,
   loadOperationOwner,
   makeFixture,
@@ -14,6 +16,78 @@ import {
   observeAdmittedPendingReads,
   deriveWorkspaceId,
 } from './helpers/consumer-clean-initialization-support.ts';
+
+test('clean-init stops before directory creation when the second journal replacement loses its exact image', () =>
+  assertJournalRefusal('bytes'));
+
+test('clean-init refuses a different journal root before the first replacement', () => assertJournalRefusal('root'));
+
+async function assertJournalRefusal(change: 'root' | 'bytes') {
+  const owner = await loadOperationOwner();
+  const fixture = await makeFixture('clean-init-journal-drift-');
+  let passed = false;
+
+  try {
+    const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
+    const { operation, expectedState } = owner.inspectConsumerCleanInitialization(fixture.root);
+
+    if (!operation) throw new Error('Expected published intent');
+    const file = path.join(fixture.root, pendingPath);
+    const config = readFileSync(fixture.configPath);
+    const original = safeRepositoryAccess.requireSafeRepositoryAccess;
+    let writes = 0;
+    let drift = readFileSync(file);
+
+    const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
+      const access = original(root);
+
+      if (root !== fixture.root) return access;
+
+      return {
+        ...access,
+        directoryIdentity(target, label) {
+          const identity = access.directoryIdentity(target, label);
+
+          return change === 'root' && label === 'clean initialization journal root' ? identity + ':replaced' : identity;
+        },
+        async replaceAtomicAsync(target, hash, bytes, label) {
+          await access.replaceAtomicAsync(target, hash, bytes, label);
+
+          if (target === pendingPath && ++writes === 2) {
+            drift = Buffer.from(bytes + '\n');
+            writeFileSync(file, drift);
+          }
+        },
+      };
+    });
+
+    try {
+      await Promise.resolve(
+        expect(
+          owner.resumeConsumerCleanInitialization({
+            repositoryRoot: fixture.root,
+            operationId,
+            planBinding: operation.binding,
+            expectedState,
+            authorization: { action: 'resume', operation_id: operationId, plan_binding: operation.binding },
+          }),
+        ).rejects.toThrow(
+          change === 'root' ? 'journal root identity differs' : 'journal CAS result is not the exact owned image',
+        ),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(writes).toBe(change === 'root' ? 0 : 2);
+    expect(readFileSync(file)).toEqual(drift);
+    expect(readFileSync(fixture.configPath)).toEqual(config);
+    expect(existsSync(path.join(fixture.root, HISTORY_ROOT))).toBe(false);
+    passed = true;
+  } finally {
+    await finishFixture(fixture.root, passed);
+  }
+}
 
 test(
   'initial intent refuses inventory drift and missing config before callback or fence creation',

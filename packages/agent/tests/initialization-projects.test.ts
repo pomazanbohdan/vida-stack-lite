@@ -23,6 +23,36 @@ import {
 
 useInitializationBundle();
 
+function assertProjectExpansion(configBytes: Buffer) {
+  const config = parseRuntimeConfigYaml(configBytes.toString());
+  expect(config.integrations.providers).toMatchObject([
+    { id: 'local-alpha', project_id: 'alpha', namespace: 'alpha' },
+    { id: 'local-beta', project_id: 'beta', namespace: 'beta' },
+  ]);
+  expect(config.projects.map(({ project_id, project_root }) => ({ project_id, project_root }))).toEqual([
+    { project_id: 'alpha', project_root: '.' },
+    { project_id: 'beta', project_root: 'nested' },
+  ]);
+  expect(config.projects.map(({ documents }) => documents.requirements.areas)).toEqual([
+    {
+      runtime: {
+        business: 'docs/internal/business.md',
+        system: 'docs/internal/system.md',
+        acceptance: 'docs/internal/acceptance.md',
+        test_cases: 'docs/internal/test-cases.md',
+      },
+    },
+    {
+      runtime: {
+        business: 'nested/docs/internal/business.md',
+        system: 'nested/docs/internal/system.md',
+        acceptance: 'nested/docs/internal/acceptance.md',
+        test_cases: 'nested/docs/internal/test-cases.md',
+      },
+    },
+  ]);
+}
+
 test('repeated initialization accepts the complete configured multi-project set', async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), 'portable-runtime-init-multi-existing-'));
 
@@ -67,29 +97,7 @@ test('repeated initialization accepts the complete configured multi-project set'
       next_action: 'Use explicit reconciliation for any partial or existing initialization.',
     });
     expect(await readFile(path.join(projectRoot, 'agent-runtime.config.v1.yaml'))).toEqual(configBytes);
-    const config = parseRuntimeConfigYaml(configBytes.toString());
-    expect(config.projects.map(({ project_id, project_root }) => ({ project_id, project_root }))).toEqual([
-      { project_id: 'alpha', project_root: '.' },
-      { project_id: 'beta', project_root: 'nested' },
-    ]);
-    expect(config.projects.map(({ documents }) => documents.requirements.areas)).toEqual([
-      {
-        runtime: {
-          business: 'docs/internal/business.md',
-          system: 'docs/internal/system.md',
-          acceptance: 'docs/internal/acceptance.md',
-          test_cases: 'docs/internal/test-cases.md',
-        },
-      },
-      {
-        runtime: {
-          business: 'nested/docs/internal/business.md',
-          system: 'nested/docs/internal/system.md',
-          acceptance: 'nested/docs/internal/acceptance.md',
-          test_cases: 'nested/docs/internal/test-cases.md',
-        },
-      },
-    ]);
+    assertProjectExpansion(configBytes);
 
     const protectedPaths = [
       'AGENT.sidecar.md',

@@ -869,6 +869,40 @@ async function withAcquiredPendingCleanInitialization<T>(
 
 type PendingOwner = { operation: ConsumerCleanInitializationOperationV2; bytes: Buffer };
 
+type PendingJournal = PendingOwner & {
+  readonly replacePending: (expected: Buffer, next: Buffer) => Promise<void>;
+};
+
+function openPendingJournal(
+  root: string,
+  operation: ConsumerCleanInitializationOperationV2,
+  bytes: Uint8Array,
+): PendingJournal {
+  const access = requireSafeRepositoryAccess(root);
+  const expectedRoot = operation.root_identity;
+
+  const assertJournalRoot = () =>
+    requireOperation(
+      access.directoryIdentity('.', 'clean initialization journal root') === expectedRoot,
+      'journal root identity differs from the reviewed operation',
+    );
+
+  return {
+    operation,
+    bytes: Buffer.from(bytes),
+    replacePending: async (expected, next) => {
+      assertJournalRoot();
+      await access.replaceAtomicAsync(
+        CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
+        pendingDigest(expected),
+        next.toString('utf8'),
+        'clean initialization exact pending-byte CAS',
+      );
+      assertJournalRoot();
+    },
+  };
+}
+
 type MutationInput = {
   readonly repositoryRoot: string;
   readonly operationId: string;
@@ -877,7 +911,7 @@ type MutationInput = {
   readonly authorization: ConsumerCleanInitializationAuthorization;
 };
 
-async function compareAndSwapPending(root: string, owner: PendingOwner, candidate: unknown): Promise<PendingOwner> {
+async function compareAndSwapPending(root: string, owner: PendingJournal, candidate: unknown): Promise<PendingJournal> {
   const latest = assertExactPending(root, owner.bytes);
   requireOperation(
     latest.operation_id === owner.operation.operation_id && latest.binding === owner.operation.binding,
@@ -889,17 +923,11 @@ async function compareAndSwapPending(root: string, owner: PendingOwner, candidat
     'journal update changed immutable operation identity',
   );
   const bytes = canonicalBytes(operation);
-  const access = requireSafeRepositoryAccess(root);
-  await access.replaceAtomicAsync(
-    CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH,
-    pendingDigest(owner.bytes),
-    bytes.toString('utf8'),
-    'clean initialization exact pending-byte CAS',
-  );
+  await owner.replacePending(owner.bytes, bytes);
   const written = readPending(root);
   requireOperation(written !== null && written.bytes.equals(bytes), 'journal CAS result is not the exact owned image');
 
-  return { operation: written.operation, bytes: written.bytes };
+  return { operation: written.operation, bytes: written.bytes, replacePending: owner.replacePending };
 }
 
 function pathEntryExists(root: string, relative: string): boolean {
@@ -952,7 +980,7 @@ function expectedContainerParent(
   return owned.identity;
 }
 
-async function createArchiveContainers(root: string, initial: PendingOwner): Promise<PendingOwner> {
+async function createArchiveContainers(root: string, initial: PendingJournal): Promise<PendingJournal> {
   let owner = initial;
 
   for (const container of owner.operation.containers) {
@@ -1037,7 +1065,7 @@ function exactMoveObservation(
   return { source, target };
 }
 
-function recordMove(root: string, owner: PendingOwner, source: string, state: 'issued' | 'completed') {
+function recordMove(root: string, owner: PendingJournal, source: string, state: 'issued' | 'completed') {
   return compareAndSwapPending(root, owner, {
     ...owner.operation,
     moves: owner.operation.moves.map((entry) => (entry.source === source ? { ...entry, state } : entry)),
@@ -1046,10 +1074,10 @@ function recordMove(root: string, owner: PendingOwner, source: string, state: 'i
 
 async function archiveFile(
   root: string,
-  owner: PendingOwner,
+  owner: PendingJournal,
   source: string,
   startedAt: number,
-): Promise<PendingOwner> {
+): Promise<PendingJournal> {
   let move = owner.operation.moves.find((entry) => entry.source === source)!;
   const inventory = owner.operation.inventory.find((entry) => entry.path === move.source);
   requireOperation(inventory !== undefined, 'archive move inventory is missing');
@@ -1112,7 +1140,7 @@ async function archiveFile(
   return owner;
 }
 
-async function archiveManagedFiles(root: string, initial: PendingOwner): Promise<PendingOwner> {
+async function archiveManagedFiles(root: string, initial: PendingJournal): Promise<PendingJournal> {
   const startedAt = performance.now();
   let owner = initial;
 
@@ -1195,9 +1223,9 @@ async function verifyCompletedInitialization(
 
 async function advanceInitialization(
   root: string,
-  initial: PendingOwner,
+  initial: PendingJournal,
   proof: JoinedInitConfigAdmissionProof<MaintenanceFence>,
-): Promise<PendingOwner> {
+): Promise<PendingJournal> {
   const startedAt = performance.now();
   let owner = initial;
 
@@ -1417,14 +1445,21 @@ async function runHeldEffects(input: MutationInput): Promise<ConsumerCleanInitia
           acquiredOperation.binding === input.planBinding,
         'pending state changed before joined effects admission',
       );
-      let owner: PendingOwner = { operation: acquiredOperation, bytes: Buffer.from(pendingBytes) };
+      let owner = openPendingJournal(root, acquiredOperation, pendingBytes);
 
       if (owner.operation.phase === 'intent' || owner.operation.phase === 'archiving')
         owner = await archiveManagedFiles(root, owner);
       reportCleanInitializationPhase('archive-complete', phaseStartedAt);
       owner = await advanceInitialization(root, owner, proof);
       reportCleanInitializationPhase('witnessed-initialization-complete', phaseStartedAt);
-      await releaseCompletedFence(root, owner, capability, proof, receipt, hostRelative);
+      await releaseCompletedFence(
+        root,
+        { operation: owner.operation, bytes: owner.bytes },
+        capability,
+        proof,
+        receipt,
+        hostRelative,
+      );
       reportCleanInitializationPhase('private-terminal-release-complete', phaseStartedAt);
 
       return undefined;
