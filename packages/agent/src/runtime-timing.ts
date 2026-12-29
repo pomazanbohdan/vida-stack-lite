@@ -57,12 +57,7 @@ class SystemClock implements RuntimeClock {
 }
 
 const systemClock: RuntimeClock = Object.freeze(new SystemClock());
-const emptyText = (): string => Array.prototype.toString.call([]);
 let callSequence = 0n;
-
-function isObjectLike(error: unknown): boolean {
-  return ['object', 'function'].includes(typeof error);
-}
 
 function nextCallId(): string {
   callSequence += 1n;
@@ -70,45 +65,50 @@ function nextCallId(): string {
   return `runtime-call-${callSequence.toString()}`;
 }
 
-async function readClock(clock: RuntimeClock): Promise<{ value: bigint; error?: 'CLOCK_READ_FAILED' }> {
+interface ClockReading {
+  value: bigint;
+  error?: 'CLOCK_READ_FAILED';
+}
+
+async function readClock(clock: RuntimeClock): Promise<ClockReading> {
   return Promise.resolve()
     .then(() => clock.monotonicNs())
-    .then((value) => {
-      const bigint = isBigIntValue(value);
-      const safeValue = [0n, value][Number(bigint)]!;
-      const valid = [bigint, safeValue >= 0n].every(Boolean);
+    .then((value): ClockReading => {
+      if (!isBigIntValue(value) || value < 0n) return { value: 0n, error: 'CLOCK_READ_FAILED' };
 
-      return [{ value: 0n, error: 'CLOCK_READ_FAILED' as const }, { value }][Number(valid)]!;
+      return { value };
     })
     .catch(() => ({ value: 0n, error: 'CLOCK_READ_FAILED' as const }));
 }
 
+function classificationText(value: string): string {
+  return value.slice(0, 256).toLowerCase();
+}
+
+function ownErrorText(error: unknown, property: 'message' | 'code'): string {
+  if (error === null || (!isObjectValue(error) && !isFunctionValue(error))) return '';
+  const descriptor = Object.getOwnPropertyDescriptor(error, property);
+
+  if (!descriptor || !Object.hasOwn(descriptor, 'value')) return '';
+
+  const value: unknown = descriptor.value;
+
+  return isStringValue(value) ? classificationText(value) : '';
+}
+
 async function safeStringProperty(error: unknown, property: 'message' | 'code'): Promise<string> {
-  const objectLike = isObjectLike(error);
+  const read = () => ownErrorText(error, property);
 
-  const read = (): string => {
-    const descriptorTarget: object | null =
-      isObjectValue(error) && error !== null ? error : isFunctionValue(error) ? error : null;
-
-    if (descriptorTarget === null) return emptyText();
-    const descriptor = Object.getOwnPropertyDescriptor(descriptorTarget, property);
-
-    const descriptorValue: unknown =
-      descriptor !== undefined && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
-
-    const text = isStringValue(descriptorValue) ? descriptorValue : emptyText();
-
-    return text.slice(0, 256).toLowerCase();
-  };
-
-  return Promise.resolve().then([emptyText, read][Number(objectLike)]!).catch(emptyText);
+  return Promise.resolve()
+    .then(read)
+    .catch(() => '');
 }
 
 async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
-  const text = (): Promise<string> =>
-    Promise.resolve(isStringValue(error) ? error.slice(0, 256).toLowerCase() : emptyText());
+  const message = await (isStringValue(error)
+    ? Promise.resolve(classificationText(error))
+    : safeStringProperty(error, 'message'));
 
-  const message = await [() => safeStringProperty(error, 'message'), text][Number(isStringValue(error))]!();
   const code = await safeStringProperty(error, 'code');
   const details = `${code} ${message}`;
 
@@ -128,7 +128,7 @@ async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
 function elapsedMilliseconds(elapsedNs: bigint): number {
   const elapsedNumber = Number(elapsedNs);
 
-  return [() => Number.MAX_VALUE, () => elapsedNumber / 1_000_000][Number(Number.isFinite(elapsedNumber))]!();
+  return Math.min(Number.MAX_VALUE, elapsedNumber / 1_000_000);
 }
 
 function emit(sink: RuntimeTimingSink, event: RuntimeTimingEvent): void {
@@ -139,15 +139,42 @@ function emit(sink: RuntimeTimingSink, event: RuntimeTimingEvent): void {
     });
 }
 
-interface RuntimeTimingDetails {
-  optimization_reason?: string;
-  clock_error?: 'CLOCK_READ_FAILED' | 'CLOCK_REGRESSION';
+function timingInterval(started: ClockReading, ended: ClockReading, thresholdMs: number, optimizationReason: string) {
+  const clockError = started.error ?? ended.error ?? (ended.value < started.value ? 'CLOCK_REGRESSION' : undefined);
+
+  if (clockError !== undefined) {
+    return {
+      elapsed_ns: '0',
+      elapsed_ms: 0,
+      processing_time_ms: 0,
+      threshold_ms: thresholdMs,
+      within_budget: false,
+      optimization_required: false,
+      optimization_reason: 'monotonic clock error',
+      clock_error: clockError,
+    } as const;
+  }
+
+  const elapsedNs = ended.value - started.value;
+  const elapsedMs = elapsedMilliseconds(elapsedNs);
+  const optimizationRequired = elapsedMs >= thresholdMs;
+
+  const interval = {
+    elapsed_ns: elapsedNs.toString(),
+    elapsed_ms: elapsedMs,
+    processing_time_ms: elapsedMs,
+    threshold_ms: thresholdMs,
+    within_budget: !optimizationRequired,
+    optimization_required: optimizationRequired,
+  };
+
+  return optimizationRequired ? { ...interval, optimization_reason: optimizationReason } : interval;
 }
 
 async function finish(
   operation: RuntimeTimingOperation,
   callId: string,
-  started: { value: bigint; error?: 'CLOCK_READ_FAILED' },
+  started: ClockReading,
   sink: RuntimeTimingSink,
   thresholdMs: number,
   optimizationReason: string,
@@ -156,34 +183,13 @@ async function finish(
   clock: RuntimeClock,
 ): Promise<void> {
   const ended = await readClock(clock);
-  const clockError = started.error ?? ended.error;
-  const regressed = ended.value < started.value;
-  const invalidElapsed = [clockError !== undefined, regressed].some(Boolean);
-  const elapsedNs = [() => ended.value - started.value, () => 0n][Number(invalidElapsed)]!();
-  const elapsedMs = elapsedMilliseconds(elapsedNs);
-  const optimizationRequired = [!regressed, elapsedMs >= thresholdMs].every(Boolean);
-  const errorClock = clockError ?? 'CLOCK_REGRESSION';
-  const details: RuntimeTimingDetails = {};
-
-  if (optimizationRequired) details.optimization_reason = optimizationReason;
-
-  if (clockError !== undefined || regressed) {
-    details.optimization_reason = 'monotonic clock error';
-    details.clock_error = errorClock;
-  }
 
   const event: RuntimeTimingEvent = {
     schema: 'RuntimeTiming/v1',
     operation,
     call_id: callId,
     started_at_ns: started.value.toString(),
-    elapsed_ns: elapsedNs.toString(),
-    elapsed_ms: elapsedMs,
-    processing_time_ms: elapsedMs,
-    threshold_ms: thresholdMs,
-    within_budget: [!optimizationRequired, clockError === undefined, !regressed].every(Boolean),
-    optimization_required: optimizationRequired,
-    ...details,
+    ...timingInterval(started, ended, thresholdMs, optimizationReason),
     outcome,
   };
 
@@ -197,7 +203,7 @@ export function defaultRuntimeClock(): RuntimeClock {
 export function defaultRuntimeTimingSink(): RuntimeTimingSink {
   return Object.freeze({
     record: (event: RuntimeTimingEvent) => {
-      const prefix = ['runtime call', 'runtime call requires optimization'][Number(event.optimization_required)];
+      const prefix = event.optimization_required ? 'runtime call requires optimization' : 'runtime call';
       console.error(`${prefix}: ${JSON.stringify(event)}`);
     },
   });

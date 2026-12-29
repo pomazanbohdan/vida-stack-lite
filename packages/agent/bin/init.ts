@@ -55,7 +55,7 @@ function legacyInitializationRequest(values: InitOptions): InitializationRequest
   return request;
 }
 
-function requiredInitOption(value: unknown): string {
+function requiredInitOption(value: string | undefined): string {
   if (!isStringValue(value)) throw new Error(initUsage);
 
   return value;
@@ -99,25 +99,22 @@ function setupFile(values: InitOptions): string | undefined {
   return values['--product-model'] ?? values['--input'];
 }
 
-async function runBunCli({ args, io, exit, initialize, setupPort }: RunBunCliOptions): Promise<void> {
-  try {
-    const values = parseInitArguments(args);
+async function dispatchInitialization({ args, io, exit, initialize, setupPort }: RunBunCliOptions): Promise<void> {
+  const values = parseInitArguments(args);
 
-    if (!values) throw new Error(initUsage);
-    const file = setupFile(values);
+  if (!values) throw new Error(initUsage);
+  const file = setupFile(values);
+  let request: InitializationRequest;
 
-    if (values['--repository'] !== undefined || values.projects.length) {
-      if (file !== undefined)
-        throw new SetupInputError(
-          'explicit_value_changed',
-          '/model',
-          'Do not mix legacy repository/project flags with a model input file.',
-        );
-      io.log(JSON.stringify(await initialize(legacyInitializationRequest(values))));
-
-      return;
-    }
-
+  if (values['--repository'] !== undefined || values.projects.length) {
+    if (file !== undefined)
+      throw new SetupInputError(
+        'explicit_value_changed',
+        '/model',
+        'Do not mix legacy repository/project flags with a model input file.',
+      );
+    request = legacyInitializationRequest(values);
+  } else {
     const draft = mergeSetupInput(file === undefined ? {} : readSetupInput(file), {
       projectRoot: values['--project-root'],
       reconcile: values.reconcileExisting,
@@ -132,13 +129,21 @@ async function runBunCli({ args, io, exit, initialize, setupPort }: RunBunCliOpt
       return;
     }
 
-    io.log(JSON.stringify(await initialize(initializationRequestForSetup(resolved.input))));
-  } catch (error: unknown) {
+    request = initializationRequestForSetup(resolved.input);
+  }
+
+  io.log(JSON.stringify(await initialize(request)));
+}
+
+function runBunCli(options: RunBunCliOptions): Promise<void> {
+  return dispatchInitialization(options).catch((error: unknown) => {
+    const { io, exit } = options;
+
     if (error instanceof SetupInputError) {
       io.log(JSON.stringify(error.result));
       exit.exitCode = 1;
     } else reportInitFailure(error, io, exit, false);
-  }
+  });
 }
 
 export interface InitMainOptions {

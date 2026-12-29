@@ -315,6 +315,16 @@ describe('direct maintained-source completeness', () => {
       Object.setPrototypeOf(failure, null);
       Object.defineProperty(failure, property, { value });
       const events = await rejectedWrite(failure);
+
+      const accessor = Object.defineProperty({}, property, {
+        get() {
+          reads += 1;
+
+          return 'authorization denied';
+        },
+      });
+
+      expect(eventAt(await rejectedWrite(accessor)).error_code).toBe('UNEXPECTED_ERROR');
       expect(reads).toBe(0);
       expect(eventAt(events).error_code).toBe('UNEXPECTED_ERROR');
     },

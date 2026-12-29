@@ -393,6 +393,9 @@ test.each(['dual input flags', 'legacy/model mix', 'conflicting root', 'conflict
       const cli = initHarness(['--input', file, ...extra]);
       await cli.run();
       expect(cli.requests).toEqual([]);
+      expect(cli.out).toHaveLength(1);
+      expect(cli.err).toEqual([]);
+      expect(cli.exit.exitCode).toBe(1);
       expect(JSON.parse(cli.out[0] ?? 'null')).toMatchObject({ status: 'refused', reason: 'explicit_value_changed' });
     });
   },
