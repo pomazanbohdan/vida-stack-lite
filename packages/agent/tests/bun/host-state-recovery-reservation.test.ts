@@ -360,6 +360,24 @@ test('recovery namespace denies generic issuance, settlement and copied handles'
   expect(database.query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance').all()).toEqual([]);
 });
 
+test('recovery inspection and begin reject a vanished reservation without recreating it', () => {
+  const stage = recoveryReviewPrefix();
+  const { guarded } = stage;
+  const { verifyContext, unchanged } = recoveryReviewHarness();
+  const handle = guarded.openRecoveryReview(recoveryReviewBinding(stage), verifyContext);
+  const { store_id, operation_key } = handle.operation;
+
+  const removed = database
+    .query(
+      "DELETE FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='operation' AND record_key=?",
+    )
+    .run(workspace, store_id, operation_key);
+
+  expect(removed.changes).toBe(1);
+  unchanged(() => guarded.inspectRecoveryReview(handle), 'recovery reservation missing');
+  unchanged(() => guarded.beginRecoveryReview(handle), 'recovery reservation missing');
+});
+
 test('native recovery review rechecks context and preserves its exact reservation through observed completion', async () => {
   const deadline = performance.now() + 5_000;
   preserveHostFixtureRoot = 'case failed or timed out';

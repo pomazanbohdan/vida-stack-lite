@@ -635,6 +635,7 @@ export type {
 
 const sessionProducerStore = 'vida-session-producers';
 const recoveryReviewStore = 'vida-recovery-reviews';
+const missingRecoveryReservation = 'recovery reservation missing';
 const deliveredContinuationRepairStore = 'vida-delivered-continuation-repairs';
 
 const continuationLookupPhases: Readonly<
@@ -2405,6 +2406,14 @@ function trustedVerifier(
         hasVerificationFunction(verifier)),
     message,
   );
+}
+
+function originalReservation(current: OperationReservation): OperationReservation {
+  const original = { ...current, status: 'reserved' as const };
+  delete original.terminal_revision;
+  delete original.result_digest;
+
+  return original;
 }
 
 function requireState(condition: boolean, message: string): asserts condition {
@@ -11695,11 +11704,8 @@ export class HostStateStore {
         const current = existing.record;
 
         requireState(current.request_digest === digest, 'recovery retained request differs');
-        const original = { ...current, status: 'reserved' };
-        delete original.terminal_revision;
-        delete original.result_digest;
 
-        return validateHostOperationReservation(original);
+        return validateHostOperationReservation(originalReservation(current));
       }
 
       this.#governanceGeneration(recoveryReviewStore, true);
@@ -11730,7 +11736,7 @@ export class HostStateStore {
     requireState(this.#recoveryReviews.has(handle), 'recovery handle is foreign');
     const record = this.inspectOperation(recoveryReviewStore, handle.operation.operation_key);
 
-    if (!record) throw new HostStateError('recovery reservation missing');
+    requireState(!!record, missingRecoveryReservation);
 
     return record;
   }
@@ -11775,12 +11781,9 @@ export class HostStateStore {
       this.#assertRecoveryReviewContext(entry.binding, entry.verifyContext);
       const stored = this.#governanceReadOperation(recoveryReviewStore, handle.operation.operation_key);
 
-      if (!stored) throw new HostStateError('recovery reservation missing');
+      requireState(!!stored, missingRecoveryReservation);
       const current = stored.record;
-      const original = { ...current, status: 'reserved' };
-      delete original.terminal_revision;
-      delete original.result_digest;
-      requireState(sameJson(original, handle.operation), 'recovery fencing conflict');
+      requireState(sameJson(originalReservation(current), handle.operation), 'recovery fencing conflict');
       const digest = result === undefined ? undefined : canonicalJsonDigest(result);
 
       if (result !== undefined && current.status === 'applied') {
@@ -11894,11 +11897,8 @@ export class HostStateStore {
 
       requireState(stored !== null, 'governance reservation missing');
       const current = stored.record;
-      const original = { ...current, status: 'reserved' };
-      delete original.terminal_revision;
-      delete original.result_digest;
       requireState(
-        canonicalJsonDigest(original) === canonicalJsonDigest(token),
+        canonicalJsonDigest(originalReservation(current)) === canonicalJsonDigest(token),
         'governance reservation fencing conflict',
       );
 
