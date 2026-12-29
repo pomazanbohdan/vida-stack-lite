@@ -204,22 +204,11 @@ function fail(message: string): never {
   throw new Error(`safe repository access unavailable: ${message}`);
 }
 
-function readFsSafePackageFile(root: string, relative: string): Buffer {
-  const opened = openRootFileSync({
-    absolutePath: path.join(root, relative),
-    rootPath: root,
-    rootRealPath: root,
-    boundaryLabel: 'fs-safe package attestation',
-    maxBytes: fsSafePackageMaxBytes,
-    rejectHardlinks: false,
-    rejectSymlinks: true,
-    allowedType: 'file',
-  });
-
-  if (!opened.ok) fail('fs-safe package file is unsafe: ' + relative);
+function readFsSafePackageFile(root: string): Buffer {
+  const opened = openPackageFile(root, 'package.json');
 
   try {
-    return readFileSync(opened.fd);
+    return readBoundedBuffer(opened.fd, 'fs-safe package attestation', fsSafePackageMaxBytes);
   } finally {
     closeSync(opened.fd);
   }
@@ -235,7 +224,7 @@ function resolveFsSafePackageRoot(): string {
   const entry = realpathSync(moduleRequire.resolve('@openclaw/fs-safe'));
   const root = path.resolve(path.dirname(entry), '..');
 
-  const metadataValue: unknown = decodePackageMetadata(readFsSafePackageFile(root, 'package.json').toString('utf8'));
+  const metadataValue: unknown = decodePackageMetadata(readFsSafePackageFile(root).toString('utf8'));
 
   if (!isRecordValue(metadataValue)) fail('fs-safe package identity is invalid');
   const metadata = metadataValue;
@@ -280,9 +269,7 @@ function resolveFsSafeNativePackageRoot(root: string, nativeTarget: string): str
   const entry = realpathSync(packageRequire.resolve(name));
   const nativeRoot = path.dirname(entry);
 
-  const metadataValue: unknown = decodePackageMetadata(
-    readFsSafePackageFile(nativeRoot, 'package.json').toString('utf8'),
-  );
+  const metadataValue: unknown = decodePackageMetadata(readFsSafePackageFile(nativeRoot).toString('utf8'));
 
   if (!isRecordValue(metadataValue)) fail('fs-safe native package identity is invalid');
   const metadata = metadataValue;
@@ -313,9 +300,7 @@ function windowsCheckReadRoot(directory: string, fd: number, label: string): voi
   );
 }
 
-function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: WindowsNativeBinding): string {
-  const nativeRoot = resolveFsSafeNativePackageRoot(root, nativeTarget);
-
+function createPackageTreeScan(root: string, nativeRoot: string, nativeTarget: string, binding?: WindowsNativeBinding) {
   const files = [
     ...fsSafePackageManifest.map((relative) => ({ root, relative, logical: relative })),
     ...['package.json', 'fs-safe-native.node'].map((relative) => ({
@@ -331,43 +316,73 @@ function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: Win
   let packageFd: number | undefined;
   let nativeFd: number | undefined;
 
-  try {
-    if (binding) {
+  const scratch = binding ? undefined : Buffer.allocUnsafe(boundedReadChunkBytes);
+
+  return {
+    files,
+    scratch,
+    label,
+    open() {
+      if (!binding) return;
       assertAncestorChain(root, label);
       assertAncestorChain(nativeRoot, label);
       packageFd = windowsOpenRoot(root, label).fd;
       nativeFd = windowsOpenRoot(nativeRoot, label).fd;
-    }
-
-    files.forEach((file) => {
-      let bytes: Buffer;
-
-      if (!binding) {
-        bytes = readFsSafePackageFile(file.root, file.relative);
-      } else {
-        const rootFd = file.root === root ? packageFd! : nativeFd!;
-        bytes = windowsReadPinnedFile(file.root, rootFd, file.relative, binding, label, fsSafePackageMaxBytes, false);
+    },
+    rootFd(directory: string) {
+      return directory === root ? packageFd! : nativeFd!;
+    },
+    append(logical: string, content: Buffer | { byteLength: number; fileHash: string }) {
+      totalBytes += content.byteLength;
+      reject(totalBytes > fsSafePackageMaxBytes, 'fs-safe package size bound exceeded');
+      const fileHash = Buffer.isBuffer(content) ? createHash('sha256').update(content).digest('hex') : content.fileHash;
+      digest.update('file\0' + logical + '\0' + content.byteLength + '\0' + fileHash + '\0');
+    },
+    finish() {
+      if (binding) {
+        windowsCheckReadRoot(root, packageFd!, label);
+        windowsCheckReadRoot(nativeRoot, nativeFd!, label);
       }
 
-      totalBytes += bytes.byteLength;
-      reject(totalBytes > fsSafePackageMaxBytes, 'fs-safe package size bound exceeded');
-      const fileHash = createHash('sha256').update(bytes).digest('hex');
-      digest.update('file\0' + file.logical + '\0' + bytes.byteLength + '\0' + fileHash + '\0');
-    });
+      return digest.digest('hex');
+    },
+    close() {
+      try {
+        if (nativeFd !== undefined) closeSync(nativeFd);
+      } finally {
+        if (packageFd !== undefined) closeSync(packageFd);
+      }
+    },
+  };
+}
 
-    if (binding) {
-      windowsCheckReadRoot(root, packageFd!, label);
-      windowsCheckReadRoot(nativeRoot, nativeFd!, label);
+function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: WindowsNativeBinding): string {
+  const nativeRoot = resolveFsSafeNativePackageRoot(root, nativeTarget);
+  const scan = createPackageTreeScan(root, nativeRoot, nativeTarget, binding);
+
+  try {
+    scan.open();
+
+    for (const file of scan.files) {
+      const content = binding
+        ? windowsReadPinnedFile(
+            file.root,
+            scan.rootFd(file.root),
+            file.relative,
+            binding,
+            scan.label,
+            fsSafePackageMaxBytes,
+            false,
+          )
+        : digestPackageFileSync(file.root, file.relative, scan.scratch!);
+
+      scan.append(file.logical, content);
     }
+
+    return scan.finish();
   } finally {
-    try {
-      if (nativeFd !== undefined) closeSync(nativeFd);
-    } finally {
-      if (packageFd !== undefined) closeSync(packageFd);
-    }
+    scan.close();
   }
-
-  return digest.digest('hex');
 }
 
 // Sync and async first use share the verified package identity and native methods.
@@ -493,6 +508,16 @@ function openPackageFile(root: string, relative: string) {
   return opened;
 }
 
+function digestPackageFileSync(root: string, relative: string, buffer: Buffer) {
+  const opened = openPackageFile(root, relative);
+
+  try {
+    return digestPackageDescriptorSync(opened.fd, buffer, fsSafePackageMaxBytes);
+  } finally {
+    closeSync(opened.fd);
+  }
+}
+
 async function digestPackageFile(root: string, relative: string, buffer: Buffer) {
   const opened = openPackageFile(root, relative);
 
@@ -503,21 +528,47 @@ async function digestPackageFile(root: string, relative: string, buffer: Buffer)
   }
 }
 
-async function digestPackageDescriptor(fd: number, buffer: Buffer, limit: number) {
+function createPackageFileDigest(buffer: Buffer, limit: number) {
   const hash = createHash('sha256');
   let byteLength = 0;
 
-  while (true) {
-    const length = Math.min(buffer.length, limit - byteLength + 1);
-    const count = asyncIoCount(await readAsync(fd, buffer, 0, length, null), 'fs-safe package attestation');
+  return {
+    get length() {
+      return Math.min(buffer.length, limit - byteLength + 1);
+    },
+    append(count: number) {
+      byteLength += count;
+      reject(
+        exceedsBoundedByteBudget(byteLength, limit),
+        'fs-safe package attestation exceeds the bounded repository read size',
+      );
+      hash.update(buffer.subarray(0, count));
+    },
+    finish() {
+      return { byteLength, fileHash: hash.digest('hex') };
+    },
+  };
+}
 
-    if (count === 0) return { byteLength, fileHash: hash.digest('hex') };
-    byteLength += count;
-    reject(
-      exceedsBoundedByteBudget(byteLength, limit),
-      'fs-safe package attestation exceeds the bounded repository read size',
-    );
-    hash.update(buffer.subarray(0, count));
+function digestPackageDescriptorSync(fd: number, buffer: Buffer, limit: number) {
+  const digest = createPackageFileDigest(buffer, limit);
+
+  while (true) {
+    const count = readSync(fd, buffer, 0, digest.length, null);
+
+    if (count === 0) return digest.finish();
+    digest.append(count);
+  }
+}
+
+async function digestPackageDescriptor(fd: number, buffer: Buffer, limit: number) {
+  const digest = createPackageFileDigest(buffer, limit);
+
+  while (true) {
+    const count = asyncIoCount(await readAsync(fd, buffer, 0, digest.length, null), 'fs-safe package attestation');
+
+    if (count === 0) return digest.finish();
+    digest.append(count);
   }
 }
 
@@ -578,69 +629,31 @@ async function fsSafePackageTreeHashAsync(
   binding?: WindowsNativeBinding,
 ): Promise<string> {
   const nativeRoot = await resolveFsSafeNativePackageRootAsync(root, nativeTarget);
-
-  const files = [
-    ...fsSafePackageManifest.map((relative) => ({ root, relative, logical: relative })),
-    ...['package.json', 'fs-safe-native.node'].map((relative) => ({
-      root: nativeRoot,
-      relative,
-      logical: 'native/' + nativeTarget + '/' + relative,
-    })),
-  ].sort((left, right) => (left.logical < right.logical ? -1 : Number(left.logical > right.logical)));
-
-  const digest = createHash('sha256');
-  let totalBytes = 0;
-  const label = 'fs-safe package attestation';
-  let packageFd: number | undefined;
-  let nativeFd: number | undefined;
+  const scan = createPackageTreeScan(root, nativeRoot, nativeTarget, binding);
 
   try {
-    if (binding) {
-      assertAncestorChain(root, label);
-      assertAncestorChain(nativeRoot, label);
-      packageFd = windowsOpenRoot(root, label).fd;
-      nativeFd = windowsOpenRoot(nativeRoot, label).fd;
+    scan.open();
+
+    for (const file of scan.files) {
+      const content = binding
+        ? await windowsReadPinnedFileAsync(
+            file.root,
+            scan.rootFd(file.root),
+            file.relative,
+            binding,
+            scan.label,
+            fsSafePackageMaxBytes,
+            false,
+          )
+        : await digestPackageFile(file.root, file.relative, scan.scratch!);
+
+      scan.append(file.logical, content);
     }
 
-    const scratch = binding ? undefined : Buffer.allocUnsafe(boundedReadChunkBytes);
-
-    for (const file of files) {
-      let content: Buffer | { byteLength: number; fileHash: string };
-
-      if (!binding) {
-        content = await digestPackageFile(file.root, file.relative, scratch!);
-      } else {
-        const rootFd = file.root === root ? packageFd! : nativeFd!;
-        content = await windowsReadPinnedFileAsync(
-          file.root,
-          rootFd,
-          file.relative,
-          binding,
-          label,
-          fsSafePackageMaxBytes,
-          false,
-        );
-      }
-
-      totalBytes += content.byteLength;
-      reject(totalBytes > fsSafePackageMaxBytes, 'fs-safe package size bound exceeded');
-      const fileHash = Buffer.isBuffer(content) ? createHash('sha256').update(content).digest('hex') : content.fileHash;
-      digest.update('file\0' + file.logical + '\0' + content.byteLength + '\0' + fileHash + '\0');
-    }
-
-    if (binding) {
-      windowsCheckReadRoot(root, packageFd!, label);
-      windowsCheckReadRoot(nativeRoot, nativeFd!, label);
-    }
+    return scan.finish();
   } finally {
-    try {
-      if (nativeFd !== undefined) closeSync(nativeFd);
-    } finally {
-      if (packageFd !== undefined) closeSync(packageFd);
-    }
+    scan.close();
   }
-
-  return digest.digest('hex');
 }
 
 async function matchesAttestedNativeBindingAsync(
