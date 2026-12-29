@@ -63,12 +63,35 @@ export interface VerifiedApprovalEvidence extends ApprovalEvidence {
   readonly verified_at: string;
 }
 
-const authorizationSchemaSnapshot = structuredClone(authorizationSchema);
-const governedWriteIntentSchemaSnapshot = structuredClone(governedWriteIntentSchema);
-const governedWriteSchemaSnapshot = structuredClone(governedWriteSchema);
-let authorizationValidator: ValidateFunction<ProjectAuthorizationRequest> | undefined;
-let governedWriteIntentValidator: ValidateFunction<GovernedWriteIntent> | undefined;
-let governedWriteValidator: ValidateFunction<GovernedWriteRequest> | undefined;
+interface IngressRequests {
+  'authorization request': ProjectAuthorizationRequest;
+  'governed write intent': GovernedWriteIntent;
+  'governed write request': GovernedWriteRequest;
+}
+
+const schemas = {
+  'authorization request': authorizationSchema,
+  'governed write intent': governedWriteIntentSchema,
+  'governed write request': governedWriteSchema,
+};
+
+function schemaReader<K extends keyof IngressRequests>(subject: K) {
+  const snapshot = structuredClone(schemas[subject]);
+  let validator: ValidateFunction<IngressRequests[K]> | undefined;
+
+  return (value: Parameters<typeof canonicalJsonImageWithNodeLimit>[0]): IngressRequests[K] => {
+    const { image } = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES);
+    const validate = (validator ??= new Ajv2020({ allErrors: true }).compile<IngressRequests[K]>(snapshot));
+
+    if (!validate(image)) throw new Error(`${subject} rejected: ${errorText(validate.errors)}`);
+
+    return image;
+  };
+}
+
+const readAuthorization = schemaReader('authorization request');
+const readWriteIntent = schemaReader('governed write intent');
+const readWriteRequest = schemaReader('governed write request');
 
 export {
   MAX_CANONICAL_BYTES,
@@ -131,15 +154,7 @@ export function computeWriteOperationHash(input: {
 }
 
 export function validateAuthorizationRequest(value: unknown): ProjectAuthorizationRequest {
-  const { image } = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES);
-
-  const validator = (authorizationValidator ??= new Ajv2020({ allErrors: true }).compile<ProjectAuthorizationRequest>(
-    authorizationSchemaSnapshot,
-  ));
-
-  if (!validator(image)) throw new Error(`authorization request rejected: ${errorText(validator.errors)}`);
-
-  return freezeJsonValue(image);
+  return freezeJsonValue(readAuthorization(value));
 }
 
 export interface GovernedWriteIntent {
@@ -262,15 +277,7 @@ function assertFresh(issuedAt: string, approvedAt: string, expiresAt: string, ve
 }
 
 export function validateGovernedWriteRequest(value: unknown): GovernedWriteRequest {
-  const { image } = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES);
-
-  const validator = (governedWriteValidator ??= new Ajv2020({ allErrors: true }).compile<GovernedWriteRequest>(
-    governedWriteSchemaSnapshot,
-  ));
-
-  if (!validator(image)) throw new Error('governed write request rejected: ' + errorText(validator.errors));
-
-  const request = image;
+  const request = readWriteRequest(value);
   const authorization = request.authorization;
 
   const expectedHash = computeWriteOperationHash({
@@ -308,15 +315,7 @@ export function validateGovernedWriteRequest(value: unknown): GovernedWriteReque
 }
 
 export function validateGovernedWriteIntent(value: unknown): GovernedWriteIntent {
-  const { image } = canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES);
-
-  const validator = (governedWriteIntentValidator ??= new Ajv2020({ allErrors: true }).compile<GovernedWriteIntent>(
-    governedWriteIntentSchemaSnapshot,
-  ));
-
-  if (!validator(image)) throw new Error(`governed write intent rejected: ${errorText(validator.errors)}`);
-
-  const intent = image;
+  const intent = readWriteIntent(value);
   reject(
     [!isStrictRfc3339Timestamp(intent.approval.approved_at), !isStrictRfc3339Timestamp(intent.approval.expires_at)],
     'governed write intent timestamps invalid',
