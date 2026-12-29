@@ -24,6 +24,7 @@ import { expectRejection } from './expect-rejection.ts';
 import {
   continuationFixture,
   continuationRequestFor,
+  fixtureContinuationPlan,
   fixtureWorkspace,
   retainContinuationFixtureRoot,
 } from './delivered-work-continuation-fixture.ts';
@@ -165,6 +166,43 @@ function captureBridgeState(f: Awaited<ReturnType<typeof continuationFixture>>) 
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(readJournal()).toEqual(journalBefore);
   };
+}
+
+async function replayContinuationPlan(
+  root: string,
+  request: ReturnType<typeof continuationRequestFor>,
+  continuationId: string,
+) {
+  const { runRuntimeCodeRebind } = await import('../../bin/runtime-code-rebind.ts');
+  const plan = fixtureContinuationPlan(request);
+  const directory = path.join(root, '.agent/work', plan.repair_id);
+  mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, 'delivered-work-continuation-plan.v1.json');
+  writeFileSync(file, JSON.stringify(plan), { flag: 'wx' });
+  const args = ['--kind', 'runtime-code', '--project-root', root, '--repair-id', plan.repair_id, '--mode'];
+
+  for (const mode of ['apply', 'resume']) {
+    const response = await runRuntimeCodeRebind([...args, mode]);
+    expect(response).toMatchObject({
+      status: 'already_continued',
+      plan_digest: plan.digest,
+      continuation_id: continuationId,
+      action: null,
+      runtime_accepted: false,
+      accepted_result: false,
+    });
+
+    if (request.action.kind === 'historical_terminal_review') {
+      expect(response).toHaveProperty('retained_issue_id', request.action.capture.issue_id);
+      expect(response).not.toHaveProperty('retained_unissued_action_id');
+    } else {
+      expect(response).toHaveProperty('retained_unissued_action_id', request.action.request.action_id);
+      expect(response).not.toHaveProperty('retained_issue_id');
+    }
+  }
+
+  writeFileSync(file, JSON.stringify({ ...plan, actor: 'changed-owner' }));
+  await expectRejection(runRuntimeCodeRebind([...args, 'resume']), 'delivered continuation plan digest invalid');
 }
 
 const currentWave = async (proofKind: 'delivery' | 'normal' | 'normal-large' | 'normal-history') => {
@@ -371,6 +409,10 @@ const currentWave = async (proofKind: 'delivery' | 'normal' | 'normal-large' | '
     expect(result.receipt.successor_work.artifacts).toEqual(prior.prior_work.artifacts);
     expect(result.receipt.successor_work.lifecycle.risk).toBe(prior.prior_work.lifecycle.risk);
     expect(result.receipt.rights_granted).toBe(false);
+
+    if (proofKind === 'normal')
+      await replayContinuationPlan(fixture.root, prior.request, result.receipt.continuation_id);
+
     const retry = await f.store.continueDeliveredWork(prior.request);
     expect(retry.status).toBe('already_continued');
     expect(retry.receipt).toEqual(result.receipt);
@@ -870,6 +912,14 @@ export const continuationPlannerInputs = async (basis: string) => {
   }
 
   expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
+
+  if (basis === 'delivered-config-continuation') {
+    const request = continuationRequestFor(f);
+    const result = await f.store.continueDeliveredWork(request);
+    expect(result.status).toBe('continued');
+    await replayContinuationPlan(fixture.root, request, result.receipt.continuation_id);
+    expect(f.store.readHostStateSnapshot(f.identity)).toEqual(result.snapshot);
+  }
 };
 
 const invalidFrontierInputs = async () => {
