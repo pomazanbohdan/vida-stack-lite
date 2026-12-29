@@ -1,6 +1,6 @@
 import { expect, mock } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { loadProjectSetContext } from '../../src/config/project-context.ts';
@@ -534,7 +534,7 @@ function buildPlannedContinuationRequest(stage: LegacyFrontierEvolution) {
     currentSourceScope: evolvedSource,
     authorizedSourceChanges,
     action,
-    originalRequestPointer: 'fixture:planned-frontier-continuation',
+    originalRequestPointer: 'fixture:source-authorization',
   };
   // Only the external transition-verifier input is synthetic. Host/Journal/engine history is native.
 
@@ -544,6 +544,64 @@ function buildPlannedContinuationRequest(stage: LegacyFrontierEvolution) {
 }
 
 type LegacyFrontierPlanned = ReturnType<typeof buildPlannedContinuationRequest>;
+
+export async function checkConfiguredPlanAdmission({ current, host, admission, request }: LegacyFrontierPlanned) {
+  const { runRuntimeCodeRebind } = await import('../../bin/runtime-code-rebind.ts');
+  const directory = path.join(current.root, current.config.control.work_root, 'frontier-edge');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(path.join(directory, 'runtime-config-rebind-operation.v1.json'), '{}', { flag: 'wx' });
+
+  const before = host.readWorkSessionSnapshot(current.identity, 1);
+
+  const args = [
+    '--kind',
+    'runtime-code',
+    '--basis',
+    'configured-frontier-continuation',
+    '--mode',
+    'plan',
+    '--project-root',
+    current.root,
+    '--repair-id',
+    'frontier-admission',
+    '--projects',
+    'sample',
+    '--work-id',
+    current.identity.work_id,
+    '--attempt',
+    '1',
+    '--actor',
+    'fixture-owner',
+    '--timestamp',
+    '2026-10-08T00:00:00.000Z',
+    '--source-transition-id',
+    'frontier-edge',
+    '--native-handle',
+    admission.nativeSessionHandle,
+    '--parent-manifest',
+    'parent',
+    '--successor-manifest',
+    'successor',
+    '--system-update',
+    'update',
+    '--source-correction',
+    'source',
+    '--owner-no-call-ref',
+  ];
+
+  await expectRejection(
+    runRuntimeCodeRebind([...args, 'fixture:planned-frontier-continuation']),
+    'original accepted human instruction, scope or owner binding differs',
+  );
+  await expectRejection(
+    runRuntimeCodeRebind([...args, request.originalRequestPointer]),
+    'frozen operation invalid or foreign',
+  );
+  expect(host.readWorkSessionSnapshot(current.identity, 1)).toEqual(before);
+  expect(
+    existsSync(path.join(current.root, '.agent/work/frontier-admission/delivered-work-continuation-plan.v1.json')),
+  ).toBe(false);
+}
 
 export function prepareContinuationVerifier(stage: LegacyFrontierPlanned) {
   const { current, host } = stage;

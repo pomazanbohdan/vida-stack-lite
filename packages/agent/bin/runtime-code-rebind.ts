@@ -1388,6 +1388,63 @@ function verifyPublishedTaskSource(
   return { currentSourceScope, authorizedSourceChanges };
 }
 
+type NativeSelf = NonNullable<ReturnType<typeof currentNativeSelfAttestation>>;
+
+function matchesNativeManifest(
+  manifest: ReturnType<typeof rebindRecord>,
+  asset: ReturnType<typeof rebindRecord>,
+  self: NativeSelf,
+) {
+  return (
+    manifest.schema === 'VidaStandaloneBuild/v1' &&
+    manifest.pin === self.bun_version &&
+    manifest.version === self.package_version &&
+    manifest.payloadId === self.resource_payload_id &&
+    asset.sha256 === self.executable_sha256 &&
+    asset.bytes === self.executable_bytes
+  );
+}
+
+function matchesInstalledExecutable(installation: ReturnType<typeof rebindRecord>, self: NativeSelf) {
+  return (
+    isStringValue(installation.sha256) &&
+    installation.sha256.toLowerCase() === self.executable_sha256 &&
+    installation.bytes === self.executable_bytes &&
+    installation.version === self.package_version &&
+    isStringValue(installation.path) &&
+    path.resolve(installation.path) === path.resolve(self.executable_path)
+  );
+}
+
+function matchesNativeInstallation(installation: ReturnType<typeof rebindRecord>, self: NativeSelf) {
+  return (
+    installation.schema === 'VidaNativeInstallationResult/v1' &&
+    isStringValue(installation.action) &&
+    ['install', 'update'].includes(installation.action) &&
+    installation.runtime_accepted === false &&
+    installation.cleanup_complete === true &&
+    matchesInstalledExecutable(installation, self)
+  );
+}
+
+function matchesNativeUpdate(
+  update: ReturnType<typeof rebindRecord>,
+  installation: ReturnType<typeof rebindRecord>,
+  self: NativeSelf,
+): update is ReturnType<typeof rebindRecord> & { operation_id: string } {
+  return (
+    update.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED' &&
+    isStringValue(update.operation_id) &&
+    identifier.test(update.operation_id) &&
+    matchesNativeInstallation(installation, self) &&
+    isStringValue(update.entry) &&
+    path.resolve(update.entry) === path.resolve(self.executable_path) &&
+    update.version === self.package_version &&
+    update.runtime_accepted === false &&
+    update.developer_unblocked === false
+  );
+}
+
 /** Shared exact native/Source endpoint verification; this grants no Host rights. */
 
 function verifyConfiguredNativeEndpoint({
@@ -1457,31 +1514,8 @@ function verifyConfiguredNativeEndpoint({
     beforeCode.digest === work.binding.runtime_code_digest &&
       targetCode.digest === currentCode.digest &&
       beforeCode.digest !== targetCode.digest &&
-      native.schema === 'VidaStandaloneBuild/v1' &&
-      native.pin === self.bun_version &&
-      native.version === self.package_version &&
-      native.payloadId === self.resource_payload_id &&
-      nativeAsset.sha256 === self.executable_sha256 &&
-      nativeAsset.bytes === self.executable_bytes &&
-      updateValue.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED' &&
-      isStringValue(updateValue.operation_id) &&
-      identifier.test(updateValue.operation_id) &&
-      installation.schema === 'VidaNativeInstallationResult/v1' &&
-      isStringValue(installation.action) &&
-      ['install', 'update'].includes(installation.action) &&
-      installation.runtime_accepted === false &&
-      installation.cleanup_complete === true &&
-      isStringValue(installation.sha256) &&
-      installation.sha256.toLowerCase() === self.executable_sha256 &&
-      installation.bytes === self.executable_bytes &&
-      installation.version === self.package_version &&
-      isStringValue(installation.path) &&
-      path.resolve(installation.path) === path.resolve(self.executable_path) &&
-      isStringValue(updateValue.entry) &&
-      path.resolve(updateValue.entry) === path.resolve(self.executable_path) &&
-      updateValue.version === self.package_version &&
-      updateValue.runtime_accepted === false &&
-      updateValue.developer_unblocked === false,
+      matchesNativeManifest(native, nativeAsset, self) &&
+      matchesNativeUpdate(updateValue, installation, self),
     'native endpoints, current package or actual installation differ',
   );
 
@@ -2685,31 +2719,8 @@ function readInitialSourceFrontierNativeEndpoint({
       beforeCode.digest === request.oldRuntimeCodeDigest &&
       targetCode.digest === currentCode.digest &&
       beforeCode.digest !== targetCode.digest &&
-      successorManifest.schema === 'VidaStandaloneBuild/v1' &&
-      successorManifest.pin === self.bun_version &&
-      successorManifest.version === self.package_version &&
-      successorManifest.payloadId === self.resource_payload_id &&
-      asset.sha256 === self.executable_sha256 &&
-      asset.bytes === self.executable_bytes &&
-      updateValue.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED' &&
-      isStringValue(updateValue.operation_id) &&
-      identifier.test(updateValue.operation_id) &&
-      installation?.schema === 'VidaNativeInstallationResult/v1' &&
-      isStringValue(installation.action) &&
-      ['install', 'update'].includes(installation.action) &&
-      installation.runtime_accepted === false &&
-      installation.cleanup_complete === true &&
-      isStringValue(installation.sha256) &&
-      installation.sha256.toLowerCase() === self.executable_sha256 &&
-      isStringValue(installation.path) &&
-      installation.bytes === self.executable_bytes &&
-      installation.version === self.package_version &&
-      path.resolve(installation.path) === path.resolve(self.executable_path) &&
-      isStringValue(updateValue.entry) &&
-      path.resolve(updateValue.entry) === path.resolve(self.executable_path) &&
-      updateValue.version === self.package_version &&
-      updateValue.runtime_accepted === false &&
-      updateValue.developer_unblocked === false,
+      matchesNativeManifest(successorManifest, asset, self) &&
+      matchesNativeUpdate(updateValue, installation, self),
     'parent/target code, current native installation or system update differ',
   );
 

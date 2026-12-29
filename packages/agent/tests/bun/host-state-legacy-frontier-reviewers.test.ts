@@ -1,5 +1,6 @@
 import { test } from 'bun:test';
 import {
+  checkConfiguredPlanAdmission,
   expectReceiptMutationProbes,
   prepareContinuationVerifier,
   prepareThroughContinuationRequest,
@@ -17,6 +18,7 @@ test(
   async () => {
     await withLegacyFrontierStage(async (stage) => {
       const planned = prepareThroughContinuationRequest(stage);
+      await checkConfiguredPlanAdmission(planned);
       const verifier = prepareContinuationVerifier(planned);
 
       await runContinuationDenialsAndRace(verifier);
