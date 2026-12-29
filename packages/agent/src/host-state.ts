@@ -13160,20 +13160,26 @@ export class HostStateStore {
       return snapshot(next);
     }).immediate();
   }
+  #loadSharedLedger(): CoordinationLedger | null {
+    const ledger = this.#load('ledger', 'shared');
+
+    return ledger?.schema === 'CoordinationLedger/v1' ? ledger : null;
+  }
+  #assertReconciledWorkVersion(gate: ReconciliationGate, identity: WorkIdentity, before: StateVersion | null): void {
+    const key = identityKey(identity);
+    const item = gate.binding.work.find((entry) => identityKey(entry.identity) === key);
+
+    if (!(item && before)) throw new HostStateError('work is outside the open reconciliation gate');
+    matchesExpected(before, item.version);
+  }
   #onReconciledWorkWrite(identity: WorkIdentity, before: StateVersion | null, after: StateVersion): void {
     const gate = this.#readReconciliationGate();
 
     if (!gate || gate.status === 'closed') return;
     requireState(gate.status === 'open', 'work write blocked during reconciliation restore');
     assertNoPendingRollover(this.#database, this.#workspaceId);
-    const item = gate.binding.work.find((entry) => identityKey(entry.identity) === identityKey(identity));
-
-    if (!(item && before)) throw new HostStateError('work is outside the open reconciliation gate');
-    matchesExpected(before, item.version);
-    const loadedLedger = this.#load('ledger', 'shared');
-
-    const currentLedger: CoordinationLedger | null =
-      loadedLedger?.schema === 'CoordinationLedger/v1' ? loadedLedger : null;
+    this.#assertReconciledWorkVersion(gate, identity, before);
+    const currentLedger = this.#loadSharedLedger();
 
     const next: ReconciliationGate = {
       ...gate,
@@ -16889,10 +16895,7 @@ export class HostStateStore {
       };
 
       const readRepairLedger = () => {
-        const loadedLedger = this.#load('ledger', 'shared');
-
-        const ledger: CoordinationLedger | null =
-          loadedLedger?.schema === 'CoordinationLedger/v1' ? loadedLedger : null;
+        const ledger = this.#loadSharedLedger();
 
         if (kind === 'request-transition' || unknownRepair.size === 0) {
           requireState(
