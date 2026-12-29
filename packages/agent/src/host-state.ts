@@ -14182,8 +14182,8 @@ export class HostStateStore {
       proof = verifyState(first);
 
     return this.#transactionWithProducerFence(() => {
-      this.#assertReconciliationWritesAllowed();
       this.#assertMaintenanceAvailable();
+      this.#assertReconciliationGateWritable();
       this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration);
 
       const current = readState(),
@@ -14358,8 +14358,8 @@ export class HostStateStore {
     };
 
     return this.#transactionWithProducerFence(() => {
-      this.#assertReconciliationWritesAllowed();
       this.#assertMaintenanceAvailable();
+      this.#assertReconciliationGateWritable();
       this.#assertMaintenanceGeneration(plan.maintenance_generation);
       const host = this.#read(identity);
       matchesExpected(host.workVersion, plan.work_version);
