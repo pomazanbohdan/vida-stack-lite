@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type {
   AssignmentExpression,
   CallExpression,
+  ClassDeclaration,
   FunctionDeclaration,
   Identifier,
   ImportDeclaration,
@@ -186,6 +187,7 @@ const imports = new Map([
 
 const pinnedWindowsImports = new Map([
   ...imports,
+  ['exceedsBoundedByteBudget', './safe-repository-decision-core.js'],
   ['getFsSafeNativeConfig', '@openclaw/fs-safe/config'],
   ['assertNoSymlinkParentsSync', '@openclaw/fs-safe/advanced'],
   ['sameFileIdentity', '@openclaw/fs-safe/advanced'],
@@ -204,6 +206,7 @@ const qualificationBindings = new Set([
 
 const closedWindowsNames = new Set([
   ...qualificationBindings,
+  'BoundedRead',
   'windowsNativeUnavailable',
   'windowsLiveIdentityChanged',
   'rememberWindowsModulesSync',
@@ -273,17 +276,24 @@ function matchesWindowsNativeBinding(binding: WindowsNativeBinding, modules: Qua
   const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot(), fsSafePackageNativeTarget());
   return path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey && windowsModuleEntriesCurrent(modules);
 }
-function assertAncestorChain(root: string, label: string): void {
-  const maxDepth = process.platform === 'win32' ? Number.POSITIVE_INFINITY : 64;
-  let ancestor = path.dirname(path.resolve(root));
+function visitDirectoryChain(start: string, visit: (directory: string) => void): void {
+  let directory = start;
 
-  for (let depth = 0; depth < maxDepth; depth += 1) {
-    const stats = lstatSync(ancestor);
-    if (stats.isSymbolicLink() || !stats.isDirectory()) fail(label + ' has an unsafe ancestor: ' + ancestor);
-    const parent = path.dirname(ancestor);
-    if (parent === ancestor) return;
-    ancestor = parent;
+  while (true) {
+    visit(directory);
+    const parent = path.dirname(directory);
+
+    if (parent === directory) return;
+    directory = parent;
   }
+}
+
+function assertAncestorChain(root: string, label: string): void {
+  visitDirectoryChain(path.dirname(path.resolve(root)), (ancestor) => {
+    const stats = lstatSync(ancestor);
+
+    if (stats.isSymbolicLink() || !stats.isDirectory()) fail(label + ' has an unsafe ancestor: ' + ancestor);
+  });
 }
 function windowsOpenRoot(root: string, label: string) {
   const opened = openRootFileSync({
@@ -327,34 +337,95 @@ function sameFsSafeCaptureMetadata(left: BigIntStats, right: BigIntStats): boole
     left.mtimeNs === right.mtimeNs
   );
 }
+class BoundedRead {
+  readonly #chunks: Buffer[] = [];
+  readonly #limit: number;
+  readonly #label: string;
+  readonly #positional: boolean;
+  #buffer: Buffer;
+  #total = 0;
+  #used = 0;
+
+  constructor(
+    label: string,
+    limit = maxRepositoryReadBytes,
+    positional = false,
+    initialSize = boundedReadChunkBytes - 1,
+  ) {
+    this.#label = label;
+    this.#limit = limit;
+    this.#positional = positional;
+    // The hint only sizes the first buffer. Read to EOF, probing one byte beyond the limit.
+    this.#buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit + 1, Math.max(1, initialSize + 1)));
+  }
+
+  get #position(): number | null {
+    return this.#positional ? this.#total : null;
+  }
+
+  #append(bytesRead: number): boolean {
+    this.#total += bytesRead;
+    this.#used += bytesRead;
+    reject(
+      exceedsBoundedByteBudget(this.#total, this.#limit),
+      this.#label + ' exceeds the bounded repository read size',
+    );
+
+    if (bytesRead === 0) return false;
+
+    if (this.#used === this.#buffer.length) {
+      this.#chunks.push(this.#buffer);
+      this.#buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, this.#limit - this.#total + 1));
+      this.#used = 0;
+    }
+
+    return true;
+  }
+
+  #finish(): Buffer {
+    if (this.#used > 0) this.#chunks.push(this.#buffer.subarray(0, this.#used));
+
+    return Buffer.concat(this.#chunks, this.#total);
+  }
+
+  readSync(fd: number): Buffer {
+    let count: number;
+
+    do {
+      count = readSync(fd, this.#buffer, this.#used, this.#buffer.length - this.#used, this.#position);
+    } while (this.#append(count));
+
+    return this.#finish();
+  }
+
+  async readAsync(fd: number): Promise<Buffer> {
+    let count: number;
+
+    do {
+      const result = await readAsync(fd, this.#buffer, this.#used, this.#buffer.length - this.#used, this.#position);
+      count = asyncIoCount(result, this.#label);
+    } while (this.#append(count));
+
+    return this.#finish();
+  }
+}
 function readBoundedBuffer(
   fd: number,
   label: string,
-  limit = maxRepositoryReadBytes,
-  positional = false,
-  initialSize = boundedReadChunkBytes - 1,
+  limit?: number,
+  positional?: boolean,
+  initialSize?: number,
 ): Buffer {
-  // Size is an allocation hint only: continue to EOF to include growth and
-  // retain the one-byte overflow probe after accepting exactly the bound.
-  let buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit + 1, Math.max(1, initialSize + 1)));
-  const chunks: Buffer[] = [];
-  let total = 0;
-  let used = 0;
-  while (true) {
-    const bytesRead = readSync(fd, buffer, used, buffer.length - used, positional ? total : null);
-    total += bytesRead;
-    used += bytesRead;
-    reject(exceedsBoundedByteBudget(total, limit), label + ' exceeds the bounded repository read size');
-    if (bytesRead === 0) {
-      if (used > 0) chunks.push(buffer.subarray(0, used));
-      return Buffer.concat(chunks, total);
-    }
-    if (used === buffer.length) {
-      chunks.push(buffer);
-      buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit - total + 1));
-      used = 0;
-    }
-  }
+  return new BoundedRead(label, limit, positional, initialSize).readSync(fd);
+}
+async function readBoundedBufferAsync(
+  fd: number,
+  label: string,
+  limit?: number,
+  positional?: boolean,
+  initialSize?: number,
+): Promise<Buffer> {
+  return new BoundedRead(label, limit, positional, initialSize).readAsync(fd);
 }
 function captureReadLimit(limit: number): number {
   reject(
@@ -889,6 +960,7 @@ function matchPinnedWindowsRecipe(
   const expected = new Set<Identifier>();
 
   for (const [recipeMap, actualMap] of [
+    [recipe.classes, actual.classes],
     [recipe.functions, actual.functions],
     [recipe.constants, actual.constants],
   ] as const)
@@ -922,6 +994,7 @@ const reject = (condition: Pattern, message: string): Pattern =>
   expression(call(id('reject'), condition, text(message)));
 
 interface BoundaryDeclarations {
+  readonly classes: Map<string, ClassDeclaration>;
   readonly functions: Map<string, FunctionDeclaration>;
   readonly constants: Map<string, VariableDeclaration>;
   readonly imported: Map<string, string>;
@@ -996,22 +1069,28 @@ function collectBoundaryImports(statement: ImportDeclaration, imported: Map<stri
   }
 }
 
+function collectBoundaryConstants(statement: VariableDeclaration, constants: BoundaryDeclarations['constants']): void {
+  for (const declaration of statement.declarations)
+    if (declaration.id.type === 'Identifier') constants.set(declaration.id.name, statement);
+}
+
 function collectBoundaryDeclarations(program: Program | null): BoundaryDeclarations {
+  const classes = new Map<string, ClassDeclaration>();
   const functions = new Map<string, FunctionDeclaration>();
   const constants = new Map<string, VariableDeclaration>();
   const imported = new Map<string, string>();
 
   for (const statement of program?.body ?? []) {
+    if (statement.type === 'ClassDeclaration' && statement.id) classes.set(statement.id.name, statement);
+
     if (statement.type === 'FunctionDeclaration' && statement.id) functions.set(statement.id.name, statement);
 
-    if (statement.type === 'VariableDeclaration')
-      for (const declaration of statement.declarations)
-        if (declaration.id.type === 'Identifier') constants.set(declaration.id.name, statement);
+    if (statement.type === 'VariableDeclaration') collectBoundaryConstants(statement, constants);
 
     if (statement.type === 'ImportDeclaration') collectBoundaryImports(statement, imported);
   }
 
-  return { functions, constants, imported };
+  return { classes, functions, constants, imported };
 }
 
 function hasClosedBoundaryReferences(
@@ -1078,7 +1157,12 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
   const builtins = ['Number', 'Boolean', 'JSON', 'process'];
 
   if (windowsRecipe) {
-    for (const name of [...windowsRecipe.functions.keys(), ...windowsRecipe.constants.keys()]) required.add(name);
+    for (const name of [
+      ...windowsRecipe.classes.keys(),
+      ...windowsRecipe.functions.keys(),
+      ...windowsRecipe.constants.keys(),
+    ])
+      required.add(name);
     builtins.push('Array', 'BigInt', 'Buffer', 'Error', 'Math', 'Object', 'undefined');
   }
 

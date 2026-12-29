@@ -44,8 +44,12 @@ const identityGuard = 'if (!packageStillAttested || !binding) return false;';
 const matchCall = 'matchesAttestedNativeBinding(binding, packageStillAttested)';
 
 export const nativeDenials: readonly [string, string, string, number][] = [
-  ['capped Windows ancestor walk', 'Number.POSITIVE_INFINITY', '64', 1],
-  ['truncated ancestor walk', 'if (parent === ancestor) return;', 'return;', 1],
+  ['capped Windows ancestor walk', 'visit(directory);', 'visit(directory); return;', 1],
+  ['truncated ancestor walk', 'if (parent === directory) return;', 'if (path.dirname(parent) === parent) return;', 1],
+  ['missing overflow probe', 'this.#limit - this.#total + 1', 'this.#limit - this.#total', 1],
+  ['wrong positional offset', 'this.#positional ? this.#total : null', 'this.#positional ? 0 : null', 1],
+  ['skipped read bound', 'exceedsBoundedByteBudget(this.#total, this.#limit)', 'false', 1],
+  ['foreign read bound', './safe-repository-decision-core.js', './other.js', 1],
   ['foreign canonical root', 'rootRealPath: root,', 'rootRealPath: foreignRoot,', 2],
   ['missing canonical root', 'rootRealPath: root,', '', 2],
   ['foreign root', nativePath, "path.join(foreignRoot, 'dist', 'native.js')", 2],
@@ -220,6 +224,7 @@ const protectedSuffixes = [
 ] as const;
 
 export const nativeAdditions = [
+  ['sealed native admission rejects an external bounded reader reference', 'void BoundedRead;\n'],
   ['sealed native admission refuses an external qualification-state reference', 'void qualifiedWindowsBinding;\n'],
   ...[
     'windowsNativeUnavailable',
