@@ -3175,21 +3175,32 @@ function retainedContinuationAction(action: DeliveredContinuationPlan['request']
     : { retained_unissued_action_id: action.request.action_id };
 }
 
+async function runQualifiedRebind(values: ParsedRuntimeCodeRebindArgs) {
+  if (values['--basis'] === 'installation-checkpoint') {
+    const { inspectInstallationCheckpoint } = await import('./recover-completed-source-report.ts');
+
+    return inspectInstallationCheckpoint(
+      values['--project-root'],
+      values['--repair-id'],
+      requiredRuntimeCodeOption(values, '--successor-manifest'),
+      requiredRuntimeCodeOption(values, '--successor-install'),
+    );
+  }
+
+  const { runQualifiedRuntimeCodeContinuation } = await import('./qualified-runtime-code-continuation.ts');
+
+  return runQualifiedRuntimeCodeContinuation(values);
+}
+
 /** Existing reconcile-artifacts CLI branch; no native call or approval is synthesized. */
 export async function runRuntimeCodeRebind(args: readonly string[]) {
   const values = parse(args);
+  const basis = values['--basis'] ?? '';
 
-  if (values['--basis'] === 'execution-continuation') {
-    const { runQualifiedRuntimeCodeContinuation } = await import('./qualified-runtime-code-continuation.ts');
-
-    return runQualifiedRuntimeCodeContinuation(values);
-  }
+  if (['installation-checkpoint', 'execution-continuation'].includes(basis)) return runQualifiedRebind(values);
 
   const root = requiredRuntimeCodeOption(values, '--project-root');
-
-  const mode = requiredRuntimeCodeOption(values, '--mode'),
-    basis = values['--basis'] ?? '';
-
+  const mode = requiredRuntimeCodeOption(values, '--mode');
   const config = loadRuntimeConfig(root);
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
 

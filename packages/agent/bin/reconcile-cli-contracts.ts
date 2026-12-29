@@ -308,6 +308,7 @@ export const reconcileCliContracts: Readonly<Record<string, ReconcileCliContract
     modes: ['inspect', 'plan', 'apply', 'resume', 'refresh'],
     bases: [
       'initial-source-frontier',
+      'installation-checkpoint',
       'execution-continuation',
       'configured-frontier-continuation',
       'delivered-config-continuation',
@@ -382,6 +383,17 @@ export const reconcileCliContracts: Readonly<Record<string, ReconcileCliContract
           '--system-update',
         ],
         apply: ['--kind', '--basis', '--mode', '--project-root', '--repair-id'],
+      },
+      'installation-checkpoint': {
+        inspect: [
+          '--kind',
+          '--basis',
+          '--mode',
+          '--project-root',
+          '--repair-id',
+          '--successor-manifest',
+          '--successor-install',
+        ],
       },
       'execution-continuation': {
         inspect: [
@@ -706,6 +718,7 @@ const optionTypes: Readonly<Record<string, string>> = freezeCliDeclaration({
   '--owner-correction-pointer': 'owner-correction pointer',
   '--basis': 'runtime-code basis enum',
   '--parent-manifest': 'manifest reference',
+  '--successor-install': 'current installer result reference',
   '--parent-install': 'installation reference',
   '--successor-manifest': 'manifest reference',
   '--system-update': 'system-update reference',
@@ -745,6 +758,7 @@ const helpSampleValues: Readonly<Record<string, string>> = freezeCliDeclaration(
   '--owner-no-call-ref': 'no-call-example',
   '--owner-correction-ref': 'correction-example',
   '--parent-manifest': 'manifest-example',
+  '--successor-install': 'current-installation-example',
   '--parent-install': 'installation-example',
   '--successor-manifest': 'manifest-example',
   '--system-update': 'receipt-example',

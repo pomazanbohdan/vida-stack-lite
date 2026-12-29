@@ -1,3 +1,4 @@
+import { checkInstallationCheckpoint } from '../helpers/installation-checkpoint.ts';
 import { isPlainRecord as isRecord } from '../../src/contracts/canonical-json-core.ts';
 import { isRecord as isObjectRecord } from '../../src/contracts/forward-controller-values.ts';
 import type { PairedQualifiedFixture as Paired } from '../release-retarget-state.test.ts';
@@ -94,8 +95,7 @@ async function withTerminal(f: Fixture, kind: 'ordinary' | 'paired', check: (con
 
 async function planAdoption(context: Terminal, successorPath: string) {
   const { f, files } = context;
-  const { repairId } = files;
-  const scope = flags({ 'project-root': f.root, 'repair-id': repairId });
+  const scope = flags({ 'project-root': f.root, 'repair-id': files.repairId });
   const base = ['--kind', 'runtime-code', '--basis', 'execution-continuation', ...scope];
   const apply = () => runReconcileArtifacts([...base, '--mode', 'apply']);
 
@@ -120,7 +120,7 @@ async function planAdoption(context: Terminal, successorPath: string) {
     status: 'qualified_runtime_code_planned',
   });
   expect(readRows()).toEqual(rows);
-  const planFile = path.join(f.root, '.agent/work', repairId, 'qualified-runtime-code-continuation-plan.v1.json');
+  const planFile = path.join(f.root, '.agent/work', files.repairId, 'qualified-runtime-code-continuation-plan.v1.json');
   const plan = validateQualifiedRuntimeCodeContinuationRequest(JSON.parse(readFileSync(planFile, 'utf8')));
 
   async function reject(diagnostic: RegExp, expected = rows) {
@@ -365,7 +365,6 @@ function preparePair(context: Terminal, qualified: Paired) {
   const successorPath = qualified.base + '/' + (process.platform === 'win32' ? 'windows' : 'linux') + '/manifest.json';
   write(files.parentPath, parentManifest);
   write(files.parentInstallPath, oldInstall);
-  write(files.updatePath, update);
 
   return { releaseDir, manifest, update, install, successorPath };
 }
@@ -487,6 +486,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
       const installed = spyOn(sourceSnapshots, 'snapshotRuntimePackageSources').mockReturnValue(nativeSnapshot);
 
       try {
+        await checkInstallationCheckpoint(f.root, successorPath, pair.update, context.files.updatePath);
         const planned = await planAdoption(context, successorPath);
         expect(planned.plan.currentRuntimeCodeDigest).toBe(targetDigest);
         denyBadEndpoints(planned, pair);

@@ -541,8 +541,14 @@ function validateNativeManifestFields(value: Record<string, RecoveryJsonValue>, 
 }
 
 function readNativeManifest(access: SafeRepositoryAccess, ref: string, expectedDigest: string, label: string) {
+  const manifest = readInstallationManifest(access, ref, label);
+  requireRecovery(sha256(manifest.bytes) === expectedDigest, `${label} digest differs`);
+
+  return manifest;
+}
+
+function readInstallationManifest(access: SafeRepositoryAccess, ref: string, label: string) {
   const { bytes, value } = readStrictJson(access, ref, label, 32 * 1024 * 1024);
-  requireRecovery(sha256(bytes) === expectedDigest, `${label} digest differs`);
   requireRecord(value, label);
   const { inputs, asset } = validateNativeManifestFields(value, label);
 
@@ -604,7 +610,7 @@ function readNativeInstall(
 
 function verifyCurrentUpdateOwner(
   root: string,
-  request: NativeEndpointRequest,
+  request: Pick<NativeEndpointRequest, 'systemUpdateOperationId'>,
   self: NonNullable<ReturnType<typeof currentNativeSelfAttestation>>,
 ) {
   const registered = releaseState(releaseJournalFile(root, request.systemUpdateOperationId)),
@@ -627,7 +633,7 @@ function verifyCurrentUpdateOwner(
     'release-owner status is not current',
   );
 
-  return { ref: request.systemUpdateRef, operationId: request.systemUpdateOperationId };
+  return request.systemUpdateOperationId;
 }
 
 function isPassedNativeBuildCheck(check: unknown) {
@@ -638,13 +644,12 @@ function verifyPairedNativeEndpoint(input: {
   root: string;
   operation: string;
   formed: Record<string, unknown>;
-  update: NativeUpdate;
   manifest: NativeManifest;
   manifestDigest: string;
   install: NativeInstall;
   self: NonNullable<ReturnType<typeof currentNativeSelfAttestation>>;
-}): void {
-  const { root, operation, formed, update, manifest, manifestDigest, install, self } = input;
+}) {
+  const { root, operation, formed, manifest, manifestDigest, install, self } = input;
   const qualification = readUniquePublicationQualification(root, operation);
   const registered = releaseState(releaseJournalFile(root, operation));
   const target = process.platform === 'win32' ? 'bun-windows-x64' : process.platform === 'linux' ? 'bun-linux-x64' : '';
@@ -658,8 +663,6 @@ function verifyPairedNativeEndpoint(input: {
         operation: qualification.operation_id,
         version: qualification.version,
         formation: qualification.formation_digest,
-        run: row.run_id,
-        artifact: row.artifact_id,
         manifest: row.manifest_sha256,
         source: registered.source_binding,
         archive: registered.tarball_sha256,
@@ -674,8 +677,6 @@ function verifyPairedNativeEndpoint(input: {
         operation,
         version: self.package_version,
         formation: formed.digest,
-        run: update.run_id,
-        artifact: update.artifact_id,
         manifest: manifestDigest,
         source: qualification.source_binding,
         archive: row.archive_sha256,
@@ -688,6 +689,8 @@ function verifyPairedNativeEndpoint(input: {
     ),
     diagnostic,
   );
+
+  return row;
 }
 
 function assertNativeUpdate(updateValue: unknown): asserts updateValue is NativeUpdate {
@@ -706,7 +709,7 @@ function verifyNativeInstallation(
   currentManifest: NativeManifest,
   currentInstall: NativeInstall,
   update: NativeUpdate,
-  request: NativeEndpointRequest,
+  request: Pick<NativeEndpointRequest, 'systemUpdateOperationId'>,
   self: ReturnType<typeof currentNativeSelfAttestation>,
 ) {
   requireRecovery(self, 'current native self-attestation is missing');
@@ -801,6 +804,60 @@ function verifyNativeBuildResult(
   );
 }
 
+export function inspectInstallationCheckpoint(
+  root: string,
+  operation: string,
+  manifestRef: string,
+  installRef: string,
+) {
+  const self = currentNativeSelfAttestation();
+  requireRecovery(self, 'current native self-attestation is missing');
+  requireRecovery(process.arch === 'x64', 'paired installation requires x64');
+  const request = { systemUpdateOperationId: operation };
+  verifyCurrentUpdateOwner(root, request, self);
+  const access = requireSafeRepositoryAccess(root);
+
+  const formed = readStrictJson(
+    access,
+    '.agent/work/agent-local-release/formed.json',
+    'current formation pointer',
+  ).value;
+
+  requireRecord(formed, 'current formation pointer');
+  requireRecovery(
+    formed.schema === 'VidaLocalReleaseFormation/v2' && formed.operation_id === operation,
+    'current paired formation owner differs',
+  );
+  const { bytes, value: manifest } = readInstallationManifest(access, manifestRef, 'current native manifest');
+  const install = readNativeInstall(access, installRef, manifest, 'current installation proof');
+
+  const row = verifyPairedNativeEndpoint({
+    root,
+    operation,
+    formed,
+    manifest,
+    manifestDigest: sha256(bytes),
+    install,
+    self,
+  });
+
+  const update = {
+    status: 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED',
+    operation_id: operation,
+    entry: self.executable_path,
+    version: self.package_version,
+    run_id: row.run_id,
+    artifact_id: row.artifact_id,
+    runtime_accepted: false,
+    developer_unblocked: false,
+    installation_observation: install,
+  } satisfies NativeUpdate;
+
+  verifyNativeInstallation(manifest, install, update, request, self);
+
+  return update;
+}
+
 export function verifyQualifiedRuntimeCodeEndpoints(
   root: string,
   config: AgentRuntimeConfig,
@@ -853,16 +910,20 @@ export function verifyQualifiedRuntimeCodeEndpoints(
   );
 
   if (formed.schema === 'VidaLocalReleaseFormation/v2') {
-    verifyPairedNativeEndpoint({
+    const row = verifyPairedNativeEndpoint({
       root,
       operation: request.systemUpdateOperationId,
       formed,
-      update,
       manifest: currentManifest.value,
       manifestDigest: request.currentManifestDigest,
       install: currentInstall,
       self,
     });
+
+    requireRecovery(
+      row.run_id === update.run_id && row.artifact_id === update.artifact_id,
+      'paired qualification, selected target or installed executable differs',
+    );
   } else {
     verifySingleNativeFormation(access, formed, request, update, self, currentManifest.value);
   }
@@ -896,7 +957,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
       manifestDigest: request.currentManifestDigest,
       installRef: request.currentInstallRef,
     },
-    systemUpdate: verifyCurrentUpdateOwner(root, request, self),
+    systemUpdate: { ref: request.systemUpdateRef, operationId: verifyCurrentUpdateOwner(root, request, self) },
     nativeSelfAttestationDigest: canonicalJsonDigest(self),
   };
 }
