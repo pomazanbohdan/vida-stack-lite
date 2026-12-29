@@ -30,9 +30,8 @@ Powers canonical sources: [index](../packages/powers/docs/index.md),
 - Agent verification: `packages/agent/TESTING.md`.
 - Derived native-primary and npm/SDK compatibility installation/repair guide: `packages/agent/docs/installation.md`.
 - Agent implementation: `packages/agent/src/`, public commands in `packages/agent/bin/`.
-- Plugin owner sources: `packages/codex/docs/business-requirements.md`,
-  `system-specification.md`, `acceptance.md`; absent files remain an explicit
-  owner setup gap.
+- Plugin owner gap in [Codex](../packages/codex/) — business requirements,
+  system specification and acceptance documents are missing.
 - Repository identity, owners and commands: `AGENT.sidecar.md`.
 
 Relations: the agent specification documents the implementation; package tests

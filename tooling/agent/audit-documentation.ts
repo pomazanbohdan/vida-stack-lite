@@ -1,0 +1,63 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { checkDocumentation } from './check-documentation.ts';
+import { checkExamples } from './documentation-examples.ts';
+import agent from '../../packages/agent/package.json' with { type: 'json' };
+import repo from '../../package.json' with { type: 'json' };
+import lock from '../../.codex/cloud-tooling.lock.json' with { type: 'json' };
+
+export function auditDocumentation(selection?: readonly string[]) {
+  const root = path.resolve(import.meta.dir, '../..');
+  const files =
+    selection ??
+    execFileSync('git', ['ls-files', '-z', '--', '.', ':!packages/powers/**', ':!.agents/skills/vp-mode/**'], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+    })
+      .split('\0')
+      .filter(Boolean);
+  const paths = new Set<string>();
+  for (const file of files) {
+    if (!statSync(path.join(root, file), { throwIfNoEntry: false })) continue;
+    for (let p = file; p !== '.'; p = path.posix.dirname(p)) paths.add(p);
+  }
+  const docs = files.filter((p) => /\.md[cx]?$/i.test(p));
+  if (!docs.length) throw new Error('Empty documentation corpus');
+  const report = checkDocumentation(root, docs, (p) => {
+    const stat = statSync(p, { throwIfNoEntry: false });
+    if (!stat) return undefined;
+    return stat.isFile() && /\.md$/i.test(p) ? readFileSync(p, 'utf8') : '';
+  });
+  const bun = readFileSync(path.join(root, 'packages/agent/.bun-version'), 'utf8').trim();
+  const versions = new Map(lock.tools.map((tool) => [tool.name.toLowerCase(), tool.version] as const));
+  versions.set('bun', bun);
+  versions.set('node', agent.engines.node);
+  if (agent.engines.bun !== bun || agent.packageManager !== 'bun@' + bun)
+    report.failures.push('packages/agent/package.json Bun pins disagree with .bun-version');
+  const scripts = new Set([...Object.keys(repo.scripts), ...Object.keys(agent.scripts)]);
+  const examples = { documents: 0, paths: 0, commands: 0, versions: 2 };
+  for (const file of docs) {
+    if (!paths.has(file)) continue;
+    if (
+      /^(?:docs\/(?:reports|research_notes|superpowers)\/|\.agent\/work\/|packages\/agent\/docs\/(?:research|plans|decisions)\/)/.test(
+        file,
+      )
+    )
+      continue;
+    const result = checkExamples(file, readFileSync(path.join(root, file), 'utf8'), { paths, scripts, versions });
+    examples.documents++;
+    examples.paths += result.counts.paths;
+    examples.commands += result.counts.commands;
+    examples.versions += result.counts.versions;
+    report.failures.push(...result.failures);
+  }
+  return { ...report, examples };
+}
+
+if (import.meta.main) {
+  const report = auditDocumentation();
+  console.log(JSON.stringify(report, null, 2));
+  process.exitCode = report.failures.length ? 1 : 0;
+}

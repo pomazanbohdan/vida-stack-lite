@@ -8,6 +8,7 @@
     "packages/codex"
   ],
   "scripts": {
+    "docs:check": "bun tooling/agent/audit-documentation.ts",
     "agent:build": "bun --cwd packages/agent run build",
     "agent:prepare-sdk-tests": "bun tooling/agent/sdk-coverage-readiness.ts",
     "agent:test": "bun --cwd packages/agent run test",
