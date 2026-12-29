@@ -158,6 +158,18 @@ function assertScratchBudget(
   all.check('all scratch directories total', limits.totalByteLimit);
 }
 
+export function assertNoStagedArtifacts(stagedPaths: readonly string[]): void {
+  const staged = stagedPaths.find(
+    (file) =>
+      stagedScratch.test(file) ||
+      stagedPackageOutput.test(file) ||
+      stagedWorkBuild.test(file) ||
+      stagedReleaseArchive.test(file),
+  );
+
+  if (staged !== undefined) throw new Error(`Generated artifact is staged: ${staged}. Remove it from the Git index.`);
+}
+
 export function assertTemporaryArtifactBudget(
   root: string,
   {
@@ -174,16 +186,7 @@ export function assertTemporaryArtifactBudget(
     activeSince?: number;
   } = {},
 ): void {
-  const staged = stagedPaths.find(
-    (file) =>
-      stagedScratch.test(file) ||
-      stagedPackageOutput.test(file) ||
-      stagedWorkBuild.test(file) ||
-      stagedReleaseArchive.test(file),
-  );
-
-  if (staged !== undefined) throw new Error(`Generated artifact is staged: ${staged}. Remove it from the Git index.`);
-
+  assertNoStagedArtifacts(stagedPaths);
   assertPackageArtifactsRetired(root);
 
   assertScratchBudget(root, { byteLimit, recentTotalByteLimit, totalByteLimit, activeSince });

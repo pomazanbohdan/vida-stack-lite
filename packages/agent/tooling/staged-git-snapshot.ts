@@ -19,7 +19,7 @@ import type { BigIntStats } from 'node:fs';
 import { chmod, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { assertTemporaryArtifactBudget } from './clean.js';
+import { assertNoStagedArtifacts, assertTemporaryArtifactBudget } from './clean.js';
 import { isolatedToolEnvironment } from './environment-path.js';
 
 interface StagedDependencyMount {
@@ -40,6 +40,8 @@ export interface StagedGitSnapshotOptions<T> {
   readonly repositoryRoot: string;
   readonly dependencyMounts?: readonly StagedDependencyMount[];
   readonly gitEnv?: NodeJS.ProcessEnv;
+  /** Inspect captured Git bytes before the tree exists. Rejection still checks index custody. */
+  readonly inspect?: (context: StagedGitSnapshotContext) => void | Promise<void>;
   readonly run: (context: StagedGitSnapshotContext) => T | Promise<T>;
 }
 
@@ -417,16 +419,15 @@ async function runSnapshot<T>(
   const entries = readCopiedIndexEntries(root, copiedIndex, gitEnv);
   const trackedFiles = entries.map((entry) => entry.path);
 
-  assertTemporaryArtifactBudget(root, { stagedPaths: trackedFiles });
-  mkdirSync(snapshotRoot);
+  const inspect = options.inspect;
+
+  if (inspect) assertNoStagedArtifacts(trackedFiles);
+  else assertTemporaryArtifactBudget(root, { stagedPaths: trackedFiles });
 
   const blobs = rawBlobs(root, entries, gitEnv);
-  await materializeSnapshot(snapshotRoot, entries, blobs);
-  mountDependencies(snapshotRoot, options.dependencyMounts ?? []);
-
   const ids = new Map(entries.map((entry) => [entry.path, entry.oid]));
 
-  return options.run({
+  const context: StagedGitSnapshotContext = {
     stagedText: (file) => blobs.get(ids.get(file) ?? '')?.toString('utf8'),
     previousBlob: (oid) => {
       if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(oid)) throw new Error('Invalid prior blob.');
@@ -443,7 +444,18 @@ async function runSnapshot<T>(
     }).toString('utf8'),
     trackedFiles,
     env: isolatedToolEnvironment(gitEnv),
-  });
+  };
+
+  if (inspect) {
+    await inspect(context);
+    assertTemporaryArtifactBudget(root);
+  }
+
+  mkdirSync(snapshotRoot);
+  await materializeSnapshot(snapshotRoot, entries, blobs);
+  mountDependencies(snapshotRoot, options.dependencyMounts ?? []);
+
+  return options.run(context);
 }
 
 function recordFailure(failures: unknown[], action: () => void): void {

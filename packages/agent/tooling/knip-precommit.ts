@@ -532,16 +532,18 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
   if (proofFile !== undefined && !path.isAbsolute(proofFile))
     throw new Error('VIDA_TASK_PROOF_FILE must be an absolute path to a new file.');
 
+  let proof: ReturnType<typeof stagedTaskProof>;
+
   const report = await withStagedGitSnapshot({
     repositoryRoot,
     dependencyMounts: [{ workspaceRelativePath: 'packages/agent', installedNodeModules: dependencyRoot }],
+    inspect: (snapshot) => {
+      rejectStagedJavaScriptSources(snapshot.trackedFiles);
+
+      if (options.requireImplementation || reuse !== undefined) proof = stagedTaskProof(snapshot, true, reuse);
+    },
     run: async (snapshot) => {
       const { snapshotRoot, env: stagedEnv, trackedFiles } = snapshot;
-      rejectStagedJavaScriptSources(trackedFiles);
-
-      const proof =
-        options.requireImplementation || reuse !== undefined ? stagedTaskProof(snapshot, true, reuse) : undefined;
-
       const packageRoot = path.join(snapshotRoot, 'packages/agent');
       const env = isolatedEnvironment({ ...stagedEnv }, packageRoot);
       const manifest = packageManifest(snapshotRoot);

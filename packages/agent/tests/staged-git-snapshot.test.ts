@@ -210,8 +210,14 @@ describe('staged Git snapshot', () => {
       const files = await withStagedGitSnapshot({
         repositoryRoot: current.root,
         dependencyMounts: [{ workspaceRelativePath: 'packages/agent', installedNodeModules: dependencyRoot }],
+        inspect: (snapshot) => {
+          expect(existsSync(snapshot.snapshotRoot)).toBe(false);
+          expect(snapshot.stagedText('src/value.ts')).toBe(staged);
+          expect(snapshot.stagedText('src/deleted.ts')).toBeUndefined();
+          snapshotRoot = snapshot.snapshotRoot;
+        },
         run: ({ snapshotRoot: capturedRoot, trackedFiles }) => {
-          snapshotRoot = capturedRoot;
+          expect(capturedRoot).toBe(snapshotRoot);
           expect(readFileSync(path.join(capturedRoot, 'src/value.ts'), 'utf8')).toBe(staged);
           expect(() => readFileSync(path.join(capturedRoot, 'src/deleted.ts'), 'utf8')).toThrow();
           expect(readFileSync(path.join(capturedRoot, 'packages/agent/node_modules/marker'), 'utf8')).toBe(
@@ -232,6 +238,36 @@ describe('staged Git snapshot', () => {
       expect(readFileSync(index)).toEqual(before);
       expect(command(current.root, ['diff', '--cached', '--name-only', '-z'])).toContain('src/value.ts');
       expect(command(current.root, ['diff', '--name-only', '-z'])).toContain('src/value.ts');
+    } finally {
+      current.cleanup();
+    }
+  });
+
+  test('rejects a missing task before materialization and dependency mounting', async () => {
+    const current = fixture();
+
+    try {
+      const index = indexFile(current.root);
+      const before = readFileSync(index);
+      let temporary = '';
+      await rejects(
+        withStagedGitSnapshot({
+          repositoryRoot: current.root,
+          dependencyMounts: [{ workspaceRelativePath: 'missing', installedNodeModules: 'missing' }],
+          inspect: (snapshot) => {
+            temporary = path.dirname(snapshot.snapshotRoot);
+            expect(existsSync(snapshot.snapshotRoot)).toBe(false);
+            stagedTaskProof(snapshot, true);
+          },
+          run: () => {
+            throw new Error('unexpected materialization');
+          },
+        }),
+        /implementation task/u,
+      );
+      expect(temporary).not.toBe('');
+      expect(existsSync(temporary)).toBe(false);
+      expect(readFileSync(index)).toEqual(before);
     } finally {
       current.cleanup();
     }
