@@ -36,7 +36,7 @@ import {
 import { validateLifecycleAggregate, type LifecycleState } from '../../src/lifecycle/lifecycle-state.ts';
 import { validateCoordinationLedgerV1 } from '../../src/contracts/envelopes.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
-import { configuredTestContext } from '../configured-context.ts';
+import { configuredTestContextRoot } from '../configured-context.ts';
 import { isNumberValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../../src/config/runtime-config.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
@@ -140,7 +140,7 @@ export function registerHostStateFixtureHooks(accessors: HostStateFixtureHookAcc
     accessors;
 
   beforeAll(() => {
-    configuredInstructionRoot = configuredTestContext().repositoryRoot;
+    configuredInstructionRoot = configuredTestContextRoot();
     hostFixtureInputs = {
       instructions: readFileSync(path.join(configuredInstructionRoot, 'AGENTS.md')),
       sidecar: readFileSync(path.join(configuredInstructionRoot, 'AGENT.sidecar.md')),
