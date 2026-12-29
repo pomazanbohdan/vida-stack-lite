@@ -21,8 +21,6 @@ import {
 } from '../src/config/project-context.ts';
 import {
   runtimeConfigDigest,
-  resolveAgentRoleProfile,
-  resolveProviderWorkItemKind,
   validateConfiguredRepositoryAccess,
   validateRuntimeConfig,
   type PathProfileKey,
@@ -479,10 +477,7 @@ test('configuration and project selectors cover valid and invalid interfaces', (
   const { repositoryRoot, config, context: project } = configuredTestContext();
   const projectBinding = required(project.project_bindings[0], 'a configured project binding');
   expect(runtimeConfigDigest(validateRuntimeConfig(config, repositoryRoot))).toBe(runtimeConfigDigest(config));
-  expect(resolveAgentRoleProfile(repositoryRoot, 'executor').model).toBeTypeOf('string');
-  expect(() => resolveAgentRoleProfile(repositoryRoot, 'missing')).toThrow(/not registered/);
-  expect(resolveProviderWorkItemKind(config, 'azure', 'Epic')).toBe('epic');
-  expect(() => resolveProviderWorkItemKind(config, 'missing', 'missing')).toThrow(/not registered/);
+  check.registrations(repositoryRoot, config);
   expect(validateRuntimeConfig(config).schema).toBe(config.schema);
 
   check.optionalConfig(config);

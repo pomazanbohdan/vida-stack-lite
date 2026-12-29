@@ -24,6 +24,8 @@ import {
   type ProjectPathResolutionEntry,
 } from '../../src/config/project-context.ts';
 import {
+  resolveAgentRoleProfile,
+  resolveProviderWorkItemKind,
   validateRuntimeConfig,
   validateWorkflowConfiguration,
   type AgentRuntimeConfig,
@@ -300,6 +302,22 @@ export function repositoryDefaults() {
       partialConfig.projects.find((entry) => entry.project_id === projectId),
       'partial project config',
     ).project_root,
+  );
+}
+
+export function registrations(repositoryRoot: string, config: AgentRuntimeConfig) {
+  const executor = resolveAgentRoleProfile(repositoryRoot, 'executor');
+  expect(executor.model).toBeTypeOf('string');
+  expect(executor).toBe(required(config.agents.profiles.executor, 'executor profile'));
+  expect(() => resolveAgentRoleProfile(repositoryRoot, 'missing')).toThrow(
+    /^agent role profile is not registered: missing$/,
+  );
+  expect(resolveProviderWorkItemKind(config, 'azure', 'Epic')).toBe('epic');
+  expect(() => resolveProviderWorkItemKind(config, 'azure', 'Unknown')).toThrow(
+    /^work item provider type is not registered: azure\/Unknown$/,
+  );
+  expect(() => resolveProviderWorkItemKind(config, 'missing', 'Epic')).toThrow(
+    /^work item provider type is not registered: missing\/Epic$/,
   );
 }
 

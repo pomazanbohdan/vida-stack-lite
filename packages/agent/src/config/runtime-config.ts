@@ -637,13 +637,17 @@ export function runtimeConfigDigest(config: AgentRuntimeConfig): string {
   return digest;
 }
 
+function requireRegistration<T>(value: T | undefined, message: () => string): T {
+  if (value === undefined) throw new RuntimeConfigError(message());
+
+  return value;
+}
+
 export function resolveAgentRoleProfile(repositoryRoot: string, profileId: string): AgentRoleProfile {
   assertCondition(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profileId), 'agent role profile id is invalid');
   const profile = loadRuntimeConfigForSelectedSource(repositoryRoot).agents.profiles[profileId];
 
-  if (profile === undefined) throw new RuntimeConfigError('agent role profile is not registered: ' + profileId);
-
-  return profile;
+  return requireRegistration(profile, () => 'agent role profile is not registered: ' + profileId);
 }
 
 export function resolveProviderWorkItemKind(
@@ -657,10 +661,10 @@ export function resolveProviderWorkItemKind(
     [item.provider === provider, item.provider_type === providerType].every(Boolean),
   );
 
-  if (mapping === undefined)
-    throw new RuntimeConfigError('work item provider type is not registered: ' + provider + '/' + providerType);
-
-  return mapping.canonical_kind;
+  return requireRegistration(
+    mapping,
+    () => 'work item provider type is not registered: ' + provider + '/' + providerType,
+  ).canonical_kind;
 }
 
 function isSelectionText<Value>(value: Value): value is Value & string {
