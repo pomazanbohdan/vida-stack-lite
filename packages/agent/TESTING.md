@@ -156,6 +156,13 @@ JUnit counters and at least one registered case for every scheduled file.
 Platform skips count as registrations only. The ordered pair must report both
 files in execution order.
 
+The runner gives each single-file unit in `isolatedConsumers` a private copy
+of the four repository context files so concurrent readers use separate config
+locks. It removes the copy when the child settles. Add a suite only after
+verifying that it needs no other repository files. An explicit
+`AGENT_RUNTIME_TEST_CONTEXT_ROOT` or `AGENT_RUNTIME_TEST_REPOSITORY_ROOT`,
+a checkout containing `.vida`, or a multi-file unit keeps the original context.
+
 [Scheduling data](tooling/gate-shards.json) holds duration estimates, name shards
 of the longest files and concurrency limits. Files in `exclusive` run alone
 first unless explicitly qualified in its `windowsPaired` subset. On Windows
