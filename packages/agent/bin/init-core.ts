@@ -297,8 +297,7 @@ function seedArchivedProjectConfiguration(
   return { ...expanded, integrations: structuredClone(archived.integrations), projects };
 }
 
-/** @param {unknown} value @param {string} label */
-function requireCanonicalAbsolute(value: unknown, label: string): asserts value is string {
+function requireCanonicalAbsolute(value: string, label: string): void {
   if (!isStringValue(value) || !path.isAbsolute(value) || path.resolve(value) !== value)
     throw new Error(`Initialization requires an explicit canonical absolute ${label}`);
 }
@@ -309,9 +308,8 @@ function requireRepositorySlug(repository: unknown): asserts repository is strin
     throw new Error('Repository must be a lowercase slug of 1–64 characters');
 }
 
-/** @param {unknown} value @returns {value is { readonly name: string }} */
-function isPackageManifest(value: unknown): value is { readonly name: string } {
-  return isObjectValue(value) && value !== null && 'name' in value && isStringValue(value.name);
+function isRuntimePackageManifest(value: unknown): value is { readonly name: 'vida-agent' } {
+  return isObjectValue(value) && value !== null && 'name' in value && value.name === 'vida-agent';
 }
 
 /** @param {string} projectRoot @param {string} bundleRoot */
@@ -336,18 +334,10 @@ function readInitializationConfig(root: string): AgentRuntimeConfig {
   return requireRuntimeModule(runtimeConfig).readRuntimeConfigurationForObservation(root).config;
 }
 
-/** @param {{ readonly projectRoot: string; readonly repository: string; readonly mappings: readonly string[]; readonly bundleRoot: string }} request @returns {InitializationContext} */
-function initializationContext({
-  projectRoot,
-  repository,
-  mappings,
-  bundleRoot,
-}: {
-  readonly projectRoot: string;
-  readonly repository: string;
-  readonly mappings: readonly string[];
-  readonly bundleRoot: string;
-}): InitializationContext {
+function initializationContext(
+  { projectRoot, repository, projectMappings: mappings }: InitializationRequest,
+  bundleRoot: string,
+): InitializationContext {
   requireInitializationRuntime();
   requireCanonicalAbsolute(projectRoot, 'project root');
   requireRepositorySlug(repository);
@@ -383,8 +373,7 @@ function initializationContext({
 
   const packageManifest: unknown = JSON.parse(packageAccess.readText('package.json', 'runtime package identity'));
 
-  if (!isPackageManifest(packageManifest) || packageManifest.name !== 'vida-agent')
-    throw new Error('Runtime package identity differs');
+  if (!isRuntimePackageManifest(packageManifest)) throw new Error('Runtime package identity differs');
   const canonicalRoot = requireRuntimeModule(workspaceIdentity).canonicalRepositoryRoot(projectRoot);
 
   if (canonicalRoot !== projectRoot)
@@ -401,12 +390,7 @@ export function initializationObservationContext(request: {
   readonly repository: string;
   readonly projectMappings: readonly string[];
 }) {
-  const context = initializationContext({
-    projectRoot: request.projectRoot,
-    repository: request.repository,
-    mappings: request.projectMappings,
-    bundleRoot: executingPackageRoot,
-  });
+  const context = initializationContext(request, executingPackageRoot);
 
   const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(context.access);
 
@@ -1245,26 +1229,24 @@ async function resumePendingInitialization(
 
 function prepareExistingReconciliation(
   access: InitializationObservation,
-  projectRoot: string,
-  bundle: string,
-  canonicalRoot: string,
-  repository: string,
-  selectedProjects: readonly ProjectMapping[],
-  packageAccess: SafeRepositoryAccess,
-  productRequest?: InitializationRequest,
+  request: InitializationRequest,
+  context: InitializationContext,
 ) {
+  const { projectRoot, repository, productModel: requestedModel } = request;
+  const { bundle, canonicalRoot, selectedProjects, packageAccess } = context;
+
   const present = outputs.flatMap(([, output]) =>
     access.fileExists(output, 'existing project integration file') ? [output] : [],
   );
 
-  if (productRequest?.productModel) {
+  if (requestedModel) {
     const actual = requireRuntimeModule(runtimeConfig).productModelForRuntimeConfig(
       readInitializationConfig(projectRoot),
     );
 
     if (
       requireRuntimeModule(publicIngress).canonicalJsonDigest(actual ?? null) !==
-      requireRuntimeModule(publicIngress).canonicalJsonDigest(productRequest.productModel)
+      requireRuntimeModule(publicIngress).canonicalJsonDigest(requestedModel)
     )
       throw new Error('Existing product model differs from initialization request');
   }
@@ -1312,16 +1294,12 @@ function prepareExistingReconciliation(
 }
 
 async function reconcileExistingInitialization(
-  access: SafeRepositoryAccess,
-  projectRoot: string,
-  bundle: string,
-  canonicalRoot: string,
-  repository: string,
-  selectedProjects: readonly ProjectMapping[],
-  packageAccess: SafeRepositoryAccess,
+  request: InitializationRequest,
+  context: InitializationContext,
   assertActive: () => void,
-  productRequest?: InitializationRequest,
 ): Promise<{ status: string; receipt: string; config_digest: string }> {
+  const { projectRoot, repository } = request;
+  const { access, bundle, canonicalRoot, selectedProjects, packageAccess } = context;
   const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
 
   if (observation.fileExists(pendingReceiptPath, 'pending initialization intent'))
@@ -1335,18 +1313,13 @@ async function reconcileExistingInitialization(
       packageAccess,
       assertActive,
       undefined,
-      productRequest,
+      request,
     );
 
   const { receipt, existing, evidence } = prepareExistingReconciliation(
     { ...observation, assertDirectory: access.assertDirectory },
-    projectRoot,
-    bundle,
-    canonicalRoot,
-    repository,
-    selectedProjects,
-    packageAccess,
-    productRequest,
+    request,
+    context,
   );
 
   if (existing)
@@ -1454,21 +1427,33 @@ async function publishInitialization(
   };
 }
 
-function prepareNewInitialization(request: InitializationRequest, context: InitializationContext) {
-  const { access, packageAccess, bundle, canonicalRoot, selectedProjects } = context;
-  const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
+function validatePendingIfPresent(
+  request: InitializationRequest,
+  context: InitializationContext,
+  observation: SafeRepositoryObservation,
+): boolean {
+  if (!observation.fileExists(pendingReceiptPath, 'pending initialization intent')) return false;
+  const { access, bundle, canonicalRoot, selectedProjects, packageAccess } = context;
+  preparePendingInitialization(
+    { ...observation, assertDirectory: access.assertDirectory },
+    bundle,
+    canonicalRoot,
+    request.repository,
+    selectedProjects,
+    packageAccess,
+    undefined,
+    request,
+  );
 
-  if (observation.fileExists(pendingReceiptPath, 'pending initialization intent'))
-    preparePendingInitialization(
-      { ...observation, assertDirectory: access.assertDirectory },
-      bundle,
-      canonicalRoot,
-      request.repository,
-      selectedProjects,
-      packageAccess,
-      undefined,
-      request,
-    );
+  return true;
+}
+
+function prepareNewInitialization(
+  request: InitializationRequest,
+  context: InitializationContext,
+  observation: SafeRepositoryObservation,
+) {
+  validatePendingIfPresent(request, context, observation);
   const existing = existingInitialization(observation);
 
   if (existing) return { existing };
@@ -1539,22 +1524,12 @@ async function initializeProjectUnderAdmission(
   context: InitializationContext,
   assertActive: () => void,
 ): Promise<{ status: string; receipt?: string; config_digest?: string; existing?: string[]; next_action?: string }> {
-  const { access, packageAccess, bundle, canonicalRoot, selectedProjects } = context;
+  const { access } = context;
   assertActive();
 
-  if (request.reconcileExisting)
-    return reconcileExistingInitialization(
-      access,
-      request.projectRoot,
-      bundle,
-      canonicalRoot,
-      request.repository,
-      selectedProjects,
-      packageAccess,
-      assertActive,
-      request,
-    );
-  const prepared = prepareNewInitialization(request, context);
+  if (request.reconcileExisting) return reconcileExistingInitialization(request, context, assertActive);
+  const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(access);
+  const prepared = prepareNewInitialization(request, context, observation);
 
   if (prepared.existing) return prepared.existing;
 
@@ -1713,8 +1688,7 @@ export function captureInitializationRuntimeBinding(): Readonly<{
   const manifest: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
 
   if (
-    !isPackageManifest(manifest) ||
-    manifest.name !== 'vida-agent' ||
+    !isRuntimePackageManifest(manifest) ||
     !('version' in manifest) ||
     !isStringValue(manifest.version) ||
     !manifest.version
@@ -1728,15 +1702,6 @@ export function captureInitializationRuntimeBinding(): Readonly<{
   });
 }
 
-function cleanInitializationContext(request: CleanInitializationRequest) {
-  return initializationContext({
-    projectRoot: request.projectRoot,
-    repository: request.repository,
-    mappings: request.projectMappings,
-    bundleRoot: executingPackageRoot,
-  });
-}
-
 /** Bind the inputs that the initializer reads, using uncached package observations. */
 function preparedInputs(
   request: CleanInitializationRequest,
@@ -1746,7 +1711,7 @@ function preparedInputs(
 ): PreparedInitialization {
   if (request.reconcileExisting) throw new Error('Prepared initialization requires a fresh request');
 
-  const context = cleanInitializationContext(request);
+  const context = initializationContext(request, executingPackageRoot);
 
   const { receipt } = renderFreshInitialization(
     request,
@@ -1950,7 +1915,7 @@ function preparedCreationTime(intent: string) {
 }
 
 function verifiedPreparedContext(request: CleanInitializationRequest, prepared: PreparedInitialization) {
-  const context = cleanInitializationContext(request);
+  const context = initializationContext(request, executingPackageRoot);
 
   const current = {
     ...preparedInitializationBindings(context, prepared.preserved ?? []),
@@ -2120,7 +2085,26 @@ export async function finishPreparedInitializationUnderAdmission(
   return result;
 }
 
-/** All legacy initialization effects share the configuration admission gate. */
+function preflightInitialization(request: InitializationRequest, context: InitializationContext) {
+  const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(context.access);
+  requireRuntimeModule(projectPaths).assertConsumerCleanInitializationInactive(observation);
+
+  if (!request.reconcileExisting) return prepareNewInitialization(request, context, observation).existing;
+
+  if (validatePendingIfPresent(request, context, observation)) return null;
+
+  const { existing, receipt } = prepareExistingReconciliation(
+    { ...observation, assertDirectory: context.access.assertDirectory },
+    request,
+    context,
+  );
+
+  if (!existing) return null;
+
+  return { status: 'existing', receipt: initializationReceiptPath(), config_digest: receipt.config_digest };
+}
+
+/** All initialization effects share the configuration admission gate. */
 export async function initializeProjectFromBundle(
   inputRequest: InitializationRequest,
   bundleRoot: string,
@@ -2128,55 +2112,10 @@ export async function initializeProjectFromBundle(
   if ('executorModel' in inputRequest) throw new Error('Executor model requires a witnessed clean initialization');
   const request = snapshotInitializationRequest(inputRequest);
 
-  const initial = initializationContext({
-    projectRoot: request.projectRoot,
-    repository: request.repository,
-    mappings: request.projectMappings,
-    bundleRoot,
-  });
+  const initial = initializationContext(request, bundleRoot);
+  const existing = preflightInitialization(request, initial);
 
-  requireRuntimeModule(projectPaths).assertConsumerCleanInitializationInactive(
-    requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(initial.access),
-  );
-
-  if (request.reconcileExisting) {
-    const observation = requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(initial.access);
-
-    if (observation.fileExists(pendingReceiptPath, 'pending initialization intent'))
-      preparePendingInitialization(
-        { ...observation, assertDirectory: initial.access.assertDirectory },
-        initial.bundle,
-        initial.canonicalRoot,
-        request.repository,
-        initial.selectedProjects,
-        initial.packageAccess,
-        undefined,
-        request,
-      );
-    else {
-      const prepared = prepareExistingReconciliation(
-        { ...observation, assertDirectory: initial.access.assertDirectory },
-        request.projectRoot,
-        initial.bundle,
-        initial.canonicalRoot,
-        request.repository,
-        initial.selectedProjects,
-        initial.packageAccess,
-        request,
-      );
-
-      if (prepared.existing)
-        return {
-          status: 'existing',
-          receipt: initializationReceiptPath(),
-          config_digest: prepared.receipt.config_digest,
-        };
-    }
-  } else {
-    const prepared = prepareNewInitialization(request, initial);
-
-    if (prepared.existing) return prepared.existing;
-  }
+  if (existing) return existing;
 
   const rootIdentity = initial.access.directoryIdentity('.', 'project root');
   const bundleIdentity = initial.packageAccess.directoryIdentity('.', 'runtime package');
@@ -2195,12 +2134,7 @@ export async function initializeProjectFromBundle(
         requireRuntimeModule(repositoryAccess).repositoryReadOnlyObservation(initial.access),
       );
 
-      const current = initializationContext({
-        projectRoot: request.projectRoot,
-        repository: request.repository,
-        mappings: request.projectMappings,
-        bundleRoot,
-      });
+      const current = initializationContext(request, bundleRoot);
 
       if (
         current.canonicalRoot !== initial.canonicalRoot ||
@@ -2254,12 +2188,14 @@ export async function derivePendingConfigurationReceipt(
 
   if (!capture.receipt) throw new Error('A pending initialization receipt is required');
 
-  const context = initializationContext({
-    projectRoot: request.projectRoot,
-    repository: request.repository,
-    mappings: consumerConfigurationProjectMappings(request),
-    bundleRoot: executingPackageRoot,
-  });
+  const context = initializationContext(
+    {
+      projectRoot: request.projectRoot,
+      repository: request.repository,
+      projectMappings: consumerConfigurationProjectMappings(request),
+    },
+    executingPackageRoot,
+  );
 
   const currentBytes = capture.before[2];
   const policyBytes = capture.before[3];

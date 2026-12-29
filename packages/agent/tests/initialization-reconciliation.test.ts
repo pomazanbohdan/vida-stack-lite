@@ -58,9 +58,8 @@ test('direct initialization validates existing bindings and resumes the same pen
     const initialized = await expectAsyncReturned(() => initializeProjectFromBundle(request, source));
     expect(initialized.status).toBe('initialized');
 
-    const existing = await expectAsyncReturned(() =>
-      initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
-    );
+    const reconcile = () => initializeProjectFromBundle({ ...request, reconcileExisting: true }, source);
+    const existing = await expectAsyncReturned(reconcile);
 
     expect(existing).toMatchObject({
       status: 'existing',
@@ -93,9 +92,11 @@ test('direct initialization validates existing bindings and resumes the same pen
     await writeFile(pendingPath, archivedIntent);
     await rm(archivePath);
 
-    const withReceipt = await expectAsyncReturned(() =>
-      initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
-    );
+    await expectRejection(initializeProjectFromBundle(request, source), 'partial_not_ready');
+    expect(await readFile(pendingPath)).toEqual(archivedIntent);
+    expect(await readFile(receiptPath)).toEqual(canonicalReceipt);
+
+    const withReceipt = await expectAsyncReturned(reconcile);
 
     expect(withReceipt.status).toBe('resumed_initialization');
     expect(await rejectionReason(readFile(pendingPath))).toMatchObject({ code: 'ENOENT' });
@@ -105,9 +106,7 @@ test('direct initialization validates existing bindings and resumes the same pen
     await rm(archivePath);
     await rm(receiptPath);
 
-    const withoutReceipt = await expectAsyncReturned(() =>
-      initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
-    );
+    const withoutReceipt = await expectAsyncReturned(reconcile);
 
     expect(withoutReceipt.status).toBe('resumed_initialization');
     const receiptValue: unknown = JSON.parse(await readFile(receiptPath, 'utf8'));
@@ -123,9 +122,7 @@ test('direct initialization validates existing bindings and resumes the same pen
     const ownerSidecar = Buffer.concat([await readFile(sidecarPath), Buffer.from('\nProject-owned note.\n')]);
     await writeFile(sidecarPath, ownerSidecar);
 
-    const adopted = await expectAsyncReturned(() =>
-      initializeProjectFromBundle({ ...request, reconcileExisting: true }, source),
-    );
+    const adopted = await expectAsyncReturned(reconcile);
 
     expect(adopted.status).toBe('reconciled_existing');
     expect(await readFile(sidecarPath)).toEqual(ownerSidecar);
