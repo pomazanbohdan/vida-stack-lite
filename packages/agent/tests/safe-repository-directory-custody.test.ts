@@ -1,17 +1,33 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { configureFsSafeNative, getFsSafeNativeConfig } from '@openclaw/fs-safe';
-import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
+import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 
 const windows = test.skipIf(process.platform !== 'win32');
+const roots: string[] = [];
+
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+});
 
 function fixture() {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vida-directory-custody-')));
+  roots.push(root);
   const access = requireSafeRepositoryAccess(root);
 
   if (!access.moveDirectoryNoReplaceAsync) throw new Error('directory capability absent');
@@ -26,6 +42,25 @@ const identity = (file: string) => {
 
   return [s.dev, s.ino, s.birthtimeNs, s.mode].map(String);
 };
+
+function checkDirectoryReads({ root, access }: ReturnType<typeof fixture>) {
+  const observed = repositoryReadOnlyObservation(access);
+  const directory = path.join(root, 'data');
+  mkdirSync(path.join(directory, 'child'), { recursive: true });
+  symlinkSync(directory, path.join(root, 'alias'), 'junction');
+
+  expect(access.assertDirectory('.', 'root')).toBeUndefined();
+  expect(access.listFiles('.', 'root')).toContain('data');
+  expect(observed.listFiles('data', 'nested')).toEqual(['child']);
+  expect(access.directoryIdentity('.', 'root')).not.toBe(access.directoryIdentity('data', 'nested'));
+
+  for (const target of ['alias', 'alias/child']) {
+    expect(() => access.assertDirectory(target, 'directory')).toThrow();
+    expect(() => access.directoryIdentity(target, 'identity')).toThrow();
+    expect(() => access.listFiles(target, 'list')).toThrow();
+    expect(() => observed.listFiles(target, 'observe')).toThrow();
+  }
+}
 
 windows(
   'moves the exact directory and preserves descendants and supported streams',
@@ -104,7 +139,8 @@ windows(
 windows(
   'disabled provider refuses before effects and ordinary access remains available',
   async () => {
-    const { root, access, move } = fixture();
+    const repository = fixture();
+    const { root, access, move } = repository;
     mkdirSync(path.join(root, 'source'));
     writeFileSync(path.join(root, 'ordinary'), 'ordinary');
     const expected = access.directoryIdentity('source', 'source');
@@ -121,6 +157,7 @@ windows(
     expect(existsSync(path.join(root, 'target'))).toBe(false);
     expect(access.directoryIdentity('source', 'after refusal')).toEqual(expected);
     expect(access.readText('ordinary', 'ordinary')).toBe('ordinary');
+    checkDirectoryReads(repository);
   },
   90_000,
 );

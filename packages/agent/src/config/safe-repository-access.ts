@@ -4170,7 +4170,7 @@ async function linuxDirectoryIdentityAsync(root: string, label: string): Promise
   }
 }
 
-function windowsDirectoryIdentity(root: string, target: string, label: string): string {
+function windowsDirectoryPath(root: string, target: string, label: string): string {
   const absolute = target === '.' ? root : fsSafeAbsolute(root, target, label);
   assertNoSymlinkParentsSync({
     rootDir: root,
@@ -4179,6 +4179,12 @@ function windowsDirectoryIdentity(root: string, target: string, label: string): 
     requireDirectories: true,
     messagePrefix: label,
   });
+
+  return absolute;
+}
+
+function windowsDirectoryIdentity(root: string, target: string, label: string): string {
+  const absolute = windowsDirectoryPath(root, target, label);
   const stats = lstatSync(absolute, { bigint: true });
   reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
 
@@ -5957,17 +5963,12 @@ function withWindowsVerifiedCaptureReader<T>(root: string, use: (read: CaptureFi
   }
 }
 
-function fsSafeAssertDirectory(root: string, target: string, label: string): void {
-  const absolutePath = target === '.' ? root : fsSafeAbsolute(root, target, label);
-  assertNoSymlinkParentsSync({
-    rootDir: root,
-    targetPath: absolutePath,
-    allowMissing: false,
-    requireDirectories: true,
-    messagePrefix: label,
-  });
+function fsSafeAssertDirectory(root: string, target: string, label: string): string {
+  const absolutePath = windowsDirectoryPath(root, target, label);
   const stats = lstatSync(absolutePath);
   reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
+
+  return absolutePath;
 }
 
 function windowsNativeOpenFlags(flags: number): number {
@@ -7381,19 +7382,7 @@ function fsSafeFileExists(root: string, target: string, label: string): boolean 
 }
 
 function fsSafeListFiles(root: string, target: string, label: string): readonly string[] {
-  // The already-qualified repository root is a valid read-only listing target.
-  const absolutePath = target === '.' ? root : fsSafeAbsolute(root, target, label);
-  assertNoSymlinkParentsSync({
-    rootDir: root,
-    targetPath: absolutePath,
-    allowMissing: false,
-    requireDirectories: true,
-    messagePrefix: label,
-  });
-  const stats = lstatSync(absolutePath);
-  reject(any(!stats.isDirectory(), stats.isSymbolicLink()), label + ' must be a real directory');
-
-  return readdirSync(absolutePath);
+  return readdirSync(fsSafeAssertDirectory(root, target, label));
 }
 
 function linuxFileExistsAtParent(parentFd: number, name: string): boolean {
@@ -7939,7 +7928,9 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     removeFile: (target, label) => windowsRemoveFile(root, target, label),
     moveNoReplaceAsync: (source, target, expectedHash, label) =>
       windowsMoveNoReplaceAsync(root, source, target, expectedHash, label),
-    assertDirectory: (target, label) => fsSafeAssertDirectory(root, target, label),
+    assertDirectory: (target, label) => {
+      fsSafeAssertDirectory(root, target, label);
+    },
     directoryIdentity: (target, label) => directoryIdentity(root, target, label),
     observeFileIdentity: (target, label) => windowsObserveFileIdentity(root, target, label),
     ensureDirectory: (target, label) => windowsEnsureDirectory(root, target, label),
