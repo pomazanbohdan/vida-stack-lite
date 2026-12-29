@@ -478,6 +478,15 @@ test('A1 retained engine census ceiling denies as availability bound, not target
           db.query('DELETE FROM mastra_workflow_snapshot WHERE run_id=?').run('unrelated-run-255'),
         );
         expect(read(value).status).toBe('suspended');
+
+        const update = "UPDATE mastra_workflow_snapshot SET snapshot=? WHERE run_id='unrelated-run-0'";
+
+        const replaceUnrelated = (json: string) => withDatabase(databasePath, (db) => db.query(update).run(json));
+
+        replaceUnrelated('null');
+        expect(read(value).status).toBe('suspended');
+        replaceUnrelated('{');
+        expect(() => read(value)).toThrow('retained unissued engine snapshot encoding invalid');
       }
 
       const row = withDatabase(databasePath, (db) =>

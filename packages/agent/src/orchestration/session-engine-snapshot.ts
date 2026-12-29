@@ -190,18 +190,15 @@ function assertSnapshotHistory(
   database: Database,
   errors: Readonly<Record<'corrupt' | 'schema' | 'count' | 'stored' | 'encoding' | 'decoded', string>>,
 ): void {
+  const integrity = database.query('PRAGMA quick_check').values();
+  requireEngine(integrity.length === 1, errors.corrupt);
   requireEngine(
-    database
-      .query('PRAGMA quick_check')
-      .all()
-      .every((row) => unknownRecord(row) && Object.values(row)[0] === 'ok'),
+    integrity.every(([status]) => status === 'ok'),
     errors.corrupt,
   );
-  const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all();
+  const columns = database.query('PRAGMA table_info(mastra_workflow_snapshot)').all().filter(unknownRecord);
   requireEngine(
-    ['workflow_name', 'run_id', 'snapshot'].every((name) =>
-      columns.some((column) => unknownRecord(column) && column.name === name),
-    ),
+    ['workflow_name', 'run_id', 'snapshot'].every((name) => columns.some((column) => column.name === name)),
     errors.schema,
   );
 
@@ -217,11 +214,13 @@ function assertSnapshotHistory(
   requireSnapshotLimit(stored.count, snapshotRowLimit, errors.count);
   requireSnapshotLimit(stored.bytes, snapshotByteLimit, errors.stored);
 
+  // Materialize only bounded byte counts so both aggregates share one strict JSON check per row.
   const decoded = database
     .query(
-      'SELECT coalesce(sum(json_valid(snapshot,9) IS NOT 1),0) AS invalid, ' +
-        'coalesce(sum(length(CAST(CASE WHEN json_valid(snapshot,9)=1 THEN json(snapshot) END AS BLOB))),0) AS bytes ' +
-        'FROM mastra_workflow_snapshot',
+      'WITH sizes(bytes) AS MATERIALIZED (' +
+        'SELECT CASE WHEN json_valid(snapshot,9)=1 THEN length(CAST(json(snapshot) AS BLOB)) END ' +
+        'FROM mastra_workflow_snapshot) ' +
+        'SELECT count(*) - count(bytes) AS invalid, coalesce(sum(bytes),0) AS bytes FROM sizes',
     )
     .get();
 
