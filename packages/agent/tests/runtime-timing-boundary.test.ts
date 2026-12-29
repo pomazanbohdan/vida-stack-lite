@@ -159,6 +159,7 @@ async function checkErrorClassification() {
     [functionFailure, 'CONFIG_CHANGED'],
     [nonStringMessage, 'UNEXPECTED_ERROR'],
     [codeOnlyFailure, 'DENIED'],
+    [{ code: 'de', message: 'nied' }, 'UNEXPECTED_ERROR'],
     ['authorization denied', 'DENIED'],
     [longFailure, 'UNEXPECTED_ERROR'],
     [longMessageFailure, 'UNEXPECTED_ERROR'],

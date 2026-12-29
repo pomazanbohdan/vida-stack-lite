@@ -96,7 +96,6 @@ function ownErrorText(error: unknown, property: 'message' | 'code'): string | un
 
 function ignoreObservationFailure(): undefined {
   // Missing error metadata and failed sinks must never replace the action's result.
-  return undefined;
 }
 
 async function safeStringProperty(error: unknown, property: 'message' | 'code'): Promise<string | undefined> {
