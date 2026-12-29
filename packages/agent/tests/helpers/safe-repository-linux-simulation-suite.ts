@@ -80,6 +80,8 @@ export async function loadSimulationCases(
   let cooperatingReaderError: unknown;
   let renameReplaceFailureMode: 'remove-target' | 'after-effect' | undefined;
   let renameNoReplaceAfterEffectFault = false;
+  let failAfterProbe: string | undefined;
+  let failingParent: string | undefined;
   let recoveryProbeFailureAt = 0;
   let recoveryProbeCalls = 0;
   let recoveryProbeArmed = false;
@@ -103,6 +105,16 @@ export async function loadSimulationCases(
   function prepareOpen(file: PathLike, flags: OpenMode) {
     const cleanFlags = isNumberValue(flags) ? flags & ~simulatedNoFollow & ~simulatedDirectory : flags;
     const resolved = translatedPath(file);
+
+    if (failAfterProbe && resolved === failAfterProbe) {
+      failingParent = path.dirname(failAfterProbe);
+      failAfterProbe = undefined;
+    }
+
+    if (failingParent && resolved === failingParent) {
+      failingParent = undefined;
+      throw Object.assign(new Error('injected target parent failure'), { code: 'EACCES' });
+    }
 
     if (isStringValue(resolved) && path.basename(resolved).endsWith('.cas.lock')) casLockOpenCount += 1;
 
@@ -1068,6 +1080,30 @@ export async function loadSimulationCases(
       status: 'applied',
     });
     expect(access.readText('data/value.txt', 'value file')).toBe('final');
+  });
+
+  cases.set('releases the source parent when the destination parent fails after probing', async () => {
+    const repositoryRoot = temporaryRoot();
+    const access = linuxSafe.requireSafeRepositoryAccess(repositoryRoot);
+    access.ensureDirectory('move', 'source directory');
+    access.ensureDirectory('dest', 'target directory');
+    access.writeExclusive('move/source.bin', 'same bytes', 'move source');
+    const owned = new Set(fdPaths.keys());
+    failAfterProbe = path.join(repositoryRoot, 'dest', 'target.bin');
+
+    try {
+      await Promise.resolve(
+        expect(
+          access.moveNoReplaceAsync('move/source.bin', 'dest/target.bin', hash('same bytes'), 'move test'),
+        ).rejects.toThrow('injected target parent failure'),
+      );
+      expect(new Set(fdPaths.keys())).toEqual(owned);
+      expect(access.readText('move/source.bin', 'source')).toBe('same bytes');
+      expect(realFs.existsSync(path.join(repositoryRoot, 'dest', 'target.bin'))).toBe(false);
+    } finally {
+      failAfterProbe = undefined;
+      failingParent = undefined;
+    }
   });
 
   cases.set('keeps a same-content replacement after a move error in UNKNOWN custody', async () => {

@@ -17,6 +17,7 @@ const caseNames = [
   'retains original replacement and recovery-probe failures together',
   'real Linux FIFO and repeated traversal faults stay prompt and leak-free',
   'performs descriptor-bound reads, creates, locks, and compare-reserve-replace',
+  'releases the source parent when the destination parent fails after probing',
   'keeps a same-content replacement after a move error in UNKNOWN custody',
   'locks an existing payload without changing it and excludes other holders',
   'rejects unsafe paths, wrong node types, hard links, and bounded-size violations',

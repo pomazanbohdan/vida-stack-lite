@@ -7244,6 +7244,55 @@ async function windowsWithExclusiveLockAsync<T>(
   }
 }
 
+type MoveLocation = 'source' | 'target' | 'conflict';
+
+function moveRequired(location: MoveLocation, label: string): boolean {
+  if (location === 'conflict')
+    throw new SafeRepositoryMoveError(
+      'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
+      label + ' source/target state is conflicting',
+    );
+
+  return location === 'source';
+}
+
+function moveFailure(location: MoveLocation, label: string, cause: unknown, targetMessage: string) {
+  if (location === 'source')
+    return new SafeRepositoryMoveError(
+      'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
+      label + ' move did not occur; retry only after revalidation',
+      { cause },
+    );
+
+  return new SafeRepositoryMoveError(
+    'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
+    label + (location === 'target' ? targetMessage : ' move outcome is unknown; reconcile hashes before retry'),
+    { cause },
+  );
+}
+
+const unverifiedRename = ' move may have occurred, but destination identity was not verified; reconcile before retry';
+
+async function verifyWindowsMoveTarget(fd: number, source: BigIntStats, expectedHash: string, label: string) {
+  const target = fstatSync(fd, { bigint: true });
+  reject(
+    !target.isFile() ||
+      target.nlink !== 1n ||
+      target.dev !== source.dev ||
+      target.ino !== source.ino ||
+      rawHash(await readBoundedBufferAsync(fd, label + ' target')) !== expectedHash,
+    label + ' moved target failed source identity or digest verification',
+  );
+}
+
+function closeMoveFiles(target: number | undefined, source: number | undefined) {
+  try {
+    if (target !== undefined) closeSync(target);
+  } finally {
+    if (source !== undefined) closeSync(source);
+  }
+}
+
 function windowsMoveNoReplaceAsync(
   root: string,
   source: string,
@@ -7258,7 +7307,7 @@ function windowsMoveNoReplaceAsync(
     const targetPath = windowsNativeRelative(root, target, label + ' target');
     reject(sourcePath === targetPath, label + ' source and target must differ');
 
-    const probe = async (): Promise<'source' | 'target' | 'conflict'> => {
+    const probe = async (): Promise<MoveLocation> => {
       const sourceExists = fsSafeFileExists(root, sourcePath, label + ' source probe');
       const targetExists = fsSafeFileExists(root, targetPath, label + ' target probe');
 
@@ -7275,100 +7324,62 @@ function windowsMoveNoReplaceAsync(
       return 'conflict';
     };
 
-    const before = await probe();
+    if (!moveRequired(await probe(), label)) return 'already_moved';
 
-    if (before === 'target') return 'already_moved';
-
-    if (before !== 'source')
-      throw new SafeRepositoryMoveError(
-        'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-        label + ' source/target state is conflicting',
-      );
     const from = windowsOpenParent(root, sourcePath, label + ' source');
-    const to = windowsOpenParent(root, targetPath, label + ' target');
-    let sourceFd: number | undefined;
-    let targetFd: number | undefined;
 
     try {
-      sourceFd = windowsNativeBinding()!.openBeneath(
-        from.parentFd,
-        from.basename,
-        windowsNativeOpenFlags(fsConstants.O_RDONLY),
-      ).fd;
-      const sourceIdentity = fstatSync(sourceFd, { bigint: true });
-      reject(
-        !sourceIdentity.isFile() || sourceIdentity.nlink !== 1n,
-        label + ' source must be a regular single-link file',
-      );
-      reject(
-        rawHash(await readBoundedBufferAsync(sourceFd, label + ' source')) !== expectedHash,
-        label + ' source digest changed',
-      );
+      const to = windowsOpenParent(root, targetPath, label + ' target');
+      let sourceFd: number | undefined;
+      let targetFd: number | undefined;
 
       try {
-        windowsNativeBinding()!.renameNoReplace(from.parentFd, from.basename, to.parentFd, to.basename);
+        sourceFd = windowsNativeBinding()!.openBeneath(
+          from.parentFd,
+          from.basename,
+          windowsNativeOpenFlags(fsConstants.O_RDONLY),
+        ).fd;
+        const sourceIdentity = fstatSync(sourceFd, { bigint: true });
+        reject(
+          !sourceIdentity.isFile() || sourceIdentity.nlink !== 1n,
+          label + ' source must be a regular single-link file',
+        );
+        reject(
+          rawHash(await readBoundedBufferAsync(sourceFd, label + ' source')) !== expectedHash,
+          label + ' source digest changed',
+        );
+
+        try {
+          windowsNativeBinding()!.renameNoReplace(from.parentFd, from.basename, to.parentFd, to.basename);
+        } catch (error) {
+          throw moveFailure(await probe(), label, error, unverifiedRename);
+        }
+
+        targetFd = windowsNativeBinding()!.openBeneath(
+          to.parentFd,
+          to.basename,
+          windowsNativeOpenFlags(fsConstants.O_RDONLY),
+        ).fd;
+        await verifyWindowsMoveTarget(targetFd, sourceIdentity, expectedHash, label);
+
+        return 'moved';
       } catch (error) {
-        const after = await probe();
-
-        if (after === 'target')
-          throw new SafeRepositoryMoveError(
-            'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-            label + ' move may have occurred, but destination identity was not verified; reconcile before retry',
-            { cause: error },
-          );
-
-        if (after === 'source')
-          throw new SafeRepositoryMoveError(
-            'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
-            label + ' move did not occur; retry only after revalidation',
-            { cause: error },
-          );
-        throw new SafeRepositoryMoveError(
-          'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-          label + ' move outcome is unknown; reconcile hashes before retry',
-          { cause: error },
+        if (error instanceof SafeRepositoryMoveError) throw error;
+        throw moveFailure(
+          await probe(),
+          label,
+          error,
+          ' move occurred but post-move verification failed; reconcile hashes before retry',
         );
+      } finally {
+        try {
+          closeMoveFiles(targetFd, sourceFd);
+        } finally {
+          windowsCloseParent(to);
+        }
       }
-
-      targetFd = windowsNativeBinding()!.openBeneath(
-        to.parentFd,
-        to.basename,
-        windowsNativeOpenFlags(fsConstants.O_RDONLY),
-      ).fd;
-      const targetIdentity = fstatSync(targetFd, { bigint: true });
-      reject(
-        !targetIdentity.isFile() ||
-          targetIdentity.nlink !== 1n ||
-          targetIdentity.dev !== sourceIdentity.dev ||
-          targetIdentity.ino !== sourceIdentity.ino ||
-          rawHash(await readBoundedBufferAsync(targetFd, label + ' target')) !== expectedHash,
-        label + ' moved target failed source identity or digest verification',
-      );
-
-      return 'moved';
-    } catch (error) {
-      if (error instanceof SafeRepositoryMoveError) throw error;
-      const after = await probe();
-
-      if (after === 'source')
-        throw new SafeRepositoryMoveError(
-          'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
-          label + ' move did not occur; retry only after revalidation',
-          { cause: error },
-        );
-      throw new SafeRepositoryMoveError(
-        'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-        after === 'target'
-          ? label + ' move occurred but post-move verification failed; reconcile hashes before retry'
-          : label + ' move outcome is unknown; reconcile hashes before retry',
-        { cause: error },
-      );
     } finally {
-      if (targetFd !== undefined) closeSync(targetFd);
-
-      if (sourceFd !== undefined) closeSync(sourceFd);
       windowsCloseParent(from);
-      windowsCloseParent(to);
     }
   })();
 }
@@ -7681,108 +7692,81 @@ async function linuxMoveNoReplaceAsync(
       { target, label: label + ' target' },
     ],
     async () => {
-      const probe = async (candidate: string): Promise<string | null> => {
+      const digest = async (candidate: string): Promise<string | null> => {
         if (!(await linuxFileExistsUnlockedAsync(root, candidate, label + ' hash probe'))) return null;
 
         return rawHash(await readBytesUnlockedAsync(root, candidate, label + ' hash probe'));
       };
 
-      const sourceBefore = await probe(source);
-      const targetBefore = await probe(target);
+      const probe = async (): Promise<MoveLocation> => {
+        const sourceHash = await digest(source);
+        const targetHash = await digest(target);
 
-      if (sourceBefore === null && targetBefore === expectedHash) return 'already_moved';
+        if (sourceHash === null && targetHash === expectedHash) return 'target';
 
-      if (sourceBefore !== expectedHash || targetBefore !== null)
-        throw new SafeRepositoryMoveError(
-          'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-          label + ' source/target state is conflicting',
-        );
+        if (sourceHash === expectedHash && targetHash === null) return 'source';
+
+        return 'conflict';
+      };
+
+      if (!moveRequired(await probe(), label)) return 'already_moved';
+
       const from = await openParentAsync(root, sourceSegments, label + ' source');
-      const to = await openParentAsync(root, targetSegments, label + ' target');
-      let sourceFd = -1;
-      let targetFd = -1;
 
       try {
-        sourceFd = await openDescriptorAsync(childPath(from.fd, from.name), fsConstants.O_RDONLY | noFollow);
-        const sourceStats = fstatSync(sourceFd, { bigint: true });
-        regularFile(sourceStats, label + ' source');
-        reject(
-          rawHash(await readBoundedBufferAsync(sourceFd, label + ' source')) !== expectedHash,
-          label + ' source digest changed',
-        );
+        const to = await openParentAsync(root, targetSegments, label + ' target');
+        let sourceFd: number | undefined;
+        let targetFd: number | undefined;
 
         try {
-          linuxNativeBinding()!.renameNoReplace(from.fd, from.name, to.fd, to.name);
+          sourceFd = await openDescriptorAsync(childPath(from.fd, from.name), fsConstants.O_RDONLY | noFollow);
+          const sourceStats = fstatSync(sourceFd, { bigint: true });
+          regularFile(sourceStats, label + ' source');
+          reject(
+            rawHash(await readBoundedBufferAsync(sourceFd, label + ' source')) !== expectedHash,
+            label + ' source digest changed',
+          );
+
+          try {
+            linuxNativeBinding()!.renameNoReplace(from.fd, from.name, to.fd, to.name);
+          } catch (error) {
+            throw moveFailure(await probe(), label, error, unverifiedRename);
+          }
+
+          targetFd = await openDescriptorAsync(childPath(to.fd, to.name), fsConstants.O_RDONLY | noFollow);
+          const targetStats = fstatSync(targetFd, { bigint: true });
+          regularFile(targetStats, label + ' target');
+          reject(
+            !sameFileIdentity(sourceStats, targetStats),
+            label + ' moved target identity differs from opened source',
+          );
+          reject(
+            rawHash(await readBoundedBufferAsync(targetFd, label + ' target')) !== expectedHash,
+            label + ' moved target digest differs',
+          );
+          await fsyncAsync(from.fd);
+
+          if (!sameFileIdentity(fstatSync(from.fd, { bigint: true }), fstatSync(to.fd, { bigint: true })))
+            await fsyncAsync(to.fd);
+
+          return 'moved';
         } catch (error) {
-          const sourceAfter = await probe(source);
-          const targetAfter = await probe(target);
-
-          if (sourceAfter === null && targetAfter === expectedHash)
-            throw new SafeRepositoryMoveError(
-              'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-              label + ' move may have occurred, but destination identity was not verified; reconcile before retry',
-              { cause: error },
-            );
-
-          if (sourceAfter === expectedHash && targetAfter === null)
-            throw new SafeRepositoryMoveError(
-              'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
-              label + ' move did not occur; retry only after revalidation',
-              { cause: error },
-            );
-          throw new SafeRepositoryMoveError(
-            'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-            label + ' move outcome is unknown; reconcile hashes before retry',
-            { cause: error },
+          if (error instanceof SafeRepositoryMoveError) throw error;
+          throw moveFailure(
+            await probe(),
+            label,
+            error,
+            ' move occurred but post-move verification or durability failed',
           );
+        } finally {
+          try {
+            closeMoveFiles(targetFd, sourceFd);
+          } finally {
+            closeSync(to.fd);
+          }
         }
-
-        targetFd = await openDescriptorAsync(childPath(to.fd, to.name), fsConstants.O_RDONLY | noFollow);
-        const targetStats = fstatSync(targetFd, { bigint: true });
-        regularFile(targetStats, label + ' target');
-        reject(
-          !sameFileIdentity(sourceStats, targetStats),
-          label + ' moved target identity differs from opened source',
-        );
-        reject(
-          rawHash(await readBoundedBufferAsync(targetFd, label + ' target')) !== expectedHash,
-          label + ' moved target digest differs',
-        );
-        await fsyncAsync(from.fd);
-
-        if (!sameFileIdentity(fstatSync(from.fd, { bigint: true }), fstatSync(to.fd, { bigint: true })))
-          await fsyncAsync(to.fd);
-
-        return 'moved';
-      } catch (error) {
-        if (error instanceof SafeRepositoryMoveError) throw error;
-        const sourceAfter = await probe(source);
-        const targetAfter = await probe(target);
-
-        if (sourceAfter === null && targetAfter === expectedHash)
-          throw new SafeRepositoryMoveError(
-            'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-            label + ' move occurred but post-move verification or durability failed',
-            { cause: error },
-          );
-
-        if (sourceAfter === expectedHash && targetAfter === null)
-          throw new SafeRepositoryMoveError(
-            'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
-            label + ' move did not occur; retry only after revalidation',
-            { cause: error },
-          );
-        throw new SafeRepositoryMoveError(
-          'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
-          label + ' move outcome is unknown; reconcile hashes before retry',
-          { cause: error },
-        );
       } finally {
-        if (targetFd >= 0) closeSync(targetFd);
-
-        if (sourceFd >= 0) closeSync(sourceFd);
         closeSync(from.fd);
-        closeSync(to.fd);
       }
     },
   );
