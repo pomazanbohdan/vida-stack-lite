@@ -30,7 +30,7 @@ import {
   type RuntimeKernelHost,
 } from '../runtime-kernel.js';
 import { hasExactKeys, isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { requireCondition as assert, SHA256_HEX } from '../contracts/check-primitives.js';
 
 export interface SanitizedDiagnostic {
   readonly error_class: string;
@@ -303,11 +303,6 @@ export interface DeliveryReceiptInput {
 }
 
 /** @internal Shared with mastra-engine.ts. */
-export function assert(condition: boolean, message: string): asserts condition {
-  if (!condition) throw new Error(message);
-}
-
-/** @internal Shared with mastra-engine.ts. */
 export function allChecksPass(checks: readonly (() => boolean)[]): boolean {
   return checks.find((check) => !check()) === undefined;
 }
@@ -448,10 +443,6 @@ function diagnosticRedactionFields(config: AgentRuntimeConfig): readonly string[
   return fields;
 }
 
-function optionalText(value: string | undefined): string {
-  return value ?? '';
-}
-
 function redactDiagnosticAssignment(
   fields: readonly string[],
   match: string,
@@ -460,12 +451,10 @@ function redactDiagnosticAssignment(
   separator: string,
   valueQuote: string | undefined,
 ): string {
-  const redact = diagnosticKeyIsSensitive(fields, key);
+  const redact = diagnosticKeyIsSensitive(fields, key),
+    quote = definedValue('', valueQuote);
 
-  return [
-    match,
-    keyQuote + key + keyQuote + separator + optionalText(valueQuote) + '[REDACTED]' + optionalText(valueQuote),
-  ][Number(redact)]!;
+  return [match, keyQuote + key + keyQuote + separator + quote + '[REDACTED]' + quote][Number(redact)]!;
 }
 
 function diagnosticKeyIsSensitive(fields: readonly string[], key: string): boolean {

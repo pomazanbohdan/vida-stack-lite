@@ -81,7 +81,7 @@ import {
   type RuntimeTimingSink,
 } from './runtime-timing.js';
 import { isFunctionValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
-import { SHA256_HEX } from './contracts/check-primitives.js';
+import { requireCondition, SHA256_HEX } from './contracts/check-primitives.js';
 
 const hostBrand: unique symbol = Symbol('candidate-runtime-kernel-host');
 const trustedHosts = new WeakSet<object>();
@@ -329,10 +329,6 @@ export interface RuntimeKernel {
   readonly readProjectContext: () => Promise<ProjectContext>;
   readonly evaluateGovernance: (tool: 'runtime.read' | 'runtime.write', args: unknown) => Promise<EvaluationResult>;
   readonly runGovernedWrite: (input: unknown) => Promise<CanonicalJsonValue>;
-}
-
-function requireCondition(condition: boolean, message: string): asserts condition {
-  if (!condition) throw new Error(message);
 }
 /** Preserve the failed operation and its owned recovery transition. */
 

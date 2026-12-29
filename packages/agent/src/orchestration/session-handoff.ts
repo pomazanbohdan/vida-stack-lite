@@ -14,7 +14,7 @@ import {
 } from './workflow-plan.js';
 import type { CorrectiveExecution } from './final-assurance.js';
 import { hasExactKeys, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { requireCondition, SHA256_HEX } from '../contracts/check-primitives.js';
 
 /** A serialized instruction for the orchestrating session. This module never issues an agent tool call. */
 export interface SessionAgentAction {
@@ -102,10 +102,6 @@ export interface SessionWorkflowHandoff {
   readonly actions: readonly SessionAgentAction[];
   readonly outcomes: readonly SessionAgentOutcome[];
   readonly digest: string;
-}
-
-function requireCondition(condition: boolean, message: string): asserts condition {
-  if (!condition) throw new Error(message);
 }
 
 function seal(state: Omit<SessionWorkflowHandoff, 'digest'>): SessionWorkflowHandoff {

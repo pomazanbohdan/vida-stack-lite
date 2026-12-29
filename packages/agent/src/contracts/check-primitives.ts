@@ -6,6 +6,10 @@ import { createHash } from 'node:crypto';
  * scripts can load it before dependencies are installed.
  */
 
+export function requireCondition(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
 /** Lowercase SHA-256 in hexadecimal. */
 export const SHA256_HEX = /^[a-f0-9]{64}$/;
 

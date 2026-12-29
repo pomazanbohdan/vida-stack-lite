@@ -64,15 +64,11 @@ import { consumeRuntimeEnvelope, type RuntimeEnvelopeRevisionBinding } from '../
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
 import { isBooleanValue, isFunctionValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX, sha256Hex as markerHash, sha256Hex } from '../contracts/check-primitives.js';
+import { requireCondition, SHA256_HEX, sha256Hex as markerHash, sha256Hex } from '../contracts/check-primitives.js';
 
 const pick = <T>(condition: boolean, whenTrue: T, whenFalse: T): T => (condition ? whenTrue : whenFalse);
 const all = (...conditions: readonly boolean[]): boolean => conditions.every(Boolean);
 const any = (...conditions: readonly boolean[]): boolean => conditions.some(Boolean);
-
-const requireCondition = (condition: boolean, message: string): void => {
-  if (!condition) throw new Error(message);
-};
 
 const deferPick = <T>(condition: boolean, whenTrue: () => T, whenFalse: () => T): T =>
   condition ? whenTrue() : whenFalse();
@@ -1718,8 +1714,7 @@ interface ErrorCodeCarrier {
 }
 
 function isErrorCodeCarrier(value: unknown): value is ErrorCodeCarrier {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- error classification: thrown values are heterogeneous (fs, zod, JSON); they are discriminated structurally, no owner schema exists for error objects.
-  return value !== null && (isObjectValue(value) || typeof value === 'function');
+  return value !== null && (isObjectValue(value) || isFunctionValue(value));
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- errors arrive as unknown from catch blocks; classification is structural, not parseable input.

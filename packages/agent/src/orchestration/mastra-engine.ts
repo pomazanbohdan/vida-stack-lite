@@ -39,8 +39,8 @@ import {
 import { compileDevelopmentWorkflow, type CompiledDevelopmentWorkflow } from './workflow-plan.js';
 // Cold-safe shared helpers live in mastra-boundary.ts; the dependency runs one
 // way (engine -> boundary), never back.
-import { allChecksPass, assert, definedValue, nonEmpty, sanitizeDiagnostic } from './mastra-boundary.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { allChecksPass, definedValue, nonEmpty, sanitizeDiagnostic } from './mastra-boundary.js';
+import { requireCondition as assert, SHA256_HEX } from '../contracts/check-primitives.js';
 
 const workflowStateSchema = z
   .object({
