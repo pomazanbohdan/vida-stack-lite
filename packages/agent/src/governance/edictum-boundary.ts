@@ -1751,11 +1751,10 @@ interface ReservationLocation {
   readonly storeId: string;
 }
 
-function readReservation({ root, file, operationKey, storeId }: ReservationLocation): OperationReservation | null {
-  const access = requireSafeRepositoryAccess(root);
-  const read = (target: string) => readRepositoryTextImage(access, target, 'durable reservation record');
-  const raw = read(file);
-
+function parseReservationAt(
+  { operationKey, storeId }: ReservationLocation,
+  raw: string | null,
+): OperationReservation | null {
   if (raw === null) return null;
 
   const base = parseOperationReservationBase(parseJsonValue(raw));
@@ -1763,7 +1762,17 @@ function readReservation({ root, file, operationKey, storeId }: ReservationLocat
     all(base.operation_key === operationKey, base.store_id === storeId),
     'durable reservation identity mismatch',
   );
-  const marker = read(`${file}.terminal`);
+
+  return base;
+}
+
+function resolveReservationMarkers(
+  base: OperationReservation | null,
+  read: (suffix: '.terminal' | '.final') => string | null,
+): OperationReservation | null {
+  if (base === null) return null;
+
+  const marker = read('.terminal');
 
   if (marker === null) return base;
 
@@ -1771,9 +1780,18 @@ function readReservation({ root, file, operationKey, storeId }: ReservationLocat
 
   if (terminal.status !== 'commit_unknown') return terminal;
 
-  const final = read(`${file}.final`);
+  const final = read('.final');
 
   return final === null ? terminal : parseOperationReservationRecovery(base, parseJsonValue(final));
+}
+
+function readReservation(location: ReservationLocation): OperationReservation | null {
+  const access = requireSafeRepositoryAccess(location.root);
+
+  const read = (suffix: '' | '.terminal' | '.final') =>
+    readRepositoryTextImage(access, location.file + suffix, 'durable reservation record');
+
+  return resolveReservationMarkers(parseReservationAt(location, read('')), read);
 }
 
 /**

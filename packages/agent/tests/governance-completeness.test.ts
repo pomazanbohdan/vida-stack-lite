@@ -335,6 +335,15 @@ describe('governed write completeness', () => {
         const nonRecordTerminalPath = nonRecordPath + '.terminal';
         const baseBytesBefore = readFileSync(nonRecordPath, 'utf8');
         const malformedNonRecordBytes = '[]';
+        const recoveryPath = nonRecordPath + '.final';
+        const terminalBytes = readFileSync(nonRecordTerminalPath, 'utf8');
+        writeFileSync(recoveryPath, malformedNonRecordBytes, 'utf8');
+        await expectRejection(
+          Promise.resolve().then(() => nonRecordStore.inspect(nonRecordFixture.operationHash)),
+          'durable reservation recovery record is invalid',
+        );
+        expect(readFileSync(recoveryPath, 'utf8')).toBe(malformedNonRecordBytes);
+        expect(readFileSync(nonRecordTerminalPath, 'utf8')).toBe(terminalBytes);
         writeFileSync(nonRecordTerminalPath, malformedNonRecordBytes, 'utf8');
         await expectRejection(
           Promise.resolve().then(() => nonRecordStore.inspect(nonRecordFixture.operationHash)),
