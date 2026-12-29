@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { STORAGE_ADMISSION_GATE_FILE } from '../src/config/project-paths.js';
 import { rejectionReason } from './helpers/expect-rejection.js';
 import { withGateTestContext } from '../tooling/gate-parallel.js';
 import { repositoryTestContextFiles } from '../tooling/bun-coverage-evidence.js';
@@ -57,7 +58,17 @@ test('concurrent config readers get independent consumer bytes until each proces
     expect(await rejectionReason(result)).toBe(failure);
     expect(failedRoot).not.toBe('');
     expect(existsSync(failedRoot)).toBe(false);
-    mkdirSync(path.join(root.dir, '.vida'));
+    const project = path.join(root.dir, '.vida');
+    mkdirSync(project);
+    expect(await withGateTestContext([suites[0]!], root.dir, env, async (child) => child)).toBe(env);
+    writeFileSync(path.join(project, STORAGE_ADMISSION_GATE_FILE), 'reader control');
+
+    await withGateTestContext([suites[0]!], root.dir, env, async (child) => {
+      expect(child.AGENT_RUNTIME_TEST_CONTEXT_ROOT).toBeDefined();
+      expect(existsSync(path.join(child.AGENT_RUNTIME_TEST_CONTEXT_ROOT!, '.vida'))).toBe(false);
+    });
+
+    writeFileSync(path.join(project, 'project.yaml'), 'unfinished activation');
     expect(await withGateTestContext([suites[0]!], root.dir, env, async (child) => child)).toBe(env);
   } finally {
     cleanupOwnedWorkspace(root);

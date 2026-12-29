@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { interferenceCanaryPair, isolationPlan, phaseTestFiles, prepareGateInputs } from './gate-isolation.js';
+import { STORAGE_ADMISSION_GATE_FILE } from '../src/config/project-paths.js';
 import { readQualityInputs, repositoryTestContextFiles } from './bun-coverage-evidence.js';
 import { cleanupOwnedWorkspace, ownedTempWorkspace } from './owned-staging.js';
 import { observeJUnitCases } from './mutation-evidence.js';
@@ -309,6 +310,17 @@ const isolatedConsumers = new Set([
   'tests/smoke.test.ts',
 ]);
 
+function supportsConsumerFixture(root: string): boolean {
+  const project = readdirSync(root, { withFileTypes: true }).find((entry) => entry.name.toLowerCase() === '.vida');
+
+  if (!project) return true;
+
+  if (!project.isDirectory() || project.name !== '.vida') return false;
+  const entries = readdirSync(path.join(root, project.name), { withFileTypes: true });
+
+  return entries.length === 1 && entries[0]!.name === STORAGE_ADMISSION_GATE_FILE && entries[0]!.isFile();
+}
+
 export async function withGateTestContext<T>(
   files: readonly string[],
   root: string,
@@ -321,7 +333,7 @@ export async function withGateTestContext<T>(
     return run(env);
 
   // Never hide a project activation or unfinished upgrade behind the four-file fixture.
-  if (readdirSync(root).some((entry) => entry.toLowerCase() === '.vida')) return run(env);
+  if (!supportsConsumerFixture(root)) return run(env);
 
   const inputs = await readQualityInputs(root, repositoryTestContextFiles, 'snapshot');
   const workspace = ownedTempWorkspace('vida-gate-context-');
