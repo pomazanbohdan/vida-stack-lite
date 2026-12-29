@@ -8,6 +8,7 @@ import type { HostStateSnapshot, WorkState } from '../src/host-state.ts';
 import {
   buildDevelopmentTaskPacket,
   buildImplementationResult,
+  validateDevelopmentStagePacket,
   type DeliveryEvidenceAuthority,
   type TestReceipt,
   type TestReceiptInput,
@@ -309,6 +310,17 @@ test('a current observed tester pass remains caller report consistency, not exec
   const result = issueObservedTestReceipt(receiptInput);
 
   expectCallerEvidence(result);
+});
+
+test('packet validation rejects extra and substituted keys before digest and stage checks', () => {
+  const extra = { ...packet, unexpected: true };
+  const substituted = { ...extra };
+  expect(Reflect.deleteProperty(substituted, 'packet_id')).toBe(true);
+
+  for (const candidate of [extra, substituted])
+    expect(() => validateDevelopmentStagePacket(config, candidate, 'unknown')).toThrow(
+      /^development packet fields are invalid$/,
+    );
 });
 
 test('caller-supplied evidence classification claims are rejected', () => {

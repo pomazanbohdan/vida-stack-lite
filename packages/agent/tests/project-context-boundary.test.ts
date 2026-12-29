@@ -418,7 +418,7 @@ describe('project context path boundary', () => {
 
   test('binds current-v1 repository and project contours', () => {
     const { repositoryRoot, config, selected, relative, tempRoot, loadConfigFixture, load } = boundary();
-    expect.assertions(13);
+    expect.assertions(17);
 
     check.repositoryDefaults();
     const active = loadConfigFixture(structuredClone(config));

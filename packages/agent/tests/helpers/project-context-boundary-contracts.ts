@@ -15,6 +15,7 @@ import { expect } from 'bun:test';
 import path from 'node:path';
 import {
   loadProjectSetContext,
+  issueTestTrustedPathProfileOverride,
   pathProfileGap,
   resolveProjectPathMembership,
   validateProjectContext,
@@ -263,6 +264,16 @@ export function repositoryDefaults() {
   });
 
   const scope = 'repository:' + config.config_id;
+
+  const withOverride = (paths: null | Record<string, string>) => () =>
+    resolvePathProfile(repositoryRoot, repositoryConfig, { trusted_override: issue(scope, paths) });
+
+  expect(() => issueTestTrustedPathProfileOverride(null)).toThrow('trusted path override must be an object');
+  expect(withOverride(null)).toThrow('$trusted_override.paths must be an object');
+
+  for (const key of ['repository_root', 'unexpected'])
+    expect(withOverride({ [key]: '.' })).toThrow('$trusted_override.paths contains an unknown path key: ' + key);
+
   const resolved = resolvePathProfile(repositoryRoot, repositoryConfig);
   expect(resolved.scope_id).toBe(scope);
   expect(resolved.registry_hash).toMatch(/^[a-f0-9]{64}$/);

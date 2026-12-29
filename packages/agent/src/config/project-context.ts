@@ -501,7 +501,7 @@ function issueTrustedPathProfileOverride(input: TrustedPathProfileOverride): Tru
 
 /** @internal Test-only capability issuer; never re-export from the package root. */
 export function issueTestTrustedPathProfileOverride(input: unknown): TestTrustedPathProfileOverride {
-  if (!objectLike(input)) failPath('trusted path override must be an object');
+  enforce(objectLike(input), 'trusted path override must be an object');
 
   const issuedOverride = Object.freeze<TestTrustedPathProfileOverride>({ [testTrustedPathProfileOverride]: true });
   TRUSTED_PATH_PROFILE_OVERRIDES.set(issuedOverride, freezeJsonValue(input));
@@ -539,17 +539,19 @@ export function requireAbsoluteRepositoryRoot(repositoryRoot: string): string {
 }
 
 function normalizeRelativePath(value: unknown, label: string): string {
-  if (!isStringValue(value) || value.length === 0) failPath(label + ' must be a non-empty relative path');
+  enforce(isStringValue(value) && value.length > 0, label + ' must be a non-empty relative path');
+
+  if (value === '.') return value;
   const relative = value;
   enforce(
     !any(/\p{Cc}/u.test(relative), /[<>"|?*]/.test(relative), path.isAbsolute(relative), relative.includes('\\')),
     label + ' is not a safe repository-relative path',
   );
-  const normalized = path.posix.normalize(relative.replaceAll('\\', '/'));
-  const parts = relative === '.' ? [] : relative.split('/');
+  const normalized = path.posix.normalize(relative);
+  const parts = relative.split('/');
   enforce(!parts.some((part) => part.toLowerCase() === '.git'), label + ' may not target .git');
   enforce(
-    all(normalized !== '..', !normalized.startsWith('../'), relative === '.' || normalized !== '.'),
+    all(normalized !== '..', !normalized.startsWith('../'), normalized !== '.'),
     label + ' contains an unsafe path segment',
   );
   enforce(!parts.some((part) => invalidPathSegment(part)), label + ' contains an unsafe path segment');
@@ -703,7 +705,7 @@ function applyOverrides(
 ): void {
   if (override === undefined) return;
 
-  if (!objectLike(override)) failPath(pointer + ' must be an object');
+  enforce(objectLike(override), pointer + ' must be an object');
   Object.entries(override).forEach(([key, value]) => {
     if (key === 'repository_root' || !isPathProfileKey(key))
       failPath(pointer + ' contains an unknown path key: ' + key);
@@ -721,7 +723,7 @@ function applyTrustedOverride(
 
   const payload = TRUSTED_PATH_PROFILE_OVERRIDES.get(override);
 
-  if (payload === undefined) failPath('trusted path override capability is invalid');
+  enforce(payload !== undefined, 'trusted path override capability is invalid');
 
   enforce(
     all(payload.schema === 'TrustedPathProfileOverride/v1', payload.scope_id === scope),
@@ -991,7 +993,7 @@ function selectedProfileOptions(profile: ResolvedPathProfile): PathProfileResolu
 }
 
 export function validateResolvedPathProfile(input: unknown, trustedRepositoryRoot: string): ResolvedPathProfile {
-  if (!isIssuedPathProfile(input)) failPath('resolved path profile must be issued by resolvePathProfile');
+  enforce(isIssuedPathProfile(input), 'resolved path profile must be issued by resolvePathProfile');
   const profile = input;
   const root = requireAbsoluteRepositoryRoot(trustedRepositoryRoot);
   enforce(profile.repository_root === root, 'resolved path profile identity is invalid');
@@ -1007,7 +1009,7 @@ function validateResolvedPathProfileAgainstConfig(
   root: string,
   config: AgentRuntimeConfig,
 ): ResolvedPathProfile {
-  if (!isIssuedPathProfile(input)) failPath('resolved path profile must be issued by resolvePathProfile');
+  enforce(isIssuedPathProfile(input), 'resolved path profile must be issued by resolvePathProfile');
   const profile = input;
   enforce(profile.repository_root === root, 'resolved path profile identity is invalid');
   enforce(profile.path_config_hash === pathConfigurationHash(config), 'resolved path profile config is stale');

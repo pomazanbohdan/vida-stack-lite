@@ -635,6 +635,21 @@ function sameStringList(left: readonly string[], right: readonly string[]): bool
   );
 }
 
+type PacketRecord =
+  | DevelopmentTaskPacket['work_item']
+  | DevelopmentTaskPacket
+  | FailureArtifact
+  | ImplementationResult
+  | ValidationReceipt
+  | TesterInstruction
+  | TestReceipt
+  | DeliveryInstruction
+  | DeliveryReceipt;
+
+function hasPacketFields(record: PacketRecord, fields: readonly string[]): boolean {
+  return Object.keys(record).length === fields.length && fields.every((field) => Object.hasOwn(record, field));
+}
+
 function packetWorkItem(
   config: AgentRuntimeConfig,
   input: DevelopmentTaskPacketInput,
@@ -642,10 +657,7 @@ function packetWorkItem(
   const workItem = input.work_item;
   assert(isPlainRecord(workItem), 'packet work item selection is required');
   const keys = ['kind', 'intent', 'project', 'risk_flags', 'labels'];
-  assert(
-    Object.keys(workItem).length === keys.length && keys.every((key) => Object.hasOwn(workItem, key)),
-    'packet work item selection is invalid',
-  );
+  assert(hasPacketFields(workItem, keys), 'packet work item selection is invalid');
   const kind = packetText(workItem.kind, 'packet work item kind', 64);
   const intent = packetText(workItem.intent, 'packet work item intent', 64);
   const project = packetText(workItem.project, 'packet work item project', 128);
@@ -685,11 +697,7 @@ function packetWorkItem(
 
 function validatePacketContract(config: AgentRuntimeConfig, packet: DevelopmentTaskPacket): void {
   assert(isPlainRecord(packet), 'development packet fields are invalid');
-  assert(
-    Object.keys(packet).length === DEVELOPMENT_TASK_PACKET_KEYS.length &&
-      DEVELOPMENT_TASK_PACKET_KEYS.every((key) => Object.hasOwn(packet, key)),
-    'development packet fields are invalid',
-  );
+  assert(hasPacketFields(packet, DEVELOPMENT_TASK_PACKET_KEYS), 'development packet fields are invalid');
   assertCanonicalJsonValue(packet, '$.packet');
   validatePacketDigest(packet);
   artifactId(packet.packet_id, 'packet id');
@@ -793,12 +801,7 @@ function validateFailureArtifact(config: AgentRuntimeConfig, failure: FailureArt
     'sanitized_message',
   ];
 
-  assert(
-    isPlainRecord(failure) &&
-      Object.keys(failure).length === fields.length &&
-      fields.every((field) => Object.hasOwn(failure, field)),
-    'failure artifact fields are invalid',
-  );
+  assert(isPlainRecord(failure) && hasPacketFields(failure, fields), 'failure artifact fields are invalid');
   assert(failure.schema === 'FailureArtifact/v1', 'failure artifact schema is invalid');
   artifactId(failure.failure_id, 'failure id');
   artifactId(failure.packet_id, 'failure packet id');
@@ -975,12 +978,7 @@ export function validateImplementationResult(packet: DevelopmentTaskPacket, resu
     'digest',
   ];
 
-  assert(
-    isPlainRecord(result) &&
-      Object.keys(result).length === fields.length &&
-      fields.every((field) => Object.hasOwn(result, field)),
-    'implementation result fields are invalid',
-  );
+  assert(isPlainRecord(result) && hasPacketFields(result, fields), 'implementation result fields are invalid');
   assert(result.schema === 'ImplementationResult/v1', 'implementation result schema is invalid');
   artifactId(result.result_id, 'implementation result id');
   assert(result.packet_id === packet.packet_id, 'implementation result packet binding is invalid');
@@ -1095,12 +1093,7 @@ function validateValidationReceipt(
     'evidence_refs',
   ];
 
-  assert(
-    isPlainRecord(receipt) &&
-      Object.keys(receipt).length === fields.length &&
-      fields.every((field) => Object.hasOwn(receipt, field)),
-    'validation receipt fields are invalid',
-  );
+  assert(isPlainRecord(receipt) && hasPacketFields(receipt, fields), 'validation receipt fields are invalid');
   assert(receipt.schema === 'ValidationReceipt/v1', 'validation receipt schema is invalid');
   artifactId(receipt.receipt_id, 'validation receipt id');
   assert(
@@ -1126,9 +1119,7 @@ function validateTesterInstruction(packet: DevelopmentTaskPacket, testerInstruct
   ];
 
   assert(
-    isPlainRecord(testerInstruction) &&
-      Object.keys(testerInstruction).length === fields.length &&
-      fields.every((field) => Object.hasOwn(testerInstruction, field)),
+    isPlainRecord(testerInstruction) && hasPacketFields(testerInstruction, fields),
     'tester instruction fields are invalid',
   );
   assert(testerInstruction.schema === 'TesterInstruction/v1', 'tester instruction schema is invalid');
@@ -1185,12 +1176,7 @@ function validateTestReceipt(
     'evidence_refs',
   ];
 
-  assert(
-    isPlainRecord(receipt) &&
-      Object.keys(receipt).length === fields.length &&
-      fields.every((field) => Object.hasOwn(receipt, field)),
-    'test receipt fields are invalid',
-  );
+  assert(isPlainRecord(receipt) && hasPacketFields(receipt, fields), 'test receipt fields are invalid');
   assert(receipt.schema === 'TestReceipt/v1', 'test receipt schema is invalid');
   artifactId(receipt.receipt_id, 'test receipt id');
   assert(receipt.instruction_id === testerInstruction.instruction_id, 'test receipt instruction binding is invalid');
@@ -1380,12 +1366,7 @@ function validateDeliveryInstructionArtifact(instruction: DeliveryInstruction): 
     'digest',
   ];
 
-  assert(
-    isPlainRecord(instruction) &&
-      Object.keys(instruction).length === fields.length &&
-      fields.every((field) => Object.hasOwn(instruction, field)),
-    'delivery instruction fields are invalid',
-  );
+  assert(isPlainRecord(instruction) && hasPacketFields(instruction, fields), 'delivery instruction fields are invalid');
   assert(instruction.schema === 'DeliveryInstruction/v1', 'delivery instruction schema is invalid');
   artifactId(instruction.instruction_id, 'delivery instruction id');
   artifactId(instruction.packet_id, 'delivery packet id');
@@ -1441,12 +1422,7 @@ export function validateDeliveryReceipt(
     'digest',
   ];
 
-  assert(
-    isPlainRecord(receipt) &&
-      Object.keys(receipt).length === fields.length &&
-      fields.every((field) => Object.hasOwn(receipt, field)),
-    'delivery receipt fields are invalid',
-  );
+  assert(isPlainRecord(receipt) && hasPacketFields(receipt, fields), 'delivery receipt fields are invalid');
   assert(receipt.schema === 'DeliveryReceipt/v1', 'delivery receipt schema is invalid');
   artifactId(receipt.receipt_id, 'delivery receipt id');
   assert(
