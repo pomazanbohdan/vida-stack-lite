@@ -33,7 +33,9 @@ import {
   readFence,
 } from './consumer-clean-initialization-support.ts';
 
-export async function recoverLostAcknowledgements() {
+export async function recoverLostAcknowledgements(
+  checkRetired: (metadata: string, retry: () => Promise<void>) => Promise<void>,
+) {
   const startedAt = performance.now();
   const budgetMs = CLEAN_INIT_FAULT_CASE_TIMEOUT_MS;
 
@@ -472,7 +474,9 @@ export async function recoverLostAcknowledgements() {
       terminalPending,
     );
 
-    expect(heldFence?.status).toBe('held');
+    if (!heldFence) throw new Error('missing terminal Host fence');
+
+    expect(heldFence.status).toBe('held');
     const terminalHash = createHash('sha256').update(terminalPending).digest('hex');
     expect(await cleanInitializationResult(['inspect', '--project-root', fixture.root])).toEqual({
       status: 'needs_reconciliation',
@@ -491,9 +495,29 @@ export async function recoverLostAcknowledgements() {
       ),
     ).toEqual(heldFence);
 
-    const resumed = cleanInitializationCompleteResult(
-      cleanInitializationCompleteResultSchema.parse(await recover('resume', terminalHash)),
+    let releaseAttempts = 0;
+
+    const committedRelease = spyOn(HostStateStore.prototype, 'releaseMaintenanceFence').mockImplementation(
+      async function (this: HostStateStore, receipt) {
+        releaseAttempts++;
+        await nativeRelease.call(this, receipt);
+        injected.add('released');
+        throw new Error('lost acknowledgement after native Host fence release');
+      },
     );
+
+    let result: unknown;
+
+    try {
+      result = await recover('resume', terminalHash);
+      expect(injected.has('released')).toBe(true);
+      expect(releaseAttempts).toBe(1);
+      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(terminalPending);
+    } finally {
+      committedRelease.mockRestore();
+    }
+
+    const resumed = cleanInitializationCompleteResult(cleanInitializationCompleteResultSchema.parse(result));
 
     assertBudget('witnessed resume and terminal release');
     expect(resumed.status).toBe('complete');
@@ -506,7 +530,7 @@ export async function recoverLostAcknowledgements() {
         plan.operation.operation_id,
         readFileSync(path.join(fixture.root, pendingPath)),
       ),
-    ).toMatchObject({ status: 'released' });
+    ).toEqual({ ...heldFence, status: 'released', revision: heldFence.revision + 1 });
 
     faultStage = 'retire';
     await Promise.resolve(
@@ -531,6 +555,10 @@ export async function recoverLostAcknowledgements() {
     expect(readFileSync(previousArchive)).toEqual(previousArchiveBytes);
     expect(loadRuntimeConfig(fixture.root).agents.profiles.executor?.model).toBe(executorModel);
     assertBudget('exact retired metadata retry');
+
+    await checkRetired(metadata, async () => {
+      await recover('retire', resumed.expectedState.pending_sha256);
+    });
   } catch (error) {
     failed = true;
     failure = error;

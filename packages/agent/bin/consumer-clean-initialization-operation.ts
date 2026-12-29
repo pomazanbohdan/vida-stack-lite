@@ -965,6 +965,17 @@ function assertDirectoryIdentity(root: string, relative: string, expected: strin
   );
 }
 
+function completedContainerIdentity(
+  operation: ConsumerCleanInitializationOperationV2,
+  directory: string,
+  message: string,
+): string {
+  const container = operation.containers.find((entry) => entry.path === directory);
+  requireOperation(container?.state === 'completed' && container.identity !== null, message);
+
+  return container.identity;
+}
+
 function expectedContainerParent(
   operation: ConsumerCleanInitializationOperationV2,
   containerPath: string,
@@ -972,13 +983,8 @@ function expectedContainerParent(
   const parent = path.posix.dirname(containerPath);
 
   if (parent === '.agent') return null;
-  const owned = operation.containers.find((entry) => entry.path === parent);
-  requireOperation(
-    owned?.state === 'completed' && owned.identity !== null,
-    'archive parent is not an owned completed container',
-  );
 
-  return owned.identity;
+  return completedContainerIdentity(operation, parent, 'archive parent is not an owned completed container');
 }
 
 async function createArchiveContainers(root: string, initial: PendingJournal): Promise<PendingJournal> {
@@ -1054,12 +1060,8 @@ function exactMoveObservation(
     const inventory = operation.inventory.find((item) => item.path === move.source);
     requireOperation(inventory !== undefined, 'archive target inventory is missing');
     const targetParent = path.posix.dirname(move.target);
-    const targetContainer = operation.containers.find((item) => item.path === targetParent);
-    requireOperation(
-      targetContainer?.state === 'completed' && targetContainer.identity !== null,
-      'archive target parent is not owned',
-    );
-    assertDirectoryIdentity(root, targetParent, targetContainer.identity);
+    const identity = completedContainerIdentity(operation, targetParent, 'archive target parent is not owned');
+    assertDirectoryIdentity(root, targetParent, identity);
     assertFileObservationAt(root, move.target, inventory);
   }
 
@@ -1084,12 +1086,14 @@ async function archiveFile(
   requireOperation(inventory !== undefined, 'archive move inventory is missing');
   const access = requireSafeRepositoryAccess(root);
   const targetParent = path.posix.dirname(move.target);
-  const container = owner.operation.containers.find((entry) => entry.path === targetParent);
-  requireOperation(
-    container?.state === 'completed' && container.identity !== null,
+
+  const targetIdentity = completedContainerIdentity(
+    owner.operation,
+    targetParent,
     'archive target parent is not journaled',
   );
-  assertDirectoryIdentity(root, targetParent, container.identity);
+
+  assertDirectoryIdentity(root, targetParent, targetIdentity);
   const observation = exactMoveObservation(root, owner.operation, move);
   reportCleanInitializationPhase(`archive-observe-${move.source}`, startedAt);
 
@@ -1124,7 +1128,7 @@ async function archiveFile(
     move = owner.operation.moves.find((entry) => entry.source === move.source)!;
   }
 
-  assertDirectoryIdentity(root, targetParent, container.identity);
+  assertDirectoryIdentity(root, targetParent, targetIdentity);
   assertArchiveSource(root, inventory);
   await access.moveNoReplaceAsync(move.source, move.target, inventory.sha256, 'clean initialization file archive');
   reportCleanInitializationPhase(`archive-native-move-${move.source}`, startedAt);
@@ -1603,6 +1607,11 @@ export async function resumeConsumerCleanInitialization(
   return runHeldEffects(request);
 }
 
+function assertHistoryDirectory(root: string, historyRoot: string, operation: ConsumerCleanInitializationOperationV2) {
+  const identity = completedContainerIdentity(operation, historyRoot, 'metadata history container was not journaled');
+  assertDirectoryIdentity(root, historyRoot, identity);
+}
+
 function checkRetiredMetadata(request: MutationInput, bytes: Buffer) {
   requireOperation(
     pendingDigest(bytes) === request.expectedState.pending_sha256,
@@ -1643,6 +1652,7 @@ export async function retireConsumerCleanInitialization(input: MutationInput): P
     );
 
     const operation = checkRetiredMetadata(request, bytes);
+    assertHistoryDirectory(request.repositoryRoot, historyRoot, operation);
 
     return { status: 'retired', operation, archive_root: operation.archive_root };
   }
@@ -1666,12 +1676,7 @@ export async function retireConsumerCleanInitialization(input: MutationInput): P
       proof,
     );
   });
-  const container = pending.operation.containers.find((entry) => entry.path === historyRoot);
-  requireOperation(
-    container?.state === 'completed' && container.identity !== null,
-    'metadata history container was not journaled',
-  );
-  assertDirectoryIdentity(request.repositoryRoot, historyRoot, container.identity);
+  assertHistoryDirectory(request.repositoryRoot, historyRoot, pending.operation);
   requireOperation(!pathEntryExists(request.repositoryRoot, target), 'metadata history destination is occupied');
   const sourceIdentity = access.observeFileIdentity;
   requireOperation(sourceIdentity !== undefined, 'native pending metadata identity is unavailable');
@@ -1695,6 +1700,7 @@ export async function retireConsumerCleanInitialization(input: MutationInput): P
   requireOperation(retiredIdentity === pendingIdentity, 'retired metadata identity differs from exact pending source');
   const retiredBytes = readVerifiedCaptureBytes(target, 'retired clean initialization metadata', maxPendingBytes);
   requireOperation(retiredBytes.equals(pending.bytes), 'retired metadata bytes differ');
+  assertHistoryDirectory(request.repositoryRoot, historyRoot, pending.operation);
 
   return { status: 'retired', operation: pending.operation, archive_root: pending.operation.archive_root };
 }
