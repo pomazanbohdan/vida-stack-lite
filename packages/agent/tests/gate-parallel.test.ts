@@ -252,6 +252,16 @@ test('name shards select each case exactly once, including a case nobody listed'
 
   for (const name of ['slow (a)', 'slow b', 'new case', 'slow b extended'])
     expect(patterns.filter((pattern) => pattern.test(name))).toHaveLength(1);
+
+  const file = 'tests/release-retarget-state.test.ts';
+  const plan = readShardPlan();
+  const units = parallelPlan([file], plan, 3);
+  expect(units).toHaveLength(3);
+  expect(taskUnits(path.resolve(import.meta.dirname, '..'), file, 3)).toEqual(units);
+  const selected = units.map((unit) => new RegExp(unit.pattern!));
+
+  for (const name of [...plan.shards[file]!.flat(), 'new case'])
+    expect(selected.filter((pattern) => pattern.test(name))).toHaveLength(1);
 });
 
 test('failed staged worker stops dispatch and waits for active peers', async () => {

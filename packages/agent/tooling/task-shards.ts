@@ -9,12 +9,12 @@ import {
   parallelPlan,
   readShardPlan,
   recoverySuite,
+  retargetSuite,
   runUnit,
   shardCoverageFailures,
   shardPatterns,
 } from './gate-parallel.js';
 
-const retargetSuite = 'tests/release-retarget-state.test.ts';
 const rebindSuite = 'tests/runtime-config-rebind.test.ts';
 export const hostSuite = 'tests/bun/host-state.test.ts';
 const expiredReportSuite = 'tests/bun/host-state-expired-issued-source-report-recovery.test.ts';

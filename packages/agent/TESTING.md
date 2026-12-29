@@ -228,6 +228,8 @@ Complete staged runs of `stopped-source-capture`, `automatic-work-correction`,
 the full gate's name groups and complement with at most three workers.
 Complete staged runs of `release-retarget-state` and `run-entrypoint-recovery` use up to four workers.
 Retarget uses three measured name groups and a fourth group for every unlisted case.
+With three workers, retarget distributes the third group's cases across the other
+two groups and the complement. Keep that group ordered by measured duration, longest first.
 Each recovery shard uses one process and one copied package. With fewer
 than four workers, routes in the same shard run sequentially. The staged
 report reader uses the same worker count as the scheduler.

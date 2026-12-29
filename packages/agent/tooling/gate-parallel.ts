@@ -82,6 +82,24 @@ export function shardPatterns(groups: readonly (readonly string[])[]): readonly 
 }
 
 export const recoverySuite = 'tests/run-entrypoint-recovery.test.ts';
+export const retargetSuite = 'tests/release-retarget-state.test.ts';
+
+function suitePatterns(file: string, shards: string[][], jobs: number) {
+  const patterns = shardPatterns(shards);
+
+  if (file === recoverySuite) return recoveryPatterns(patterns, jobs);
+
+  if (file !== retargetSuite || jobs !== 3 || shards.length !== 3) return patterns;
+
+  // The third group is ordered by cost. Its first case, next four and remainder
+  // each take about eight seconds. Leave the remainder to the complement.
+  const [first, second, third] = shards;
+
+  return shardPatterns([
+    [...first!, ...third!.slice(0, 1)],
+    [...second!, ...third!.slice(1, 5)],
+  ]);
+}
 
 function recoveryPatterns(patterns: readonly string[], jobs: number) {
   if (jobs >= patterns.length) return patterns;
@@ -129,8 +147,7 @@ export function parallelPlan(files: readonly string[], plan: ShardPlan, jobs = m
         continue;
       }
 
-      const groups = shardPatterns(shards);
-      const patterns = file === recoverySuite ? recoveryPatterns(groups, jobs) : groups;
+      const patterns = suitePatterns(file, shards, jobs);
 
       for (const [index, pattern] of patterns.entries())
         units.push({
