@@ -467,6 +467,8 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       sources: [
         'src/orchestration/corrective-authority.ts',
         'src/orchestration/final-assurance.ts',
+        'src/orchestration/ordinary-terminal-engine.ts',
+        'src/orchestration/stopped-source-inventory.ts',
         'src/orchestration/terminal-assurance-evidence.ts',
         'src/orchestration/work-session-binding.ts',
       ],
@@ -474,6 +476,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/final-assurance.test.ts',
         'tests/final-assurance-public.test.ts',
         'tests/bun/terminal-assurance-evidence.test.ts',
+        'tests/writer-capture-receipt.test.ts',
       ],
       report: 'mutation-bun-final-assurance.json',
     },

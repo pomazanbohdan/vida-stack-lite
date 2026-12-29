@@ -1,7 +1,8 @@
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { expect, test } from 'bun:test';
 import { campaignImageRequest, campaignPartition } from '../tooling/contour-campaign.ts';
-import { mutationPartitions } from '../tooling/mutation-partitions.ts';
+import { maintainedSourceInventory } from '../tooling/maintained-source-inventory.ts';
+import { mutationPartitions, mutationPartitionSources } from '../tooling/mutation-partitions.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { contourAttempts, mergeContourProgress } from '../tooling/contour-progress.ts';
@@ -179,6 +180,11 @@ test('campaign replay checks the measured function against source even after the
 
 test('contract and fuzz scenarios are selected by their source owners', () => {
   const active = mutationPartitions();
+  const inventory = maintainedSourceInventory(path.resolve(import.meta.dirname, '..'));
+  const assigned = new Set(active.flatMap(mutationPartitionSources));
+  expect([...assigned].sort()).toEqual([...inventory.mutationSources].sort());
+  const assurance = active.find((row) => row.name === 'bun-final-assurance');
+  expect(assurance?.tests).toContain('tests/writer-capture-receipt.test.ts');
   const config = active.find((row) => row.name === 'main-config');
   const publicIngress = active.find((row) => row.name === 'main-public-ingress');
   const envelopes = active.find((row) => row.name === 'main-envelopes');
