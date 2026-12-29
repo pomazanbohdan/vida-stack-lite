@@ -1160,8 +1160,15 @@ CC для `fsSafeListFiles`, `fsSafeAssertDirectory` і `windowsDirectoryIdentit
 знизилася з 2 до 1. У Windows виконано 60 тестів із 627 твердженнями.
 Додано 12 перевірок кореня, вкладеного каталогу та відмови для junction.
 Набір прибирає власні тимчасові каталоги. Докази в `cc268.tar.xz`.
-Для оптимізації окремо виміряти `local-work-item-store` і `local-work-item-recovery`.
-У спільному прогоні вони зайняли 81,8 с та 83,9 с відповідно.
+На `847ae769f` кожен із наборів LocalWorkItem розподілено на чотири процеси.
+В окремих прогонах `local-work-item-store` у Windows прискорився з 52,3 до
+17,8 с, у WSL з 26,5 до 8,1 с. Для `local-work-item-recovery` час знизився
+з 62,4 до 34,3 с і з 24,9 до 14,6 с відповідно. Разом обидва набори
+виконалися за 42,7 с у Windows і 17,1 с у WSL. Звірено 46 тестів і 493
+твердження. Ліміти часу й перевірки провайдера збережено. Для швидкої
+перевірки див. [команду WSL](../TESTING.md#local-workitem-store-and-recovery-feedback-in-wsl).
+Звіти в `timing269.tar.xz`, дані прогонів у `linux-fixtures269.tar.xz`
+і `windows-fixtures269.tar.xz`.
 
 Із 109 кандидатів 28 мають змінені ідентифікатори. Два з них у
 `assertSnapshotHistory` зберігають перевірки SQLite та назв колонок після
