@@ -9,6 +9,7 @@ import {
   moduleHasValueBinding,
   runtimeBindingNames,
 } from '../bin/runtime-import-bindings.ts';
+import { resolverCases } from './helpers/forward-loader-admission.ts';
 import * as nativeFixture from './helpers/forward-native-admission.ts';
 
 const { nativeSource, nativeFile, nativeImports, nativeDenials, abiSelectors, nativeAdditions } = nativeFixture;
@@ -294,13 +295,6 @@ for (const [title, source, imports] of [
     expect(scan(source)).toEqual([...imports]);
   });
 
-const optionalLoaders = [
-  ['computed resolver property', "require['resolve'](destination);"],
-  ['optional loader', 'require?.(destination);'],
-  ['optional resolver', 'require.resolve?.(destination);'],
-  ['dynamic resolver member', 'require[method](destination);'],
-] as const;
-
 const malformedUrls = [
   'new URL(String(import.meta.url), ordinaryBase)',
   "new URL('../file.json', wrap(import.meta.url))",
@@ -341,9 +335,7 @@ for (const [title, denials, controls] of [
     [['declare const require: unknown; require(destination);', unsealed]],
     [["import type { require } from './types.ts'; require('node:fs');", ['node:fs']]],
   ],
-  ...optionalLoaders.map(
-    ([label, source]) => ['sealed admission rejects unverified ' + label, [[source, 'computed require']], []] as const,
-  ),
+  ...resolverCases,
 ] as const)
   test(title, () => {
     for (const [source, error] of denials) expect(() => scan(source), source).toThrow(error);

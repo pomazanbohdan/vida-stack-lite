@@ -127,30 +127,68 @@ function resources(tree: BabelNode, file: string, facts: ModuleDeclarationFacts)
   return found;
 }
 
+function isRuntimeCall(node: BabelNode) {
+  return node.type === 'CallExpression' || node.type === 'OptionalCallExpression';
+}
+
+function createsLoader(node: BabelNode, constructors: ReadonlySet<string>): boolean {
+  return isRuntimeCall(node) && node.callee.type === 'Identifier' && constructors.has(node.callee.name);
+}
+
+function isMember(node: BabelNode) {
+  return node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression';
+}
+
+function loaderOrigin(node: BabelNode) {
+  let computed = false;
+
+  while (isMember(node)) {
+    if (node.computed) {
+      if (node.property.type !== 'StringLiteral' || node.property.value !== 'resolve') computed = true;
+    } else if (!isNamedIdentifier(node.property, 'resolve')) break;
+    node = node.object;
+  }
+
+  return { base: node, computed };
+}
+
+type LoaderAlias = { name: string; computed: boolean };
+
+function propagateLoaderAliases(
+  aliasesBySource: ReadonlyMap<string, readonly LoaderAlias[]>,
+  loaders: Set<string>,
+  unsealed: Set<string>,
+) {
+  // Set iteration visits appended names once. Propagate computed members separately so a read alone is inert.
+  for (const name of loaders) {
+    for (const alias of aliasesBySource.get(name) ?? []) (alias.computed ? unsealed : loaders).add(alias.name);
+  }
+
+  for (const name of unsealed) for (const alias of aliasesBySource.get(name) ?? []) unsealed.add(alias.name);
+}
+
 function closeRuntimeLoaderAliases(
   declarations: readonly BabelVariableDeclarator[],
   constructors: ReadonlySet<string>,
   loaders: Set<string>,
-): void {
-  const aliasesBySource = new Map<string, string[]>();
-  declarations.forEach((node) => {
-    if (node.id.type !== 'Identifier' || !node.init) return;
-    const initializer = node.init;
+) {
+  const aliasesBySource = new Map<string, LoaderAlias[]>();
+  const unsealed = new Set<string>();
 
-    if (initializer.type === 'Identifier') {
-      const aliases = aliasesBySource.get(initializer.name) ?? [];
-      aliases.push(node.id.name);
-      aliasesBySource.set(initializer.name, aliases);
-    } else if (
-      initializer.type === 'CallExpression' &&
-      initializer.callee.type === 'Identifier' &&
-      constructors.has(initializer.callee.name)
-    )
-      loaders.add(node.id.name);
+  declarations.forEach(({ id, init }) => {
+    if (id.type !== 'Identifier' || !init) return;
+    const { base, computed } = loaderOrigin(init);
+
+    if (base.type === 'Identifier') {
+      const aliases = aliasesBySource.get(base.name) ?? [];
+      aliases.push({ name: id.name, computed });
+      aliasesBySource.set(base.name, aliases);
+    } else if (createsLoader(base, constructors)) (computed ? unsealed : loaders).add(id.name);
   });
-  // Set iteration visits appended unique names, so cycles and duplicate edges converge.
 
-  for (const name of loaders) for (const alias of aliasesBySource.get(name) ?? []) loaders.add(alias);
+  propagateLoaderAliases(aliasesBySource, loaders, unsealed);
+
+  return unsealed;
 }
 
 function runtimeModuleSource(node: BabelNode): string | undefined {
@@ -175,6 +213,37 @@ function runtimeModuleSource(node: BabelNode): string | undefined {
   if (runtime) return node.source.value;
 }
 
+function runtimeExpressionSource(node: BabelNode, file: string): string | undefined {
+  if (
+    node.type === 'TSImportEqualsDeclaration' &&
+    node.moduleReference.type === 'TSExternalModuleReference' &&
+    node.importKind !== 'type'
+  ) {
+    requireAdmission(
+      node.moduleReference.expression.type === 'StringLiteral',
+      `computed import-equals is unsealed: ${file}`,
+    );
+
+    return node.moduleReference.expression.value;
+  }
+
+  const source =
+    node.type === 'ImportExpression'
+      ? node.source
+      : node.type === 'CallExpression' && node.callee.type === 'Import'
+        ? node.arguments[0]
+        : null;
+
+  if (source) {
+    if (source.type !== 'StringLiteral')
+      throw new Error(`forward candidate admission: computed runtime import is unsealed: ${file}`);
+
+    return source.value;
+  }
+
+  return undefined;
+}
+
 function runtimeImports(
   tree: BabelNode,
   file: string,
@@ -183,9 +252,14 @@ function runtimeImports(
 ): string[] {
   const imports: string[] = [];
 
-  const constructors = new Set<string>(),
-    loaders = new Set<string>(),
-    declarations: BabelVariableDeclarator[] = [];
+  const constructors = new Set(
+    facts.namedImports
+      .filter(({ source, importedName }) => source === 'node:module' && importedName === 'createRequire')
+      .map(({ localName }) => localName),
+  );
+
+  const loaders = new Set<string>();
+  const declarations: BabelVariableDeclarator[] = [];
 
   if (!facts.valueBindings.has('require')) loaders.add('require');
 
@@ -197,64 +271,31 @@ function runtimeImports(
   const discover = (node: BabelNode): void => {
     boundary?.observe(node);
 
-    if (node.type === 'ImportDeclaration' && node.source.value === 'node:module')
-      for (const item of node.specifiers)
-        if (
-          item.type === 'ImportSpecifier' &&
-          item.imported.type === 'Identifier' &&
-          item.imported.name === 'createRequire'
-        )
-          constructors.add(item.local.name);
-
     if (node.type === 'VariableDeclarator') declarations.push(node);
     visitBabelChildren(node, discover);
   };
 
   discover(tree);
   const attestedLoads = boundary?.finish();
-  closeRuntimeLoaderAliases(declarations, constructors, loaders);
+  const unsealed = closeRuntimeLoaderAliases(declarations, constructors, loaders);
 
-  const loader = (node: BabelNode | null | undefined): boolean =>
-    (node?.type === 'Identifier' && loaders.has(node.name)) ||
-    (node?.type === 'CallExpression' && node.callee.type === 'Identifier' && constructors.has(node.callee.name)) ||
-    ((node?.type === 'MemberExpression' || node?.type === 'OptionalMemberExpression') &&
-      loader(node.object) &&
-      ((!node.computed && named(node.property, 'resolve')) ||
-        (node.computed && node.property.type === 'StringLiteral' && node.property.value === 'resolve')));
+  const loader = (node: BabelNode): boolean => {
+    const { base, computed } = loaderOrigin(node);
+    const known = base.type === 'Identifier' ? loaders.has(base.name) : createsLoader(base, constructors);
+    requireAdmission(
+      !(known && computed) && !(base.type === 'Identifier' && unsealed.has(base.name)),
+      `computed require member is unsealed: ${file}`,
+    );
 
-  const named = (node: BabelNode | null | undefined, value: string): boolean =>
-    node?.type === 'Identifier' && node.name === value;
+    return known;
+  };
 
   const visit = (node: BabelNode): void => {
-    const moduleSource = runtimeModuleSource(node);
+    const moduleSource = runtimeModuleSource(node) ?? runtimeExpressionSource(node, file);
 
     if (moduleSource !== undefined) imports.push(moduleSource);
 
-    const source =
-      node.type === 'ImportExpression'
-        ? node.source
-        : node.type === 'CallExpression' && node.callee.type === 'Import'
-          ? node.arguments[0]
-          : null;
-
-    if (source) {
-      if (source.type !== 'StringLiteral')
-        throw new Error(`forward candidate admission: computed runtime import is unsealed: ${file}`);
-      imports.push(source.value);
-    }
-
-    if (
-      (node.type === 'CallExpression' || node.type === 'OptionalCallExpression') &&
-      (node.callee.type === 'MemberExpression' || node.callee.type === 'OptionalMemberExpression') &&
-      node.callee.computed &&
-      loader(node.callee.object)
-    )
-      requireAdmission(
-        node.callee.property.type === 'StringLiteral' && node.callee.property.value === 'resolve',
-        `computed require member is unsealed: ${file}`,
-      );
-
-    if ((node.type === 'CallExpression' || node.type === 'OptionalCallExpression') && loader(node.callee)) {
+    if (isRuntimeCall(node) && loader(node.callee)) {
       const argument = node.arguments[0];
 
       if (node.arguments.length === 1 && argument?.type === 'StringLiteral') imports.push(argument.value);
@@ -265,18 +306,6 @@ function runtimeImports(
         );
         imports.push('@openclaw/fs-safe');
       }
-    }
-
-    if (
-      node.type === 'TSImportEqualsDeclaration' &&
-      node.moduleReference.type === 'TSExternalModuleReference' &&
-      node.importKind !== 'type'
-    ) {
-      requireAdmission(
-        node.moduleReference.expression.type === 'StringLiteral',
-        `computed import-equals is unsealed: ${file}`,
-      );
-      imports.push(node.moduleReference.expression.value);
     }
 
     visitBabelChildren(node, visit);
