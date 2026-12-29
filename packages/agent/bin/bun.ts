@@ -674,34 +674,34 @@ export function pinnedEnvironment(
     );
   }
 
-  const keys = Object.keys(env).filter((name) =>
-    process.platform === 'win32' ? name.toUpperCase() === 'PATH' : name === 'PATH',
-  );
-
-  const key = keys.includes('PATH') ? 'PATH' : (keys[0] ?? 'PATH');
+  const { keys, key } = environmentVariableKeys(env, 'PATH', process.platform === 'win32');
 
   for (const duplicate of keys) delete next[duplicate];
-  let commandDirectory = path.dirname(executable);
+  next[key] = `${pinnedCommandDirectory(executable)}${path.delimiter}${env[key] ?? ''}`;
+
+  return next;
+}
+
+function pinnedCommandDirectory(executable: string): string {
+  const commandDirectory = path.dirname(executable);
   // npm can name the native Linux executable bun.exe. Its verified .bin/bun
   // alias lets nested shell commands keep using the same exact executable.
   const npmCommandDirectory = path.resolve(commandDirectory, '../../.bin');
   const npmCommand = path.join(npmCommandDirectory, process.platform === 'win32' ? 'bun.exe' : 'bun');
 
   try {
-    if (realpathSync(npmCommand) === realpathSync(executable)) commandDirectory = npmCommandDirectory;
+    if (realpathSync(npmCommand) === realpathSync(executable)) return npmCommandDirectory;
   } catch {
     /* Non-npm executables retain their own command directory. */
   }
 
-  next[key] = `${commandDirectory}${path.delimiter}${env[key] ?? ''}`;
-
-  return next;
+  return commandDirectory;
 }
 
-function environmentVariableKey(env: NodeJS.ProcessEnv, preferred: string, foldCase: boolean): string {
+function environmentVariableKeys(env: NodeJS.ProcessEnv, preferred: string, foldCase: boolean) {
   const keys = Object.keys(env).filter((key) => (foldCase ? key.toUpperCase() === preferred : key === preferred));
 
-  return keys.includes(preferred) ? preferred : (keys[0] ?? preferred);
+  return { keys, key: keys.includes(preferred) ? preferred : (keys[0] ?? preferred) };
 }
 
 interface BunResolutionContext {
@@ -799,8 +799,8 @@ export function resolvePinnedBun(options: BunOptions = {}): string {
   }
 
   if (!options.executable) {
-    const pathKey = environmentVariableKey(env, 'PATH', process.platform === 'win32');
-    const extensionKey = environmentVariableKey(env, 'PATHEXT', true);
+    const { key: pathKey } = environmentVariableKeys(env, 'PATH', process.platform === 'win32');
+    const { key: extensionKey } = environmentVariableKeys(env, 'PATHEXT', true);
 
     const extensions =
       process.platform === 'win32'

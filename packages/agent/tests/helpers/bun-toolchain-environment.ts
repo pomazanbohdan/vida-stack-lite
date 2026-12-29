@@ -186,6 +186,12 @@ export const environmentCases = {
       ['PATH'],
     );
     assert.equal(env.PATH, `${path.dirname(executable)}${path.delimiter}first`);
+    const mixed = { Path: 'one', path: 'two' };
+    const selected = expectReturned(() => pinnedEnvironment(executable, mixed));
+    assert.equal(selected.Path, `${path.dirname(executable)}${path.delimiter}one`);
+    assert.equal(selected.path, undefined);
+    assert.equal(selected.PATH, undefined);
+    assert.deepEqual(mixed, { Path: 'one', path: 'two' });
   },
   'Linux lowercase path remains caller data while pinnedEnvironment adds PATH'() {
     if (process.platform !== 'linux') return;

@@ -482,6 +482,10 @@ function snapshotRoots(root: string): string[] {
   packageIdentity(root);
   readPortableLock(root);
 
+  return controllerPackageRoots(root, 'snapshot');
+}
+
+function controllerPackageRoots(root: string, phase: 'copy' | 'snapshot'): string[] {
   return [
     'bin',
     'src',
@@ -490,7 +494,7 @@ function snapshotRoots(root: string): string[] {
     'instructions',
     'templates',
     'tooling',
-    'node_modules',
+    ...(phase === 'snapshot' ? ['node_modules'] : []),
     'package.json',
     ...(existsSync(path.join(root, 'bun.lock')) ? ['bun.lock'] : []),
     '.bun-version',
@@ -599,13 +603,7 @@ function save(file: string, value: unknown) {
   renameSync(pending, file);
 }
 
-export async function prepareDevelopmentController({
-  target,
-  controllerRoot,
-}: {
-  readonly target: string;
-  readonly controllerRoot: string;
-}) {
+function requireControllerDestination(target: string, controllerRoot: string) {
   targetRoot(target);
   canonicalDirectory(path.dirname(controllerRoot));
 
@@ -617,6 +615,16 @@ export async function prepareDevelopmentController({
     existsSync(controllerRoot)
   )
     throw new Error('Controller destination must be new and outside the editable target.');
+}
+
+export async function prepareDevelopmentController({
+  target,
+  controllerRoot,
+}: {
+  readonly target: string;
+  readonly controllerRoot: string;
+}) {
+  requireControllerDestination(target, controllerRoot);
   packageIdentity(executingRoot);
   const lockBytes = readPortableLock(executingRoot);
 
@@ -628,21 +636,7 @@ export async function prepareDevelopmentController({
   const root = path.join(controllerRoot, 'package');
   mkdirSync(root);
 
-  const roots = [
-    'bin',
-    'src',
-    'dist',
-    'schemas',
-    'instructions',
-    'templates',
-    'tooling',
-    'package.json',
-    ...(existsSync(path.join(executingRoot, 'bun.lock')) ? ['bun.lock'] : []),
-    '.bun-version',
-    'bunfig.toml',
-    'TESTING.md',
-  ];
-
+  const roots = controllerPackageRoots(executingRoot, 'copy');
   const files = roots.flatMap((relative) => fileEntries(executingRoot, relative));
 
   for (const file of files) {

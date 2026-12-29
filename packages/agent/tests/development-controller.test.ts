@@ -285,6 +285,11 @@ test('development controller rejects an active selector and an overlapping or li
     fs.mkdirSync(sourceRoot);
     fs.symlinkSync(sourceRoot, alias, process.platform === 'win32' ? 'junction' : 'dir');
     await deny(alias, 'physical');
+    const occupied = path.join(scratch, 'occupied');
+    fs.mkdirSync(occupied);
+    await deny(sourceRoot, 'outside', occupied);
+    assert.deepEqual(fs.readdirSync(occupied), []);
+    await deny(sourceRoot, 'outside', scratch);
     await deny(sourceRoot, 'outside', path.join(sourceRoot, `.controller-overlap-denial-${process.pid}`));
   });
 });
