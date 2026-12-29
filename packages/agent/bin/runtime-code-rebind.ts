@@ -1611,15 +1611,23 @@ function validContinuationAttribution({ actor, timestamp, ownerNoCallPointer }: 
   );
 }
 
-function captureContinuationSession({
-  database,
-  root,
-  config,
-  projectIds,
-  workId,
-  workspaceId,
-  attempt,
-}: ContinuationInput) {
+function matchesContinuationOwner(work: import('../src/host-state.ts').WorkState, identity: WorkIdentity) {
+  return (
+    work.execution.status === 'suspended' &&
+    work.lease === null &&
+    work.lifecycle.phase === 'INTAKE' &&
+    work.lifecycle.seal === null &&
+    work.binding.lifecycle_work_id === identity.work_id &&
+    work.binding.repository_id === identity.repository_id &&
+    work.binding.integrations_digest === identity.integrations_digest &&
+    canonicalJsonDigest(work.binding.project_ids) === canonicalJsonDigest(identity.project_ids)
+  );
+}
+
+function captureContinuationSession(
+  { database, root, config, projectIds, workId, workspaceId, attempt }: ContinuationInput,
+  mismatch: string,
+) {
   const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds),
     identity = {
       repository_id: project.repository_id,
@@ -1629,12 +1637,28 @@ function captureContinuationSession({
     },
     store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root),
     captured = store.readWorkSessionSnapshot(identity, attempt),
-    state = captured.host,
-    { work: capturedWork, journal: journalRow } = requireCapturedWorkSession(captured),
+    { work: capturedWork, ledger, journal: journalRow, maintenanceGeneration } = requireCapturedWorkSession(captured),
     work = capturedWork.value,
     journal = journalRow.value;
 
-  return { project, identity, store, state, journalRow, work, journal };
+  requireRebind(
+    matchesContinuationOwner(work, identity) &&
+      work.execution.run_id === journal.run_id &&
+      journal.workspace_id === workspaceId &&
+      journal.work_id === workId &&
+      journal.attempt === attempt &&
+      journal.source_scope?.digest === work.binding.work_source_revision,
+    mismatch,
+  );
+
+  const versions = {
+    expectedWork: capturedWork.version,
+    expectedLedger: ledger.version,
+    expectedJournal: journalRow.version,
+    expectedMaintenanceGeneration: maintenanceGeneration,
+  };
+
+  return { project, identity, store, versions, work, journal, sourceScope: journal.source_scope };
 }
 
 function buildDeliveredContinuationPlan(
@@ -1682,29 +1706,14 @@ function planConfiguredFrontierContinuation(input: ConfiguredFrontierPlanInput):
     'configured frontier attribution is invalid',
   );
 
-  const { project, identity, state, journalRow, work, journal } = captureContinuationSession(input);
+  const mismatch = 'original unissued Work or Journal no longer matches';
+  const { project, identity, versions, work, journal, sourceScope } = captureContinuationSession(input, mismatch);
 
   requireRebind(
-    work &&
-      state.workVersion &&
-      state.ledgerVersion &&
-      work.workspace_id === workspaceId &&
-      work.execution.status === 'suspended' &&
+    work.workspace_id === workspaceId &&
       ['implementation', 'awaiting_followup'].includes(work.execution.phase) &&
-      work.lease === null &&
-      work.lifecycle.phase === 'INTAKE' &&
-      work.lifecycle.seal === null &&
-      work.binding.repository_id === identity.repository_id &&
-      work.binding.integrations_digest === identity.integrations_digest &&
-      canonicalJsonDigest(work.binding.project_ids) === canonicalJsonDigest(identity.project_ids) &&
-      work.binding.lifecycle_work_id === workId &&
-      work.execution.run_id === journal.run_id &&
-      journal.workspace_id === workspaceId &&
-      journal.work_id === workId &&
-      journal.attempt === attempt &&
-      journal.source_scope?.digest === work.binding.work_source_revision &&
       work.execution.assignment_attempts.every((entry) => ['completed', 'no_effect'].includes(entry.status)),
-    'original unissued Work or Journal no longer matches',
+    mismatch,
   );
 
   const access = requireSafeRepositoryAccess(root),
@@ -1797,7 +1806,7 @@ function planConfiguredFrontierContinuation(input: ConfiguredFrontierPlanInput):
         repositoryRoot: root,
         config: oldConfig,
         selection,
-        context: { work_id: workId, attempt, scope_digest: journal.source_scope.digest },
+        context: { work_id: workId, attempt, scope_digest: sourceScope.digest },
         workflowId: work.binding.workflow_id,
         runId: journal.run_id,
         lifecycleRisk: work.lifecycle.risk,
@@ -1812,10 +1821,7 @@ function planConfiguredFrontierContinuation(input: ConfiguredFrontierPlanInput):
     identity,
     attempt,
     nativeSessionHandle: nativeHandle,
-    expectedWork: state.workVersion,
-    expectedLedger: state.ledgerVersion,
-    expectedJournal: journalRow.version,
-    expectedMaintenanceGeneration: state.maintenanceGeneration,
+    ...versions,
     priorConfigDigest: work.binding.config_digest,
     targetConfigDigest,
     targetSchemaDigest: edge.targetSchemaDigest,
@@ -1841,7 +1847,6 @@ async function planDeliveredWorkContinuation(
   const {
     root,
     config,
-    workspaceId,
     workId,
     attempt,
     actionId,
@@ -1860,29 +1865,18 @@ async function planDeliveredWorkContinuation(
     'delivered continuation attribution or identity is invalid',
   );
 
-  const { project, identity, store, state, journalRow, work, journal } = captureContinuationSession(input);
+  const mismatch = 'original unfinished owner or journal no longer matches the continuation basis';
+
+  const { project, identity, store, versions, work, journal, sourceScope } = captureContinuationSession(
+    input,
+    mismatch,
+  );
 
   requireRebind(
-    work &&
-      state.workVersion &&
-      state.ledgerVersion &&
-      work.execution.status === 'suspended' &&
-      work.execution.phase === 'awaiting_followup' &&
-      work.lease === null &&
-      work.lifecycle.phase === 'INTAKE' &&
-      work.lifecycle.seal === null &&
+    work.execution.phase === 'awaiting_followup' &&
       work.binding.config_digest !== runtimeConfigDigest(config) &&
-      work.binding.lifecycle_work_id === workId &&
-      work.binding.repository_id === identity.repository_id &&
-      canonicalJsonDigest(work.binding.project_ids) === canonicalJsonDigest(identity.project_ids) &&
-      work.binding.integrations_digest === identity.integrations_digest &&
-      work.execution.run_id === journal.run_id &&
-      journal.workspace_id === workspaceId &&
-      journal.work_id === workId &&
-      journal.attempt === attempt &&
-      journal.source_scope?.digest === work.binding.work_source_revision &&
       !work.execution.assignment_attempts.some((entry) => entry.status === 'started' || entry.status === 'uncertain'),
-    'original unfinished owner or journal no longer matches the continuation basis',
+    mismatch,
   );
 
   const capture = store.readHistoricalTerminalSynthesisCapture(identity, attempt, actionId);
@@ -1950,10 +1944,10 @@ async function planDeliveredWorkContinuation(
   requireRebind(
     allowedScopePaths.length > 0 &&
       canonicalJsonDigest(currentSourceScope.entries.map((entry) => entry.path)) ===
-        canonicalJsonDigest(journal.source_scope.entries.map((entry) => entry.path)),
+        canonicalJsonDigest(sourceScope.entries.map((entry) => entry.path)),
     'current Source snapshot no longer covers the exact original Work scope',
   );
-  const authorizedSourceChanges = compareScopedSourceSnapshots(journal.source_scope, currentSourceScope);
+  const authorizedSourceChanges = compareScopedSourceSnapshots(sourceScope, currentSourceScope);
   requireRebind(
     canonicalJsonDigest(authorizedSourceChanges) ===
       canonicalJsonDigest(lineage.sourceChanges.filter((change) => allowedScopePaths.includes(change.path))),
@@ -2024,10 +2018,7 @@ async function planDeliveredWorkContinuation(
     identity,
     attempt,
     nativeSessionHandle: nativeHandle,
-    expectedWork: state.workVersion,
-    expectedLedger: state.ledgerVersion,
-    expectedJournal: journalRow.version,
-    expectedMaintenanceGeneration: state.maintenanceGeneration,
+    ...versions,
     priorConfigDigest: work.binding.config_digest,
     targetConfigDigest,
     targetSchemaDigest: sha(

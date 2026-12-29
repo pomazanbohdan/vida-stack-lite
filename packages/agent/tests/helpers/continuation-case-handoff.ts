@@ -16,6 +16,7 @@ import { MastraSessionLedger } from '../../src/orchestration/persistent-session-
 import {
   continuationFixture,
   continuationRequestFor,
+  fixtureContinuationPlan,
   fixtureWorkspace,
   requestFixture,
   continuationFixtureConfig,
@@ -228,22 +229,6 @@ const runtimeEntry = async () => {
   expect(message.length).toBeGreaterThan(0);
   expect(message).not.toMatch(/missing or unexpected arguments/);
 };
-
-function fixtureContinuationPlan(request: ReturnType<typeof continuationRequestFor>) {
-  const planBody = {
-    schema: 'VidaDeliveredWorkContinuationPlan/v1',
-    repair_id: 'continuation-plan-20261007',
-    actor: 'fixture-owner',
-    timestamp: '2026-10-07T00:00:00.000Z',
-    source_transition_id: request.sourceTransition.operation_id,
-    runtime_code_paths: ['packages/agent/src/runtime-kernel.ts'],
-    request,
-  } satisfies Omit<Parameters<typeof applyDeliveredWorkContinuationPlan>[0]['plan'], 'digest'>;
-
-  return { ...planBody, digest: canonicalJsonDigest(planBody) } satisfies Parameters<
-    typeof applyDeliveredWorkContinuationPlan
-  >[0]['plan'];
-}
 
 function applyFixtureContinuation(
   f: ContinuationCaseFixture,

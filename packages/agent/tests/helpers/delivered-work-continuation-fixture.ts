@@ -875,6 +875,25 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
   };
 }
 
+export function fixtureContinuationPlan(request: ContinuationRequest) {
+  const planBody = {
+    schema: 'VidaDeliveredWorkContinuationPlan/v1',
+    repair_id: 'continuation-plan-20261007',
+    actor: 'fixture-owner',
+    timestamp: '2026-10-07T00:00:00.000Z',
+    source_transition_id: request.sourceTransition.operation_id,
+    runtime_code_paths: ['packages/agent/src/runtime-kernel.ts'],
+    request,
+  } satisfies Omit<
+    Parameters<typeof import('../../bin/runtime-code-rebind.ts').applyDeliveredWorkContinuationPlan>[0]['plan'],
+    'digest'
+  >;
+
+  return { ...planBody, digest: canonicalJsonDigest(planBody) } satisfies Parameters<
+    typeof import('../../bin/runtime-code-rebind.ts').applyDeliveredWorkContinuationPlan
+  >[0]['plan'];
+}
+
 type ContinuationRequestOptions = {
   currentSourceScope?: ScopedSourceSnapshot;
   targetConfigDigest?: string;
