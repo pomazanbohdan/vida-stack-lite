@@ -132,40 +132,41 @@ import type { CorrectiveExecution } from './corrective-execution-contract.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
+type SessionItem = MastraSessionLedgerState['items'][number];
+
+const terminalSessionItem = (item: SessionItem) =>
+  Boolean(
+    item.issue_id &&
+    item.observation &&
+    item.observation.action_id === item.request.action_id &&
+    item.observation.issue_id === item.issue_id &&
+    ['reported_complete', 'reported_failed'].includes(item.observation.status),
+  );
+
+const inertSessionItem = (item: SessionItem) =>
+  item.issue_id === null &&
+  item.observation === null &&
+  !item.host_reservation &&
+  !item.research_activation &&
+  !item.research_normalization;
+
 /** Completed waves retain terminal failures; a downstream wave may remain wholly unissued. */
 
 export function settledSessionItems(journal: MastraSessionLedgerState) {
-  const terminal = (item: MastraSessionLedgerState['items'][number]) =>
-    Boolean(
-      item.issue_id &&
-      item.observation &&
-      item.observation.action_id === item.request.action_id &&
-      item.observation.issue_id === item.issue_id &&
-      ['reported_complete', 'reported_failed'].includes(item.observation.status),
-    );
-
-  const inert = (item: MastraSessionLedgerState['items'][number]) =>
-    item.issue_id === null &&
-    item.observation === null &&
-    !item.host_reservation &&
-    !item.research_activation &&
-    !item.research_normalization;
-
   const completed = journal.completed.flatMap((wave) => wave.items);
   requireAssurance(
-    completed.every(terminal) && (journal.items.every(terminal) || journal.items.every(inert)),
+    completed.every(terminalSessionItem) &&
+      (journal.items.every(terminalSessionItem) || journal.items.every(inertSessionItem)),
     'session journal has unfinished issued effects',
   );
 
-  return { observed: [...completed, ...journal.items.filter(terminal)], inert: journal.items.filter(inert) };
+  return {
+    observed: [...completed, ...journal.items.filter(terminalSessionItem)],
+    inert: journal.items.filter(inertSessionItem),
+  };
 }
 
-/** Read-only capability is configured, not inferred from an egress-policy name. */
-export function configuredReadonlyAssignment(
-  config: AgentRuntimeConfig,
-  request: MastraSessionLedgerState['items'][number]['request'],
-  purpose: 'readonly' | 'settled-validation' | 'settled-test' | 'completed-readonly' = 'readonly',
-): boolean {
+function readonlyAssignmentContext(config: AgentRuntimeConfig, request: SessionItem['request']) {
   const stages = config.workflows[request.workflow_id]?.stages.filter((stage) => stage.id === request.stage_id);
   const stage = stages?.length === 1 ? stages[0] : undefined;
 
@@ -177,6 +178,22 @@ export function configuredReadonlyAssignment(
   const profile = assignment && config.agents.profiles[assignment.profile];
   const tools = profile && config.agents.tool_policies[profile.tools_policy];
   const egress = profile && config.agents.egress_policies[profile.egress_policy];
+
+  return { stage, assignment, profile, tools, egress };
+}
+
+/** Read-only capability is configured, not inferred from an egress-policy name. */
+export function configuredReadonlyAssignment(
+  config: AgentRuntimeConfig,
+  request: MastraSessionLedgerState['items'][number]['request'],
+  purpose:
+    | 'readonly'
+    | 'settled-validation'
+    | 'settled-test'
+    | 'completed-readonly'
+    | 'unobserved-readonly' = 'readonly',
+): boolean {
+  const { stage, assignment, profile, tools, egress } = readonlyAssignmentContext(config, request);
 
   const allowsTestTool = (tool: string) =>
     ((tool === 'test.read' || tool === 'test.execute') && stage?.kind === 'test' && purpose === 'settled-test') ||
@@ -196,6 +213,8 @@ export function configuredReadonlyAssignment(
       (tool) => ['runtime.read', 'source.read', 'docs.read', 'web.search'].includes(tool) || allowsTestTool(tool),
     ) &&
     egress &&
+    Boolean(Array.isArray(egress.allowed_hosts)) &&
+    (purpose !== 'unobserved-readonly' || egress.allowed_hosts.length === 0) &&
     egress.allowed_hosts.every((host) => /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host)),
   );
 }
@@ -205,35 +224,17 @@ export function eligibleReadonlyRelinquishment(
   config: AgentRuntimeConfig,
   item: MastraSessionLedgerState['items'][number],
 ): boolean {
-  if (item.issue_id === null)
-    return (
-      item.observation === null && !item.host_reservation && !item.research_activation && !item.research_normalization
-    );
+  if (item.issue_id === null) return inertSessionItem(item);
 
-  if (
-    !configuredReadonlyAssignment(config, item.request, item.observation ? 'completed-readonly' : 'readonly') ||
-    item.host_reservation
-  )
-    return false;
+  if (!item.issue_id || item.host_reservation) return false;
 
-  if (item.observation)
-    return (
-      item.observation.action_id === item.request.action_id &&
-      item.observation.issue_id === item.issue_id &&
-      ['reported_complete', 'reported_failed'].includes(item.observation.status)
-    );
+  if (item.observation !== null)
+    return terminalSessionItem(item) && configuredReadonlyAssignment(config, item.request, 'completed-readonly');
 
-  const assignment = config.workflows[item.request.workflow_id]?.stages.find(
-    (stage) => stage.id === item.request.stage_id,
-  )?.assignments[item.request.assignment_index];
-
-  const profile = assignment && config.agents.profiles[assignment.profile];
-
-  return Boolean(
-    profile &&
-    config.agents.egress_policies[profile.egress_policy]?.allowed_hosts.length === 0 &&
+  return (
     !item.research_activation &&
-    !item.research_normalization,
+    !item.research_normalization &&
+    configuredReadonlyAssignment(config, item.request, 'unobserved-readonly')
   );
 }
 

@@ -179,6 +179,7 @@ test('settled validator inspection permits test.read without granting unknown or
   const unobservedUnknown = { request, issue_id: 'unknown', observation: null };
   expect(eligibleReadonlyRelinquishment(readonlyConfig, { ...unobservedUnknown, issue_id: null })).toBe(true);
   expect(eligibleReadonlyRelinquishment(readonlyConfig, unobservedUnknown)).toBe(true);
+  expect(eligibleReadonlyRelinquishment(readonlyConfig, { ...unobservedUnknown, issue_id: '' })).toBe(false);
 
   const withHost = (host: string) => {
     const copy = structuredClone(readonlyConfig);
@@ -252,6 +253,7 @@ test('completed readonly inspection admits only the exact security prewriter', (
   const eligible = (item: MastraLedgerItem) => eligibleReadonlyRelinquishment(config, item);
   const complete = terminalItem(request, 'reported_complete');
   expect(eligible(complete)).toBe(true);
+  expect(eligible({ ...complete, issue_id: '', observation: { ...complete.observation!, issue_id: '' } })).toBe(false);
   expect(eligible(terminalItem(request, 'reported_failed'))).toBe(true);
   const observation = { ...complete.observation!, issue_id: '323e4567-e89b-42d3-a456-426614174002' };
   expect(eligible({ ...complete, observation })).toBe(false);

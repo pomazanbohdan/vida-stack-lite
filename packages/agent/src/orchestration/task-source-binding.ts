@@ -195,6 +195,17 @@ export function validateTaskSourceBindingRequest(candidate: unknown): TaskSource
   return request;
 }
 
+function reportReason(reason: TaskSourceBindingInputObject['reason']): string | undefined {
+  if (reason === undefined) return undefined;
+  // JSON Schema maxLength counts Unicode code points. Bound the UTF-16 input before iterating.
+  requireBinding(
+    isStringValue(reason) && reason.length <= 1024 && (reason.length <= 512 || Array.from(reason).length <= 512),
+    'task source report reason is invalid',
+  );
+
+  return reason;
+}
+
 export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceBindingReport {
   const value = requireObject(candidate, 'task source report must be an object');
   const schema = value.schema;
@@ -205,20 +216,11 @@ export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceB
   const requestId = validateOperationId(value.request_id, 'request ID');
   const reportId = validateOperationId(value.report_id, 'report ID');
   const expectedHost = validateExpectedHost(value.expected_host);
-  const statusCandidate = value.status;
-
-  let status: TaskSourceBindingReport['status'];
-
-  if (
-    statusCandidate === 'observed' ||
-    statusCandidate === 'proposed' ||
-    statusCandidate === 'denied' ||
-    statusCandidate === 'unknown'
-  ) {
-    status = statusCandidate;
-  } else {
-    throw new Error('task source report status is invalid');
-  }
+  const status = value.status;
+  requireBinding(
+    status === 'observed' || status === 'proposed' || status === 'denied' || status === 'unknown',
+    'task source report status is invalid',
+  );
 
   const bindingCandidate = value.binding;
   requireBinding(
@@ -230,18 +232,10 @@ export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceB
     'observed reports require a binding and other outcomes must not contain one',
   );
   const binding = bindingCandidate === null ? null : validateTaskSourceBinding(bindingCandidate);
-  const reasonCandidate = value.reason;
+  const reason = reportReason(value.reason);
 
-  let reason: string | undefined;
-
-  if (reasonCandidate !== undefined) {
-    if (!isStringValue(reasonCandidate) || reasonCandidate.length > 512)
-      throw new Error('task source report reason is invalid');
-    reason = reasonCandidate;
-  }
-
-  const reportValue: Omit<TaskSourceBindingReport, 'reason'> = {
-    schema: 'TaskSourceBindingReport/v1',
+  const report: TaskSourceBindingReport = {
+    schema,
     operation,
     operation_id: operationId,
     request_id: requestId,
@@ -251,9 +245,8 @@ export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceB
     binding,
   };
 
-  if (reason !== undefined) Object.assign(reportValue, { reason });
-
-  const report: TaskSourceBindingReport = Object.freeze(reportValue);
+  if (reason !== undefined) Object.assign(report, { reason });
+  Object.freeze(report);
 
   requireBinding(
     canonicalJsonDigest(report) === canonicalJsonDigest(value),

@@ -295,6 +295,18 @@ describe('TaskSourceBinding/v1', () => {
     };
 
     expect(validateTaskSourceBindingExchange(taskRequest, unknown).status).toBe('unknown');
+
+    for (const reason of ['', '🧭'.repeat(512), 'a'.repeat(511) + '🧭']) {
+      expect(validateTaskSourceBindingExchange(taskRequest, { ...unknown, reason }).reason).toBe(reason);
+    }
+
+    for (const reason of ['🧭'.repeat(513), 'a'.repeat(512) + '🧭']) {
+      expect(() => validateTaskSourceBindingReport({ ...unknown, reason })).toThrow(/reason is invalid/);
+    }
+
+    expect(() => validateTaskSourceBindingReport({ ...unknown, reason: 0 })).toThrow(/reason is invalid/);
+    expect(() => validateTaskSourceBindingReport({ ...unknown, status: 'invalid' })).toThrow(/status is invalid/);
+
     expect(() => validateTaskSourceBindingReport({ ...unknown, binding })).toThrow(/require a binding/);
   });
 
