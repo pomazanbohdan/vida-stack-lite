@@ -250,9 +250,31 @@ function standaloneManifest(bytes: Uint8Array): StandaloneManifest {
   };
 }
 
+function checkRuntimeImports(paths: readonly string[]) {
+  const available = new Set(paths);
+  const parser = new Bun.Transpiler({ loader: 'ts' });
+
+  return (file: string, bytes: Buffer) => {
+    if (!/^(?:bin|src)\/.*\.ts$/u.test(file)) return;
+    const source = bytes.toString('utf8').replace(/^#!.*/u, '');
+
+    for (const item of parser.scan(source).imports) {
+      if (!item.path.startsWith('./') && !item.path.startsWith('../')) continue;
+      const target = path.posix.join(path.posix.dirname(file), item.path);
+
+      if (!available.has(target) && !available.has(target.replace(/\.js$/u, '.ts')))
+        throw new Error(file + ' requires ' + target);
+    }
+  };
+}
+
 function sourceInputs(root: string, payload?: Map<string, Uint8Array>): SourceInput[] {
-  return standaloneBuildInputInventory(root).map((relative) => {
+  const paths = standaloneBuildInputInventory(root);
+  const checkImports = checkRuntimeImports(paths);
+
+  return paths.map((relative) => {
     const bytes = readResource(root, relative);
+    checkImports(relative, bytes);
     const input = { path: relative, bytes: bytes.length, sha256: resourceDigest(bytes) };
 
     if (payload && isStandalonePayloadInput(input)) payload.set(relative, bytes);

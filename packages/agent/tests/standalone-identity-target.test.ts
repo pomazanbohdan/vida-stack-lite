@@ -68,7 +68,7 @@ test('standalone checks the captured dependency manifest against its pin and its
   }
 });
 
-function verifierFixture(root: string, files = ['**']) {
+function verifierFixture(root: string, files = ['**'], entry = 'fixture') {
   const write = (relative: string, data: string) => {
     const file = path.join(root, relative);
     mkdirSync(path.dirname(file), { recursive: true });
@@ -93,7 +93,6 @@ function verifierFixture(root: string, files = ['**']) {
     'bunfig.toml',
     'TESTING.md',
     'src/main.ts',
-    'bin/main.ts',
     'tooling/maintained-source-inventory.ts',
     'tooling/build-standalone.ts',
     'tooling/standalone-dependency-capture.ts',
@@ -109,6 +108,8 @@ function verifierFixture(root: string, files = ['**']) {
 
   for (const file of expectedJavascriptFiles) write('dist/src/' + file, 'fixture');
   write('dist/schemas/source.json', 'fixture');
+
+  write('bin/main.ts', entry);
 
   const inputs = standaloneBuildInputInventory(root).map((file) => {
     const bytes = readResource(root, file);
@@ -225,6 +226,11 @@ async function verifyManifestFields() {
         field,
       );
     }
+
+    write('src/omitted.ts', 'export {};');
+    const incomplete = verifierFixture(root, ['**', '!src/omitted.ts'], "import '../src/omitted.js';");
+    write('native/manifest.json', JSON.stringify({ ...manifest, inputs: incomplete.inputs }));
+    await assert.rejects(verifyStandalone({ root, folder }), /bin\/main\.ts requires src\/omitted\.js/);
 
     const excluded = verifierFixture(root, ['**', '!bin/instruction-sections.ts']);
     write('native/manifest.json', JSON.stringify({ ...manifest, inputs: excluded.inputs }));
