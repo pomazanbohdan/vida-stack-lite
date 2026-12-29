@@ -2373,7 +2373,11 @@ attempt, scope, acceptance and history. Only the exact original released
 resources can be reacquired after contention checks. The configured runtime
 joins the latest original-owner ticket to its single released claim and release
 operation by ticket identity and the full execution/implementation resource set.
-The release disposition and Source intent retain separate pointers. Unrelated
+The release disposition and Source intent retain separate pointers. For
+`configured-frontier-continuation`, `--owner-no-call-ref` identifies the
+`user_instruction_ref` in the current Source authorization and must match
+the approved execution reference. A release disposition alone cannot
+authorize the continuation. Unrelated
 later ledger revisions do not invalidate that release; current CAS still binds
 the apply. Reacquisition rejects overlapping owners or waiters. An active
 continuation rejects any overlapping active owner and earlier FIFO waiter;
