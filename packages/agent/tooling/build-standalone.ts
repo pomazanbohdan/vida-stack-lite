@@ -337,7 +337,8 @@ function verifyStandaloneSnapshot(input: StandaloneVerificationInput, expectedMa
     assert.ok(manifestBytes.equals(expectedManifest), 'Standalone publication manifest differs from build output');
   const manifest = standaloneManifest(manifestBytes);
   assert.equal(manifest.schema, 'VidaStandaloneBuild/v1');
-  assert.equal(manifest.version, buildPackageManifest(readResource(root, 'package.json')).version);
+  const packageBytes = readResource(root, 'package.json');
+  assert.equal(manifest.version, buildPackageManifest(packageBytes).version);
   assert.equal(manifest.pin, Bun.version);
   assert.equal(manifest.target, targetName());
   assert.deepEqual(
@@ -345,6 +346,7 @@ function verifyStandaloneSnapshot(input: StandaloneVerificationInput, expectedMa
     sourceInputs(root),
     'Standalone inputs changed; rebuild the current generated output',
   );
+  assertStandalonePackageInputs(packageBytes, manifest.inputs);
   assert.equal(manifest.asset.file, 'vida-agent-' + manifest.target + (process.platform === 'win32' ? '.exe' : ''));
   assertStandaloneInventory(folder, manifest.asset.file, 'Standalone output inventory differs');
   const bytes = readResource(folder, manifest.asset.file);

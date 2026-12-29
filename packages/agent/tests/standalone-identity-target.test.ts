@@ -68,7 +68,7 @@ test('standalone checks the captured dependency manifest against its pin and its
   }
 });
 
-function verifierFixture(root: string) {
+function verifierFixture(root: string, files = ['**']) {
   const write = (relative: string, data: string) => {
     const file = path.join(root, relative);
     mkdirSync(path.dirname(file), { recursive: true });
@@ -82,7 +82,7 @@ function verifierFixture(root: string) {
       packageManager: `bun@${Bun.version}`,
       engines: { bun: Bun.version },
       dependencies: {},
-      files: ['src/**', 'bin/**'],
+      files,
       bin: { agent: './bin/main.ts' },
     }),
   );
@@ -225,6 +225,13 @@ async function verifyManifestFields() {
         field,
       );
     }
+
+    const excluded = verifierFixture(root, ['**', '!bin/instruction-sections.ts']);
+    write('native/manifest.json', JSON.stringify({ ...manifest, inputs: excluded.inputs }));
+    await assert.rejects(
+      verifyStandalone({ root, folder }),
+      /missing from package files: bin\/instruction-sections\.ts/,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
