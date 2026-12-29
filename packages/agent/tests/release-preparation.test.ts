@@ -374,15 +374,19 @@ test('committed publication binds the recipe without touching the canonical mani
   assert.deepEqual(read(manifestPath), priorBytes);
   assert.deepEqual(read(pendingPath), bytes(successor));
   assert.deepEqual(read(committedSourcePathFor(successor.operation_id)), bytes(recipe));
-  assert.deepEqual(
-    read('.agent/work/agent-local-release/' + successor.operation_id + '/disposition.json'),
-    bytes(witness),
-  );
-  assert.deepEqual(readReleasePreparation(root, successor), { priorVersion: '0.1.2', disposition: witness });
+  const dispositionPath = `.agent/work/agent-local-release/${successor.operation_id}/disposition.json`;
+  assert.deepEqual(read(dispositionPath), bytes(witness));
+  const details = { priorVersion: '0.1.2', disposition: witness };
+  assert.deepEqual(readReleasePreparation(root, successor), details);
   assert.deepEqual(readCommittedReleaseRecipe(root, successor), recipe);
   assert.equal(read('tooling/agent/wip.ts').toString(), 'export const wip = 1;\n');
   assert.deepEqual(read(operationJournalPath(predecessor)), predecessorBytes);
   assert.equal(work.exists(intentPath), false);
+  const captured = read(receiptPath(successor));
+  const expected = { ...details, previousPending: predecessorBytes };
+  assert.deepEqual(readReleasePreparation(root, successor, true, captured), expected);
+  work.write(committedSourcePathFor(successor.operation_id), bytes({ ...recipe, commit: 'c'.repeat(40) }));
+  assert.throws(() => readReleasePreparation(root, successor, true, captured), /committed release recipe differs/);
 });
 
 test('unissued committed successor resumes only while the intent and superseded receipt are exact', async () => {

@@ -380,10 +380,17 @@ const baselineSchema = z.strictObject({
 
 type BaselineWitness = z.output<typeof baselineSchema>;
 
+function isPublishedBaseline(value: unknown): value is Pick<BaselineWitness, 'schema'> & {
+  superseded_preparation_digest?: unknown;
+  retired_native_pair?: unknown;
+} {
+  return isRecord(value) && value.schema === 'VidaPublishedVersionBaseline/v1';
+}
+
 function validateBaselineMetadata(value: unknown, source: PreparationSource, intent: PreparationIntent) {
   const { recipe, priorVersion } = source;
 
-  if (!isRecord(value) || value.schema !== 'VidaPublishedVersionBaseline/v1') {
+  if (!isPublishedBaseline(value)) {
     requireRelease(!recipe, 'committed release requires the published baseline witness');
 
     return;
@@ -458,7 +465,9 @@ function validateBaselineSuccessor(
   );
 }
 
-function validateIntent(value: unknown): PreparationIntent {
+type CheckedPreparation = { intent: PreparationIntent; source: PreparationSource; disposition: unknown };
+
+function validateIntent(value: unknown): CheckedPreparation {
   requireRelease(
     exactKeys(value, ['schema', 'prepared', 'targets']) && value.schema === 'VidaReleasePreparation/v1',
     'preparation intent shape differs',
@@ -492,16 +501,16 @@ function validateIntent(value: unknown): PreparationIntent {
   );
   const intent: PreparationIntent = { schema: 'VidaReleasePreparation/v1', prepared, targets };
 
-  if (targets.length === 4) {
-    const metadata = checked[1];
-    requireRelease(metadata, 'preparation metadata missing');
-    validateBaselineMetadata(metadata.afterJson, source, intent);
-  }
+  if (targets.length !== 4) return { intent, source, disposition: null };
+  const metadata = checked[1];
+  requireRelease(metadata, 'preparation metadata missing');
+  const disposition = metadata.afterJson;
+  validateBaselineMetadata(disposition, source, intent);
 
-  return intent;
+  return { intent, source, disposition };
 }
 
-function decodeIntent(bytes: Buffer): PreparationIntent {
+function decodeIntent(bytes: Buffer): CheckedPreparation {
   requireRelease(bytes.length <= byteLimit, 'preparation intent exceeds its byte bound');
   const parsed: unknown = JSON.parse(bytes.toString('utf8'));
 
@@ -512,7 +521,7 @@ function readIntent(root: string, file: string) {
   const relative = path.relative(root, file).split(path.sep).join('/');
   const bytes = readReleaseBytes(root, relative, byteLimit);
 
-  return { bytes, intent: decodeIntent(bytes) };
+  return { bytes, ...decodeIntent(bytes) };
 }
 
 function receiptPath(root: string, prepared: PreparationIdentity): string {
@@ -538,47 +547,29 @@ export function readReleasePreparation(
   includePreviousPending = false,
   capturedReceipt?: Buffer,
 ): { priorVersion: unknown; disposition: unknown; previousPending?: Buffer | null } | null {
-  let intent: PreparationIntent;
+  let checked: CheckedPreparation;
 
-  if (capturedReceipt) intent = decodeIntent(capturedReceipt);
+  if (capturedReceipt) checked = decodeIntent(capturedReceipt);
   else {
     const file = receiptPath(root, prepared);
 
     if (!existsSync(file)) return null;
-    intent = readIntent(root, file).intent;
+    checked = readIntent(root, file);
   }
 
-  requireRelease(
-    intent.prepared.operation_id === prepared.operation_id && intent.prepared.version === prepared.version,
-    'preparation receipt differs from pending release',
-  );
-  const dispositionTarget = readPreparationDisposition(root, intent);
+  const { intent, source, disposition } = checked;
+  readPreparationDisposition(root, prepared, intent);
   const priorTarget = intent.targets[0];
   requireRelease(priorTarget, 'preparation first target missing');
-  let priorVersion: unknown;
 
-  if (priorTarget.path === committedSourcePath(`.agent/work/agent-local-release/${intent.prepared.operation_id}`)) {
+  if (source.recipe) {
     requireRelease(
       readImage(root, priorTarget.path) === priorTarget.after,
       'committed release recipe differs; preserve UNKNOWN',
     );
-    priorVersion = parseCommittedSource(
-      JSON.parse(decodeImage(priorTarget.after).toString('utf8')),
-      intent.prepared,
-    ).priorVersion;
-  } else {
-    const priorBytes = priorTarget.before;
-    requireRelease(priorBytes !== null, 'preparation manifest beforeimage missing');
-    const priorManifest: unknown = JSON.parse(decodeImage(priorBytes).toString('utf8'));
-    requireRelease(isRecord(priorManifest), 'preparation manifest beforeimage invalid');
-    priorVersion = priorManifest.version;
   }
 
-  const disposition: unknown = dispositionTarget
-    ? JSON.parse(decodeImage(dispositionTarget.after).toString('utf8'))
-    : null;
-
-  const result = { priorVersion, disposition };
+  const result = { priorVersion: source.priorVersion, disposition };
 
   if (!includePreviousPending) return result;
   const pendingTarget = intent.targets.at(-1);
@@ -590,7 +581,16 @@ export function readReleasePreparation(
   };
 }
 
-function readPreparationDisposition(root: string, intent: PreparationIntent): PreparationTarget | null {
+function readPreparationDisposition(
+  root: string,
+  prepared: PreparationIdentity,
+  intent: PreparationIntent,
+): PreparationTarget | null {
+  requireRelease(
+    intent.prepared.operation_id === prepared.operation_id && intent.prepared.version === prepared.version,
+    'preparation receipt differs from pending release',
+  );
+
   if (intent.targets.length !== 4) return null;
   const target = intent.targets[1];
   requireRelease(target, 'preparation disposition target missing');
@@ -604,20 +604,15 @@ export function resumeReleasePreparation(root: string, successor?: PreparationSu
   const file = releasePath(root, intentPath, true);
 
   if (!existsSync(file)) return null;
-  const { bytes, intent } = readIntent(root, file);
+  const { bytes, intent, disposition } = readIntent(root, file);
 
   if (successor) {
     const witness = referencedRevision(intent, successor.predecessor, successor.commit);
     verifySupersededPreparation(root, intent, witness, successor.retirement);
-  } else if (intent.targets.length === 4) {
-    const metadata = intent.targets[1];
-    requireRelease(metadata, 'preparation metadata missing');
-    const witness: unknown = JSON.parse(decodeImage(metadata.after).toString('utf8'));
-
-    if (isRecord(witness) && witness.schema === 'VidaPublishedVersionBaseline/v1') {
-      if (isStringValue(witness.superseded_preparation_digest)) verifySupersededPreparation(root, intent, witness);
-      else verifyPublishedBaselineJournal(root, witness);
-    }
+  } else if (isPublishedBaseline(disposition)) {
+    if (isStringValue(disposition.superseded_preparation_digest))
+      verifySupersededPreparation(root, intent, disposition);
+    else verifyPublishedBaselineJournal(root, disposition);
   }
 
   return settleReleasePreparation(root, file, bytes, intent, successor !== undefined);
@@ -694,7 +689,7 @@ export function publishReleasePreparation(
         [pendingPath, prepared],
       ];
 
-  const intent = validateIntent({
+  const { intent } = validateIntent({
     schema: 'VidaReleasePreparation/v1',
     prepared,
     targets: values.map(([relative, after]) => preparationTarget(root, relative, after)),
@@ -729,7 +724,7 @@ export function publishCommittedReleasePreparation(
     [pendingPath, prepared],
   ];
 
-  const intent = validateIntent({
+  const { intent } = validateIntent({
     schema: 'VidaReleasePreparation/v1',
     prepared,
     targets: values.map(([relative, after]) => preparationTarget(root, relative, after)),
@@ -769,19 +764,14 @@ export function readCommittedReleaseRecipe(root: string, prepared: PreparationId
 }
 
 function committedPreparation(root: string, prepared: PreparationIdentity, intent: PreparationIntent) {
-  requireRelease(
-    intent.prepared.operation_id === prepared.operation_id && intent.prepared.version === prepared.version,
-    'preparation receipt differs from pending release',
-  );
-  const disposition = readPreparationDisposition(root, intent);
+  const disposition = readPreparationDisposition(root, prepared, intent);
   const witness: unknown = disposition ? JSON.parse(decodeImage(disposition.after).toString('utf8')) : null;
   const target = intent.targets[0];
   const recipePath = committedSourcePath(`.agent/work/agent-local-release/${prepared.operation_id}`);
 
   if (!target || target.path !== recipePath) {
     requireRelease(
-      !(isRecord(witness) && witness.schema === 'VidaPublishedVersionBaseline/v1') &&
-        readImage(root, recipePath) === null,
+      !isPublishedBaseline(witness) && readImage(root, recipePath) === null,
       'committed release preparation receipt differs; preserve UNKNOWN',
     );
 
