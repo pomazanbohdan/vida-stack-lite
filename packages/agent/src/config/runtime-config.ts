@@ -43,6 +43,7 @@ import {
 import {
   CONFIG_FILE,
   type AgentRoleProfile,
+  type WorkflowBinding,
   type WorkflowDefinition,
   type WorkItemSelection,
   type AgentRuntimeConfig,
@@ -662,50 +663,88 @@ export function resolveProviderWorkItemKind(
   return mapping.canonical_kind;
 }
 
-function wildcardMatch(values: readonly string[], value: string): boolean {
-  return [values.includes('*'), values.includes(value)].some(Boolean);
+function isSelectionText<Value>(value: Value): value is Value & string {
+  return isString(value) && Boolean(value.trim());
 }
 
-function validateWorkflowSelection(selection: WorkItemSelection): void {
-  assertCondition(isPlainRecord(selection), 'workflow selection must be a plain object');
-  const candidate = selection;
+function selectionList(input: readonly string[], index: number): readonly string[] {
+  const invalid = 'workflow selection list ' + index + ' is invalid';
+  assertCondition(isUnknownArray(input), invalid);
+  const length = input.length;
+  assertCondition(length <= 64, invalid);
+
+  const values = Array.from({ length }, (_, item) => {
+    assertCondition(Object.hasOwn(input, item), invalid);
+    const value = input[item];
+    assertCondition(isSelectionText(value), invalid);
+
+    return value;
+  });
+
+  assertCondition(new Set(values).size === length, 'workflow selection list ' + index + ' contains duplicates');
+
+  return values;
+}
+
+function validateWorkflowSelection(input: WorkItemSelection): WorkItemSelection {
+  assertCondition(isPlainRecord(input), 'workflow selection must be a plain object');
   const fields = ['team', 'kind', 'intent', 'project', 'risk_flags', 'labels'];
   assertCondition(
-    Object.keys(candidate).length === fields.length && fields.every((field) => Object.hasOwn(candidate, field)),
+    Object.keys(input).length === fields.length && fields.every((field) => Object.hasOwn(input, field)),
     'workflow selection fields are invalid',
   );
+  const invalidIdentity = 'workflow selection identity is invalid';
+  const { team } = input;
+  assertCondition(isSelectionText(team), invalidIdentity);
+  const { project } = input;
+  assertCondition(isSelectionText(project), invalidIdentity);
+  const { kind } = input;
   assertCondition(
-    ['team', 'project'].every((field) => isString(candidate[field]) && Boolean(candidate[field].trim())),
-    'workflow selection identity is invalid',
-  );
-  assertCondition(
-    isString(candidate.kind) && ['epic', 'feature', 'pbi', 'story', 'bug', 'task', 'research'].includes(candidate.kind),
+    ['epic', 'feature', 'pbi', 'story', 'bug', 'task', 'research'].includes(kind),
     'workflow selection work item kind is invalid',
   );
+  const { intent } = input;
   assertCondition(
-    isString(candidate.intent) &&
-      ['information_research', 'implementation_new', 'implementation_change', 'bug_fix', 'task_execution'].includes(
-        candidate.intent,
-      ),
+    ['information_research', 'implementation_new', 'implementation_change', 'bug_fix', 'task_execution'].includes(
+      intent,
+    ),
     'workflow selection intent is invalid',
   );
-  [candidate.risk_flags, candidate.labels].forEach((value, index) => {
-    assertCondition(isUnknownArray(value), 'workflow selection list ' + index + ' is invalid');
-    const values = value;
-    assertCondition(
-      values.length <= 64 &&
-        Array.from({ length: values.length }, (_, item) => item).every((item) => Object.hasOwn(values, item)),
-      'workflow selection list ' + index + ' is invalid',
-    );
-    assertCondition(
-      values.every((item) => isString(item) && Boolean(item.trim())),
-      'workflow selection list ' + index + ' is invalid',
-    );
-    assertCondition(
-      new Set(values).size === values.length,
-      'workflow selection list ' + index + ' contains duplicates',
-    );
-  });
+
+  return {
+    team,
+    project,
+    kind,
+    intent,
+    risk_flags: selectionList(input.risk_flags, 0),
+    labels: selectionList(input.labels, 1),
+  };
+}
+
+function matchesSelection(binding: WorkflowBinding, selection: WorkItemSelection): boolean {
+  return (
+    binding.team === selection.team &&
+    binding.work_item_kinds.includes(selection.kind) &&
+    binding.intents.includes(selection.intent) &&
+    (binding.projects.includes('*') || binding.projects.includes(selection.project)) &&
+    (binding.risks.includes('*') || selection.risk_flags.some((risk) => binding.risks.includes(risk))) &&
+    binding.labels.every((label) => selection.labels.includes(label))
+  );
+}
+
+function matchingBinding(
+  bindings: readonly WorkflowBinding[],
+  selection: WorkItemSelection,
+): WorkflowBinding | undefined {
+  let best: WorkflowBinding | undefined;
+
+  for (const binding of bindings) {
+    if (best !== undefined && binding.priority >= best.priority) continue;
+
+    if (matchesSelection(binding, selection)) best = binding;
+  }
+
+  return best;
 }
 
 export function requireConfiguredOperation(
@@ -738,38 +777,24 @@ export function selectWorkflow(
     operation.profile === config.orchestration.mastra.default_profile,
     'configured operation profile is unavailable: selectWorkflow',
   );
-  validateWorkflowSelection(selection);
-  const team = config.teams[selection.team];
+  const validated = validateWorkflowSelection(selection);
+  const team = config.teams[validated.team];
 
-  if (team === undefined || !team.enabled) throw new RuntimeConfigError('workflow selection team is unavailable');
+  assertCondition(team?.enabled === true, 'workflow selection team is unavailable');
   assertCondition(
-    team.allowed_projects.includes(selection.project),
+    team.allowed_projects.includes(validated.project),
     'workflow selection project is not allowed for the team',
   );
   assertCondition(
-    team.allowed_work_item_kinds.includes(selection.kind),
+    team.allowed_work_item_kinds.includes(validated.kind),
     'workflow selection work item kind is not allowed for the team',
   );
 
-  const matches = [...config.workflow_bindings]
-    .sort((left, right) => left.priority - right.priority)
-    .filter((binding) => binding.team === selection.team)
-    .filter((binding) => binding.work_item_kinds.includes(selection.kind))
-    .filter((binding) => binding.intents.includes(selection.intent))
-    .filter((binding) => wildcardMatch(binding.projects, selection.project))
-    .filter((binding) =>
-      [wildcardMatch(binding.risks, '*'), selection.risk_flags.some((risk) => binding.risks.includes(risk))].some(
-        Boolean,
-      ),
-    )
-    .filter((binding) => binding.labels.every((label) => selection.labels.includes(label)));
-
-  const binding = matches[0];
-
-  if (binding === undefined) throw new RuntimeConfigError('no configured workflow binding matches the work item');
+  const binding = matchingBinding(config.workflow_bindings, validated);
+  assertCondition(binding !== undefined, 'no configured workflow binding matches the work item');
   const workflow = config.workflows[binding.workflow];
 
-  if (workflow === undefined) throw new RuntimeConfigError('selected workflow is not registered');
+  assertCondition(workflow !== undefined, 'selected workflow is not registered');
 
   return Object.freeze({
     binding_id: binding.id,

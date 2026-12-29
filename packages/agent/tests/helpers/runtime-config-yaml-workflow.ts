@@ -32,7 +32,7 @@ import {
 } from './runtime-config-yaml-fixtures.ts';
 
 export const workflowCases = {
-  async 'workflow selection sorts matching bindings by configured priority'() {
+  async 'workflow selection chooses the lowest matching priority'() {
     const config = expectReturned(() => loadRuntimeConfig(repositoryRoot));
     const document = mutableClone(parseRuntimeConfigYaml(authorityText));
     setFixtureField(document, 'workflow_bindings', [
@@ -78,6 +78,15 @@ export const workflowCases = {
     expect(() => selectWorkflowSource(sourceConfig, invalidSelection)).toThrow(
       'workflow selection work item kind is invalid',
     );
+    expect(() =>
+      selectWorkflowSource(sourceConfig, {
+        ...selection,
+        team: '',
+        get project(): never {
+          throw new Error('project read before team validation');
+        },
+      }),
+    ).toThrow('workflow selection identity is invalid');
     let missingTeamFailure: unknown;
 
     try {
@@ -101,7 +110,9 @@ export const workflowCases = {
     );
 
     setFixtureField(document, 'workflow_bindings', [
-      ...document.workflow_bindings,
+      ...document.workflow_bindings.map((binding) =>
+        binding === bugBinding ? { ...binding, priority: Number.MAX_SAFE_INTEGER } : binding,
+      ),
       {
         ...mutableClone(bugBinding),
         id: 'security-bug',
@@ -130,6 +141,18 @@ export const workflowCases = {
     expect(selectWorkflowSource(current, { ...selection, risk_flags: ['security'] }).binding_id).toBe('security-bug');
     expect(selectWorkflowSource(current, { ...selection, labels: ['urgent'] }).binding_id).toBe('bug-default');
     expect(selectWorkflowSource(current, { ...selection, labels: ['urgent', 'high'] }).binding_id).toBe('labeled-bug');
+    let reads = 0;
+
+    const changing = {
+      ...selection,
+      get risk_flags() {
+        return ++reads === 1 ? ['security'] : [];
+      },
+      labels: ['urgent', 'high'],
+    };
+
+    expect(selectWorkflowSource(current, changing).binding_id).toBe('security-bug');
+    expect(reads).toBe(1);
   },
 
   'configures role-specific instructions and conditional research contours'() {
