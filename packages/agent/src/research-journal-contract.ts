@@ -1216,7 +1216,7 @@ export function safeSegment(value: CanonicalJsonValue, name: string): string {
     result === '..' ||
     result.startsWith('..') ||
     /[. ]$/.test(result) ||
-    /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9В№ВІВі]|lpt[1-9В№ВІВі])(?:\..*)?$/i.test(result);
+    /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\..*)?$/i.test(result);
 
   if (unsafe) fail(name + ' unsafe', 'GAP-RESEARCH-DECISION-PATH-001');
 

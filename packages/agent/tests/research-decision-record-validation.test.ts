@@ -4,6 +4,14 @@ import { describe, expect, test } from 'bun:test';
 import { canonicalJson, canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
 import type { CanonicalJsonValue, CanonicalJsonObject } from '../src/contracts/canonical-json-core.ts';
 import { resolveInstructionActivation, validateDecisionRecord } from '../src/research-decision.ts';
+import { safeSegment } from '../src/research-journal-contract.ts';
+
+test('research paths reject superscript Windows devices but allow non-device Unicode names', () => {
+  for (const name of ['COM\u00b9', 'lpt\u00b2.txt', 'Com\u00b3.json'])
+    expect(() => safeSegment(name, 'id')).toThrow('id unsafe');
+
+  expect(safeSegment('COM\u0412', 'id')).toBe('COM\u0412');
+});
 
 const evidence = { kind: 'Decision', id: 'evidence-1', digest: 'a'.repeat(64), pointer: 'docs/evidence.md' };
 const authority = { kind: 'agent', actor: 'agent:planner', pointer: 'docs/authority.md', proof: 'recorded' };
