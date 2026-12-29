@@ -202,12 +202,17 @@ export async function abortRetry(fixtureRoot: string) {
   const originalRecordApproval = candidate.runtime.recordApproval.bind(candidate.runtime);
   const applicationError = new Error('injected workflow approval application failure');
   let applicationCalls = 0;
+  let firstFence: unknown;
   candidate.runtime.recordApproval = async (...args) => {
     applicationCalls += 1;
 
-    if (applicationCalls === 1) throw applicationError;
-
-    return originalRecordApproval(...args);
+    if (applicationCalls > 1) return originalRecordApproval(...args);
+    const { record } = emittedWorkflowMarker(storeRoot, binding);
+    expect(record.status).toBe('reserved');
+    expect(record).not.toHaveProperty('terminal_at');
+    expect(record.fencing_token).toEqual(expect.any(String));
+    firstFence = record.fencing_token;
+    throw applicationError;
   };
 
   try {
@@ -218,6 +223,8 @@ export async function abortRetry(fixtureRoot: string) {
 
   const aborted = emittedWorkflowMarker(storeRoot, binding);
   expect(aborted.record.status).toBe('aborted');
+  expect(aborted.record.fencing_token).toBe(firstFence);
+  expect(aborted.record.terminal_at).toEqual(expect.any(String));
   expect(applicationCalls).toBe(1);
 
   await candidate.approve(approval);
@@ -232,6 +239,8 @@ export async function abortRetry(fixtureRoot: string) {
     ).rejects.toThrow(/replay/),
   );
   expect(replayApplyCalls).toBe(0);
+
+  return { firstFence, applied: applied.record };
 }
 
 export async function defaults(fixtureRoot: string) {

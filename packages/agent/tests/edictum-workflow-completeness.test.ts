@@ -1,4 +1,4 @@
-import { afterAll, describe, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { nativeNoFollowAvailable } from '../src/config/host-capability.js';
 import { repositoryRoot, withProject } from './helpers/edictum-workflow-completeness-fixture.ts';
@@ -61,7 +61,13 @@ describe('configured Edictum workflow completeness', () => {
     );
   test.skipIf(!nativeNoFollowAvailable)(
     'file workflow aborts a failed application, retries the same binding, then denies replay',
-    () => files.temporary('', files.abortRetry),
+    () =>
+      files.temporary('', async (root) => {
+        const { firstFence, applied } = await files.abortRetry(root);
+        expect(applied.fencing_token).toEqual(expect.any(String));
+        expect(applied.fencing_token).not.toBe(firstFence);
+        expect(applied.terminal_at).toEqual(expect.any(String));
+      }),
   );
   test.skipIf(!nativeNoFollowAvailable)(
     'file workflow denies malformed persisted marker reads without changing their bytes',

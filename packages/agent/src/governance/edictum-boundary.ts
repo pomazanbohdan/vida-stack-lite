@@ -970,7 +970,7 @@ function workflowApprovalRecord(
   fencingToken: string,
   status: WorkflowApprovalConsumptionRecord['status'],
 ): WorkflowApprovalConsumptionRecord {
-  const record: WorkflowApprovalConsumptionRecord = {
+  return {
     schema: 'EdictumWorkflowApprovalConsumption/v1',
     store_id: storeId,
     store_generation: storeGeneration,
@@ -981,14 +981,6 @@ function workflowApprovalRecord(
     approval_expires_at: null,
     attempt_id: null,
   };
-
-  if (status === 'reserved') return Object.freeze(record);
-
-  return Object.freeze({ ...record, terminal_at: new Date().toISOString() });
-}
-
-interface PendingWorkflowApprovalConsumption {
-  value: WorkflowApprovalConsumptionRecord | undefined;
 }
 
 async function consumeWorkflowLocked(
@@ -1004,14 +996,15 @@ async function consumeWorkflowLocked(
 ): Promise<void> {
   assertIdentity();
   const current = readWorkflowApprovalMarker(access, marker);
-  const reserved: PendingWorkflowApprovalConsumption = { value: undefined };
 
-  const reserve = (value: WorkflowApprovalConsumptionRecord): void => {
-    reserved.value = value;
+  const reserve = (): WorkflowApprovalConsumptionRecord => {
+    const value = Object.freeze(workflowApprovalRecord(binding, storeId, generation, randomUUID(), 'reserved'));
     setReserved(value);
+
+    return value;
   };
 
-  await deferPick(
+  const reserved = await deferPick(
     Boolean(current),
     async () => {
       requireCondition(
@@ -1028,25 +1021,34 @@ async function consumeWorkflowLocked(
         all(current!.record.status !== 'reserved', current!.record.status !== 'applied'),
         'Edictum workflow approval receipt replay',
       );
-      const next = workflowApprovalRecord(binding, storeId, generation, randomUUID(), 'reserved');
-      reserve(next);
+      const next = reserve();
       await access.replaceAtomicAsync(
         marker,
         markerHash(current!.raw),
         JSON.stringify(next),
         'Edictum workflow approval consumption reservation',
       );
+
+      return next;
     },
     async () => {
-      const next = workflowApprovalRecord(binding, storeId, generation, randomUUID(), 'reserved');
-      reserve(next);
+      const next = reserve();
       await access.writeExclusiveAsync(
         marker,
         JSON.stringify(next),
         'Edictum workflow approval consumption reservation',
       );
+
+      return next;
     },
   );
+
+  const terminal = (status: Exclude<WorkflowApprovalConsumptionRecord['status'], 'reserved'>) =>
+    Object.freeze({
+      ...workflowApprovalRecord(binding, storeId, generation, reserved.fencing_token, status),
+      terminal_at: new Date().toISOString(),
+    });
+
   await ResultAsync.fromPromise(apply(), (error) => error).match(
     () => undefined,
     async (error) => {
@@ -1055,12 +1057,12 @@ async function consumeWorkflowLocked(
       requireCondition(
         all(
           Boolean(abortedCurrent),
-          abortedCurrent?.record.fencing_token === reserved.value!.fencing_token,
+          abortedCurrent?.record.fencing_token === reserved.fencing_token,
           abortedCurrent?.record.status === 'reserved',
         ),
         'Edictum workflow approval consumption fencing conflict',
       );
-      const aborted = workflowApprovalRecord(binding, storeId, generation, reserved.value!.fencing_token, 'aborted');
+      const aborted = terminal('aborted');
       await access.replaceAtomicAsync(
         marker,
         markerHash(abortedCurrent!.raw),
@@ -1075,12 +1077,12 @@ async function consumeWorkflowLocked(
   requireCondition(
     all(
       Boolean(appliedCurrent),
-      appliedCurrent?.record.fencing_token === reserved.value!.fencing_token,
+      appliedCurrent?.record.fencing_token === reserved.fencing_token,
       appliedCurrent?.record.status === 'reserved',
     ),
     'Edictum workflow approval consumption fencing conflict',
   );
-  const applied = workflowApprovalRecord(binding, storeId, generation, reserved.value!.fencing_token, 'applied');
+  const applied = terminal('applied');
 
   try {
     beforeCommit();
@@ -1091,13 +1093,7 @@ async function consumeWorkflowLocked(
       'Edictum workflow approval consumption commit',
     );
   } catch {
-    const unknown = workflowApprovalRecord(
-      binding,
-      storeId,
-      generation,
-      reserved.value!.fencing_token,
-      'commit_unknown',
-    );
+    const unknown = terminal('commit_unknown');
 
     let recorded = false;
 
