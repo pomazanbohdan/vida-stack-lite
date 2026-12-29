@@ -14,6 +14,35 @@ import {
   readFence,
 } from './consumer-clean-initialization-support.ts';
 
+function assertInventoryRefusal(root: string, inspect: () => void) {
+  const original = safeRepositoryAccess.requireSafeRepositoryAccess;
+  let observations = 0;
+
+  const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((target) => {
+    const access = original(target);
+    const identify = access.observeReadOnlyFileIdentity ?? access.observeFileIdentity;
+
+    if (target !== root || !identify) return access;
+
+    return {
+      ...access,
+      observeReadOnlyFileIdentity(file, label) {
+        if (label === 'clean initialization input' && ++observations === 2)
+          throw new Error('inventory identity refused after capture');
+
+        return identify(file, label);
+      },
+    };
+  });
+
+  try {
+    expect(inspect).toThrow('inventory identity refused after capture');
+    expect(observations).toBe(2);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 export async function reviewedPublicationBindsApproval() {
   const startedAt = performance.now();
   const budgetMs = CLEAN_INIT_CASE_TIMEOUT_MS;
@@ -173,6 +202,8 @@ export async function reviewedPublicationBindsApproval() {
     ).toBeNull();
 
     for (const [relative, bytes] of before) expect(readFileSync(path.join(fixture.root, relative))).toEqual(bytes);
+    assertInventoryRefusal(fixture.root, () => owner.inspectConsumerCleanInitialization(fixture.root));
+    expect(readFileSync(pendingFile)).toEqual(pending);
     expect(owner.inspectConsumerCleanInitialization(fixture.root).status).toBe('planned');
     expect(published.status).toBe('planned');
 

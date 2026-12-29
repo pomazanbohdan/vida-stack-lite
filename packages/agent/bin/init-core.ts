@@ -1111,6 +1111,15 @@ function preparePendingInitialization(
   return { pendingBytes, intent, rawSchema, rendered, existing, existingReceipt: null };
 }
 
+function readInstalledConfiguration(access: SafeRepositoryAccess, projectRoot: string) {
+  const configPath = requireEntry(outputs, 2, 'Runtime configuration output')[1];
+
+  return requireRuntimeModule(runtimeConfig).validateRuntimeConfigRepairTargetBytes(
+    access.readBytes(configPath, 'newly initialized runtime configuration'),
+    projectRoot,
+  );
+}
+
 async function resumePendingInitialization(
   access: SafeRepositoryAccess,
   projectRoot: string,
@@ -1175,12 +1184,7 @@ async function resumePendingInitialization(
     existing.push({ output: entry.output, output_sha256: entry.output_sha256 });
   }
 
-  const configPath = requireEntry(outputs, 2, 'Runtime configuration output')[1];
-
-  const installed = requireRuntimeModule(runtimeConfig).validateRuntimeConfigRepairTargetBytes(
-    access.readBytes(configPath, 'newly initialized runtime configuration'),
-    projectRoot,
-  );
+  const installed = readInstalledConfiguration(access, projectRoot);
 
   const evidence = existingOutputEvidence(access, packageAccess);
 
@@ -1352,6 +1356,28 @@ function reportCleanInitializationPhase(phase: string, startedAt: number, detail
     );
 }
 
+function verifyReceiptPublication(
+  access: SafeRepositoryAccess,
+  projectRoot: string,
+  receipt: RuntimeInitializationReceipt,
+  intent: string,
+  startedAt: number,
+  assertActive: () => void,
+): Buffer {
+  const installed = readInstalledConfiguration(access, projectRoot);
+
+  if (requireRuntimeModule(runtimeConfig).runtimeConfigDigest(installed) !== receipt.config_digest)
+    throw new Error('Project configuration changed during initialization');
+  reportCleanInitializationPhase('publish-config-readback', startedAt);
+  assertActive();
+  const pendingBytes = Buffer.from(intent);
+
+  if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(pendingBytes))
+    throw new Error('Pending initialization intent changed before receipt publication');
+
+  return pendingBytes;
+}
+
 /** @param {SafeRepositoryAccess} access @param {string} projectRoot @param {readonly RenderedTemplate[]} rendered @param {RuntimeInitializationReceipt} receipt */
 async function publishInitialization(
   access: SafeRepositoryAccess,
@@ -1396,21 +1422,7 @@ async function publishInitialization(
     output_bytes: rendered.reduce((total, entry) => total + Buffer.byteLength(entry.content, 'utf8'), 0),
   });
   assertActive();
-  const configPath = requireEntry(outputs, 2, 'Runtime configuration output')[1];
-
-  const installed = requireRuntimeModule(runtimeConfig).validateRuntimeConfigRepairTargetBytes(
-    access.readBytes(configPath, 'newly initialized runtime configuration'),
-    projectRoot,
-  );
-
-  if (requireRuntimeModule(runtimeConfig).runtimeConfigDigest(installed) !== receipt.config_digest)
-    throw new Error('Project configuration changed during initialization');
-  reportCleanInitializationPhase('publish-config-readback', startedAt);
-  assertActive();
-  const pendingBytes = Buffer.from(intent);
-
-  if (!access.readBytes(pendingReceiptPath, 'pending initialization intent').equals(pendingBytes))
-    throw new Error('Pending initialization intent changed before receipt publication');
+  const pendingBytes = verifyReceiptPublication(access, projectRoot, receipt, intent, startedAt, assertActive);
   assertActive();
   await creator.writeExclusive(initializationReceiptPath(), intent, 'initialization receipt');
   reportCleanInitializationPhase('publish-terminal-receipt', startedAt);

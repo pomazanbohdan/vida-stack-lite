@@ -184,6 +184,7 @@ test('explicit recovery recreates missing generated outputs and the documentatio
     const originalSidecar = await readFile(sidecarPath);
     const originalConfig = await readFile(configPath);
     const originalPolicy = await readFile(policyPath);
+    const originalReceipt = await readInitializationReceipt(receiptPath);
     const archivePath = path.join(archiveDirectory, archiveName);
     const archivedIntent = await readFile(archivePath);
 
@@ -231,6 +232,8 @@ test('explicit recovery recreates missing generated outputs and the documentatio
     expect(await readFile(configPath)).toEqual(originalConfig);
     expect(await readFile(policyPath)).toEqual(originalPolicy);
     expect(await readInitializationReceipt(receiptPath)).toMatchObject({
+      config_digest: originalReceipt.config_digest,
+      integrations_digest: originalReceipt.integrations_digest,
       provenance: 'generated',
       workspace_binding_status: 'pending',
     });

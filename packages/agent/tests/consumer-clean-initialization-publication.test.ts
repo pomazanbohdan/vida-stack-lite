@@ -192,6 +192,7 @@ test(
       }
 
       const plan = owner.planConsumerCleanInitialization(fixture.request);
+      const configBefore = readFileSync(fixture.configPath);
       await Promise.resolve(
         expect(
           owner.publishReviewedConsumerCleanInitialization({
@@ -211,6 +212,8 @@ test(
         ),
       );
       expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
+      expect(existsSync(path.join(fixture.root, plan.operation.archive_root))).toBe(false);
+      expect(readFileSync(fixture.configPath)).toEqual(configBefore);
       assertCleanInitCaseWithinBudget(startedAt, 'held Host fence publication refusal');
       passed = true;
     } finally {

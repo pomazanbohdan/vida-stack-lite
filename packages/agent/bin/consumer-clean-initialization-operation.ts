@@ -197,10 +197,13 @@ function unchangedFile(before: BigIntStats, after: BigIntStats, bytes: Buffer, e
   );
 }
 
-function fileReader(access: ReturnType<typeof requireSafeRepositoryAccess>, input: boolean) {
-  const identify = input
-    ? access.observeFileIdentity
-    : (access.observeReadOnlyFileIdentity ?? access.observeFileIdentity);
+type ObservationPurpose = 'inventory' | 'archive-source' | 'archive-target';
+
+function fileReader(access: ReturnType<typeof requireSafeRepositoryAccess>, purpose: ObservationPurpose) {
+  const identify =
+    purpose === 'archive-source'
+      ? access.observeFileIdentity
+      : (access.observeReadOnlyFileIdentity ?? access.observeFileIdentity);
 
   const capture = access.readVerifiedCaptureBytes;
   requireOperation(identify !== undefined && capture !== undefined, 'native file observation is unavailable');
@@ -208,14 +211,18 @@ function fileReader(access: ReturnType<typeof requireSafeRepositoryAccess>, inpu
   return { identify, capture };
 }
 
-function verifyFile(root: string, expected: ObservedFile, at?: string): Buffer {
+function verifyFile(
+  root: string,
+  expected: ObservedFile,
+  purpose: ObservationPurpose,
+  relative = expected.path,
+): Buffer {
   const access = requireSafeRepositoryAccess(root);
-  const input = at === undefined;
-  const relative = at ?? expected.path;
+  const input = purpose !== 'archive-target';
   const description = input ? 'clean initialization input' : 'clean initialization file';
   const parentLabel = description + ' parent';
 
-  const { identify, capture } = fileReader(access, input);
+  const { identify, capture } = fileReader(access, purpose);
   const parent = path.posix.dirname(relative);
 
   const parentIdentity = access.directoryIdentity(parent, parentLabel);
@@ -238,12 +245,12 @@ function verifyFile(root: string, expected: ObservedFile, at?: string): Buffer {
   return bytes;
 }
 
-function assertFileObservation(root: string, entry: ObservedFile): void {
-  verifyFile(root, entry);
+function assertArchiveSource(root: string, entry: ObservedFile): void {
+  verifyFile(root, entry, 'archive-source');
 }
 
 function assertFileObservationAt(root: string, relative: string, expected: ObservedFile): Buffer {
-  return verifyFile(root, expected, relative);
+  return verifyFile(root, expected, 'archive-target', relative);
 }
 
 function assertPublishableHostDatabase(
@@ -393,7 +400,7 @@ function assertCurrentOperation(
   );
 
   if (operation.phase === 'intent' && operation.prepared === null && operation.initialization === 'not-started') {
-    for (const entry of [...operation.inventory, ...operation.preserved]) assertFileObservation(root, entry);
+    for (const entry of [...operation.inventory, ...operation.preserved]) verifyFile(root, entry, 'inventory');
   }
 
   return { config, mappings };
@@ -1011,7 +1018,7 @@ function exactMoveObservation(
   if (source) {
     const inventory = operation.inventory.find((item) => item.path === move.source);
     requireOperation(inventory !== undefined, 'archive source inventory is missing');
-    assertFileObservation(root, inventory);
+    assertArchiveSource(root, inventory);
   }
 
   if (target) {
@@ -1080,7 +1087,7 @@ async function archiveFile(
   );
   const sourceParent = path.posix.dirname(move.source);
   const sourceParentBefore = access.directoryIdentity(sourceParent, 'clean initialization source parent');
-  assertFileObservation(root, inventory);
+  assertArchiveSource(root, inventory);
   reportCleanInitializationPhase(`archive-source-capture-${move.source}`, startedAt);
 
   if (move.state === 'not-started') {
@@ -1089,7 +1096,7 @@ async function archiveFile(
   }
 
   assertDirectoryIdentity(root, targetParent, container.identity);
-  assertFileObservation(root, inventory);
+  assertArchiveSource(root, inventory);
   await access.moveNoReplaceAsync(move.source, move.target, inventory.sha256, 'clean initialization file archive');
   reportCleanInitializationPhase(`archive-native-move-${move.source}`, startedAt);
   requireOperation(
