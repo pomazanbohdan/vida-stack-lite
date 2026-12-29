@@ -37,8 +37,8 @@ parent budget includes setup and the existing 250 ms cleanup reserve.
 on both platforms. Its fault injection verifies that an unavailable identity,
 a read-only refusal or a changed file or root stops capture without writes.
 
-The exact case `sealed native pair stage-observe binds the committed Source
-and ignores working-tree WIP` in `tests/release-retarget-state.test.ts` has a
+The case `sealed native pair receives a verified Linux SDK before retarget and replays`
+in `tests/release-retarget-state.test.ts` has a
 30,000 ms isolated integration ceiling. It covers a provider-response drift
 refusal, complete dual-target archive staging and retarget, and terminal
 readback through both release CLI commands. It includes real local archive
