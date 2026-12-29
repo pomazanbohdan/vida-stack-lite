@@ -44,6 +44,32 @@ const identityGuard = 'if (!packageStillAttested || !binding) return false;';
 const matchCall = 'matchesAttestedNativeBinding(binding, packageStillAttested)';
 
 export const nativeDenials: readonly [string, string, string, number][] = [
+  ['missing package validation', 'checkedFsSafePackageRoot(root, readFsSafePackageFile(root))', 'root', 1],
+  [
+    'missing deferred package validation',
+    'checkedFsSafePackageRoot(root, await readFsSafePackageFileAsync(root))',
+    'root',
+    1,
+  ],
+  [
+    'missing native validation',
+    'checkedFsSafeNativePackageRoot(nativeRoot, name, entry, readFsSafePackageFile(nativeRoot))',
+    'nativeRoot',
+    1,
+  ],
+  [
+    'missing deferred native validation',
+    'checkedFsSafeNativePackageRoot(nativeRoot, name, entry, await readFsSafePackageFileAsync(nativeRoot))',
+    'nativeRoot',
+    1,
+  ],
+  [
+    'wrong native identity',
+    'checkedFsSafeNativePackageRoot(nativeRoot, name, entry,',
+    'checkedFsSafeNativePackageRoot(nativeRoot, entry, name,',
+    2,
+  ],
+  ['changed metadata decoder', 'return JSON.parse(text);', 'return {};', 1],
   ['capped Windows ancestor walk', 'visit(directory);', 'visit(directory); return;', 1],
   ['truncated ancestor walk', 'if (parent === directory) return;', 'if (path.dirname(parent) === parent) return;', 1],
   ['missing overflow probe', 'this.#limit - this.#total + 1', 'this.#limit - this.#total', 1],
@@ -86,9 +112,34 @@ export const nativeDenials: readonly [string, string, string, number][] = [
   ],
   ['native resolve argument', resolver, 'packageRequire.resolve(foreignName)', 2],
   ['native directory', 'const nativeRoot = path.dirname(entry);', 'const nativeRoot = foreignRoot;', 2],
-  ['missing version check', 'metadata.version !== fsSafeVersion', 'false', 4],
-  ['missing native main check', "metadata.main !== 'fs-safe-native.node'", 'false', 2],
-  ['missing exact entry check', "entry !== path.join(nativeRoot, 'fs-safe-native.node')", 'false', 2],
+  ['wrong package bytes', 'readFsSafePackageFile(root)', 'readFsSafePackageFile(otherRoot)', 1],
+  ['wrong native bytes', 'readFsSafePackageFile(nativeRoot)', 'readFsSafePackageFile(root)', 1],
+  [
+    'wrong deferred package bytes',
+    'await readFsSafePackageFileAsync(root)',
+    'await readFsSafePackageFileAsync(otherRoot)',
+    1,
+  ],
+  [
+    'wrong deferred native bytes',
+    'await readFsSafePackageFileAsync(nativeRoot)',
+    'await readFsSafePackageFileAsync(root)',
+    1,
+  ],
+  [
+    'missing package version check',
+    "metadata.name !== '@openclaw/fs-safe', metadata.version !== fsSafeVersion",
+    "metadata.name !== '@openclaw/fs-safe', false",
+    1,
+  ],
+  [
+    'missing native version check',
+    'metadata.name !== name, metadata.version !== fsSafeVersion',
+    'metadata.name !== name, false',
+    1,
+  ],
+  ['missing native main check', "metadata.main !== 'fs-safe-native.node'", 'false', 1],
+  ['missing exact entry check', "entry !== path.join(nativeRoot, 'fs-safe-native.node')", 'false', 1],
   [
     'foreign native binary',
     "moduleRequire(path.join(nativeRoot, 'fs-safe-native.node'))",
@@ -228,6 +279,8 @@ const protectedSuffixes = [
 ] as const;
 
 export const nativeAdditions = [
+  ['sealed native admission rejects reassigned package validation', 'checkedFsSafePackageRoot = otherValidator;'],
+  ['sealed native admission rejects shadowed native validation', 'function shadow(checkedFsSafeNativePackageRoot) {}'],
   ['sealed native admission rejects an external bounded reader reference', 'void BoundedRead;\n'],
   ['sealed native admission refuses an external qualification-state reference', 'void qualifiedWindowsBinding;\n'],
   ...[

@@ -214,7 +214,7 @@ function readFsSafePackageFile(root: string): Buffer {
   }
 }
 
-/** Shared fs-safe package metadata decoder: one JSON.parse site for the sync and async identity surfaces; identity checks stay at each caller. */
+/** Shared fs-safe package metadata decoder: one JSON.parse site for both package identity checks. */
 // oxlint-disable-next-line anti-slop/no-unknown-returns -- thin JSON.parse boundary: every caller immediately applies isRecordValue plus its own identity checks and fails closed.
 function decodePackageMetadata(text: string): unknown {
   return JSON.parse(text);
@@ -224,7 +224,11 @@ function resolveFsSafePackageRoot(): string {
   const entry = realpathSync(moduleRequire.resolve('@openclaw/fs-safe'));
   const root = path.resolve(path.dirname(entry), '..');
 
-  const metadataValue: unknown = decodePackageMetadata(readFsSafePackageFile(root).toString('utf8'));
+  return checkedFsSafePackageRoot(root, readFsSafePackageFile(root));
+}
+
+function checkedFsSafePackageRoot(root: string, file: Buffer): string {
+  const metadataValue: unknown = decodePackageMetadata(file.toString('utf8'));
 
   if (!isRecordValue(metadataValue)) fail('fs-safe package identity is invalid');
   const metadata = metadataValue;
@@ -269,7 +273,11 @@ function resolveFsSafeNativePackageRoot(root: string, nativeTarget: string): str
   const entry = realpathSync(packageRequire.resolve(name));
   const nativeRoot = path.dirname(entry);
 
-  const metadataValue: unknown = decodePackageMetadata(readFsSafePackageFile(nativeRoot).toString('utf8'));
+  return checkedFsSafeNativePackageRoot(nativeRoot, name, entry, readFsSafePackageFile(nativeRoot));
+}
+
+function checkedFsSafeNativePackageRoot(nativeRoot: string, name: string, entry: string, file: Buffer): string {
+  const metadataValue: unknown = decodePackageMetadata(file.toString('utf8'));
 
   if (!isRecordValue(metadataValue)) fail('fs-safe native package identity is invalid');
   const metadata = metadataValue;
@@ -589,17 +597,7 @@ async function resolveFsSafePackageRootAsync(): Promise<string> {
   const entry = realpathSync(moduleRequire.resolve('@openclaw/fs-safe'));
   const root = path.resolve(path.dirname(entry), '..');
 
-  const metadataValue: unknown = decodePackageMetadata((await readFsSafePackageFileAsync(root)).toString('utf8'));
-
-  if (!isRecordValue(metadataValue)) fail('fs-safe package identity is invalid');
-  const metadata = metadataValue;
-
-  reject(
-    any(metadata.name !== '@openclaw/fs-safe', metadata.version !== fsSafeVersion),
-    'fs-safe package identity is invalid',
-  );
-
-  return root;
+  return checkedFsSafePackageRoot(root, await readFsSafePackageFileAsync(root));
 }
 
 async function resolveFsSafeNativePackageRootAsync(root: string, nativeTarget: string): Promise<string> {
@@ -608,18 +606,7 @@ async function resolveFsSafeNativePackageRootAsync(root: string, nativeTarget: s
   const entry = realpathSync(packageRequire.resolve(name));
   const nativeRoot = path.dirname(entry);
 
-  const metadataValue: unknown = decodePackageMetadata((await readFsSafePackageFileAsync(nativeRoot)).toString('utf8'));
-
-  if (!isRecordValue(metadataValue)) fail('fs-safe native package identity is invalid');
-  const metadata = metadataValue;
-
-  reject(
-    any(metadata.name !== name, metadata.version !== fsSafeVersion, metadata.main !== 'fs-safe-native.node'),
-    'fs-safe native package identity is invalid',
-  );
-  reject(entry !== path.join(nativeRoot, 'fs-safe-native.node'), 'fs-safe native entry is invalid');
-
-  return nativeRoot;
+  return checkedFsSafeNativePackageRoot(nativeRoot, name, entry, await readFsSafePackageFileAsync(nativeRoot));
 }
 
 // Each unbound traversal owns its read buffer. Only package metadata needs the full bytes.

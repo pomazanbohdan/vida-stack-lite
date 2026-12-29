@@ -123,10 +123,15 @@ function declarationInitializer(statement: Node | undefined): Node | null {
   return statement.declarations[0]?.init ?? null;
 }
 
-function functionMatches(fn: FunctionDeclaration | undefined, params: string[], body: Pattern[]): boolean {
+function functionMatches(
+  fn: FunctionDeclaration | undefined,
+  params: string[],
+  body: Pattern[],
+  deferred = false,
+): boolean {
   return matches(fn, {
     type: 'FunctionDeclaration',
-    async: false,
+    async: deferred,
     generator: false,
     params: params.map(id),
     body: { type: 'BlockStatement', body },
@@ -142,6 +147,9 @@ const globals = [
 ];
 
 const helpers = [
+  'checkedFsSafePackageRoot',
+  'checkedFsSafeNativePackageRoot',
+  'decodePackageMetadata',
   'resolveFsSafePackageRoot',
   'resolveFsSafeNativePackageRoot',
   'fsSafeNativeTarget',
@@ -1147,14 +1155,12 @@ const digest: Pattern = {
 
 const treeHash = call(id('fsSafePackageTreeHash'), root, target);
 
-const metadata = (root: Pattern, pinned: boolean): Pattern =>
-  call(
-    id('decodePackageMetadata'),
-    call(
-      member(call(id('readFsSafePackageFile'), root, ...(pinned ? [] : [text('package.json')])), 'toString'),
-      text('utf8'),
-    ),
-  );
+const metadataFile = (root: Pattern, pinned: boolean, deferred: boolean): Pattern =>
+  deferred
+    ? { type: 'AwaitExpression', argument: call(id('readFsSafePackageFileAsync'), root) }
+    : call(id('readFsSafePackageFile'), root, ...(pinned ? [] : [text('package.json')]));
+
+const decodedMetadata = call(id('decodePackageMetadata'), call(member(id('file'), 'toString'), text('utf8')));
 
 const reject = (condition: Pattern, message: string): Pattern =>
   expression(call(id('reject'), condition, text(message)));
@@ -1566,9 +1572,9 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
       [returned(call(member(id('fsSafeAttestation'), 'observe')))],
     );
 
-  const matchesPackageResolution = (): boolean =>
+  const matchesResolvers = (deferred: boolean): boolean =>
     functionMatches(
-      functions.get('resolveFsSafePackageRoot'),
+      functions.get(deferred ? 'resolveFsSafePackageRootAsync' : 'resolveFsSafePackageRoot'),
       [],
       [
         variable(
@@ -1579,7 +1585,49 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
           'root',
           call(member(id('path'), 'resolve'), call(member(id('path'), 'dirname'), id('entry')), text('..')),
         ),
-        variable('metadataValue', metadata(id('root'), windowsRecipe !== null)),
+        returned(
+          call(id('checkedFsSafePackageRoot'), id('root'), metadataFile(id('root'), windowsRecipe !== null, deferred)),
+        ),
+      ],
+      deferred,
+    ) &&
+    functionMatches(
+      functions.get(deferred ? 'resolveFsSafeNativePackageRootAsync' : 'resolveFsSafeNativePackageRoot'),
+      ['root', 'nativeTarget'],
+      [
+        variable('name', binary('+', text('@openclaw/fs-safe-'), id('nativeTarget'))),
+        variable(
+          'packageRequire',
+          call(id('createRequire'), call(member(id('path'), 'join'), id('root'), text('dist'), text('native.js'))),
+        ),
+        variable('entry', call(id('realpathSync'), call(member(id('packageRequire'), 'resolve'), id('name')))),
+        variable('nativeRoot', call(member(id('path'), 'dirname'), id('entry'))),
+        returned(
+          call(
+            id('checkedFsSafeNativePackageRoot'),
+            id('nativeRoot'),
+            id('name'),
+            id('entry'),
+            metadataFile(id('nativeRoot'), windowsRecipe !== null, deferred),
+          ),
+        ),
+      ],
+      deferred,
+    );
+
+  const matchesPackageResolution = (): boolean =>
+    matchesResolvers(false) &&
+    matchesResolvers(true) &&
+    functionMatches(
+      functions.get('decodePackageMetadata'),
+      ['text'],
+      [returned(call(member(id('JSON'), 'parse'), id('text')))],
+    ) &&
+    functionMatches(
+      functions.get('checkedFsSafePackageRoot'),
+      ['root', 'file'],
+      [
+        variable('metadataValue', decodedMetadata),
         {
           type: 'IfStatement',
           test: unary('!', call(id('isRecordValue'), id('metadataValue'))),
@@ -1599,17 +1647,10 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
       ],
     ) &&
     functionMatches(
-      functions.get('resolveFsSafeNativePackageRoot'),
-      ['root', 'nativeTarget'],
+      functions.get('checkedFsSafeNativePackageRoot'),
+      ['nativeRoot', 'name', 'entry', 'file'],
       [
-        variable('name', binary('+', text('@openclaw/fs-safe-'), id('nativeTarget'))),
-        variable(
-          'packageRequire',
-          call(id('createRequire'), call(member(id('path'), 'join'), id('root'), text('dist'), text('native.js'))),
-        ),
-        variable('entry', call(id('realpathSync'), call(member(id('packageRequire'), 'resolve'), id('name')))),
-        variable('nativeRoot', call(member(id('path'), 'dirname'), id('entry'))),
-        variable('metadataValue', metadata(id('nativeRoot'), windowsRecipe !== null)),
+        variable('metadataValue', decodedMetadata),
         {
           type: 'IfStatement',
           test: unary('!', call(id('isRecordValue'), id('metadataValue'))),
