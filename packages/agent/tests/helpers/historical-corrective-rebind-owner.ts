@@ -1,4 +1,5 @@
 import { expect } from 'bun:test';
+import { readHistoricalContinuationLineage } from '../../bin/runtime-code-rebind.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
@@ -68,8 +69,22 @@ export async function verifyRetainedProof() {
     writes_host_state: false as const,
   };
 
-  const config = loadRuntimeConfig(f.root),
-    live = livePlanes(config),
+  const config = loadRuntimeConfig(f.root);
+  const { old_source, new_source, source_changes } = retained.request;
+
+  const lineage = (prior: string, target: string, operation = proof.operation_id) =>
+    readHistoricalContinuationLineage(f.root, config, operation, prior, target, proof);
+
+  expect(lineage(old_source.digest, new_source.digest)).toEqual({
+    sourceChanges: source_changes,
+    parentManifestDigest: proof.transition.fence.binding.manifest_digest,
+    successorManifestDigest: proof.transition.fence.binding.bundle_digest,
+  });
+  expect(() => lineage(new_source.digest, new_source.digest)).toThrow('exact endpoint images');
+  expect(() => lineage(old_source.digest, old_source.digest)).toThrow('closed transition proof');
+  expect(() => lineage(old_source.digest, new_source.digest, 'foreign')).toThrow('closed Source operation');
+
+  const live = livePlanes(config),
     verifier = createHistoricalCorrectiveSuccessorVerifier(f.root),
     genuineProof: DeliveredContinuationProof = proof,
     hostFence = proof.transition.fence;

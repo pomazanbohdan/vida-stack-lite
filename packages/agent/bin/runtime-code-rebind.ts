@@ -45,6 +45,7 @@ import { configuredContextForStage } from '../src/orchestration/configured-conte
 import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
 import { compileDevelopmentWorkflow } from '../src/orchestration/workflow-plan.ts';
 import {
+  deliveredContinuationProofBinding,
   projectHistoricalTerminalReviewAction,
   projectConfiguredFrontierContinuationAction,
   validateClosedConfigTransitionProof,
@@ -99,8 +100,6 @@ type RuntimeCodeRebindVerifier = import('../src/host-state.ts').RuntimeCodeRebin
 type MastraSessionLedgerState = import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerState;
 
 type ScopedSourceEntry = import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceEntry;
-
-type ScopedSourceChange = import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceChange;
 
 type CommittedSourceChange = { readonly path: string; readonly after: ScopedSourceEntry };
 
@@ -1217,7 +1216,7 @@ function writeDeliveredContinuationPlan(root: string, repairId: string, plan: De
   }
 }
 
-function exactSourceCorrectionChanges(request: Record<string, unknown>): readonly ScopedSourceChange[] {
+function exactSourceCorrectionChanges(request: Record<string, unknown>, prior: string, target: string) {
   const before = parseScopedSourceSnapshot(request.old_source),
     after = parseScopedSourceSnapshot(request.new_source),
     changes = compareRuntimeEndpointSnapshots(before, after),
@@ -1225,7 +1224,9 @@ function exactSourceCorrectionChanges(request: Record<string, unknown>): readonl
     allowedPaths = request.authorized_changed_paths;
 
   requireRebind(
-    changes.length > 0 &&
+    before.digest === prior &&
+      after.digest === target &&
+      changes.length > 0 &&
       Array.isArray(accepted) &&
       canonicalJsonDigest(accepted) === canonicalJsonDigest(changes) &&
       Array.isArray(allowedPaths) &&
@@ -1237,12 +1238,23 @@ function exactSourceCorrectionChanges(request: Record<string, unknown>): readonl
   return changes;
 }
 
-function sourceTransitionAuthorizedChanges(
+/** Source delivery has no active selector. Bind both code images separately from the Host fence. */
+export function readHistoricalContinuationLineage(
   root: string,
   config: AgentRuntimeConfig,
-  transitionId: string,
+  forwardOperationId: string,
+  prior: string,
+  target: string,
   proof: import('../src/orchestration/delivered-work-continuation.ts').ClosedConfigTransitionProof,
-): readonly ScopedSourceChange[] {
+) {
+  const transitionId = proof.operation_id,
+    binding = deliveredContinuationProofBinding(proof);
+
+  requireRebind(
+    identifier.test(transitionId) && forwardOperationId === binding.forward_operation_id,
+    'historical continuation requires the closed Source operation',
+  );
+
   const access = requireSafeRepositoryAccess(root),
     sidecarPath = `${config.control.work_root}/${transitionId}/runtime-config-source-correction-repair.v1.json`,
     artifactValue = validatedJson(access, sidecarPath, 'closed Source correction artifact').value;
@@ -1255,7 +1267,6 @@ function sourceTransitionAuthorizedChanges(
   const request = rebindRecord(artifact.request, 'closed Source correction request missing'),
     completion = rebindRecord(artifact.completion, 'closed Source correction completion missing');
 
-  const changes = exactSourceCorrectionChanges(request);
   requireRebind(
     artifact.schema === 'RuntimeConfigSourceCorrectionRepair/v1' &&
       artifact.operation_id === transitionId &&
@@ -1266,11 +1277,15 @@ function sourceTransitionAuthorizedChanges(
         `${config.control.work_root}/${transitionId}/runtime-config-delivery-operation.v1.json` &&
       canonicalJsonDigest(completion) === proof.transition_digest &&
       completion.request_digest === canonicalJsonDigest(request) &&
-      changes.length > 0,
+      proof.transition.source_snapshot_digest === target,
     'retained Source correction artifact differs from its closed transition proof',
   );
 
-  return changes;
+  return {
+    sourceChanges: exactSourceCorrectionChanges(request, prior, target),
+    parentManifestDigest: binding.parent_manifest_digest,
+    successorManifestDigest: binding.successor_manifest_digest,
+  };
 }
 
 function isSafePublishedSourcePath(value: unknown): value is string {
@@ -1876,8 +1891,7 @@ async function planDeliveredWorkContinuation({
     await readClosedSourceConfigTransition(root, config, sourceTransitionId, store),
   );
 
-  const sourceChanges = sourceTransitionAuthorizedChanges(root, config, sourceTransitionId, sourceTransition),
-    sourceAccess = requireSafeRepositoryAccess(root),
+  const sourceAccess = requireSafeRepositoryAccess(root),
     intakeRef = work.artifacts.find(
       (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
     );
@@ -1906,17 +1920,17 @@ async function planDeliveredWorkContinuation({
 
   requireRebind(
     targetConfigDigest === sourceTransition.transition.target_config_digest &&
-      targetRuntimeCode.digest === sourceTransition.transition.source_snapshot_digest &&
       targetRuntimeCode.digest !== work.binding.runtime_code_digest,
     'current installed configuration or runtime bytes differ from the accepted Source transition',
   );
 
-  const lineage = forwardLineage(
+  const lineage = readHistoricalContinuationLineage(
       root,
+      config,
       forwardOperationId,
-      runtimePaths,
       work.binding.runtime_code_digest,
       targetRuntimeCode.digest,
+      sourceTransition,
     ),
     allowedScopePaths = [...work.lifecycle.scope.allowed_paths].sort(),
     currentSourceScope = snapshotDeclaredSources(sourceAccess, allowedScopePaths);
@@ -1930,7 +1944,7 @@ async function planDeliveredWorkContinuation({
   const authorizedSourceChanges = compareScopedSourceSnapshots(journal.source_scope, currentSourceScope);
   requireRebind(
     canonicalJsonDigest(authorizedSourceChanges) ===
-      canonicalJsonDigest(sourceChanges.filter((change) => allowedScopePaths.includes(change.path))),
+      canonicalJsonDigest(lineage.sourceChanges.filter((change) => allowedScopePaths.includes(change.path))),
     'current Work source changes differ from the exact accepted Source beforeimage transition',
   );
   const selection = parseWorkItemSelection(intake.work_item, work.binding.team_id);
