@@ -1,6 +1,6 @@
 import { expect } from 'bun:test';
 import { evidence } from './governance-completeness-fixture.ts';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import {
   type OperationReservationStore,
@@ -23,6 +23,49 @@ function terminalFields(reservation: OperationReservation, operation_key: string
     request_digest: reservation.request_digest,
     terminal_revision: reservation.revision + increment,
   };
+}
+
+async function substitutedBase(temporaryRoot: string) {
+  const root = path.join(temporaryRoot, 'base');
+  const store = await createFileOperationReservationStore(root, 'quality-base');
+  const fixture = evidence();
+  const original = await store.reserve(fixture.operationHash, fixture.request);
+
+  if (original === null) throw new Error('base reservation was not created');
+  const files = readdirSync(root);
+  expect(files).toHaveLength(1);
+  const file = path.join(root, files[0]!);
+  const before = readFileSync(file);
+
+  for (const bytes of [
+    JSON.stringify({ ...original, operation_key: evidence().operationHash }),
+    JSON.stringify({ ...original, store_id: 'foreign-store' }),
+    JSON.stringify({ ...original, status: 'applied' }),
+    JSON.stringify({ ...original, terminal_revision: original.revision + 1 }),
+    'null',
+  ]) {
+    writeFileSync(file, bytes);
+    expect(() => store.inspect(fixture.operationHash)).toThrow(/durable reservation/);
+    await Promise.resolve(expect(store.markCommitStarted(original)).rejects.toThrow(/durable reservation/));
+    expect(readFileSync(file, 'utf8')).toBe(bytes);
+    expect(readdirSync(root)).toEqual(files);
+  }
+
+  writeFileSync(file, before);
+
+  for (const substituted of [
+    { ...original, store_id: 'foreign-store' },
+    { ...original, request_digest: 'a'.repeat(64) },
+  ]) {
+    await Promise.resolve(expect(store.markCommitStarted(substituted)).rejects.toThrow(/durable reservation/));
+    expect(readdirSync(root)).toEqual(files);
+  }
+
+  const unusedRecovery = file + '.final';
+  writeFileSync(unusedRecovery, 'null');
+  await store.abort(original);
+  expect(await store.inspect(fixture.operationHash)).toMatchObject({ status: 'aborted' });
+  expect(readFileSync(unusedRecovery, 'utf8')).toBe('null');
 }
 
 async function transitions(store: OperationReservationStore, temporaryRoot: string) {
@@ -211,6 +254,7 @@ export async function durableTransitions() {
     const store = await createFileOperationReservationStore(reservationRoot, 'quality-durable');
     const peerStore = await createFileOperationReservationStore(reservationRoot, 'quality-durable');
 
+    await substitutedBase(temporaryRoot);
     await transitions(store, temporaryRoot);
     await concurrentStarts(store, peerStore);
     await competingTransitions(store, peerStore);

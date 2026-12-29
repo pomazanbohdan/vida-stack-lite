@@ -1,5 +1,5 @@
 import { expect, mock } from 'bun:test';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { expectAsyncReturned, expectRejection } from './expect-rejection.ts';
 import { evidence } from './governance-completeness-fixture.ts';
 import path from 'node:path';
@@ -144,7 +144,28 @@ export async function peerWrites() {
       if (kind === 'same-unknown') await peer.complete(reservation, digest);
     }
 
-    expect(scheduler.count()).toBe(5);
+    for (const field of ['revision', 'request_digest'] as const) {
+      const fixture = evidence();
+      const reservation = await store.reserve(fixture.operationHash, fixture.request);
+
+      if (reservation === null) throw new Error('peer conflict reservation was not created');
+      const basePath = locateReservation(temporaryRoot, fixture);
+
+      const changed =
+        field === 'revision'
+          ? { ...reservation, revision: reservation.revision + 1 }
+          : { ...reservation, request_digest: 'b'.repeat(64) };
+
+      scheduler.queue(basePath + '.terminal', async () => {
+        writeFileSync(basePath, JSON.stringify(changed));
+        await peer.abort(changed);
+      });
+      await expectRejection(Promise.resolve(store.abort(reservation)), 'durable reservation terminal state conflict');
+      scheduler.checkConsumed();
+      expect(await peer.inspect(fixture.operationHash)).toMatchObject({ ...changed, status: 'aborted' });
+    }
+
+    expect(scheduler.count()).toBe(7);
     safeToCleanup = true;
   } finally {
     await scheduler.restore();

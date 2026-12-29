@@ -217,7 +217,11 @@ export function parseHostOperationReservation(value: unknown): OperationReservat
 
 /** Validates a durable reservation base record and builds the reserved base reservation. */
 export function parseOperationReservationBase(value: CanonicalJsonValue): OperationReservation {
-  return toBaseReservation(parseEnvelope(value));
+  const parsed = reservedReservation.safeParse(value);
+
+  if (!parsed.success) throw new Error('durable reservation record is invalid');
+
+  return parsed.data;
 }
 
 /** Validates an emitted durable terminal record against its base reservation. */

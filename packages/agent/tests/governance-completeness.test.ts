@@ -23,6 +23,7 @@ import {
   runGovernedWrite,
 } from '../src/governance/edictum-boundary.ts';
 import type { GovernanceBindings } from '../src/governance/edictum-boundary.ts';
+import { parseOperationReservationBase } from '../src/governance/operation-reservation-contract.ts';
 import { nativeNoFollowAvailable } from '../src/config/host-capability.ts';
 import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
 import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
@@ -211,7 +212,12 @@ describe('governed write completeness', () => {
 
       if (defaultReservation === null) throw new Error('default test reservation was not created');
       expect(defaultReservation).toMatchObject({ store_id: 'test-governed-writes', status: 'reserved' });
+      expect(parseOperationReservationBase({ ...defaultReservation })).toEqual(defaultReservation);
       await defaultStore.abort(defaultReservation);
+      const aborted = await defaultStore.inspect(defaultFixture.operationHash);
+
+      if (aborted === null) throw new Error('aborted test reservation is missing');
+      expect(() => parseOperationReservationBase({ ...aborted })).toThrow('durable reservation record is invalid');
       expect(await defaultStore.inspect(defaultFixture.operationHash)).toMatchObject({ status: 'aborted' });
       expect(await store.inspect('missing')).toBeNull();
       const first = await store.reserve(fixture.operationHash, fixture.request);

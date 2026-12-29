@@ -30,7 +30,7 @@ import {
 } from './policy-workflow.js';
 import type { ProjectAuthorizer } from '../authorization/cedar-boundary.js';
 import { Result, ResultAsync, ok, err } from 'neverthrow';
-import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
+import { readRepositoryTextImage, requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import {
   detectNativeNoFollowCapability,
   requireNativeNoFollowCapability,
@@ -1744,28 +1744,36 @@ export function validateHostOperationReservation(value: unknown): OperationReser
   return parseHostOperationReservation(value);
 }
 
-function readReservation(root: string, file: string): OperationReservation | null {
+interface ReservationLocation {
+  readonly root: string;
+  readonly file: string;
+  readonly operationKey: string;
+  readonly storeId: string;
+}
+
+function readReservation({ root, file, operationKey, storeId }: ReservationLocation): OperationReservation | null {
   const access = requireSafeRepositoryAccess(root);
+  const read = (target: string) => readRepositoryTextImage(access, target, 'durable reservation record');
+  const raw = read(file);
 
-  const read = (target: string): CanonicalJsonValue =>
-    parseJsonValue(access.readText(target, 'durable reservation record'));
+  if (raw === null) return null;
 
-  const exists = (target: string): boolean => access.fileExists(target, 'durable reservation record');
+  const base = parseOperationReservationBase(parseJsonValue(raw));
+  requireCondition(
+    all(base.operation_key === operationKey, base.store_id === storeId),
+    'durable reservation identity mismatch',
+  );
+  const marker = read(`${file}.terminal`);
 
-  if (!exists(file)) return null;
+  if (marker === null) return base;
 
-  const base = parseOperationReservationBase(read(file));
-  const terminalFile = `${file}.terminal`;
-
-  if (!exists(terminalFile)) return base;
-
-  const terminal = parseOperationReservationTerminal(base, read(terminalFile));
+  const terminal = parseOperationReservationTerminal(base, parseJsonValue(marker));
 
   if (terminal.status !== 'commit_unknown') return terminal;
 
-  const finalFile = `${file}.final`;
+  const final = read(`${file}.final`);
 
-  return exists(finalFile) ? parseOperationReservationRecovery(base, read(finalFile)) : terminal;
+  return final === null ? terminal : parseOperationReservationRecovery(base, parseJsonValue(final));
 }
 
 /**
@@ -1824,12 +1832,12 @@ function validateNewReservationTransition(
 }
 
 async function writeReservationTransition(
-  reservationRoot: string,
-  file: string,
+  location: ReservationLocation,
   current: OperationReservation,
   status: OperationReservationStatus,
   resultDigest: string | undefined,
 ): Promise<void> {
+  const { root: reservationRoot, file } = location;
   const recovery = all(current.status === 'commit_unknown', status === 'applied');
 
   const terminal = {
@@ -1845,9 +1853,14 @@ async function writeReservationTransition(
     () => undefined,
     (error) => {
       requireCondition(hasErrorCode(error), 'durable reservation terminal write failed');
-      const after = readReservation(reservationRoot, file);
+      const after = readReservation(location);
       requireCondition(
-        all(after?.status === status, after?.fencing_token === current.fencing_token),
+        all(
+          after?.status === status,
+          after?.fencing_token === current.fencing_token,
+          after?.revision === current.revision,
+          after?.request_digest === current.request_digest,
+        ),
         'durable reservation terminal state conflict',
       );
       requireCondition(
@@ -1873,6 +1886,13 @@ export async function createFileOperationReservationStore(
     Boolean(hostCapability),
     'durable reservation store requires an attested native no-follow capability',
   );
+
+  const locate = (operationKey: string): ReservationLocation => ({
+    root: reservationRoot,
+    file: reservationFile(reservationRoot, operationKey),
+    operationKey,
+    storeId,
+  });
 
   const reserve = async (operationKey: string, request: GovernedWriteRequest): Promise<OperationReservation | null> => {
     const file = reservationFile(reservationRoot, operationKey);
@@ -1907,12 +1927,13 @@ export async function createFileOperationReservationStore(
     status: OperationReservationStatus,
     resultDigest?: string,
   ): Promise<void> => {
-    const file = reservationFile(reservationRoot, reservation.operation_key);
-    const current = readReservation(reservationRoot, file);
+    const location = locate(reservation.operation_key);
+    const current = readReservation(location);
     requireCondition(Boolean(current), 'durable reservation record is missing');
     requireCondition(
       all(
-        current!.store_id === storeId,
+        reservation.store_id === storeId,
+        current!.request_digest === reservation.request_digest,
         current!.fencing_token === reservation.fencing_token,
         current!.revision === reservation.revision,
       ),
@@ -1923,7 +1944,7 @@ export async function createFileOperationReservationStore(
       async () => validateSameReservationTransition(current!, status, resultDigest),
       async () => {
         validateNewReservationTransition(current!, status, resultDigest);
-        await writeReservationTransition(reservationRoot, file, current!, status, resultDigest);
+        await writeReservationTransition(location, current!, status, resultDigest);
       },
     );
   };
@@ -1938,7 +1959,7 @@ export async function createFileOperationReservationStore(
     complete: (reservation: OperationReservation, resultDigest?: string) =>
       transition(reservation, 'applied', resultDigest),
     abort: (reservation: OperationReservation) => transition(reservation, 'aborted'),
-    inspect: (operationKey: string) => readReservation(reservationRoot, reservationFile(reservationRoot, operationKey)),
+    inspect: (operationKey: string) => readReservation(locate(operationKey)),
   });
 
   trustedReservationStores.add(store);
