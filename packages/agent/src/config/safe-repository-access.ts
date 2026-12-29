@@ -3119,19 +3119,24 @@ async function readBoundedTextAsync(fd: number, label: string): Promise<string> 
   return (await readBoundedBufferAsync(fd, label)).toString('utf8');
 }
 
-function assertAncestorChain(root: string, label: string): void {
-  const maxDepth = process.platform === 'win32' ? Number.POSITIVE_INFINITY : 64;
-  let ancestor = path.dirname(path.resolve(root));
+function visitDirectoryChain(start: string, visit: (directory: string) => void): void {
+  let directory = start;
 
-  for (let depth = 0; depth < maxDepth; depth += 1) {
+  while (true) {
+    visit(directory);
+    const parent = path.dirname(directory);
+
+    if (parent === directory) return;
+    directory = parent;
+  }
+}
+
+function assertAncestorChain(root: string, label: string): void {
+  visitDirectoryChain(path.dirname(path.resolve(root)), (ancestor) => {
     const stats = lstatSync(ancestor);
 
     if (stats.isSymbolicLink() || !stats.isDirectory()) fail(label + ' has an unsafe ancestor: ' + ancestor);
-    const parent = path.dirname(ancestor);
-
-    if (parent === ancestor) return;
-    ancestor = parent;
-  }
+  });
 }
 
 function safeRelative(root: string, target: string, label: string): string[] {
@@ -6044,15 +6049,7 @@ function windowsLargeChain(root: string, target: string, label: string): readonl
   const directories: string[] = [];
   let cursor = path.resolve(root);
 
-  while (true) {
-    directories.push(cursor);
-    const next = path.dirname(cursor);
-
-    if (next === cursor) break;
-    cursor = next;
-  }
-
-  cursor = path.resolve(root);
+  visitDirectoryChain(cursor, (directory) => directories.push(directory));
 
   for (const segment of segments.slice(0, -1)) {
     cursor = path.join(cursor, segment);

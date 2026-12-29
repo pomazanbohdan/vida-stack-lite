@@ -30,30 +30,37 @@ test.skipIf(process.platform !== 'linux')(
   },
 );
 
-test.skipIf(process.platform !== 'linux')(
-  'Linux readBytes denies a repository root beneath a symlinked ancestor',
-  () => {
-    const fixture = mkdtempSync(path.join(os.tmpdir(), 'ancestor-symlink-denial-'));
-    const realParent = path.join(fixture, 'real-parent');
-    const realRoot = path.join(realParent, 'repo');
-    const aliasParent = path.join(fixture, 'alias-parent');
-    const symlinkedRoot = path.join(aliasParent, 'repo');
-    mkdirSync(realRoot, { recursive: true });
-    symlinkSync(realParent, aliasParent, 'dir');
-    writeFileSync(path.join(realRoot, 'value.txt'), 'must not be read');
-    let passed = false;
+test('readBytes denies a repository root beneath a linked ancestor at any depth', () => {
+  const fixture = mkdtempSync(path.join(os.tmpdir(), 'ancestor-symlink-denial-'));
+  const realParent = path.join(fixture, 'real-parent');
+  const aliasParent = path.join(fixture, 'alias-parent');
+  mkdirSync(realParent);
+  symlinkSync(realParent, aliasParent, process.platform === 'win32' ? 'junction' : 'dir');
+  let passed = false;
 
-    try {
+  try {
+    for (const suffix of ['repo', 'd/'.repeat(65) + 'repo']) {
+      const realRoot = path.join(realParent, suffix);
+      const symlinkedRoot = path.join(aliasParent, suffix);
+      mkdirSync(realRoot, { recursive: true });
+      writeFileSync(path.join(realRoot, 'value.txt'), 'must not be read');
+
+      if (process.platform !== 'linux' && process.platform !== 'win32') {
+        expect(() => requireSafeRepositoryAccess(symlinkedRoot)).toThrow('no-follow provider is not available');
+        continue;
+      }
+
       expect(requireSafeRepositoryAccess(realRoot).readBytes('value.txt', 'real ancestor fixture').toString()).toBe(
         'must not be read',
       );
       expect(() =>
         requireSafeRepositoryAccess(symlinkedRoot).readBytes('value.txt', 'symlink ancestor fixture'),
-      ).toThrow(/unsafe ancestor/u);
+      ).toThrow('unsafe ancestor: ' + aliasParent);
       expect(readFileSync(path.join(realRoot, 'value.txt'), 'utf8')).toBe('must not be read');
-      passed = true;
-    } finally {
-      if (passed) rmSync(fixture, { recursive: true, force: true });
     }
-  },
-);
+
+    passed = true;
+  } finally {
+    if (passed) rmSync(fixture, { recursive: true, force: true });
+  }
+});
