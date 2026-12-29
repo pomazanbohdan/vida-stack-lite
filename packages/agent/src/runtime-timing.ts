@@ -1,3 +1,4 @@
+import { requireCondition } from './contracts/check-primitives.js';
 import { isBigIntValue, isStringValue } from './contracts/predicate-primitives.js';
 
 export const RUNTIME_TIMING_THRESHOLD_MS = 2_000;
@@ -74,7 +75,8 @@ async function readClock(clock: RuntimeClock): Promise<ClockReading> {
   return Promise.resolve()
     .then(() => clock.monotonicNs())
     .then((value): ClockReading => {
-      if (!isBigIntValue(value) || value < 0n) return { value: 0n, error: 'CLOCK_READ_FAILED' };
+      requireCondition(isBigIntValue(value), 'clock reading must be a bigint');
+      requireCondition(value >= 0n, 'clock reading must be nonnegative');
 
       return { value };
     })
@@ -104,25 +106,29 @@ async function safeStringProperty(error: unknown, property: 'message' | 'code'):
   return Promise.resolve().then(read).catch(ignoreObservationFailure);
 }
 
-async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
-  const message = await (isStringValue(error)
-    ? Promise.resolve(classificationText(error))
-    : safeStringProperty(error, 'message'));
+const errorRules: readonly [RuntimeErrorCode, readonly string[]][] = [
+  ['DENIED', ['denied', 'authorization', 'approval']],
+  ['CONFIG_CHANGED', ['config', 'topology']],
+  ['CAS_FAILURE', ['cas', 'revision', 'fencing']],
+  ['HOST_GAP', ['host', 'capability', 'native']],
+  ['VALIDATION_ERROR', ['invalid', 'required', 'rejected']],
+];
 
-  const code = await safeStringProperty(error, 'code');
-  const details = [code, message].join(' ');
-
-  const rules: readonly [RuntimeErrorCode, readonly string[]][] = [
-    ['DENIED', ['denied', 'authorization', 'approval']],
-    ['CONFIG_CHANGED', ['config', 'topology']],
-    ['CAS_FAILURE', ['cas', 'revision', 'fencing']],
-    ['HOST_GAP', ['host', 'capability', 'native']],
-    ['VALIDATION_ERROR', ['invalid', 'required', 'rejected']],
-  ];
-
-  const match = rules.find(([, terms]) => terms.some((term) => details.includes(term)));
+function classifyError(details: string): RuntimeErrorCode {
+  const match = errorRules.find(([, terms]) => terms.some((term) => details.includes(term)));
 
   return match?.[0] ?? 'UNEXPECTED_ERROR';
+}
+
+function errorMessage(error: unknown): Promise<string | undefined> {
+  return isStringValue(error) ? Promise.resolve(classificationText(error)) : safeStringProperty(error, 'message');
+}
+
+async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
+  const message = await errorMessage(error);
+  const code = await safeStringProperty(error, 'code');
+
+  return classifyError([code, message].join(' '));
 }
 
 function elapsedMilliseconds(elapsedNs: bigint): number {
@@ -187,12 +193,11 @@ async function finish(
   started: ClockReading,
   options: Required<RuntimeTimingOptions>,
   outcome: RuntimeTimingEvent['outcome'],
-  failure: unknown,
-): Promise<void> {
-  const { clock, sink, thresholdMs, optimizationReason } = options;
+): Promise<RuntimeTimingEvent> {
+  const { clock, thresholdMs, optimizationReason } = options;
   const ended = await readClock(clock);
 
-  const event: RuntimeTimingEvent = {
+  return {
     schema: 'RuntimeTiming/v1',
     operation,
     call_id: callId,
@@ -200,8 +205,6 @@ async function finish(
     ...timingInterval(started, ended, thresholdMs, optimizationReason),
     outcome,
   };
-
-  emit(sink, outcome === 'error' ? { ...event, error_code: await errorCode(failure) } : event);
 }
 
 export function defaultRuntimeClock(): RuntimeClock {
@@ -230,12 +233,13 @@ export async function invokeTimed<T>(
     .then(action)
     .then(
       async (value) => {
-        await finish(operation, callId, started, timing, 'success', undefined);
+        emit(timing.sink, await finish(operation, callId, started, timing, 'success'));
 
         return value;
       },
       async (error) => {
-        await finish(operation, callId, started, timing, 'error', error);
+        const event = await finish(operation, callId, started, timing, 'error');
+        emit(timing.sink, { ...event, error_code: await errorCode(error) });
         throw error;
       },
     );

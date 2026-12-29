@@ -144,6 +144,7 @@ async function checkErrorClassification() {
     [{ __proto__: null, message: { slice: () => 'authorization denied' } }, 'UNEXPECTED_ERROR'],
     [{ __proto__: null, code: 'authorization denied' }, 'DENIED'],
     [{ code: 'de', message: 'nied' }, 'UNEXPECTED_ERROR'],
+    [{ code: 'approval', message: 'revision mismatch' }, 'DENIED'],
     ['authorization denied', 'DENIED'],
     [longFailure, 'UNEXPECTED_ERROR'],
     [{ __proto__: null, message: longFailure }, 'UNEXPECTED_ERROR'],
@@ -490,6 +491,7 @@ describe('direct maintained-source completeness', () => {
       optimization_required: false,
     });
     expect(eventAt(equalClock.events)).not.toHaveProperty('clock_error');
+    expect(eventAt(equalClock.events)).not.toHaveProperty('error_code');
     await checkClockFailures();
     await checkErrorClassification();
     await checkTimingSafeguards();
