@@ -22,7 +22,7 @@ import * as sourceSnapshots from '../../src/orchestration/scoped-source-snapshot
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import { createFailedFinalCorrectionFixture } from '../helpers/failed-final-correction-fixture.ts';
 import { nativeDatabaseSnapshotReader } from '../helpers/native-database-snapshot.ts';
-import { qualifiedRuntimeCodeEndpointFixture } from '../helpers/qualified-runtime-code-fixture.ts';
+import { checkAdoptionReads, qualifiedRuntimeCodeEndpointFixture } from '../helpers/qualified-runtime-code-fixture.ts';
 
 function isPairedFixtureModule(value: unknown): value is typeof import('../release-retarget-state.test.ts') {
   return isObjectRecord(value) && isFunction(value.withPairedQualifiedFixture) && isFunction(value.readFixtureManifest);
@@ -307,6 +307,7 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
       const parent = path.join(f.root, files.parentPath);
       await rejectChanged(parent, partial, /parent inventory differs from the qualified request/u);
       await checkOpenGate(planned);
+      checkAdoptionReads(planned);
       const engine = path.join(f.root, sessionBridgeDatabaseRelativePath(f.config));
       await rejectMissing(engine, engine + '.held', /persisted engine and Journal do not prove the same success/u);
       await checkAdoption(planned);

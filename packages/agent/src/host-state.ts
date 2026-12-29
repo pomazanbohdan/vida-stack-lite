@@ -14025,6 +14025,38 @@ export class HostStateStore {
       })
       .deferred();
   }
+  #qualifiedCodeSourceRoot(
+    request: QualifiedRuntimeCodeContinuationRequest,
+    host: HostStateSnapshot,
+    lineage: {
+      readonly initial: InitialSourceContinuationReceipt | null;
+      readonly delivered: DeliveredWorkContinuationReceipt | null;
+    },
+    repositoryRoot: string,
+  ): string {
+    if (lineage.initial || lineage.delivered) return repositoryRoot;
+
+    const resolve = (current?: HostStateSnapshot) => {
+      requireState(
+        this.#readReconciliationGate()?.status !== 'open',
+        'ordinary code adoption blocked by open reconciliation gate',
+      );
+
+      const { binding } = this.#resolveTaskSource(
+        request.identity,
+        request.nativeSessionHandle,
+        request.attempt,
+        false,
+        current ? { host: current } : undefined,
+      );
+
+      return binding?.source_root ?? repositoryRoot;
+    };
+
+    // Only the producer transaction owns the snapshot. Preflight must read again under its own lock.
+    return this.#database.inTransaction ? resolve(host) : this.#database.transaction(resolve).deferred();
+  }
+
   commitQualifiedRuntimeCodeContinuation(
     input: QualifiedRuntimeCodeContinuationRequest,
     verifyCurrent: (
@@ -14109,30 +14141,14 @@ export class HostStateStore {
     const verifyState = (state: ReturnType<typeof readState>) => {
       const work = validateQualifiedRuntimeCodeContinuationState(request, state.host, state.journal);
 
-      if (!this.#repositoryRoot) throw new HostStateError('qualified code adoption root unavailable');
+      requireState(!!this.#repositoryRoot, 'qualified code adoption root unavailable');
       const config = loadRuntimeConfig(this.#repositoryRoot);
       requireState(
         runtimeConfigDigest(config) === work.binding.config_digest,
         'qualified code adoption configuration changed',
       );
 
-      const resolveOrdinarySource = () => {
-        requireState(
-          this.#readReconciliationGate()?.status !== 'open',
-          'ordinary code adoption blocked by open reconciliation gate',
-        );
-
-        return this.#resolveTaskSource(request.identity, request.nativeSessionHandle, request.attempt, false).binding;
-      };
-
-      const sourceBinding =
-        state.lineage.initial || state.lineage.delivered
-          ? null
-          : this.#database.inTransaction
-            ? resolveOrdinarySource()
-            : this.#database.transaction(resolveOrdinarySource).deferred();
-
-      const sourceRoot = sourceBinding?.source_root ?? this.#repositoryRoot;
+      const sourceRoot = this.#qualifiedCodeSourceRoot(request, state.host, state.lineage, this.#repositoryRoot);
       const scope = state.journal.state.source_scope!;
 
       const actual = snapshotDeclaredSources(
@@ -15291,11 +15307,10 @@ export class HostStateStore {
     threadId: string,
     attempt: number | undefined,
     verifyBytes: boolean,
-    captured?: {
-      readonly host: HostStateSnapshot;
-      readonly journal: MastraSessionLedgerState;
-      readonly journalRow: WorkspaceMastraSqlRow;
-    },
+    captured?: { readonly host: HostStateSnapshot } & (
+      | { readonly journal: MastraSessionLedgerState; readonly journalRow: WorkspaceMastraSqlRow }
+      | { readonly journal?: never; readonly journalRow?: never }
+    ),
   ) {
     const repositoryRoot = this.#repositoryRoot;
     requireState(

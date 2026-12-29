@@ -1,3 +1,6 @@
+import assert from 'node:assert/strict';
+import { expect, spyOn } from 'bun:test';
+import type { FailedFinalCorrectionFixture } from './failed-final-correction-fixture.ts';
 import type {
   QualifiedRuntimeCodeContinuationRequest,
   QualifiedRuntimeCodeEndpoints,
@@ -25,4 +28,41 @@ export function qualifiedRuntimeCodeEndpointFixture(
     systemUpdate: { ref: candidate.systemUpdateRef, operationId: candidate.systemUpdateOperationId },
     nativeSelfAttestationDigest: candidate.nativeSelfAttestationDigest,
   };
+}
+
+export function checkAdoptionReads<T>({
+  f,
+  plan,
+  readRows,
+  rows,
+}: {
+  f: Pick<FailedFinalCorrectionFixture, 'database' | 'store'>;
+  plan: QualifiedRuntimeCodeContinuationRequest;
+  readRows: () => T;
+  rows: T;
+}) {
+  const query = spyOn(f.database, 'query');
+  const stop = new Error('stop before adoption write');
+  const reads: number[] = [];
+
+  try {
+    assert.throws(
+      () =>
+        f.store.commitQualifiedRuntimeCodeContinuation(plan, (request) => {
+          reads.push(query.mock.calls.filter(([sql]) => /FROM agent_host_state\b/.test(String(sql))).length);
+          query.mockClear();
+
+          if (f.database.inTransaction) throw stop;
+
+          return qualifiedRuntimeCodeEndpointFixture(request);
+        }),
+      stop,
+    );
+  } finally {
+    query.mockRestore();
+  }
+
+  // Preflight rereads Work and Ledger under a new lock. CAS already owns both rows.
+  expect(reads).toEqual([8, 6]);
+  expect(readRows()).toEqual(rows);
 }
