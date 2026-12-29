@@ -7,6 +7,7 @@ import { requireSafeRepositoryAccess } from '../src/config/safe-repository-acces
 import * as fixture from './helpers/safe-read-buffer-fixture.ts';
 import {
   checkFence,
+  checkLateBackup,
   withCapture,
   capture,
   expectRejectedWith,
@@ -444,8 +445,10 @@ test
   ({
     'candidate rejects an actual exclusive CAS writer without changing its lock': () =>
       checkFence('writer', 'active CAS writer'),
-    'candidate rejects orphan backup and leaves its bytes and identity unchanged': () =>
-      checkFence('backup', 'unresolved private backup'),
+    'candidate rejects orphan backup and leaves its bytes and identity unchanged': async () => {
+      await checkFence('backup', 'unresolved private backup');
+      checkLateBackup();
+    },
     'candidate rejects a reclaim directory and preserves its identity and owner bytes': () =>
       checkFence('guard', 'CAS reclaim is active'),
     'candidate rejects a retained lock quarantine and preserves its bytes and identity': () =>

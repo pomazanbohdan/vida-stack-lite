@@ -1838,30 +1838,30 @@ function denyReclaimGuard(name: string, label: string, phase: ReclaimGuardPhase,
 }
 
 function rejectRetainedLockQuarantine(parentFd: number, name: string, label: string, phase: ReclaimGuardPhase): void {
+  rejectQuarantineEntries(readdirSync(childPath(parentFd, '.')), name, label, phase);
+}
+
+function rejectQuarantineEntries(
+  entries: readonly string[],
+  name: string,
+  label: string,
+  phase: ReclaimGuardPhase,
+): void {
   const prefix = '.' + name + '.';
   const suffix = /^(?:[a-f0-9-]{36}[.]reclaimed|reclaim[.][a-f0-9-]{36}[.](?:reclaimed|released))$/u;
 
-  const retained = readdirSync(childPath(parentFd, '.')).find(
-    (entry) => entry.startsWith(prefix) && suffix.test(entry.slice(prefix.length)),
-  );
+  const retained = entries.find((entry) => entry.startsWith(prefix) && suffix.test(entry.slice(prefix.length)));
 
   if (retained !== undefined) denyReclaimGuard(name, label, phase, retained);
 }
 
-/** Async mirror of rejectRetainedLockQuarantine: same retained-quarantine regexes and the same admission/release denial (deny-first, unchanged). */
 async function rejectRetainedLockQuarantineAsync(
   parentFd: number,
   name: string,
   label: string,
   phase: ReclaimGuardPhase,
 ): Promise<void> {
-  const prefix = '.' + name + '.';
-  const suffix = /^(?:[a-f0-9-]{36}[.]reclaimed|reclaim[.][a-f0-9-]{36}[.](?:reclaimed|released))$/u;
-
-  const entries = await readdirAsync(childPath(parentFd, '.'));
-  const retained = entries.find((entry) => entry.startsWith(prefix) && suffix.test(entry.slice(prefix.length)));
-
-  if (retained !== undefined) denyReclaimGuard(name, label, phase, retained);
+  rejectQuarantineEntries(await readdirAsync(childPath(parentFd, '.')), name, label, phase);
 }
 
 function staleReclaimGuardStats(parentFd: number, name: string, label: string): BigIntStats | null {
@@ -3546,8 +3546,10 @@ function assertCaptureIdle(parentFd: number, targetName: string, label: string):
       undefined,
       `safe repository access unavailable: ${label} CAS reclaim is active`,
     );
-  rejectRetainedLockQuarantine(parentFd, lockName, label, 'admission');
-  rejectLinuxOrphanBackups(parentFd, targetName, label);
+  // Observe both sibling sets together, independently before and after capture.
+  const entries = readdirSync(childPath(parentFd, '.'));
+  rejectQuarantineEntries(entries, lockName, label, 'admission');
+  rejectBackupEntries(entries, targetName, label);
 }
 
 function linuxCaptureVerifiedFile<T>(root: string, target: string, label: string, capture: PinnedCapture<T>): T {
@@ -3732,6 +3734,14 @@ function linuxCasSiblingStem(targetName: string): string {
 }
 
 function linuxOrphanBackupNames(parentFd: number, targetName: string): string[] {
+  return orphanBackupEntries(readdirSync(childPath(parentFd, '.')), targetName);
+}
+
+async function linuxOrphanBackupNamesAsync(parentFd: number, targetName: string): Promise<string[]> {
+  return orphanBackupEntries(await readdirAsync(childPath(parentFd, '.')), targetName);
+}
+
+function orphanBackupEntries(entries: readonly string[], targetName: string): string[] {
   const siblingStem = linuxCasSiblingStem(targetName);
   const candidates: Array<readonly [string, string]> = [[targetName, 'cas-old']];
 
@@ -3743,40 +3753,22 @@ function linuxOrphanBackupNames(parentFd: number, targetName: string): string[] 
     return new RegExp('^[.]' + escaped + '[.][0-9a-f-]{36}[.]' + suffix + '$');
   });
 
-  return readdirSync(childPath(parentFd, '.')).filter((name) => patterns.some((pattern) => pattern.test(name)));
+  return entries.filter((name) => patterns.some((pattern) => pattern.test(name)));
+}
+
+function rejectBackupEntries(entries: readonly string[], targetName: string, label: string): void {
+  reject(
+    orphanBackupEntries(entries, targetName).length > 0,
+    label + ' is blocked by an unresolved private backup; target recovery is required',
+  );
 }
 
 function rejectLinuxOrphanBackups(parentFd: number, targetName: string, label: string): void {
-  reject(
-    linuxOrphanBackupNames(parentFd, targetName).length > 0,
-    label + ' is blocked by an unresolved private backup; target recovery is required',
-  );
+  rejectBackupEntries(readdirSync(childPath(parentFd, '.')), targetName, label);
 }
 
-/** Async mirror of linuxOrphanBackupNames: the same candidate stems, escaping and private-backup regexes; only the directory listing awaits. */
-async function linuxOrphanBackupNamesAsync(parentFd: number, targetName: string): Promise<string[]> {
-  const siblingStem = linuxCasSiblingStem(targetName);
-  const candidates: Array<readonly [string, string]> = [[targetName, 'cas-old']];
-
-  if (siblingStem !== targetName) candidates.push([siblingStem, 'cas-old-hashed']);
-
-  const patterns = candidates.map(([stem, suffix]) => {
-    const escaped = stem.replace(/[\^$.*+?()[\]{}|]/g, '\\$&');
-
-    return new RegExp('^[.]' + escaped + '[.][0-9a-f-]{36}[.]' + suffix + '$');
-  });
-
-  return (await readdirAsync(childPath(parentFd, '.'))).filter((name) =>
-    patterns.some((pattern) => pattern.test(name)),
-  );
-}
-
-/** Async mirror of rejectLinuxOrphanBackups: same deny-first admission before any create, same quarantine-blocked message; only the listing awaits. */
 async function rejectLinuxOrphanBackupsAsync(parentFd: number, targetName: string, label: string): Promise<void> {
-  reject(
-    (await linuxOrphanBackupNamesAsync(parentFd, targetName)).length > 0,
-    label + ' is blocked by an unresolved private backup; target recovery is required',
-  );
+  rejectBackupEntries(await readdirAsync(childPath(parentFd, '.')), targetName, label);
 }
 
 type LinuxCasLock = {

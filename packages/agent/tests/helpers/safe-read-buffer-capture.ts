@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
-import { expect } from 'bun:test';
+import { expect, spyOn } from 'bun:test';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withRepository, interceptTargetRead } from './safe-read-buffer-fixture.ts';
 import { runBoundedSubprocess, subprocessFailure } from './bounded-subprocess.ts';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.js';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
@@ -120,6 +121,38 @@ export function checkFence(kind: 'writer' | 'backup' | 'guard' | 'quarantine', r
       fs.writeFileSync(file, kind === 'backup' ? 'unresolved private bytes' : 'retained lock quarantine bytes');
       check(file);
       expect(fs.readdirSync(root).sort()).toEqual([path.basename(file), 'source.ts'].sort());
+
+      if (kind === 'quarantine') {
+        const backup = path.join(root, '.source.ts.' + randomUUID() + '.cas-old');
+        fs.writeFileSync(backup, 'pending recovery');
+        check(file);
+        expect(fs.readFileSync(backup, 'utf8')).toBe('pending recovery');
+      }
     }
+  });
+}
+
+export function checkLateBackup() {
+  withRepository((root, track) => {
+    const name = 'x'.repeat(154);
+    const target = path.join(root, name);
+    const stem = 'vida-cas-' + createHash('sha256').update(name).digest('hex');
+    const backup = path.join(root, '.' + stem + '.' + randomUUID() + '.cas-old-hashed');
+    fs.writeFileSync(target, 'original');
+    const listings = spyOn(fs, 'readdirSync');
+    track(listings);
+    track(
+      interceptTargetRead(target, (read) => {
+        const count = read();
+
+        if (count) fs.writeFileSync(backup, 'retained');
+
+        return count;
+      }),
+    );
+    expectRejectedWith(root, name, 'unresolved private backup');
+    expect(listings.mock.calls.filter(([file]) => /^\/proc\/self\/fd\/\d+\/\.$/u.test(String(file)))).toHaveLength(2);
+    expect(fs.readFileSync(backup, 'utf8')).toBe('retained');
+    expect(fs.readFileSync(target, 'utf8')).toBe('original');
   });
 }
