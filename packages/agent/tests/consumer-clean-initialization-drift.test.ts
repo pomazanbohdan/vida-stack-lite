@@ -3,7 +3,8 @@ import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
 import * as workspaceIdentity from '../src/workspace-identity.ts';
 import { expect, spyOn, test } from 'bun:test';
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { canonicalJsonImageWithNodeLimit, MAX_CANONICAL_NODES } from '../src/contracts/canonical-json-core.ts';
 import {
   pendingPath,
   HISTORY_ROOT,
@@ -28,15 +29,16 @@ async function assertJournalRefusal(change: 'root' | 'bytes') {
   let passed = false;
 
   try {
-    const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
-    const { operation, expectedState } = owner.inspectConsumerCleanInitialization(fixture.root);
-
-    if (!operation) throw new Error('Expected published intent');
+    const { operation } = owner.planConsumerCleanInitialization(fixture.request);
+    const operationId = operation.operation_id;
     const file = path.join(fixture.root, pendingPath);
+    const pending = Buffer.from(canonicalJsonImageWithNodeLimit(operation, 0, MAX_CANONICAL_NODES).json);
+    writeFileSync(file, pending, { flag: 'wx' });
+    const expectedState = { pending_sha256: createHash('sha256').update(pending).digest('hex') };
     const config = readFileSync(fixture.configPath);
     const original = safeRepositoryAccess.requireSafeRepositoryAccess;
     let writes = 0;
-    let drift = readFileSync(file);
+    let drift = pending;
 
     const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((root) => {
       const access = original(root);
@@ -50,8 +52,9 @@ async function assertJournalRefusal(change: 'root' | 'bytes') {
 
           return change === 'root' && label === 'clean initialization journal root' ? identity + ':replaced' : identity;
         },
-        async replaceAtomicAsync(target, hash, bytes, label) {
-          await access.replaceAtomicAsync(target, hash, bytes, label);
+        async replaceAtomicAsync(target, hash, bytes, label, expectedRoot) {
+          if (target === pendingPath) expect(expectedRoot).toBe(operation.root_identity);
+          await access.replaceAtomicAsync(target, hash, bytes, label, expectedRoot);
 
           if (target === pendingPath && ++writes === 2) {
             drift = Buffer.from(bytes + '\n');

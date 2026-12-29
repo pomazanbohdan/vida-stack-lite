@@ -897,6 +897,7 @@ function openPendingJournal(
         pendingDigest(expected),
         next.toString('utf8'),
         'clean initialization exact pending-byte CAS',
+        expectedRoot,
       );
       assertJournalRoot();
     },

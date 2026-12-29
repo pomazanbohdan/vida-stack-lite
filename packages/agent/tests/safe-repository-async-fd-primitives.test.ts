@@ -58,7 +58,20 @@ test('replaceAtomicAsync replaces on a matching hash and denies on a mismatch', 
     await access.writeExclusiveAsync('state.json', 'initial', 'state');
 
     const multiChunk = 'a'.repeat(64 * 1024) + 'b';
-    await access.replaceAtomicAsync('state.json', sha256('initial'), multiChunk, 'state-grow');
+    const identity = access.directoryIdentity('.', 'state root');
+    await withRepository(async (other, otherRoot) => {
+      fs.writeFileSync(path.join(otherRoot, 'state.json'), 'initial');
+      expect(other.directoryIdentity('.', 'other root')).not.toBe(identity);
+      await expect(
+        other.replaceAtomicAsync('state.json', sha256('initial'), multiChunk, 'wrong root', identity),
+      ).rejects.toThrow('repository root identity differs');
+      expect(readFileSync(path.join(otherRoot, 'state.json'), 'utf8')).toBe('initial');
+      expect(fs.readdirSync(otherRoot)).toEqual(['state.json']);
+      await refuseChangedRootDescriptor(root, otherRoot, () =>
+        access.replaceAtomicAsync('state.json', sha256('initial'), 'unexpected', 'opened root', identity),
+      );
+    });
+    await access.replaceAtomicAsync('state.json', sha256('initial'), multiChunk, 'state-grow', identity);
     expect(readFileSync(path.join(root, 'state.json'), 'utf8')).toBe(multiChunk);
     await access.replaceAtomicAsync('state.json', sha256(multiChunk), 'replaced', 'state-replace');
     expect(readFileSync(path.join(root, 'state.json'), 'utf8')).toBe('replaced');
@@ -80,6 +93,31 @@ test('concurrent writeExclusiveBytesAsync on one target publishes exactly one wr
   }));
 
 type Replace = () => Promise<void>;
+
+async function refuseChangedRootDescriptor(root: string, otherRoot: string, replace: Replace) {
+  const initial = statSync(root, { bigint: true });
+  const other = statSync(otherRoot, { bigint: true });
+  const read = fs.fstatSync;
+
+  const probe = new Proxy(read, {
+    apply(stat, _receiver, args: Parameters<typeof fs.fstatSync>) {
+      const current = read(args[0], { bigint: true });
+
+      return current.dev === initial.dev && current.ino === initial.ino ? other : stat(...args);
+    },
+  });
+
+  const spy = spyOn(fs, 'fstatSync').mockImplementation(probe);
+
+  try {
+    await expect(replace()).rejects.toThrow('opened root repository root identity differs');
+  } finally {
+    spy.mockRestore();
+  }
+
+  expect(readFileSync(path.join(root, 'state.json'), 'utf8')).toBe('initial');
+  expect(fs.readdirSync(root)).toEqual(['state.json']);
+}
 
 async function failFirstObservation(file: string, replace: Replace) {
   const initial = statSync(file, { bigint: true });

@@ -1293,7 +1293,13 @@ export interface SafeRepositoryAccess {
   readonly writeExclusiveAtomicAsync: (target: string, contents: string | Uint8Array, label: string) => Promise<void>;
   readonly writeExclusiveBytesAsync: (target: string, contents: Uint8Array, label: string) => Promise<void>;
   readonly replaceAtomic: (target: string, expectedHash: string, contents: string, label: string) => void;
-  readonly replaceAtomicAsync: (target: string, expectedHash: string, contents: string, label: string) => Promise<void>;
+  readonly replaceAtomicAsync: (
+    target: string,
+    expectedHash: string,
+    contents: string,
+    label: string,
+    expectedRootIdentity?: string,
+  ) => Promise<void>;
   // The target is a resource; locking uses its `.lock` sidecar without changing resource bytes.
   readonly withExclusiveLock: <T>(target: string, label: string, operation: () => T) => T;
   readonly withExclusiveLockAsync: <T>(target: string, label: string, operation: () => Promise<T>) => Promise<T>;
@@ -3269,11 +3275,21 @@ function openParent(root: string, segments: readonly string[], label: string) {
 }
 
 /** Async mirror of openParent: same empty-target denial, same per-segment no-follow directory walk. */
-async function openParentAsync(root: string, segments: readonly string[], label: string) {
+async function openParentAsync(
+  root: string,
+  segments: readonly string[],
+  label: string,
+  expectedRootIdentity?: string,
+) {
   reject(segments.length < 1, `${label} target is empty`);
 
-  const fd = await walkDirectoriesAsync(root, segments.slice(0, -1), label, (parentFd, segment) =>
-    openDescriptorAsync(childPath(parentFd, segment), fsConstants.O_RDONLY | directoryFlag | noFollow),
+  const fd = await walkDirectoriesAsync(
+    root,
+    segments.slice(0, -1),
+    label,
+    (parentFd, segment) =>
+      openDescriptorAsync(childPath(parentFd, segment), fsConstants.O_RDONLY | directoryFlag | noFollow),
+    expectedRootIdentity,
   );
 
   return { fd, name: segments.at(-1)! };
@@ -3317,10 +3333,13 @@ async function walkDirectoriesAsync(
   segments: readonly string[],
   label: string,
   openNext: (parentFd: number, segment: string) => Promise<number>,
+  expectedRootIdentity?: string,
 ): Promise<number> {
   let currentFd = await directoryHandleAsync(root, label);
 
   try {
+    assertOpenedRoot(currentFd, expectedRootIdentity, label);
+
     for (const segment of segments) {
       let nextFd = -1;
 
@@ -4133,19 +4152,31 @@ async function openDirectoryAsync(root: string, target: string, label: string): 
   );
 }
 
+function directoryStatIdentity(stats: BigIntStats, label: string): string {
+  reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
+
+  return JSON.stringify({
+    birthtime_ns: String(stats.birthtimeNs),
+    dev: String(stats.dev),
+    ino: String(stats.ino),
+    mode: String(stats.mode),
+  });
+}
+
+function requireExpectedRoot(identity: string, expected: string | undefined, label: string): void {
+  reject(expected !== undefined && identity !== expected, label + ' repository root identity differs');
+}
+
+function assertOpenedRoot(fd: number, expected: string | undefined, label: string): void {
+  if (expected === undefined) return;
+  requireExpectedRoot(directoryStatIdentity(fstatSync(fd, { bigint: true }), label), expected, label);
+}
+
 function linuxDirectoryIdentity(root: string, target: string, label: string): string {
   const fd = openDirectory(root, target, label);
 
   try {
-    const stats = fstatSync(fd, { bigint: true });
-    reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
-
-    return JSON.stringify({
-      birthtime_ns: String(stats.birthtimeNs),
-      dev: String(stats.dev),
-      ino: String(stats.ino),
-      mode: String(stats.mode),
-    });
+    return directoryStatIdentity(fstatSync(fd, { bigint: true }), label);
   } finally {
     closeSync(fd);
   }
@@ -4156,15 +4187,7 @@ async function linuxDirectoryIdentityAsync(root: string, label: string): Promise
   const fd = await openDirectoryAsync(root, '.', label);
 
   try {
-    const stats = fstatSync(fd, { bigint: true });
-    reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
-
-    return JSON.stringify({
-      birthtime_ns: String(stats.birthtimeNs),
-      dev: String(stats.dev),
-      ino: String(stats.ino),
-      mode: String(stats.mode),
-    });
+    return directoryStatIdentity(fstatSync(fd, { bigint: true }), label);
   } finally {
     closeSync(fd);
   }
@@ -4185,15 +4208,8 @@ function windowsDirectoryPath(root: string, target: string, label: string): stri
 
 function windowsDirectoryIdentity(root: string, target: string, label: string): string {
   const absolute = windowsDirectoryPath(root, target, label);
-  const stats = lstatSync(absolute, { bigint: true });
-  reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
 
-  return JSON.stringify({
-    birthtime_ns: String(stats.birthtimeNs),
-    dev: String(stats.dev),
-    ino: String(stats.ino),
-    mode: String(stats.mode),
-  });
+  return directoryStatIdentity(lstatSync(absolute, { bigint: true }), label);
 }
 
 function directoryIdentity(root: string, target: string, label: string): string {
@@ -5349,6 +5365,7 @@ async function replaceAtomicLinuxAsync(
   expectedHash: string,
   contents: string,
   label: string,
+  expectedRootIdentity?: string,
 ): Promise<void> {
   const native = linuxNativeBinding();
 
@@ -5363,7 +5380,7 @@ async function replaceAtomicLinuxAsync(
   // internal and in-process-complete. Re-entrancy discipline: this entry point owns the key;
   // the lock lifecycle helpers below must never re-queue it.
   return withTargetCriticalSection(`linux-proc-fd|${root}|${linuxCasLockName(segments.at(-1)!)}`, async () => {
-    const parent = await openParentAsync(root, segments, label);
+    const parent = await openParentAsync(root, segments, label, expectedRootIdentity);
     const name = parent.name;
     const lockName = linuxCasLockName(name);
     const siblingStem = linuxCasSiblingStem(name);
@@ -5996,7 +6013,7 @@ function windowsNativeRelative(root: string, target: string, label: string): str
   return safeRelative(root, target, label).join('/');
 }
 
-function windowsOpenParent(root: string, target: string, label: string) {
+function windowsOpenParent(root: string, target: string, label: string, expectedRootIdentity?: string) {
   const segments = safeRelative(root, target, label);
   reject(segments.length < 1, label + ' target is empty');
   const rootHandle = windowsOpenRoot(root, label);
@@ -6004,6 +6021,8 @@ function windowsOpenParent(root: string, target: string, label: string) {
   const parentRelative = segments.slice(0, -1).join('/');
 
   try {
+    assertOpenedRoot(rootHandle.fd, expectedRootIdentity, label);
+
     if (parentRelative.length > 0)
       parentFd = windowsNativeBinding()!.openBeneath(
         rootHandle.fd,
@@ -6920,10 +6939,11 @@ async function windowsReplaceAtomicUnlockedAsync(
   expectedHash: string,
   contents: string,
   label: string,
+  expectedRootIdentity?: string,
 ): Promise<void> {
   reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
   const bytes = boundedContentBytes(contents, label);
-  const opened = windowsOpenParent(root, target, label);
+  const opened = windowsOpenParent(root, target, label, expectedRootIdentity);
   const tempName = '.' + opened.basename + '.' + randomUUID() + '.native.tmp';
   let tempFd: number | undefined;
 
@@ -7047,6 +7067,7 @@ async function windowsReplaceAtomicAsync(
   contents: string,
   label: string,
   lockRoot: FsSafeRoot,
+  expectedRootIdentity?: string,
 ): Promise<void> {
   // Serialize cooperating writers around the expected-hash check and native
   // rename. The provider has no compare-and-swap rename primitive; the lock
@@ -7055,7 +7076,7 @@ async function windowsReplaceAtomicAsync(
     root,
     target + '.cas.lock',
     label + ' CAS',
-    async () => windowsReplaceAtomicUnlockedAsync(root, target, expectedHash, contents, label),
+    async () => windowsReplaceAtomicUnlockedAsync(root, target, expectedHash, contents, label, expectedRootIdentity),
     lockRoot,
   );
 }
@@ -7777,7 +7798,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
   let initialIdentity: string | undefined;
   let handle: Promise<FsSafeRoot> | undefined;
 
-  const checkCreateCapability = async (): Promise<void> => {
+  const checkCreateCapability = async (expectedRootIdentity?: string): Promise<void> => {
     reject(
       !(await loadWindowsNativeBindingAsync()),
       'Windows exclusive creation requires the live pinned native provider',
@@ -7785,6 +7806,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     assertAncestorChain(root, 'exclusive-create root');
     const identity = windowsDirectoryIdentity(root, '.', 'exclusive-create root');
     reject(initialIdentity !== undefined && identity !== initialIdentity, 'exclusive-create root identity changed');
+    requireExpectedRoot(identity, expectedRootIdentity, 'exclusive-create root');
     initialIdentity ??= identity;
   };
 
@@ -7951,12 +7973,12 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     writeExclusiveBytesAsync: (target, contents, label) => windowsWriteExclusiveAsync(root, target, contents, label),
     replaceAtomic: (target, expectedHash, contents, label) =>
       windowsReplaceAtomic(root, target, expectedHash, contents, label),
-    replaceAtomicAsync: async (target, expectedHash, contents, label) => {
+    replaceAtomicAsync: async (target, expectedHash, contents, label, expectedRootIdentity) => {
       assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
-      await checkCreateCapability();
+      await checkCreateCapability(expectedRootIdentity);
 
-      return windowsReplaceAtomicAsync(root, target, expectedHash, contents, label, opened);
+      return windowsReplaceAtomicAsync(root, target, expectedHash, contents, label, opened, expectedRootIdentity);
     },
     withExclusiveLock: (target, label, operation) => windowsWithExclusiveLock(root, target, label, operation),
     withExclusiveLockAsync: async (target, label, operation) => {
@@ -8133,8 +8155,8 @@ function linuxAccess(root: string): SafeRepositoryAccess {
       writeExclusiveEntryAsync(root, target, contents, label),
     replaceAtomic: (target, expectedHash, contents, label) =>
       replaceAtomicLinux(root, target, expectedHash, contents, label),
-    replaceAtomicAsync: async (target, expectedHash, contents, label) =>
-      replaceAtomicLinuxAsync(root, target, expectedHash, contents, label),
+    replaceAtomicAsync: async (target, expectedHash, contents, label, expectedRootIdentity) =>
+      replaceAtomicLinuxAsync(root, target, expectedHash, contents, label, expectedRootIdentity),
     withExclusiveLock: (target, label, operation) => withExclusiveLock(root, target, label, operation),
     withExclusiveLockAsync: (target, label, operation) => withExclusiveLockAsync(root, target, label, operation),
     compareReserveReplace: (target, expectedHash, contents, label) =>
