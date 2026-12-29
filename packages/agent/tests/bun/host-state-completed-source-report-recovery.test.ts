@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 
+import { invokeUntrusted } from '../helpers/untrusted-call.ts';
 import { withFrontierJournalFixture } from '../helpers/configured-frontier-host-fixture.ts';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import {
@@ -14,6 +15,23 @@ import { verifyCommittedWriter } from '../helpers/completed-writer-commit.ts';
 
 function verifyRollback({ f, issued, host, db, changedPath, recovery }: CompletedWriter) {
   const persistedBefore = readFixtureHostRows(db);
+
+  let calls = 0;
+
+  const asynchronous = async () => {
+    calls += 1;
+  };
+
+  const commit = host.commitCompletedSourceReportRecovery.bind(host);
+
+  for (const invalid of [null, asynchronous]) {
+    expect(() => invokeUntrusted(commit, [recovery.request, invalid])).toThrow(
+      'completed Source report recovery verifier or transaction invalid',
+    );
+  }
+
+  expect(calls).toBe(0);
+  expect(readFixtureHostRows(db)).toEqual(persistedBefore);
 
   const journalRow = requiredValue(
     db

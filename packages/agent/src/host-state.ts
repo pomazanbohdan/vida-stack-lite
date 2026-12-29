@@ -3792,6 +3792,16 @@ function assertHistoricalContinuationJournal(
   );
 }
 
+// Reject declared async callbacks before entering the transaction. Check returned thenables separately.
+function isRecoveryVerifier(
+  verify:
+    | CompletedSourceReportRecoveryVerifyCurrent
+    | ExpiredIssuedSourceReportRecoveryVerifyCurrent
+    | ((work: WorkState, journal: MastraSessionLedgerState) => void),
+): boolean {
+  return isFunctionValue(verify) && verify.constructor.name !== 'AsyncFunction';
+}
+
 function synchronousProof<T>(result: T, message: string): T {
   if (((isObjectValue(result) && result !== null) || isFunctionValue(result)) && hasThenFunction(result)) {
     void Promise.resolve(result).catch(() => {
@@ -24129,8 +24139,7 @@ export class HostStateStore {
     requireState(
       Number.isSafeInteger(input.attempt) &&
         input.attempt > 0 &&
-        isFunctionValue(input.verifyCurrent) &&
-        input.verifyCurrent.constructor.name !== 'AsyncFunction' &&
+        isRecoveryVerifier(input.verifyCurrent) &&
         !this.#database.inTransaction,
       'failed prewriter owner recovery requires a valid nonnested request',
     );
@@ -24150,8 +24159,10 @@ export class HostStateStore {
 
       const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
 
-      if (!(row && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest))
-        throw new HostStateError('failed prewriter recovery Journal CAS changed');
+      requireState(
+        row !== null && row.revision === input.expectedJournal.revision && row.digest === input.expectedJournal.digest,
+        'failed prewriter recovery Journal CAS changed',
+      );
       const journal = parseMastraSessionLedgerState(row.value);
       requireState(
         row.payload === canonicalJson(journal) && row.digest === canonicalJsonDigest(journal),
@@ -25023,9 +25034,7 @@ export class HostStateStore {
   ): CompletedSourceReportRecoveryReceipt {
     const request = validateCompletedSourceReportRecoveryRequest(input);
     requireState(
-      isFunctionValue(verifyCurrent) &&
-        verifyCurrent.constructor.name !== 'AsyncFunction' &&
-        !this.#database.inTransaction,
+      isRecoveryVerifier(verifyCurrent) && !this.#database.inTransaction,
       'completed Source report recovery verifier or transaction invalid',
     );
     const existing = this.#readCompletedSourceReportRecoveryReceiptRow(request.identity, request.attempt);
@@ -25758,9 +25767,7 @@ export class HostStateStore {
   ): HostStateSnapshot & { readonly journalVersion: StateVersion } {
     const request = validateExpiredIssuedSourceReportRecoveryRequest(input);
     requireState(
-      isFunctionValue(verifyCurrent) &&
-        verifyCurrent.constructor.name !== 'AsyncFunction' &&
-        !this.#database.inTransaction,
+      isRecoveryVerifier(verifyCurrent) && !this.#database.inTransaction,
       'expired issued Source report recovery verifier or transaction invalid',
     );
 
