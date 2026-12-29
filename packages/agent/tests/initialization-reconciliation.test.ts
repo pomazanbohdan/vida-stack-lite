@@ -42,6 +42,22 @@ v8CoverageTest(
   30_000,
 );
 
+async function assertForeignReceiptRefused(
+  receiptPath: string,
+  canonicalReceipt: Buffer,
+  reconcile: () => ReturnType<typeof initializeProjectFromBundle>,
+) {
+  const foreignReceipt = JSON.stringify({
+    ...parseJsonRecord(canonicalReceipt.toString('utf8'), 'initialization receipt'),
+    repository_id: 'foreign-repository',
+  });
+
+  await writeFile(receiptPath, foreignReceipt);
+  await expectRejection(reconcile(), 'Existing initialization receipt differs');
+  expect(await readFile(receiptPath, 'utf8')).toBe(foreignReceipt);
+  await writeFile(receiptPath, canonicalReceipt);
+}
+
 test('direct initialization validates existing bindings and resumes the same pending receipt with and without its canonical receipt', async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), 'portable-runtime-init-core-'));
 
@@ -89,6 +105,7 @@ test('direct initialization validates existing bindings and resumes the same pen
     const archivedIntent = await readFile(archivePath);
     const canonicalReceipt = await readFile(receiptPath);
 
+    await assertForeignReceiptRefused(receiptPath, canonicalReceipt, reconcile);
     await writeFile(pendingPath, archivedIntent);
     await rm(archivePath);
 

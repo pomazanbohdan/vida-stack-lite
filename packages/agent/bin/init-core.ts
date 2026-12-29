@@ -728,22 +728,26 @@ function validateExistingBindings(
   }
 }
 
-/** @param {SafeRepositoryAccess} access @param {AgentRuntimeConfig} validatedConfig @param {SafeRepositoryAccess} packageAccess */
+function requireConfiguredProjectRoot(
+  access: InitializationReferenceAccess,
+  project: AgentRuntimeConfig['projects'][number],
+): void {
+  try {
+    access.assertDirectory(project.project_root, 'configured project root ' + project.project_id);
+  } catch (error: unknown) {
+    if (readCliErrorProperty(error, 'code') !== 'ENOENT') throw error;
+    throw new Error(`Configured project root "${project.project_root}" for ${project.project_id} must exist.`, {
+      cause: error,
+    });
+  }
+}
+
 function requireConfiguredDirectories(
   access: InitializationReferenceAccess,
   validatedConfig: AgentRuntimeConfig,
   packageAccess: SafeRepositoryAccess,
 ): void {
-  for (const project of validatedConfig.projects) {
-    try {
-      access.assertDirectory(project.project_root, 'configured project root ' + project.project_id);
-    } catch (error: unknown) {
-      if (readCliErrorProperty(error, 'code') !== 'ENOENT') throw error;
-      throw new Error(`Configured project root "${project.project_root}" for ${project.project_id} must exist.`, {
-        cause: error,
-      });
-    }
-  }
+  for (const project of validatedConfig.projects) requireConfiguredProjectRoot(access, project);
 
   for (const instruction of requiredInstructions)
     packageAccess.readText(`instructions/${instruction}`, 'configured runtime instruction');
@@ -877,6 +881,21 @@ function requireUnchangedExistingOutputs(
     throw new Error('Project configuration changed during reconciliation');
 }
 
+function matchesReceiptIdentity(
+  receipt: RuntimeInitializationReceipt,
+  canonicalRoot: string,
+  repository: string,
+  bundle: string,
+  selectedProjects: readonly ProjectMapping[],
+): boolean {
+  return (
+    receipt.workspace_id === requireRuntimeModule(workspaceIdentity).deriveWorkspaceId(repository, canonicalRoot) &&
+    receipt.repository_id === repository &&
+    receipt.bundle === bundle &&
+    JSON.stringify(receipt.project_ids) === JSON.stringify(selectedProjects.map((entry) => entry.id))
+  );
+}
+
 /** @param {SafeRepositoryAccess} access @param {string} projectRoot @param {string} bundle @param {string} canonicalRoot @param {string} repository @param {readonly ProjectMapping[]} selectedProjects @param {SafeRepositoryAccess} packageAccess @returns {RuntimeInitializationReceipt} */
 function validateExistingReceipt(
   access: InitializationObservation,
@@ -896,24 +915,14 @@ function validateExistingReceipt(
   );
 
   const config = preparedIntent
-    ? readPreparedInitializationConfig(
-        access,
-        projectRoot,
-        validateReceipt(rawSchema, JSON.parse(preparedIntent)),
-        bundle,
-        repository,
-        selectedProjects,
-      )
+    ? readPreparedInitializationConfig(access, projectRoot, validateReceipt(rawSchema, JSON.parse(preparedIntent)))
     : readInitializationConfig(projectRoot);
 
   validateExistingBindings(config, bundle, repository, selectedProjects);
   const evidence = existingOutputEvidence(access, packageAccess);
 
   if (
-    receipt.workspace_id !== requireRuntimeModule(workspaceIdentity).deriveWorkspaceId(repository, canonicalRoot) ||
-    receipt.repository_id !== repository ||
-    receipt.bundle !== bundle ||
-    JSON.stringify(receipt.project_ids) !== JSON.stringify(selectedProjects.map((entry) => entry.id)) ||
+    !matchesReceiptIdentity(receipt, canonicalRoot, repository, bundle, selectedProjects) ||
     receipt.config_digest !== requireRuntimeModule(runtimeConfig).runtimeConfigDigest(config) ||
     receipt.integrations_digest !== requireRuntimeModule(publicIngress).canonicalJsonDigest(config.integrations) ||
     JSON.stringify(receipt.templates) !== JSON.stringify(evidence)
@@ -927,9 +936,6 @@ function readPreparedInitializationConfig(
   access: InitializationObservation,
   projectRoot: string,
   intent: RuntimeInitializationReceipt,
-  bundle: string,
-  repository: string,
-  selectedProjects: readonly ProjectMapping[],
 ): AgentRuntimeConfig {
   const configPath = requireEntry(outputs, 2, 'Runtime configuration output')[1];
   const expected = intent.templates.find((entry) => entry.output === configPath);
@@ -942,7 +948,6 @@ function readPreparedInitializationConfig(
 
   if (requireRuntimeModule(runtimeConfig).runtimeConfigDigest(config) !== intent.config_digest)
     throw new Error('Prepared runtime configuration digest differs');
-  validateExistingBindings(config, bundle, repository, selectedProjects);
 
   return config;
 }
@@ -1083,15 +1088,7 @@ function preparePendingInitialization(
     if (!access.fileExists(requireEntry(outputs, 2, 'Runtime configuration output')[1], 'owner runtime configuration'))
       return validatedConfig;
 
-    if (preparedResume)
-      return readPreparedInitializationConfig(
-        access,
-        canonicalRoot,
-        preparedResume.receipt,
-        bundle,
-        repository,
-        selectedProjects,
-      );
+    if (preparedResume) return readPreparedInitializationConfig(access, canonicalRoot, preparedResume.receipt);
 
     return missing.length
       ? requireRuntimeModule(runtimeConfig).readRuntimeConfigurationForInitializationRecovery(access, missing)
