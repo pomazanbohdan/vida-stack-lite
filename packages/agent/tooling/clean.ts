@@ -1,3 +1,4 @@
+import { listPresent, measureEntries } from './scratch-measurement.js';
 import fs from 'node:fs/promises';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -28,17 +29,6 @@ function scratchDirectory(root: string, relativePath: string): string | undefine
   }
 
   return current;
-}
-
-// A concurrent writer may remove a directory between lstat and readdir.
-function listPresent(directory: string): string[] {
-  try {
-    return readdirSync(directory);
-  } catch (error) {
-    if (error && isObjectValue(error) && 'code' in error && error.code === 'ENOENT') return [];
-
-    throw error;
-  }
 }
 
 function assertPackageArtifactsRetired(root: string): void {
@@ -80,28 +70,6 @@ function assertPackageArtifactsRetired(root: string): void {
   }
 }
 
-// Ages files, not directories: nested writes leave the top directory's mtime unchanged.
-function measureScratch(entry: string, activeSince: number) {
-  const pending = [entry];
-  let recent = 0;
-  let total = 0;
-
-  while (pending.length > 0) {
-    const current = pending.pop()!;
-    const stat = lstatSync(current, { throwIfNoEntry: false });
-
-    if (stat?.isFile()) {
-      total += stat.size;
-
-      if (stat.mtimeMs >= activeSince) recent += stat.size;
-    } else if (stat?.isDirectory()) {
-      for (const child of listPresent(current)) pending.push(path.join(current, child));
-    }
-  }
-
-  return { recent, total };
-}
-
 function scratchUsage() {
   let total = 0;
   let largest = 0;
@@ -128,30 +96,39 @@ function scratchUsage() {
   };
 }
 
-function assertScratchBudget(
+async function assertScratchBudget(
   root: string,
   limits: { byteLimit: number; recentTotalByteLimit: number; totalByteLimit: number; activeSince: number },
-): void {
+): Promise<void> {
   const recent = scratchUsage();
   const all = scratchUsage();
+
+  const entries: string[] = [];
 
   for (const relative of scratchDirectories) {
     const directory = scratchDirectory(root, relative);
 
     if (directory === undefined) continue;
 
-    for (const name of listPresent(directory)) {
-      const size = measureScratch(path.join(directory, name), limits.activeSince);
+    for (const name of listPresent(directory)) entries.push(relative + '/' + name);
+  }
 
-      if (size.recent > limits.byteLimit)
-        throw new Error(
-          `Temporary artifact budget exceeded: ${relative}/${name} gained more than ${limits.byteLimit} bytes of recent files. Retire regenerable scratch through its owner before committing.`,
-        );
+  const sizes = await measureEntries(
+    entries.map((entry) => path.join(root, entry)),
+    limits.activeSince,
+  );
 
-      const entry = relative + '/' + name;
-      recent.add(entry, size.recent);
-      all.add(entry, size.total);
-    }
+  for (const [index, size] of sizes.entries()) {
+    if ('error' in size) throw size.error;
+    const entry = entries[index]!;
+
+    if (size.recent > limits.byteLimit)
+      throw new Error(
+        `Temporary artifact budget exceeded: ${entry} gained more than ${limits.byteLimit} bytes of recent files. Retire regenerable scratch through its owner before committing.`,
+      );
+
+    recent.add(entry, size.recent);
+    all.add(entry, size.total);
   }
 
   recent.check('recent scratch files total', limits.recentTotalByteLimit);
@@ -170,7 +147,7 @@ export function assertNoStagedArtifacts(stagedPaths: readonly string[]): void {
   if (staged !== undefined) throw new Error(`Generated artifact is staged: ${staged}. Remove it from the Git index.`);
 }
 
-export function assertTemporaryArtifactBudget(
+export async function assertTemporaryArtifactBudget(
   root: string,
   {
     stagedPaths = [],
@@ -185,11 +162,11 @@ export function assertTemporaryArtifactBudget(
     totalByteLimit?: number;
     activeSince?: number;
   } = {},
-): void {
+): Promise<void> {
   assertNoStagedArtifacts(stagedPaths);
   assertPackageArtifactsRetired(root);
 
-  assertScratchBudget(root, { byteLimit, recentTotalByteLimit, totalByteLimit, activeSince });
+  await assertScratchBudget(root, { byteLimit, recentTotalByteLimit, totalByteLimit, activeSince });
 }
 
 async function main(): Promise<void> {

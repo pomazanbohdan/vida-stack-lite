@@ -1,4 +1,4 @@
-import { withTempRoot } from './helpers/temp-root.ts';
+import { withRetainedRoot } from './helpers/retained-root.ts';
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import {
@@ -15,6 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { assertTemporaryArtifactBudget } from '../tooling/clean.js';
+import { measureEntries } from '../tooling/scratch-measurement.js';
 import { withStagedGitSnapshot } from '../tooling/staged-git-snapshot.js';
 
 test('the Git snapshot rejects an ignored artifact before materializing staged files', async () => {
@@ -55,8 +56,8 @@ test('the Git snapshot rejects an ignored artifact before materializing staged f
   }
 });
 
-test('the artifact gate requires local package builds to be cleaned and preserves shared outputs', () => {
-  withTempRoot('vida package build ', (root) => {
+test('the artifact gate requires local package builds to be cleaned and preserves shared outputs', async () => {
+  await withRetainedRoot('vida package build ', 'Retained artifact fixture: ', async (root) => {
     const pkg = path.join(root, 'packages/agent');
     const localDist = path.join(pkg, 'dist');
     const shared = path.join(root, 'shared-dist');
@@ -66,20 +67,20 @@ test('the artifact gate requires local package builds to be cleaned and preserve
     writeFileSync(path.join(localDist, 'index.js'), 'local build');
     writeFileSync(path.join(shared, 'index.js'), 'shared build');
 
-    expect(() => assertTemporaryArtifactBudget(root)).toThrow(/packages\/agent\/dist/u);
+    await expect(assertTemporaryArtifactBudget(root)).rejects.toThrow(/packages\/agent\/dist/u);
     expect(readFileSync(path.join(localDist, 'index.js'), 'utf8')).toBe('local build');
 
     rmSync(localDist, { recursive: true });
-    expect(() => assertTemporaryArtifactBudget(root)).not.toThrow();
+    await expect(assertTemporaryArtifactBudget(root)).resolves.toBeUndefined();
     symlinkSync(shared, localDist, process.platform === 'win32' ? 'junction' : 'dir');
-    expect(() => assertTemporaryArtifactBudget(root)).not.toThrow();
+    await expect(assertTemporaryArtifactBudget(root)).resolves.toBeUndefined();
     expect(lstatSync(localDist).isSymbolicLink()).toBe(true);
     expect(readFileSync(path.join(shared, 'index.js'), 'utf8')).toBe('shared build');
   });
 });
 
-test('the artifact gate rejects staged output and obsolete Bun caches while keeping the pinned cache', () => {
-  withTempRoot('vida staged artifact ', (root) => {
+test('the artifact gate rejects staged output and obsolete Bun caches while keeping the pinned cache', async () => {
+  await withRetainedRoot('vida staged artifact ', 'Retained artifact fixture: ', async (root) => {
     const pkg = path.join(root, 'packages/agent');
     const cache = path.join(root, 'packages/.tmp/vida-bun-cache/agent');
     const current = path.join(cache, '1.4.5');
@@ -100,28 +101,39 @@ test('the artifact gate rejects staged output and obsolete Bun caches while keep
       'rehearsal/sdk.tgz',
       'vida-agent-bun-windows-x64.exe',
     ])
-      expect(() => assertTemporaryArtifactBudget(root, { stagedPaths: [file] })).toThrow(
+      await expect(assertTemporaryArtifactBudget(root, { stagedPaths: [file] })).rejects.toThrow(
         `Generated artifact is staged: ${file}`,
       );
 
     mkdirSync(obsolete);
-    expect(() => assertTemporaryArtifactBudget(root)).toThrow(/vida-bun-cache\/agent\/1\.4\.4/u);
+    await expect(assertTemporaryArtifactBudget(root)).rejects.toThrow(/vida-bun-cache\/agent\/1\.4\.4/u);
 
     rmdirSync(obsolete);
-    expect(() =>
+    await expect(
       assertTemporaryArtifactBudget(root, {
         stagedPaths: [
           'packages/agent/src/index.ts',
           '.agent/work/core-runtime-reactivation/crap-budgets.reviewed-partial.v1.json',
         ],
       }),
-    ).not.toThrow();
+    ).resolves.toBeUndefined();
     expect(readFileSync(pinned, 'utf8')).toBe('retained');
   });
 });
 
-test('scratch budget counts current files and trees without changing them or following links', () => {
-  withTempRoot('vida scratch budget ', (root) => {
+test('scratch read errors retain their positions across uneven batches', async () => {
+  const paths = Array.from({ length: 129 }, () => import.meta.filename);
+  paths[1] = 'first\0path';
+  paths[4] = 'later\0path';
+  const sizes = await measureEntries(paths, 0);
+  const bytes = lstatSync(import.meta.filename).size;
+  expect(sizes).toHaveLength(paths.length);
+  expect(sizes.flatMap((size, index) => ('error' in size ? [index] : []))).toEqual([1, 4]);
+  expect(sizes[128]).toEqual({ recent: bytes, total: bytes });
+});
+
+test('scratch budget counts current files and trees without changing them or following links', async () => {
+  await withRetainedRoot('vida scratch budget ', 'Retained artifact fixture: ', async (root) => {
     const work = path.join(root, '.agent/work/lane');
     const scratch = path.join(root, '.lane-scratch');
     const outside = path.join(root, 'outside');
@@ -131,11 +143,11 @@ test('scratch budget counts current files and trees without changing them or fol
     symlinkSync(outside, path.join(work, 'deps'), process.platform === 'win32' ? 'junction' : 'dir');
     writeFileSync(path.join(outside, 'asset'), 'foreign large bytes');
     writeFileSync(path.join(work, 'first'), '10');
-    expect(() => assertTemporaryArtifactBudget(root, { byteLimit: 4, activeSince: 0 })).not.toThrow();
+    await expect(assertTemporaryArtifactBudget(root, { byteLimit: 4, activeSince: 0 })).resolves.toBeUndefined();
 
     const file = path.join(scratch, 'large');
     writeFileSync(file, '12345');
-    expect(() => assertTemporaryArtifactBudget(root, { byteLimit: 4, activeSince: 0 })).toThrow(
+    await expect(assertTemporaryArtifactBudget(root, { byteLimit: 4, activeSince: 0 })).rejects.toThrow(
       /\.lane-scratch\/large/u,
     );
     expect(readFileSync(file, 'utf8')).toBe('12345');
@@ -144,20 +156,20 @@ test('scratch budget counts current files and trees without changing them or fol
     const second = path.join(work, 'second');
     writeFileSync(second, '123');
     const later = Date.now() + 60_000;
-    expect(() => assertTemporaryArtifactBudget(root, { byteLimit: 4, activeSince: later })).not.toThrow();
+    await expect(assertTemporaryArtifactBudget(root, { byteLimit: 4, activeSince: later })).resolves.toBeUndefined();
     const nested = path.join(work, 'deep/er');
     mkdirSync(nested, { recursive: true });
     const grown = path.join(nested, 'grown');
     writeFileSync(grown, '12345');
     utimesSync(grown, later / 1000, later / 1000 + 2);
     utimesSync(work, 0, 0);
-    expect(() => assertTemporaryArtifactBudget(root, { byteLimit: 4, activeSince: later })).toThrow(
+    await expect(assertTemporaryArtifactBudget(root, { byteLimit: 4, activeSince: later })).rejects.toThrow(
       /\.agent\/work\/lane/u,
     );
-    expect(() =>
+    await expect(
       assertTemporaryArtifactBudget(root, { byteLimit: 9, recentTotalByteLimit: 4, activeSince: later }),
-    ).toThrow(/recent scratch files total 5 bytes/u);
-    expect(() => assertTemporaryArtifactBudget(root, { totalByteLimit: 9, activeSince: later })).toThrow(
+    ).rejects.toThrow(/recent scratch files total 5 bytes/u);
+    await expect(assertTemporaryArtifactBudget(root, { totalByteLimit: 9, activeSince: later })).rejects.toThrow(
       /all scratch directories total 10 bytes/u,
     );
     // Historical bytes change the overall leader without changing the recent one.
@@ -165,17 +177,30 @@ test('scratch budget counts current files and trees without changing them or fol
     writeFileSync(archive, 'a'.repeat(11));
     utimesSync(archive, 0, 0);
     const limits = { activeSince: later, recentTotalByteLimit: 5, totalByteLimit: 21 };
-    expect(() => assertTemporaryArtifactBudget(root, limits)).not.toThrow();
-    expect(() =>
+    await expect(assertTemporaryArtifactBudget(root, limits)).resolves.toBeUndefined();
+    await expect(
       assertTemporaryArtifactBudget(root, { ...limits, recentTotalByteLimit: 4, totalByteLimit: 20 }),
-    ).toThrow(/recent scratch files total 5 bytes .*over by 1 byte.*\.agent\/work\/lane.*5 bytes/u);
-    expect(() => assertTemporaryArtifactBudget(root, { ...limits, totalByteLimit: 18 })).toThrow(
+    ).rejects.toThrow(/recent scratch files total 5 bytes .*over by 1 byte.*\.agent\/work\/lane.*5 bytes/u);
+    await expect(assertTemporaryArtifactBudget(root, { ...limits, totalByteLimit: 18 })).rejects.toThrow(
       /all scratch directories total 21 bytes .*over by 3 bytes.*\.lane-scratch\/archive.*11 bytes/u,
     );
     const tied = path.join(scratch, 'recent');
     writeFileSync(tied, '12345');
     utimesSync(tied, later / 1000, later / 1000 + 2);
-    expect(() => assertTemporaryArtifactBudget(root, limits)).toThrow(/largest.*\.agent\/work\/lane.*5 bytes/u);
+    await expect(assertTemporaryArtifactBudget(root, limits)).rejects.toThrow(/largest.*\.agent\/work\/lane.*5 bytes/u);
+
+    // Exercise uneven worker batches on Windows. Empty entries must not change either leader.
+    for (let i = 0; i < 130; i++) writeFileSync(path.join(scratch, 'empty-' + i), '');
+
+    await expect(
+      assertTemporaryArtifactBudget(root, { ...limits, recentTotalByteLimit: 10, totalByteLimit: 26 }),
+    ).resolves.toBeUndefined();
+    await expect(assertTemporaryArtifactBudget(root, limits)).rejects.toThrow(
+      /recent scratch files total 10 bytes .*largest entry "\.agent\/work\/lane" .*5 bytes/u,
+    );
+    await expect(assertTemporaryArtifactBudget(root, { ...limits, recentTotalByteLimit: 10 })).rejects.toThrow(
+      /all scratch directories total 26 bytes .*largest entry "\.lane-scratch\/archive" .*11 bytes/u,
+    );
     expect(readFileSync(second, 'utf8')).toBe('123');
     expect(readFileSync(path.join(outside, 'asset'), 'utf8')).toBe('foreign large bytes');
   });

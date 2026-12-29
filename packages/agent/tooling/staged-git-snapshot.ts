@@ -422,7 +422,7 @@ async function runSnapshot<T>(
   const inspect = options.inspect;
 
   if (inspect) assertNoStagedArtifacts(trackedFiles);
-  else assertTemporaryArtifactBudget(root, { stagedPaths: trackedFiles });
+  else await assertTemporaryArtifactBudget(root, { stagedPaths: trackedFiles });
 
   const blobs = rawBlobs(root, entries, gitEnv);
   const ids = new Map(entries.map((entry) => [entry.path, entry.oid]));
@@ -448,7 +448,7 @@ async function runSnapshot<T>(
 
   if (inspect) {
     await inspect(context);
-    assertTemporaryArtifactBudget(root);
+    await assertTemporaryArtifactBudget(root);
   }
 
   mkdirSync(snapshotRoot);
