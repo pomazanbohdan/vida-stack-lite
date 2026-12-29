@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as releaseArtifacts from '../../bin/local-release-artifacts.ts';
@@ -139,13 +139,36 @@ const journalCases: RetargetCase[] = [
       };
 
       const basis = { ...body, digest: sha(json(body)) };
-      saveReleaseState(file, { ...state, install_basis: basis });
+      const established = { ...state, install_basis: basis };
+      saveReleaseState(file, established);
       const before = readFileSync(file);
+      const entries = readdirSync(path.dirname(file)).sort();
       assert.throws(() => saveReleaseState(file, state), /install basis changed/);
       assert.throws(
         () => saveReleaseState(file, { ...state, install_basis: { ...basis, candidate_sha256: 'c'.repeat(64) } }),
         /install basis changed/,
       );
+
+      const other = { ...body, operation_id: 'other' };
+
+      const moved = {
+        ...state,
+        operation_id: other.operation_id,
+        install_basis: { ...other, digest: sha(json(other)) },
+      };
+
+      for (const replacement of [state, moved]) {
+        assert.throws(
+          () => saveReleaseState(file, { ...established, toJSON: () => replacement }),
+          /install basis changed/,
+        );
+      }
+
+      assert.deepEqual(readdirSync(path.dirname(file)).sort(), entries);
+      assert.deepEqual(readFileSync(file), before);
+      let calls = 0;
+      saveReleaseState(file, { ...established, toJSON: () => (++calls === 1 ? established : state) });
+      assert.equal(calls, 1);
       assert.deepEqual(readFileSync(file), before);
     },
   ],

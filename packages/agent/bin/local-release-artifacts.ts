@@ -294,29 +294,50 @@ export function releaseState(file: string): ReleaseState {
   return decodeReleaseStateBytes(readReleaseFileBytes(file, 8 * 1024 * 1024, () => lstatSync(file, { bigint: true })));
 }
 
+function existingInstallBasis(file: string): InstallBasis | undefined {
+  if (
+    path.basename(file) !== 'release.json' ||
+    path.basename(path.dirname(path.dirname(file))) !== 'agent-local-release' ||
+    !existsSync(file)
+  )
+    return undefined;
+
+  return releaseState(file).install_basis;
+}
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- blocked by retained ReleaseState index cascade; read-only producers pass ReleaseState-shaped records (tooling/agent/release-local.ts, release-ci-evidence.ts).
 export function saveReleaseState(file: string, value: unknown): void {
-  if (
-    path.basename(file) === 'release.json' &&
-    path.basename(path.dirname(path.dirname(file))) === 'agent-local-release' &&
-    existsSync(file)
-  ) {
-    const prior = releaseState(file);
+  const basis = existingInstallBasis(file);
+
+  function prepareImage(): string | undefined {
+    if (!basis) return undefined;
+
+    const diagnostic = 'install basis changed; preserve UNKNOWN';
+    const expected = releaseJSON(basis);
     requireRelease(
-      !prior.install_basis ||
-        (isRecord(value) &&
-          value.operation_id === prior.operation_id &&
-          releaseJSON(value.install_basis) === releaseJSON(prior.install_basis)),
-      'install basis changed; preserve UNKNOWN',
+      isRecord(value) && value.operation_id === basis.operation_id && releaseJSON(value.install_basis) === expected,
+      diagnostic,
     );
+
+    const image = releaseJSON(value);
+    const persisted = decodeReleaseStateBytes(Buffer.from(image));
+    requireRelease(
+      Object.hasOwn(persisted, 'operation_id') &&
+        Object.hasOwn(persisted, 'install_basis') &&
+        releaseJSON(persisted.install_basis) === expected,
+      diagnostic,
+    );
+
+    return image;
   }
 
+  const checked = prepareImage();
   const temporary = file + '.' + randomUUID() + '.tmp';
   const descriptor = openSync(temporary, 'wx', 0o600);
   withWorkspaceDatabaseClose(
     descriptor,
     () => {
-      writeFileSync(descriptor, releaseJSON(value));
+      writeFileSync(descriptor, checked ?? releaseJSON(value));
       fsyncSync(descriptor);
     },
     closeSync,
