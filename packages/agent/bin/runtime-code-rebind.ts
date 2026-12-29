@@ -103,6 +103,9 @@ type ScopedSourceEntry = import('../src/orchestration/scoped-source-snapshot.ts'
 
 type CommittedSourceChange = { readonly path: string; readonly after: ScopedSourceEntry };
 
+type InitialSourceFrontierCodeRebindState =
+  import('../src/orchestration/initial-source-frontier-code-rebind.ts').InitialSourceFrontierCodeRebindState;
+
 type InitialSourceFrontierCodeRebindRequest =
   import('../src/orchestration/initial-source-frontier-code-rebind.ts').InitialSourceFrontierCodeRebindRequest;
 
@@ -1445,6 +1448,19 @@ function matchesNativeUpdate(
   );
 }
 
+function matchesReleaseOwner(root: string, operation: string, self: NativeSelf) {
+  const registered = releaseState(releaseJournalFile(root, operation));
+  const pending = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
+
+  return (
+    registered.operation_id === operation &&
+    pending.operation_id === registered.operation_id &&
+    registered.version === self.package_version &&
+    pending.version === registered.version &&
+    ['awaiting_assurance', 'qualified', 'packed', 'installing', 'successful'].includes(registered.status)
+  );
+}
+
 /** Shared exact native/Source endpoint verification; this grants no Host rights. */
 
 function verifyConfiguredNativeEndpoint({
@@ -1519,15 +1535,8 @@ function verifyConfiguredNativeEndpoint({
     'native endpoints, current package or actual installation differ',
   );
 
-  const registeredUpdate = releaseState(releaseJournalFile(root, updateValue.operation_id)),
-    pendingUpdate = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
-
   requireRebind(
-    registeredUpdate.operation_id === updateValue.operation_id &&
-      pendingUpdate.operation_id === registeredUpdate.operation_id &&
-      registeredUpdate.version === self.package_version &&
-      pendingUpdate.version === registeredUpdate.version &&
-      ['awaiting_assurance', 'qualified', 'packed', 'installing', 'successful'].includes(registeredUpdate.status),
+    matchesReleaseOwner(root, updateValue.operation_id, self),
     'native endpoint observation has no matching current release-owner operation',
   );
   const source = requirePublishedSourceInventory(publicationValue, identity, config);
@@ -2480,6 +2489,56 @@ function frontierManifestPaths(manifest: unknown, bundle: string): string[] {
   return paths;
 }
 
+function matchesFrontierVersions(
+  state: InitialSourceFrontierCodeRebindState,
+  request: InitialSourceFrontierCodeRebindRequest,
+) {
+  const { host } = state;
+
+  return (
+    host.workVersion &&
+    host.ledgerVersion &&
+    host.workVersion.revision === request.expectedWork.revision &&
+    host.workVersion.digest === request.expectedWork.digest &&
+    host.ledgerVersion.revision === request.expectedLedger.revision &&
+    host.ledgerVersion.digest === request.expectedLedger.digest &&
+    state.journal.version.revision === request.expectedJournal.revision &&
+    state.journal.version.digest === request.expectedJournal.digest &&
+    host.maintenanceGeneration === request.expectedMaintenanceGeneration
+  );
+}
+
+function matchesFrontierReceipt(
+  state: InitialSourceFrontierCodeRebindState,
+  request: InitialSourceFrontierCodeRebindRequest,
+) {
+  const receipt = state.initialReceipt;
+
+  return (
+    canonicalJsonDigest(request.identity) === canonicalJsonDigest(receipt.request.identity) &&
+    receipt.continuation_id === request.initialContinuationId &&
+    receipt.request_digest === request.initialContinuationRequestDigest &&
+    receipt.status === 'initial_request_ready' &&
+    request.nativeSessionHandle === receipt.request.nativeSessionHandle &&
+    request.attempt === receipt.request.attempt
+  );
+}
+
+function matchesFrontierIdentity(
+  state: InitialSourceFrontierCodeRebindState,
+  request: InitialSourceFrontierCodeRebindRequest,
+) {
+  const work = state.host.work;
+
+  return (
+    work &&
+    work.binding.repository_id === request.identity.repository_id &&
+    work.binding.lifecycle_work_id === request.identity.work_id &&
+    canonicalJsonDigest(work.binding.project_ids) === canonicalJsonDigest(request.identity.project_ids) &&
+    work.binding.integrations_digest === request.identity.integrations_digest
+  );
+}
+
 function readInitialSourceFrontierNativeEndpoint({
   root,
   config,
@@ -2491,7 +2550,7 @@ function readInitialSourceFrontierNativeEndpoint({
   config: AgentRuntimeConfig;
   access: SafeRepositoryAccess;
   request: InitialSourceFrontierCodeRebindRequest;
-  state: import('../src/orchestration/initial-source-frontier-code-rebind.ts').InitialSourceFrontierCodeRebindState;
+  state: InitialSourceFrontierCodeRebindState;
 }): InitialSourceFrontierCodeRebindVerifiedCurrent {
   const host = state.host,
     journal = state.journal.state,
@@ -2505,19 +2564,8 @@ function readInitialSourceFrontierNativeEndpoint({
       work &&
       work.lease &&
       host.ledger &&
-      host.workVersion.revision === request.expectedWork.revision &&
-      host.workVersion.digest === request.expectedWork.digest &&
-      host.ledgerVersion.revision === request.expectedLedger.revision &&
-      host.ledgerVersion.digest === request.expectedLedger.digest &&
-      state.journal.version.revision === request.expectedJournal.revision &&
-      state.journal.version.digest === request.expectedJournal.digest &&
-      host.maintenanceGeneration === request.expectedMaintenanceGeneration &&
-      canonicalJsonDigest(request.identity) === canonicalJsonDigest(receipt.request.identity) &&
-      receipt.continuation_id === request.initialContinuationId &&
-      receipt.request_digest === request.initialContinuationRequestDigest &&
-      receipt.status === 'initial_request_ready' &&
-      request.nativeSessionHandle === receipt.request.nativeSessionHandle &&
-      request.attempt === receipt.request.attempt &&
+      matchesFrontierVersions(state, request) &&
+      matchesFrontierReceipt(state, request) &&
       request.configDigest === configDigest &&
       work.binding.config_digest === configDigest &&
       work.lifecycle.phase === 'INTAKE' &&
@@ -2528,10 +2576,7 @@ function readInitialSourceFrontierNativeEndpoint({
       work.binding.runtime_source_revision === request.oldRuntimeCodeDigest &&
       work.lease?.thread_id === request.nativeSessionHandle &&
       work.lease.generation === request.leaseGeneration &&
-      work.binding.repository_id === request.identity.repository_id &&
-      work.binding.lifecycle_work_id === request.identity.work_id &&
-      canonicalJsonDigest(work.binding.project_ids) === canonicalJsonDigest(request.identity.project_ids) &&
-      work.binding.integrations_digest === request.identity.integrations_digest &&
+      matchesFrontierIdentity(state, request) &&
       journal.schema === 'MastraSessionLedger/v1' &&
       journal.work_id === request.identity.work_id &&
       journal.attempt === request.attempt &&
@@ -2687,14 +2732,10 @@ function readInitialSourceFrontierNativeEndpoint({
   const parent = validatedJson(access, request.parentManifestRef, 'parent native manifest'),
     successor = validatedJson(access, request.successorManifestRef, 'successor native manifest'),
     update = validatedJson(access, request.systemUpdateRef, 'native system update'),
-    parentManifest: unknown = parent.value,
-    successorManifest: unknown = successor.value,
-    updateValue: unknown = update.value;
-
-  requireRebind(
-    isPlainRecord(parentManifest) && isPlainRecord(successorManifest) && isPlainRecord(updateValue),
-    'native endpoint evidence is not a record',
-  );
+    invalidEvidence = 'native endpoint evidence is not a record',
+    parentManifest = rebindRecord(parent.value, invalidEvidence),
+    successorManifest = rebindRecord(successor.value, invalidEvidence),
+    updateValue = rebindRecord(update.value, invalidEvidence);
 
   const parentInputs = new Set(frontierManifestPaths(parentManifest, config.runtime.bundle)),
     successorInputs = new Set(frontierManifestPaths(successorManifest, config.runtime.bundle)),
@@ -2724,20 +2765,8 @@ function readInitialSourceFrontierNativeEndpoint({
     'parent/target code, current native installation or system update differ',
   );
 
-  const registeredUpdate: unknown = releaseState(releaseJournalFile(root, updateValue.operation_id)),
-    pendingUpdate: unknown = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
-
   requireRebind(
-    isPlainRecord(registeredUpdate) &&
-      isPlainRecord(pendingUpdate) &&
-      registeredUpdate.operation_id === updateValue.operation_id &&
-      pendingUpdate.operation_id === registeredUpdate.operation_id &&
-      isStringValue(registeredUpdate.version) &&
-      isStringValue(pendingUpdate.version) &&
-      registeredUpdate.version === self.package_version &&
-      pendingUpdate.version === registeredUpdate.version &&
-      isStringValue(registeredUpdate.status) &&
-      ['awaiting_assurance', 'qualified', 'packed', 'installing', 'successful'].includes(registeredUpdate.status),
+    matchesReleaseOwner(root, updateValue.operation_id, self),
     'native system update is not the current release-owner operation',
   );
 
@@ -2768,7 +2797,7 @@ function verifyInitialSourceFrontierNativeEndpoint({
   config: AgentRuntimeConfig;
   access: SafeRepositoryAccess;
   request: InitialSourceFrontierCodeRebindRequest;
-  state: import('../src/orchestration/initial-source-frontier-code-rebind.ts').InitialSourceFrontierCodeRebindState;
+  state: InitialSourceFrontierCodeRebindState;
 }): InitialSourceFrontierCodeRebindVerifiedCurrent {
   const proof = readInitialSourceFrontierNativeEndpoint({ root, config, access, request, state });
   requireRebind(
@@ -3087,10 +3116,7 @@ async function runInitialSourceFrontierCodeRebind({
 
     const receipt = store.commitReadOnlyFrontierRuntimeCode(
       plan.request,
-      (
-        request: InitialSourceFrontierCodeRebindRequest,
-        state: import('../src/orchestration/initial-source-frontier-code-rebind.ts').InitialSourceFrontierCodeRebindState,
-      ) =>
+      (request: InitialSourceFrontierCodeRebindRequest, state: InitialSourceFrontierCodeRebindState) =>
         verifyInitialSourceFrontierNativeEndpoint({
           root,
           config,
