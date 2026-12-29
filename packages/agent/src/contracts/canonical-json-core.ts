@@ -206,7 +206,7 @@ function canonicalArray(
   maxNodes: number,
 ): CanonicalJsonValue {
   reject(seen.has(target), `cyclic JSON value at ${pointer}`);
-  const { descriptors } = canonicalArrayEntries(target, pointer);
+  const descriptors = canonicalArrayEntries(target, pointer);
   seen.add(target);
   const image = new Array<CanonicalJsonValue>(descriptors.length);
   let index = 0;
@@ -234,18 +234,7 @@ function ownedArrayImage(image: CanonicalJsonValue[], budget: CanonicalBudget): 
   return image;
 }
 
-function canonicalArrayKeys(target: unknown[], pointer: string): string[] {
-  return canonicalArrayEntries(target, pointer).keys;
-}
-
-function canonicalArrayEntries(target: unknown[], pointer: string) {
-  reject(Object.getPrototypeOf(target) !== Array.prototype, `non-canonical array prototype at ${pointer}`);
-  reject(hasUnsafeSerializationHook(target), `serialization hook at ${pointer}`);
-  const length: unknown = Object.getOwnPropertyDescriptor(target, 'length')?.value;
-
-  if (!isNumberValue(length) || !Number.isSafeInteger(length))
-    throw new Error(`non-canonical array length at ${pointer}`);
-
+function canonicalArrayKeys(target: unknown[], pointer: string, length: number): string[] {
   const ownKeys = Reflect.ownKeys(target);
   reject(
     ownKeys.some((key) => arrayPropertyInvalid(key, length)),
@@ -253,12 +242,26 @@ function canonicalArrayEntries(target: unknown[], pointer: string) {
   );
   const elements = ownKeys.filter(arrayElementKey);
   reject(elements.length !== length, `sparse array at ${pointer}`);
+
+  return elements;
+}
+
+function canonicalArrayEntries(target: unknown[], pointer: string, byteLimit = Infinity) {
+  reject(Object.getPrototypeOf(target) !== Array.prototype, `non-canonical array prototype at ${pointer}`);
+  reject(hasUnsafeSerializationHook(target), `serialization hook at ${pointer}`);
+  const length: unknown = Object.getOwnPropertyDescriptor(target, 'length')?.value;
+
+  if (!isNumberValue(length) || !Number.isSafeInteger(length))
+    throw new Error(`non-canonical array length at ${pointer}`);
+
+  reject(length > byteLimit, 'component array exceeds its byte bound');
+  const elements = canonicalArrayKeys(target, pointer, length);
   // Validate every descriptor before any child is inspected; accessors never execute.
   const descriptors = new Array<PropertyDescriptor>(elements.length);
 
   for (const key of elements) descriptors[Number(key)] = canonicalDescriptor(target, key, `${pointer}[${key}]`);
 
-  return { keys: elements, descriptors };
+  return descriptors;
 }
 
 function canonicalDescriptor(target: CanonicalContainer, key: PropertyKey, pointer: string): PropertyDescriptor {
@@ -299,6 +302,17 @@ function canonicalObject(
   return image;
 }
 
+function componentEntries(value: CanonicalContainer, byteLimit: number) {
+  if (Array.isArray(value)) return { keys: null, descriptors: canonicalArrayEntries(value, '$', byteLimit) };
+
+  const keys = Reflect.ownKeys(value);
+
+  if (!keys.every(isStringValue)) throw new Error('symbol property at component envelope');
+  keys.sort();
+
+  return { keys, descriptors: keys.map((key) => canonicalDescriptor(value, key, '$.' + key)) };
+}
+
 /** Compose known immutable components without pooling their ingress node budgets. */
 export function canonicalJsonComponents(
   value: unknown,
@@ -311,25 +325,14 @@ export function canonicalJsonComponents(
 
   if (!array && !isPlainRecord(value)) throw new Error('canonical component envelope must be an object or array');
   reject(hasUnsafeSerializationHook(value), 'serialization hook at component envelope');
-  let keys: string[];
-
-  if (array) {
-    reject(value.length > byteLimit, 'component array exceeds its byte bound');
-    keys = canonicalArrayKeys(value, '$');
-  } else {
-    const ownKeys = Reflect.ownKeys(value);
-
-    if (!ownKeys.every(isStringValue)) throw new Error('symbol property at component envelope');
-    keys = ownKeys.sort();
-
-    for (const key of keys) canonicalDescriptor(value, key, '$.' + key);
-  }
-
+  // Capture every own data descriptor before an encoder can change a later child.
+  const { keys, descriptors } = componentEntries(value, byteLimit);
   let bytes = 2;
   const parts: string[] = [];
 
-  for (const key of keys) {
-    const child: unknown = Object.getOwnPropertyDescriptor(value, key)!.value;
+  for (const descriptor of descriptors) {
+    const key = keys?.[parts.length] ?? String(parts.length);
+    const child: unknown = descriptor.value;
     const part = (array ? '' : JSON.stringify(key) + ':') + encode(child, depth + 1, key);
     bytes += Buffer.byteLength(part, 'utf8') + (parts.length ? 1 : 0);
     reject(bytes > byteLimit, 'canonical component envelope exceeds its byte bound');
