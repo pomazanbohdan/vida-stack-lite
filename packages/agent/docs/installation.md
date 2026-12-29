@@ -569,7 +569,7 @@ the selected committed workflow bytes, and the GitHub observer for each target.
 `GITHUB_TOKEN` may supply API authentication. Successful observation records
 local formation consistency; it does not publish a release or install an agent.
 
-For a published paired release whose producer attempt failed overall, use
+For a published paired release with a successful publication run, use
 `bun run release:local -- --qualify-published-pair OPERATION RUN_ID PUBLICATION_ATTEMPT`.
 The operation owns the sealed Source and request selection. The controller verifies
 the successful publisher job, receipt and hosted release, then independently checks

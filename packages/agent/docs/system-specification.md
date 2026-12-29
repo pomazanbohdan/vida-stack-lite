@@ -4171,6 +4171,16 @@ The current formation, registered and pending operation, selected target,
 installer and native self-attestation must agree. This observation grants
 neither Runtime acceptance nor permission to continue Work.
 
+If either controller field `install_started` or `path_command` exists, require
+both a started installation and the matching executable path. With both fields
+absent, only a qualified Windows x64 publication in `awaiting_assurance` can
+use the PowerShell adapter receipt. Require the default user profile path
+`AppData/Local/Programs/vida-agent/bin/vida-agent.exe` and its adjacent
+`installation.json`. Reject redirected paths, links, duplicate keys, extra
+fields and discrepancies in path, checksum or PATH ownership. The receipt
+does not prove cleanup or an install action. Keep those as installer claims.
+The full runtime payload must match the manifest.
+
 The existing runtime-code owner exposes the additive `execution-continuation`
 basis. It accepts a new qualified native package for the same quiescent Work
 and attempt. Current Work/Ledger/Journal/maintenance versions, original owner,
