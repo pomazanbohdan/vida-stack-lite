@@ -12807,34 +12807,26 @@ export class HostStateStore {
 
     return status;
   }
+  *#reconciliationWorks(): Generator<WorkState> {
+    for (const row of readWorkspaceWorkSqlRows(this.#database, this.#workspaceId)) {
+      const work = this.#decodeStoredStateRow(row);
+      requireState(work.schema === 'WorkState/v1', 'workflow attempt is not quiescent for reconciliation');
+      yield work;
+    }
+  }
   #assertGovernanceQuiescent(works?: readonly WorkState[]): void {
-    const workRows: readonly (WorkState | { id: string })[] =
-      works ??
-      this.#database
-        .query<{ id: string }, [string]>("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-        .all(this.#workspaceId);
-
-    for (const row of workRows) {
-      let work: WorkState;
-
-      if ('binding' in row) work = row;
-      else {
-        const loaded = this.#load('work', row.id);
-
-        if (loaded?.schema !== 'WorkState/v1')
-          throw new HostStateError('workflow attempt is not quiescent for reconciliation');
-        work = loaded;
-      }
-
+    for (const work of works ?? this.#reconciliationWorks()) {
       requireState(
         work.execution.assignment_attempts.every(
           (attempt) => attempt.status !== 'started' && attempt.status !== 'uncertain',
         ),
-
         'workflow attempt is not quiescent for reconciliation',
       );
     }
 
+    this.#assertGovernanceRecordsQuiescent();
+  }
+  #assertGovernanceRecordsQuiescent(): void {
     const records = this.#database.query<{ store_id: string; kind: string; record_key: string }, [string]>(
       'SELECT workspace_id,store_id,kind,record_key,revision,digest,' +
         boundedWorkspacePayloadProjection +

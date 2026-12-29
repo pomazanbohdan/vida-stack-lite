@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { SQLQueryBindings } from 'bun:sqlite';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { workMigrationId } from '../../src/host-state.ts';
@@ -215,7 +215,15 @@ describe('host-owned reconciliation rollback gate', () => {
     expect(suite.store.readReconciliationGate()).toEqual(gate);
     suite.store.transitionOperation(operation, 'commit_unknown');
     suite.store.transitionOperation(operation, 'applied', resultDigest);
-    expect(suite.store.openReconciliationGate(binding)).toEqual(gate);
+    const query = spyOn(suite.database, 'query');
+
+    try {
+      expect(suite.store.openReconciliationGate(binding)).toEqual(gate);
+      const reads = query.mock.calls.filter(([sql]) => /FROM agent_host_state\b/.test(String(sql)));
+      expect(reads).toHaveLength(1);
+    } finally {
+      query.mockRestore();
+    }
   });
 
   test('opening the reconciliation gate rejects started and uncertain workflow attempts', () => {

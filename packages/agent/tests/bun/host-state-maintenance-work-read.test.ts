@@ -51,6 +51,24 @@ describe('maintenance fence Work read', () => {
     test(`acquisition reads ${count} Works with one query`, () => {
       suite.store = maintenanceStore();
       persistWorks(count);
+
+      if (count === 100) {
+        const last = suite.database
+          .query<{ id: string; digest: string }, [string]>(
+            "SELECT id,digest FROM agent_host_state WHERE workspace_id=? AND kind='work' ORDER BY id DESC LIMIT 1",
+          )
+          .get(workspace)!;
+
+        const update = suite.database.query(
+          "UPDATE agent_host_state SET digest=? WHERE workspace_id=? AND kind='work' AND id=?",
+        );
+
+        update.run('0'.repeat(64), workspace, last.id);
+        expect(() => suite.store.acquireMaintenanceFence(maintenanceBinding())).toThrow(/row integrity differs/);
+        expect(suite.store.readMaintenanceFence()).toBeNull();
+        update.run(last.digest, workspace, last.id);
+      }
+
       const query = spyOn(suite.database, 'query');
 
       try {

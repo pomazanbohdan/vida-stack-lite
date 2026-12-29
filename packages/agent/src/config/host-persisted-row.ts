@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { queryWorkspaceRowsUnknown, queryWorkspaceRowUnknown } from './workspace-database-raw.js';
+import { queryWorkspaceRowUnknown } from './workspace-database-raw.js';
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
 import { canonicalJsonDigest, isPlainRecord, MAX_CANONICAL_BYTES } from '../contracts/public-ingress.js';
 import { MAX_CANONICAL_DEPTH, MAX_CANONICAL_NODES } from '../contracts/canonical-json-core.js';
@@ -399,15 +399,14 @@ export function readWorkspaceStateSqlRow(
   return row === null ? null : decodeWorkspaceSqlRow('agent_host_state', row, workspaceId, database);
 }
 
-/** One query for every Work row; each row is decoded only as the caller reaches it. */
+/** Stream one bounded Work payload at a time in deterministic validation order. */
 export function* readWorkspaceWorkSqlRows(database: Database, workspaceId: string): Generator<WorkspaceStateSqlRow> {
-  const rows = queryWorkspaceRowsUnknown(
-    database,
+  const rows = database.query<unknown, [string]>(
     'SELECT workspace_id,kind,id,revision,digest,' +
       boundedWorkspacePayloadProjection +
       " FROM agent_host_state WHERE workspace_id=? AND kind='work' ORDER BY id",
-    [workspaceId],
   );
 
-  for (const row of rows) yield decodeWorkspaceSqlRow('agent_host_state', row, workspaceId, database);
+  for (const row of rows.iterate(workspaceId))
+    yield decodeWorkspaceSqlRow('agent_host_state', row, workspaceId, database);
 }
