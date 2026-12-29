@@ -169,17 +169,27 @@ function timingInterval(started: ClockReading, ended: ClockReading, thresholdMs:
   return optimizationRequired ? { ...interval, optimization_reason: optimizationReason } : interval;
 }
 
+function resolveTimingOptions(options: RuntimeTimingOptions): Required<RuntimeTimingOptions> {
+  const clock = options.clock ?? systemClock;
+  const sink = options.sink ?? defaultRuntimeTimingSink();
+  const { thresholdMs = RUNTIME_TIMING_THRESHOLD_MS } = options;
+
+  if (!Number.isFinite(thresholdMs) || thresholdMs <= 0) throw new Error('runtime timing threshold must be positive');
+
+  const optimizationReason = options.optimizationReason ?? `runtime call exceeded ${thresholdMs}ms`;
+
+  return { clock, sink, thresholdMs, optimizationReason };
+}
+
 async function finish(
   operation: RuntimeTimingOperation,
   callId: string,
   started: ClockReading,
-  sink: RuntimeTimingSink,
-  thresholdMs: number,
-  optimizationReason: string,
+  options: Required<RuntimeTimingOptions>,
   outcome: RuntimeTimingEvent['outcome'],
   failure: unknown,
-  clock: RuntimeClock,
 ): Promise<void> {
+  const { clock, sink, thresholdMs, optimizationReason } = options;
   const ended = await readClock(clock);
 
   const event: RuntimeTimingEvent = {
@@ -212,26 +222,20 @@ export async function invokeTimed<T>(
   action: () => T | Promise<T>,
   options: RuntimeTimingOptions = {},
 ): Promise<T> {
-  const clock = options.clock ?? systemClock;
-  const sink = options.sink ?? defaultRuntimeTimingSink();
-  const thresholdMs = options.thresholdMs === undefined ? RUNTIME_TIMING_THRESHOLD_MS : options.thresholdMs;
-
-  if (!Number.isFinite(thresholdMs) || thresholdMs <= 0) throw new Error('runtime timing threshold must be positive');
-
-  const optimizationReason = options.optimizationReason ?? `runtime call exceeded ${thresholdMs}ms`;
+  const timing = resolveTimingOptions(options);
   const callId = nextCallId();
-  const started = await readClock(clock);
+  const started = await readClock(timing.clock);
 
   return Promise.resolve()
     .then(action)
     .then(
       async (value) => {
-        await finish(operation, callId, started, sink, thresholdMs, optimizationReason, 'success', undefined, clock);
+        await finish(operation, callId, started, timing, 'success', undefined);
 
         return value;
       },
       async (error) => {
-        await finish(operation, callId, started, sink, thresholdMs, optimizationReason, 'error', error, clock);
+        await finish(operation, callId, started, timing, 'error', error);
         throw error;
       },
     );

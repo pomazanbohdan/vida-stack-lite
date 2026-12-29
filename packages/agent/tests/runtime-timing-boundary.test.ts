@@ -438,13 +438,21 @@ describe('direct maintained-source completeness', () => {
     expect(thresholdCallId).toBeTypeOf('string');
     expect(thresholdCallId).toMatch(/^runtime-call-[0-9]+$/);
 
-    const exactThreshold = await timed((options) => invokeTimed('readConfig', () => 'exact', options), {
-      clock: clock(0n, 2_000_000n),
-      thresholdMs: 2,
-    });
+    let thresholdReads = 0;
 
+    const exactThreshold = await timed(
+      (options) => {
+        Object.defineProperty(options, 'thresholdMs', { get: () => (++thresholdReads === 1 ? 2 : 3) });
+
+        return invokeTimed('readConfig', () => 'exact', options);
+      },
+      { clock: clock(0n, 2_000_000n) },
+    );
+
+    expect(thresholdReads).toBe(1);
     const exactCallId = eventAt(exactThreshold.events).call_id;
     expect(eventAt(exactThreshold.events)).toMatchObject({
+      threshold_ms: 2,
       elapsed_ns: '2000000',
       elapsed_ms: 2,
       within_budget: false,
