@@ -53,14 +53,18 @@ function text(value: unknown, name: string): string {
   return value.trim();
 }
 
+function isNullish(value: unknown): value is null | undefined {
+  return value === null || value === undefined;
+}
+
 function optionalText(value: unknown, name: string): string | null {
-  if (value === null || value === undefined) return null;
+  if (isNullish(value)) return null;
 
   return text(value, name);
 }
 
 function integerOrNull(value: unknown, name: string): number | null {
-  if (value === null || value === undefined) return null;
+  if (isNullish(value)) return null;
 
   if (!isCanonicalJsonNumber(value) || !Number.isSafeInteger(value) || value < 1) fail(`${name} invalid`);
 
@@ -68,7 +72,7 @@ function integerOrNull(value: unknown, name: string): number | null {
 }
 
 function digestOrNull(value: unknown, name: string): string | null {
-  if (value === null || value === undefined) return null;
+  if (isNullish(value)) return null;
 
   if (!isStringValue(value) || !digestPattern.test(value)) fail(`${name} invalid`);
 
@@ -159,8 +163,10 @@ function identity(input: JsonObject): RuntimeAssuranceIdentity {
   return value;
 }
 
+const documentationStatuses = new Set<unknown>(['pass', 'warning', 'changes_required']);
+
 function validateDocumentationStatus(value: unknown): void {
-  if (value !== undefined && value !== null && value !== 'pass' && value !== 'warning' && value !== 'changes_required')
+  if (!isNullish(value) && !documentationStatuses.has(value))
     fail('assurance context documentation validation status invalid');
 }
 
@@ -260,6 +266,10 @@ const deltaFields = [
   'next_action',
 ] as const;
 
+function statusRevision(context: RuntimeAssuranceContext): number | null {
+  return context.revision ?? null;
+}
+
 export function statusDelta(previous: RuntimeAssuranceContext, current: RuntimeAssuranceContext): RuntimeStatusDelta {
   validateRuntimeAssuranceContext(previous);
   validateRuntimeAssuranceContext(current);
@@ -277,12 +287,12 @@ export function statusDelta(previous: RuntimeAssuranceContext, current: RuntimeA
     schema: deltaSchema,
     status: changed.length ? 'changed' : 'unchanged',
     work_id: current.work_id,
-    from_revision: previous.revision ?? null,
-    to_revision: current.revision ?? null,
+    from_revision: statusRevision(previous),
+    to_revision: statusRevision(current),
     context_id: current.context_id,
     changed,
     next_action: current.next_action,
-    watermark: { context_id: current.context_id, revision: current.revision ?? null },
+    watermark: { context_id: current.context_id, revision: statusRevision(current) },
   });
 }
 
