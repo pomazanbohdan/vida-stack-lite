@@ -139,7 +139,7 @@ all products and explicit document/work paths. A standalone approved model YAML
 is not the setup envelope. The setup file is operator input, not another stored
 runtime configuration or automatic activation of a proposed file.
 
-```yaml
+```yaml setup
 projectRoot: C:/workspace/example
 reconcile: false
 model:

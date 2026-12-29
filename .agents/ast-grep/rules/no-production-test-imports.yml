@@ -1,0 +1,29 @@
+id: no-production-test-imports
+language: TypeScript
+severity: error
+message: Production modules cannot depend on test fixtures or test runners.
+files:
+  - packages/agent/src/**/*.ts
+  - packages/agent/bin/**/*.ts
+  - packages/codex/src/**/*.ts
+rule:
+  any:
+    - kind: import_statement
+      has:
+        field: source
+        regex: &testSource >-
+          ^['"](?:bun:test|node:test|(?:[^'"]*/)?tests?/[^'"]+|[^'"]+\.test(?:\.[cm]?[jt]s)?)['"]$
+    - kind: export_statement
+      has:
+        field: source
+        regex: *testSource
+    - pattern: import($MODULE)
+      has:
+        kind: string
+        stopBy: end
+        regex: *testSource
+    - pattern: require($MODULE)
+      has:
+        kind: string
+        stopBy: end
+        regex: *testSource

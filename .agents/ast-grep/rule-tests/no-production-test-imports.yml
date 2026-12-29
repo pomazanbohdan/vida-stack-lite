@@ -1,0 +1,10 @@
+id: no-production-test-imports
+valid:
+  - import { testMode } from './testing.ts';
+  - const example = "import x from '../tests/foo.ts'";
+invalid:
+  - import { expect } from 'bun:test';
+  - import type { Fixture } from '../tests/helper.ts';
+  - export * from './thing.test.js';
+  - const helper = await import('../../tests/helper.js');
+  - const runner = require('node:test');

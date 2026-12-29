@@ -123,7 +123,7 @@ choosing an explicit artifact.
 Open a new terminal if needed to pick up the user PATH change, then inspect the
 installed command:
 
-```powershell
+```powershell verify
 vida-agent version
 vida-agent --help
 ```

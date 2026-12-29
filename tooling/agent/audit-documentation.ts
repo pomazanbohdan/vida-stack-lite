@@ -3,6 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { checkDocumentation } from './check-documentation.ts';
 import { checkExamples } from './documentation-examples.ts';
+import { checkedBlocks, checkConfig } from './documentation-blocks.ts';
 import { contextLimits, instructionChecks, symbolIndex } from './instruction-checks.ts';
 import agent from '../../packages/agent/package.json' with { type: 'json' };
 import repo from '../../package.json' with { type: 'json' };
@@ -39,6 +40,11 @@ export function auditDocumentation(selection?: readonly string[]) {
     report.failures.push('packages/agent/package.json Bun pins disagree with .bun-version');
   const scripts = new Set([...Object.keys(repo.scripts), ...Object.keys(agent.scripts)]);
   const examples = { documents: 0, paths: 0, commands: 0, versions: 2 };
+  const verified = { configs: 0, commands: 0 };
+  if (!selection) {
+    checkConfig('runtime', readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), 'utf8'));
+    verified.configs++;
+  }
   const rules = instructionChecks(
     symbolIndex(root, [...paths]),
     selection ? new Map() : contextLimits(root, process.env.DOCS_BASE || 'HEAD'),
@@ -52,6 +58,10 @@ export function auditDocumentation(selection?: readonly string[]) {
     )
       continue;
     const source = readFileSync(path.join(root, file), 'utf8');
+    const blocks = checkedBlocks(file, source);
+    verified.commands += blocks.commands;
+    verified.configs += blocks.configs;
+    report.failures.push(...blocks.failures);
     rules.check(file, source);
     const result = checkExamples(file, source, { paths, scripts, versions });
     examples.documents++;
@@ -61,10 +71,20 @@ export function auditDocumentation(selection?: readonly string[]) {
     report.failures.push(...result.failures);
   }
   report.failures.push(...rules.failures);
-  return { ...report, examples, instructions: rules.counts };
+  return { ...report, examples, instructions: rules.counts, verified };
 }
 
 if (import.meta.main) {
+  const cwd = path.resolve(import.meta.dir, '../..');
+  const pin = lock.tools.find((tool) => tool.name === 'ast-grep')!.version;
+  if (execFileSync('ast-grep', ['--version'], { cwd, encoding: 'utf8' }).trim() !== 'ast-grep ' + pin)
+    throw Error('Expected ast-grep ' + pin);
+  execFileSync('ast-grep', ['test'], { cwd, stdio: 'inherit' });
+  execFileSync(
+    'ast-grep',
+    ['scan', 'packages/agent/src', 'packages/agent/bin', 'packages/agent/tooling', 'tooling/agent', 'packages/codex'],
+    { cwd, stdio: 'inherit' },
+  );
   const report = auditDocumentation();
   console.log(JSON.stringify(report, null, 2));
   process.exitCode = report.failures.length ? 1 : 0;

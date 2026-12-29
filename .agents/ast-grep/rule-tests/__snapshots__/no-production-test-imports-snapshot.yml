@@ -1,0 +1,52 @@
+id: no-production-test-imports
+snapshots:
+  const helper = await import('../../tests/helper.js');:
+    labels:
+    - source: import('../../tests/helper.js')
+      style: primary
+      start: 21
+      end: 52
+    - source: '''../../tests/helper.js'''
+      style: secondary
+      start: 28
+      end: 51
+  const runner = require('node:test');:
+    labels:
+    - source: require('node:test')
+      style: primary
+      start: 15
+      end: 35
+    - source: '''node:test'''
+      style: secondary
+      start: 23
+      end: 34
+  export * from './thing.test.js';:
+    labels:
+    - source: export * from './thing.test.js';
+      style: primary
+      start: 0
+      end: 32
+    - source: '''./thing.test.js'''
+      style: secondary
+      start: 14
+      end: 31
+  import type { Fixture } from '../tests/helper.ts';:
+    labels:
+    - source: import type { Fixture } from '../tests/helper.ts';
+      style: primary
+      start: 0
+      end: 50
+    - source: '''../tests/helper.ts'''
+      style: secondary
+      start: 29
+      end: 49
+  import { expect } from 'bun:test';:
+    labels:
+    - source: import { expect } from 'bun:test';
+      style: primary
+      start: 0
+      end: 34
+    - source: '''bun:test'''
+      style: secondary
+      start: 23
+      end: 33

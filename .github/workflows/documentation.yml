@@ -19,6 +19,15 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: packages/agent/.bun-version
+      - name: Install locked validators and ast-grep
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          tool=$(jq -ce '.tools[] | select(.name == "ast-grep")' .codex/cloud-tooling.lock.json)
+          curl -fsSL --retry 3 "$(jq -r .url <<< "$tool")" -o "$RUNNER_TEMP/ast.zip"
+          echo "$(jq -r .sha256 <<< "$tool")  $RUNNER_TEMP/ast.zip" | sha256sum -c -
+          unzip -j "$RUNNER_TEMP/ast.zip" '*ast-grep' -d "$RUNNER_TEMP/ast"
+          chmod +x "$RUNNER_TEMP/ast/ast-grep"
+          echo "$RUNNER_TEMP/ast" >> "$GITHUB_PATH"
       - name: Check documentation
         env:
           DOCS_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD' }}

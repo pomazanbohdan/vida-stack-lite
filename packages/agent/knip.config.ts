@@ -6,6 +6,8 @@ const tests = ['tests/**/*.{test,spec}.{js,mjs,cjs,jsx,ts,tsx,mts,cts}'];
 const config = {
   workspaces: {
     '.': {
+      // CI installs the standalone binary from .codex/cloud-tooling.lock.json.
+      ignoreBinaries: ['ast-grep'],
       // Child-process entrypoints and the source template have concrete consumers.
       entry: [
         // Invoked by the repository-owned Cloud Environment setup template.

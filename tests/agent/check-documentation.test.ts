@@ -4,6 +4,31 @@ import path from 'node:path';
 import { checkDocumentation, headingAnchors } from '../../tooling/agent/check-documentation.ts';
 import { checkExamples } from '../../tooling/agent/documentation-examples.ts';
 import { auditDocumentation } from '../../tooling/agent/audit-documentation.ts';
+import { checkedBlocks, checkConfig } from '../../tooling/agent/documentation-blocks.ts';
+
+test('documented setup must satisfy both JSON Schema and CLI semantics', () => {
+  const source = readFileSync(path.resolve(import.meta.dir, '../../packages/agent/docs/installation.md'), 'utf8');
+  const yaml = /\x60{3}yaml setup\r?\n([\s\S]*?)\r?\n\x60{3}/.exec(source)![1]!;
+  expect(() => checkConfig('setup', yaml)).not.toThrow();
+  expect(() => checkConfig('setup', yaml.replace('version: 1', 'version: 9'))).toThrow('setup schema');
+  expect(() => checkConfig('setup', yaml.replace('C:/workspace/example', 'relative'))).toThrow('setup input');
+  expect(() => checkConfig('setup', yaml + '\nreconcile: true')).toThrow('duplicate keys');
+  expect(() => checkConfig('runtime', '{}', true)).toThrow('runtime schema');
+  expect(() => checkConfig('runtime', 'schema: AgentRuntimeConfig/v1', true)).toThrow();
+});
+
+test('verified fences execute only fixed metadata calls and reject shell syntax', () => {
+  const block = (code: string) => checkedBlocks('example.md', '~~~powershell verify\n' + code + '\n~~~');
+  expect(block('vida-agent version\nvida-agent --help')).toEqual({ commands: 2, configs: 0, failures: [] });
+  for (const command of ['vida-agent init', 'vida-agent version && echo bad', '$(echo bad)', '']) {
+    expect(block(command).failures).toHaveLength(1);
+  }
+  expect(checkedBlocks('example.md', '~~~powershell\nvida-agent init\n~~~').commands).toBe(0);
+  expect(checkedBlocks('example.md', '~~~yaml setup\nmodel: {}').failures).toHaveLength(1);
+  expect(
+    checkedBlocks('README.md', '~~~powershell verify\nvida-agent version\nvida-agent version\n~~~').failures,
+  ).toHaveLength(1);
+});
 import { argumentErrors, instructionChecks } from '../../tooling/agent/instruction-checks.ts';
 
 test('documented arguments follow command arity, selectors and modes', () => {
