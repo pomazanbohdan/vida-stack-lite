@@ -309,6 +309,28 @@ describe('validateExternal differential via the validateResult wrapper', () => {
     expect(capture(() => runResult(row))).toEqual(expected);
   });
 
+  test('only explicit sources require distinct groups when the declared minimum is met', () => {
+    const completeness = makeReadyCompleteness({
+      external_validation: makeExternal({ required: true, status: 'pass', source_count: 2, minimum_sources: 2 }),
+    });
+
+    const result = makeResult((r) => {
+      r.source_refs = [makeSource(), makeSource({ source_id: 'source-2', independence_group: 'source-1' })];
+      r.completeness = completeness;
+    });
+
+    expect(capture(() => runResult(result))).toEqual({
+      message: 'web validation requires independent source groups',
+      code: 'GAP-WVP-INDEPENDENCE-001',
+    });
+
+    const synthesis = makeSynthesis((r) => {
+      r.completeness = completeness;
+    });
+
+    expect(() => runSynthesis(synthesis)).not.toThrow();
+  });
+
   test('a passing required external over distinct groups with an unperformed live check fires the live-check gate', () => {
     const row = makeResult((r) => {
       r.source_refs = [

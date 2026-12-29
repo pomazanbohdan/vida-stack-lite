@@ -1630,55 +1630,84 @@ function needsExternalSources(hasExternal: boolean, trigger: string): boolean {
   return hasExternal || ['external_fact', 'api_assumption', 'provider_change'].includes(trigger);
 }
 
-interface ExternalEvidence {
+interface ExternalEvidence<T> {
   readonly externalSignal: boolean;
   readonly activationTrigger: string;
   readonly topic: string;
-  readonly count: number | null;
-  readonly groupCount: () => number;
+  readonly countedSources: readonly T[] | null;
+  readonly groupKey: (source: T) => string;
 }
 
-function externalValidationContext(record: JsonRecord): ExternalEvidence {
+function recordGroupKey(source: JsonRecord): string {
+  return researchKey.parse(source.independence_group || source.source_id);
+}
+
+function externalValidationContext(record: JsonRecord): ExternalEvidence<JsonRecord> {
   const sourceRefs = externalSourceRefs(record);
-  const externalSources = sourceRefs?.filter((source) => source.source_kind === 'external') ?? [];
+  const externalSources = sourceRefs?.filter((source) => source.source_kind === 'external') ?? null;
   const activationTrigger = externalActivationTrigger(record);
   const topic = externalTopic(record, activationTrigger);
-  const externalSignal = needsExternalSources(externalSources.length > 0, activationTrigger);
-  const counted = sourceRefs === null ? null : externalSignal ? externalSources : sourceRefs;
+  const externalSignal = needsExternalSources(Boolean(externalSources?.length), activationTrigger);
 
   return {
     externalSignal,
     activationTrigger,
     topic,
-    count: counted?.length ?? null,
-    groupCount: () =>
-      new Set((counted ?? []).map((source) => researchKey.parse(source.independence_group || source.source_id))).size,
+    countedSources: externalSignal ? externalSources : sourceRefs,
+    groupKey: recordGroupKey,
   };
 }
 
-function assertPassingExternalEvidence(value: ExternalValidation, evidence: ExternalEvidence): void {
-  const minimum = /security|architecture|compliance/i.test(evidence.topic) ? 3 : Math.max(2, value.minimum_sources);
+function assertExternalRequirement(value: ExternalValidation, externalSignal: boolean): void {
+  if (externalSignal && (value.required !== true || value.status === 'not_required'))
+    fail('external research requires web validation', 'GAP-WVP-REQUIRED-001');
+}
 
-  if ((evidence.count ?? value.source_count) < minimum)
+function assertExternalDeclaredCount(value: ExternalValidation, sources: readonly unknown[] | null): void {
+  if (value.required && sources !== null && value.source_count !== sources.length)
+    fail('external_validation source_count does not match counted sources', 'GAP-WVP-SOURCE-COUNT-001');
+}
+
+function externalMinimum(value: ExternalValidation, topic: string): number {
+  return /security|architecture|compliance/i.test(topic) ? 3 : Math.max(2, value.minimum_sources);
+}
+
+function assertExternalMinimum(value: ExternalValidation, sources: readonly unknown[] | null, minimum: number): void {
+  if ((sources?.length ?? value.source_count) < minimum)
     fail('web validation requires more independent sources', 'GAP-WVP-SOURCE-COUNT-001');
+}
 
-  if (evidence.count !== null && evidence.groupCount() < minimum)
-    fail('web validation requires independent source groups', 'GAP-WVP-INDEPENDENCE-001');
+function assertExternalGroups<T>(sources: readonly T[], minimum: number, groupKey: (source: T) => string): void {
+  const groups = new Set<string>();
+  sources.forEach((source) => groups.add(groupKey(source)));
 
-  if (value.live_check !== true && ['api_assumption', 'provider_change'].includes(evidence.activationTrigger))
+  if (groups.size < minimum) fail('web validation requires independent source groups', 'GAP-WVP-INDEPENDENCE-001');
+}
+
+function assertExternalLiveCheck(value: ExternalValidation, trigger: string): void {
+  if (value.live_check !== true && ['api_assumption', 'provider_change'].includes(trigger))
     fail('live API/provider check required', 'GAP-WVP-LIVE-CHECK-001');
 }
 
-function validateExternalEvidence(value: ExternalValidation, evidence: ExternalEvidence): void {
-  if (evidence.externalSignal && (value.required !== true || value.status === 'not_required'))
-    fail('external research requires web validation', 'GAP-WVP-REQUIRED-001');
+function passingRequiredExternal(value: ExternalValidation): boolean {
+  return value.required && value.status === 'pass';
+}
 
-  if (!value.required) return;
+function assertPassingExternalEvidence<T>(value: ExternalValidation, evidence: ExternalEvidence<T>): void {
+  if (!passingRequiredExternal(value)) return;
 
-  if (evidence.count !== null && value.source_count !== evidence.count)
-    fail('external_validation source_count does not match counted sources', 'GAP-WVP-SOURCE-COUNT-001');
+  const minimum = externalMinimum(value, evidence.topic);
+  assertExternalMinimum(value, evidence.countedSources, minimum);
 
-  if (value.status === 'pass') assertPassingExternalEvidence(value, evidence);
+  if (evidence.countedSources !== null) assertExternalGroups(evidence.countedSources, minimum, evidence.groupKey);
+
+  assertExternalLiveCheck(value, evidence.activationTrigger);
+}
+
+function validateExternalEvidence<T>(value: ExternalValidation, evidence: ExternalEvidence<T>): void {
+  assertExternalRequirement(value, evidence.externalSignal);
+  assertExternalDeclaredCount(value, evidence.countedSources);
+  assertPassingExternalEvidence(value, evidence);
 }
 
 function validateExternal(record: JsonRecord, external: CanonicalJsonValue | undefined): ExternalValidation {
@@ -3136,6 +3165,10 @@ export function validateSynthesisReferencesForResults(
   });
 }
 
+function synthesisGroupKey(source: ResearchSourceRef): string {
+  return source.independence_group ?? source.source_id;
+}
+
 export function validateSynthesisExternalValidationForResults(
   value: ResearchSynthesis,
   results: readonly ResearchResult[],
@@ -3165,8 +3198,8 @@ export function validateSynthesisExternalValidationForResults(
     externalSignal,
     activationTrigger,
     topic: value.topic + ' ' + activationTrigger,
-    count: counted.length,
-    groupCount: () => new Set(counted.map((source) => source.independence_group ?? source.source_id)).size,
+    countedSources: counted,
+    groupKey: synthesisGroupKey,
   });
 }
 
