@@ -1216,7 +1216,7 @@ export function safeSegment(value: CanonicalJsonValue, name: string): string {
     result === '..' ||
     result.startsWith('..') ||
     /[. ]$/.test(result) ||
-    /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\..*)?$/i.test(result);
+    /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9В№ВІВі]|lpt[1-9В№ВІВі])(?:\..*)?$/i.test(result);
 
   if (unsafe) fail(name + ' unsafe', 'GAP-RESEARCH-DECISION-PATH-001');
 
@@ -1696,21 +1696,39 @@ function assertRequiredResearchQuestion(record: JsonRecord, required: ReadonlySe
 function assertQuestionAccounting(
   required: ReadonlySet<string>,
   answered: ReadonlySet<string>,
-  missing: readonly string[],
+  missing: ReadonlySet<string>,
 ): void {
   if (
-    [...answered].some((question) => missing.includes(question)) ||
-    [...required].some((question) => !answered.has(question) && !missing.includes(question))
+    [...answered].some((question) => missing.has(question)) ||
+    [...required].some((question) => !answered.has(question) && !missing.has(question))
   )
     fail('completeness question coverage is incomplete', 'GAP-RESEARCH-COMPLETENESS-001');
 }
 
-function completenessQuestionCoverage(record: JsonRecord, completeness: JsonRecord) {
-  const required = new Set(strings(completeness.required_questions, 'required_questions', 64, 0, 4096));
+// Revalidate changed or inherited values against the original field contract.
+function completenessSet(raw: JsonRecord, field: string, values: readonly string[]): ReadonlySet<string> {
+  const source = raw[field];
+
+  if (
+    !Array.isArray(source) ||
+    source.length !== values.length ||
+    values.some((value, index) => !Object.hasOwn(source, index) || source[index] !== value)
+  )
+    return new Set(strings(source, field, 64, 0, field === 'material_gaps' ? 512 : 4096));
+
+  const unique = new Set(values);
+
+  if (unique.size !== values.length) fail(field + ' contains duplicates');
+
+  return unique;
+}
+
+function completenessQuestionCoverage(record: JsonRecord, raw: JsonRecord, lists: z.infer<typeof completenessSchema>) {
+  const required = completenessSet(raw, 'required_questions', lists.required_questions);
   assertRequiredResearchQuestion(record, required);
-  const answered = new Set(strings(completeness.answered_questions, 'answered_questions', 64, 0, 4096));
-  const missing = strings(completeness.missing_questions, 'missing_questions', 64, 0, 4096);
-  const gaps = strings(completeness.material_gaps, 'material_gaps', 64, 0, 512);
+  const answered = completenessSet(raw, 'answered_questions', lists.answered_questions);
+  const missing = completenessSet(raw, 'missing_questions', lists.missing_questions);
+  const gaps = completenessSet(raw, 'material_gaps', lists.material_gaps);
   assertQuestionAccounting(required, answered, missing);
 
   return { missing, gaps };
@@ -1754,11 +1772,6 @@ function assertCompletenessReadiness(
     fail('research readiness is not supported by completeness', 'GAP-RESEARCH-READINESS-001');
 }
 
-// the pre-parse gates own the record shape and the strict key set exactly as legacy runs them; the strict schema
-// keeps the own-field material exact -- the status enum and the four bounded question/gap array shapes, each item
-// matching the strings gate's trim, newline, length and sensitive-material rules; the strings gate re-invokes
-// verbatim inside the question-coverage delegate for the uniqueness rule and its distinct duplicates message, and
-// the accounting, external subtree, unresolved signal and readiness gate stay imperative at identical positions
 const completenessQuestionSchema = z
   .string()
   .max(4096)
@@ -1778,35 +1791,28 @@ const completenessSchema = z.strictObject({
   external_validation: z.unknown().optional(),
 });
 
+function parseCompletenessLists(completeness: JsonRecord) {
+  const parsed = completenessSchema.safeParse(completeness);
+
+  if (parsed.success) return parsed.data;
+
+  // Report the first invalid field in contract order, independent of input order.
+  const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+  for (const key of COMPLETENESS_KEYS) {
+    if (failed.has(key)) fail(key === 'status' ? 'completeness.status invalid' : key + ' invalid');
+  }
+
+  fail('completeness shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+}
+
 function validateCompleteness(record: JsonRecord): void {
   const completeness = asRecord(record.completeness, 'completeness');
   exactKeys(completeness, COMPLETENESS_KEYS, 'completeness');
-
-  const parsed = completenessSchema.safeParse(completeness);
-
-  if (!parsed.success) {
-    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
-
-    // first issue by legacy field order maps to the legacy message and code
-    if (failed.has('status')) fail('completeness.status invalid');
-
-    if (failed.has('required_questions')) fail('required_questions invalid');
-
-    if (failed.has('answered_questions')) fail('answered_questions invalid');
-
-    if (failed.has('missing_questions')) fail('missing_questions invalid');
-
-    if (failed.has('material_gaps')) fail('material_gaps invalid');
-
-    // every schema issue maps above; this guard keeps the branch total
-    fail('completeness shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  }
-
-  // the schema proved the own-field shape; the question-coverage accounting, external subtree, unresolved signal
-  // and readiness gate re-invoke at their legacy positions
-  const { missing, gaps } = completenessQuestionCoverage(record, completeness);
+  const lists = parseCompletenessLists(completeness);
+  const { missing, gaps } = completenessQuestionCoverage(record, completeness, lists);
   const external = validateExternal(record, completeness.external_validation);
-  const unresolved = missing.length > 0 || gaps.length > 0 || hasOpenConflict(record) || hasUnknownEvidence(record);
+  const unresolved = missing.size > 0 || gaps.size > 0 || hasOpenConflict(record) || hasUnknownEvidence(record);
   assertCompletenessReadiness(record, completeness, external, unresolved);
 }
 

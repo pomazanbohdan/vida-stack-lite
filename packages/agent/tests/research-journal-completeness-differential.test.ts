@@ -53,7 +53,25 @@ describe('validateCompleteness differential via the validateResult wrapper', () 
 
   // --- question lists and material gaps ---
 
+  const inheritedQuestions = new Array<string>(1);
+  Object.setPrototypeOf(inheritedQuestions, ['What must be preserved?']);
+
   test.each<[string, JsonRecord, string]>([
+    [
+      'inherited question values cannot fill a sparse list',
+      { required_questions: inheritedQuestions },
+      'required_questions invalid',
+    ],
+    [
+      'invalid gap shape precedes duplicate questions',
+      { required_questions: ['Other', 'Other'], material_gaps: [null] },
+      'material_gaps invalid',
+    ],
+    [
+      'duplicate required questions precede missing question membership',
+      { required_questions: ['Other', 'Other'] },
+      'required_questions contains duplicates',
+    ],
     [
       'a non-array required_questions fires its own shape gate',
       { required_questions: null },
