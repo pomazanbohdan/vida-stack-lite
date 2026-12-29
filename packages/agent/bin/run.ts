@@ -7387,6 +7387,382 @@ function assertReportBinding(
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Recorded observation belongs to another current work binding.');
 }
 
+async function runCorrection({
+  values,
+  config,
+  context,
+  ledger,
+  admissionIdentity,
+  initialization,
+  assertAdmittedRuntimeCodeCurrent,
+  correctionPath,
+}: {
+  values: StandardRunOptions;
+  config: RunConfig;
+  context: import('../src/orchestration/session-handoff.ts').SessionHandoffContext;
+  ledger: RunLedger;
+  admissionIdentity: Parameters<RunLedger['hostState']['readHostStateSnapshot']>[0];
+  initialization: Awaited<ReturnType<typeof initializeRun>>['initialization'];
+  assertAdmittedRuntimeCodeCurrent: typeof import('../src/orchestration/admitted-session-execution.ts').assertAdmittedRuntimeCodeCurrent;
+  correctionPath: string;
+}) {
+  let correctionCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
+  try {
+    const { correctiveExecutionPlanSchema, prepareLifecycleForCorrection, readCorrectiveAuthorizationArtifact } =
+      await import('../src/orchestration/final-assurance.ts');
+
+    const { validateClosedConfigRebindProof, validateClosedConfigTransitionProof } =
+      await import('../src/orchestration/delivered-work-continuation.ts');
+
+    const plan = correctiveExecutionPlanSchema.parse(readBoundedReport(correctionPath));
+
+    if (plan.work_id !== context.work_id || plan.attempt !== context.attempt)
+      fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction plan belongs to another work or attempt.');
+
+    const { runtimeConfigDigest, runtimePackageAccess, readRuntimePackageResourceBytes } =
+      await import('../src/config/runtime-config.ts');
+
+    const beforeSuccessor = ledger.hostState.readHostStateSnapshot(admissionIdentity);
+
+    const bindingNow = beforeSuccessor.work?.binding;
+    const successorPlan = plan.historical_successor ?? null;
+
+    function needsHistoricalSuccessor() {
+      const needsSuccessorByConfig =
+          bindingNow !== undefined && bindingNow.config_digest !== runtimeConfigDigest(config),
+        needsSuccessorByPlanes =
+          bindingNow !== undefined &&
+          successorPlan !== null &&
+          (successorPlan.target_runtime_code_digest !== bindingNow.runtime_code_digest ||
+            successorPlan.target_schema_digest !== bindingNow.schema_digest);
+
+      return needsSuccessorByConfig || needsSuccessorByPlanes;
+    }
+
+    const needsSuccessor = needsHistoricalSuccessor();
+
+    const expected = {
+      revision: Number(requireOption(values.expected_revision, '--expected-revision')),
+      digest: requireOption(values.expected_digest, '--expected-digest'),
+    };
+    // Already-successor-bound re-entry (e.g. a guard/authorize-blocked
+    // first invocation committed the successor): the retained receipt
+    // joins this binding, so skip the commit and refresh the journal
+    // expected version past the successor's +1 bump (digest unchanged)
+    // instead of denying stale or committing a second successor.
+
+    const existingSuccessor =
+      bindingNow !== undefined
+        ? (ledger.hostState.readHistoricalCorrectiveSuccessor?.(admissionIdentity, context.attempt) ?? null)
+        : null;
+
+    function isSuccessorBound() {
+      const successorTransition: unknown = successorPlan?.source_transition;
+
+      const planTransitionDigest =
+        successorPlan === null
+          ? null
+          : isRecord(successorTransition) && isStringValue(successorTransition.transition_digest)
+            ? successorTransition.transition_digest
+            : undefined;
+
+      if (
+        existingSuccessor === null ||
+        bindingNow === undefined ||
+        canonicalJsonDigest(existingSuccessor.successor_binding) !== canonicalJsonDigest(bindingNow)
+      )
+        return false;
+
+      if (successorPlan !== null && existingSuccessor.transition_digest !== planTransitionDigest)
+        fail(
+          'GAP-VIDA-RUN-CONTEXT-001',
+          'Work already has a historical corrective successor binding for a different transition; denied without any CAS write.',
+        );
+
+      return true;
+    }
+
+    const alreadySuccessorBound = isSuccessorBound();
+
+    function failedWriterCandidates() {
+      const writerJournal = ledger.hostState.readWorkSessionJournal(admissionIdentity);
+
+      const writerFailedActionIds =
+        writerJournal === null
+          ? []
+          : [...writerJournal.state.completed.flatMap((wave) => wave.items), ...writerJournal.state.items].flatMap(
+              (item) => (item.observation?.status === 'reported_failed' ? [item.request.action_id] : []),
+            );
+      // After authorization the corrective journal is fresh; its failed
+      // action lives in the authority, so join it for the precommit guard.
+
+      const correctiveAuthorizationRef = writerJournal?.state.corrective_execution?.authorization;
+
+      if (correctiveAuthorizationRef) {
+        try {
+          writerFailedActionIds.push(
+            ...readCorrectiveAuthorizationArtifact(values.project_root, correctiveAuthorizationRef).failed_action_ids,
+          );
+        } catch {
+          // A tampered authority denies downstream at its own binding gate.
+        }
+      }
+
+      return writerFailedActionIds;
+    }
+
+    const writerFailedActionIds = failedWriterCandidates();
+
+    const isWriterCorrection = writerFailedActionIds.some(
+      (actionId) =>
+        ledger.hostState.readStoppedSourceCaptureReceipt(admissionIdentity, context.attempt, actionId) !== null,
+    );
+
+    function validateWriterPlan() {
+      if (!bindingNow || bindingNow.config_digest !== runtimeConfigDigest(config))
+        fail(
+          'GAP-VIDA-RUN-CONTEXT-001',
+          'Writer correction is same-configuration only; denied without any CAS write (precommit).',
+        );
+
+      if (existingSuccessor !== null)
+        fail(
+          'GAP-VIDA-RUN-CONTEXT-001',
+          'Writer correction under a historical successor binding is denied without any CAS write (precommit).',
+        );
+
+      if (!plan.implementation_paths?.length)
+        fail(
+          'GAP-VIDA-RUN-CONTEXT-001',
+          'Writer correction plan requires explicit implementation_paths; denied without any CAS write (precommit).',
+        );
+    }
+
+    function commitSuccessor() {
+      if (!successorPlan)
+        fail(
+          'GAP-VIDA-RUN-CONTEXT-001',
+          'Historical corrective successor requires its proven transition plan; denied without any CAS write (apply-time cause: successor transaction, not a planner-inspect result).',
+        );
+      const journalBefore = ledger.hostState.readWorkSessionJournal(admissionIdentity);
+      requireRunValue(journalBefore, 'Correction journal is unavailable for the historical successor.');
+      requireRunValue(
+        beforeSuccessor.workVersion && beforeSuccessor.ledgerVersion,
+        'Historical corrective successor has no current Host CAS versions.',
+      );
+      // CAS safety: the caller-supplied expected journal version must
+      // match the PRE-successor state; a mismatch denies before commit.
+
+      if (journalBefore!.version.revision !== expected.revision || journalBefore!.version.digest !== expected.digest)
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
+
+      const successorTransitionValue: unknown = successorPlan!.source_transition;
+
+      const sourceTransition =
+        isRecord(successorTransitionValue) && successorTransitionValue.status === 'closed_config_rebind_proven'
+          ? validateClosedConfigRebindProof(successorTransitionValue)
+          : validateClosedConfigTransitionProof(successorTransitionValue);
+
+      const committed = ledger.hostState.commitHistoricalCorrectiveSuccessor({
+        identity: admissionIdentity,
+        attempt: context.attempt,
+        expectedWork: beforeSuccessor.workVersion!,
+        expectedLedger: beforeSuccessor.ledgerVersion!,
+        expectedJournal: journalBefore!.version,
+        expectedMaintenanceGeneration: beforeSuccessor.maintenanceGeneration!,
+        nativeSessionHandle: successorPlan!.native_session_handle,
+        config,
+        targetRuntimeCodeDigest: successorPlan!.target_runtime_code_digest,
+        targetSchemaDigest: successorPlan!.target_schema_digest,
+        sourceTransition,
+      });
+
+      const journalAfter = ledger.hostState.readWorkSessionJournal(admissionIdentity);
+      requireRunValue(journalAfter, 'Correction journal is unavailable after the historical successor.');
+
+      if (
+        committed.status === 'committed' &&
+        (journalAfter!.version.revision !== journalBefore!.version.revision + 1 ||
+          journalAfter!.version.digest !== journalBefore!.version.digest)
+      )
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Historical corrective successor journal revision differs unexpectedly.');
+      // The successor bumps the journal revision by one with unchanged
+      // content; this single --correct invocation consumes the refreshed
+      // version internally instead of failing stale after commit.
+      expected.revision = journalAfter!.version.revision;
+      expected.digest = journalAfter!.version.digest;
+    }
+
+    function refreshSuccessorVersion() {
+      const journalNow = ledger.hostState.readWorkSessionJournal(admissionIdentity);
+      requireRunValue(journalNow, 'Correction journal is unavailable for the historical successor re-entry.');
+
+      if (
+        journalNow!.version.digest !== expected.digest ||
+        (journalNow!.version.revision !== expected.revision && journalNow!.version.revision !== expected.revision + 1)
+      )
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
+      expected.revision = journalNow!.version.revision;
+      expected.digest = journalNow!.version.digest;
+    }
+
+    function verifyLiveSchema(boundSchemaDigest: string) {
+      // Schema-only successor detection when no plan was supplied: the
+      // live executing-bundle schema plane decides, not the request.
+      const liveSchemaDigest = sha256Hex(
+        readRuntimePackageResourceBytes(
+          runtimePackageAccess(),
+          'schemas/agent-runtime-config.v1.schema.json',
+          'current runtime schema',
+        ),
+      );
+
+      if (boundSchemaDigest !== liveSchemaDigest)
+        fail(
+          'GAP-VIDA-RUN-CONTEXT-001',
+          'Historical corrective successor requires its proven transition plan; denied without any CAS write (apply-time cause: successor transaction, not a planner-inspect result).',
+        );
+    }
+
+    function prepareCorrectionBinding() {
+      if (isWriterCorrection) validateWriterPlan();
+
+      if (!bindingNow) return;
+
+      if (!isWriterCorrection && !alreadySuccessorBound && needsSuccessor) return commitSuccessor();
+
+      if (alreadySuccessorBound) return refreshSuccessorVersion();
+
+      if (!isWriterCorrection && !successorPlan) verifyLiveSchema(bindingNow.schema_digest);
+    }
+
+    prepareCorrectionBinding();
+    assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
+
+    const correctiveAuthorizationArguments = {
+      identity: admissionIdentity,
+      attempt: context.attempt,
+      journal: expected,
+      stageIds: plan.stage_ids,
+    };
+
+    if (plan.implementation_paths)
+      Object.assign(correctiveAuthorizationArguments, {
+        implementationPaths: plan.implementation_paths,
+      });
+
+    let corrective = ledger.hostState.retrieveCorrectiveAuthorization(
+      Object.assign(correctiveAuthorizationArguments, {
+        userInstructionRef: plan.user_instruction_ref,
+      }),
+    );
+
+    function reacquireWriterLease() {
+      const beforeReacquire = ledger.hostState.readHostStateSnapshot(admissionIdentity);
+
+      if (beforeReacquire.work?.execution.status === 'suspended' && beforeReacquire.work.lease === null) {
+        const writerActionId = writerFailedActionIds.find(
+          (actionId) =>
+            ledger.hostState.readStoppedSourceCaptureReceipt(admissionIdentity, context.attempt, actionId) !== null,
+        );
+
+        requireRunValue(writerActionId, 'Writer correction capture receipt is unavailable.');
+
+        const receipt = ledger.hostState.readStoppedSourceCaptureReceipt(
+          admissionIdentity,
+          context.attempt,
+          writerActionId!,
+        );
+
+        requireRunValue(receipt?.original_work.lease, 'Writer correction original owner is unavailable.');
+        requireRunValue(
+          beforeReacquire.workVersion && beforeReacquire.ledgerVersion,
+          'Writer correction reacquisition has no current Host CAS versions.',
+        );
+        ledger.hostState.reacquireWriterCorrectionLease({
+          identity: admissionIdentity,
+          attempt: context.attempt,
+          expectedWork: beforeReacquire.workVersion!,
+          expectedLedger: beforeReacquire.ledgerVersion!,
+          nativeSessionHandle: receipt!.original_work.lease!.thread_id,
+          config,
+        });
+      }
+    }
+
+    function authorizeCorrection() {
+      const current = ledger.resume(context.work_id, context.attempt);
+      requireRunValue(current, 'Correction journal version is stale.');
+
+      if (current.version.revision !== expected.revision || current.version.digest !== expected.digest)
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
+
+      if (isWriterCorrection) reacquireWriterLease();
+
+      const host = prepareLifecycleForCorrection({
+        root: values.project_root,
+        config,
+        store: ledger.hostState,
+        identity: admissionIdentity,
+        journal: current,
+        preparationPath: plan.preparation_path,
+      });
+
+      requireRunValue(host.workVersion, 'Correction authorization has no current Host CAS versions.');
+      requireRunValue(host.ledgerVersion, 'Correction authorization has no current Host CAS versions.');
+
+      const correctiveExecutionArguments = {
+        identity: admissionIdentity,
+        attempt: context.attempt,
+        expectedWork: host.workVersion,
+        expectedLedger: host.ledgerVersion,
+        expectedJournal: expected,
+        stageIds: plan.stage_ids,
+      };
+
+      if (plan.implementation_paths)
+        Object.assign(correctiveExecutionArguments, {
+          implementationPaths: plan.implementation_paths,
+        });
+
+      return ledger.hostState.authorizeCorrectiveExecution(
+        Object.assign(correctiveExecutionArguments, {
+          userInstructionRef: plan.user_instruction_ref,
+          config,
+        }),
+      );
+    }
+
+    if (!corrective) corrective = authorizeCorrection();
+
+    const current = ledger.resume(context.work_id, context.attempt);
+    requireRunValue(current, 'Correction Journal disappeared after authorization.');
+
+    return {
+      schema: 'VidaAgentRunResult/v1',
+      status: 'correction_authorized',
+      workflow: values.workflow,
+      corrective_execution: corrective,
+      state_version: current.version,
+      issued_actions: [],
+      next_actions: [],
+      next_operation: 'resume_same_work_attempt',
+      initialization_status: initialization.workspace_binding_status,
+    };
+  } catch (error) {
+    correctionCloseOutcome = { ok: false, error };
+    throw error;
+  } finally {
+    finishWorkspaceDatabaseClose(
+      ledger,
+      correctionCloseOutcome,
+      (owner) => owner.close(),
+      'Run operation and owned ledger close both failed',
+    );
+  }
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -8378,336 +8754,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
       }
     }
 
-    if (values.correct) {
-      let correctionCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
-
-      try {
-        const { correctiveExecutionPlanSchema, prepareLifecycleForCorrection, readCorrectiveAuthorizationArtifact } =
-          await import('../src/orchestration/final-assurance.ts');
-
-        const { validateClosedConfigRebindProof, validateClosedConfigTransitionProof } =
-          await import('../src/orchestration/delivered-work-continuation.ts');
-
-        const plan = correctiveExecutionPlanSchema.parse(readBoundedReport(values.correct));
-
-        if (plan.work_id !== context.work_id || plan.attempt !== context.attempt)
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction plan belongs to another work or attempt.');
-
-        const { runtimeConfigDigest, runtimePackageAccess, readRuntimePackageResourceBytes } =
-          await import('../src/config/runtime-config.ts');
-
-        const beforeSuccessor = ledger.hostState.readHostStateSnapshot(admissionIdentity);
-
-        const bindingNow = beforeSuccessor.work?.binding,
-          successorPlan = plan.historical_successor ?? null,
-          needsSuccessorByConfig = bindingNow !== undefined && bindingNow.config_digest !== runtimeConfigDigest(config),
-          needsSuccessorByPlanes =
-            bindingNow !== undefined &&
-            successorPlan !== null &&
-            (successorPlan.target_runtime_code_digest !== bindingNow.runtime_code_digest ||
-              successorPlan.target_schema_digest !== bindingNow.schema_digest);
-
-        const expected = {
-          revision: Number(requireOption(values.expected_revision, '--expected-revision')),
-          digest: requireOption(values.expected_digest, '--expected-digest'),
-        };
-        // Already-successor-bound re-entry (e.g. a guard/authorize-blocked
-        // first invocation committed the successor): the retained receipt
-        // joins this binding, so skip the commit and refresh the journal
-        // expected version past the successor's +1 bump (digest unchanged)
-        // instead of denying stale or committing a second successor.
-
-        const existingSuccessor =
-          bindingNow !== undefined
-            ? (ledger.hostState.readHistoricalCorrectiveSuccessor?.(admissionIdentity, context.attempt) ?? null)
-            : null;
-
-        const successorTransition: unknown = successorPlan?.source_transition;
-
-        const planTransitionDigest =
-          successorPlan === null
-            ? null
-            : isRecord(successorTransition) && isStringValue(successorTransition.transition_digest)
-              ? successorTransition.transition_digest
-              : undefined;
-
-        const alreadySuccessorBound =
-          existingSuccessor !== null &&
-          bindingNow !== undefined &&
-          canonicalJsonDigest(existingSuccessor.successor_binding) === canonicalJsonDigest(bindingNow) &&
-          (successorPlan === null || existingSuccessor.transition_digest === planTransitionDigest);
-
-        if (
-          existingSuccessor !== null &&
-          bindingNow !== undefined &&
-          canonicalJsonDigest(existingSuccessor.successor_binding) === canonicalJsonDigest(bindingNow) &&
-          successorPlan !== null &&
-          existingSuccessor.transition_digest !== planTransitionDigest
-        )
-          fail(
-            'GAP-VIDA-RUN-CONTEXT-001',
-            'Work already has a historical corrective successor binding for a different transition; denied without any CAS write.',
-          );
-        const writerJournal = ledger.hostState.readWorkSessionJournal(admissionIdentity);
-
-        const writerFailedActionIds =
-          writerJournal === null
-            ? []
-            : [...writerJournal.state.completed.flatMap((wave) => wave.items), ...writerJournal.state.items].flatMap(
-                (item) => (item.observation?.status === 'reported_failed' ? [item.request.action_id] : []),
-              );
-        // After authorization the corrective journal is fresh; its failed
-        // action lives in the authority, so join it for the precommit guard.
-
-        const correctiveAuthorizationRef = writerJournal?.state.corrective_execution?.authorization;
-
-        if (correctiveAuthorizationRef) {
-          try {
-            writerFailedActionIds.push(
-              ...readCorrectiveAuthorizationArtifact(values.project_root, correctiveAuthorizationRef).failed_action_ids,
-            );
-          } catch {
-            // A tampered authority denies downstream at its own binding gate.
-          }
-        }
-
-        const isWriterCorrection = writerFailedActionIds.some(
-          (actionId) =>
-            ledger.hostState.readStoppedSourceCaptureReceipt(admissionIdentity, context.attempt, actionId) !== null,
-        );
-
-        if (isWriterCorrection) {
-          if (!bindingNow || bindingNow.config_digest !== runtimeConfigDigest(config))
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Writer correction is same-configuration only; denied without any CAS write (precommit).',
-            );
-
-          if (existingSuccessor !== null)
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Writer correction under a historical successor binding is denied without any CAS write (precommit).',
-            );
-
-          if (!plan.implementation_paths?.length)
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Writer correction plan requires explicit implementation_paths; denied without any CAS write (precommit).',
-            );
-        }
-
-        if (
-          bindingNow &&
-          !isWriterCorrection &&
-          !alreadySuccessorBound &&
-          (needsSuccessorByConfig || needsSuccessorByPlanes)
-        ) {
-          if (!successorPlan)
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Historical corrective successor requires its proven transition plan; denied without any CAS write (apply-time cause: successor transaction, not a planner-inspect result).',
-            );
-          const journalBefore = ledger.hostState.readWorkSessionJournal(admissionIdentity);
-          requireRunValue(journalBefore, 'Correction journal is unavailable for the historical successor.');
-          requireRunValue(
-            beforeSuccessor.workVersion && beforeSuccessor.ledgerVersion,
-            'Historical corrective successor has no current Host CAS versions.',
-          );
-          // CAS safety: the caller-supplied expected journal version must
-          // match the PRE-successor state; a mismatch denies before commit.
-
-          if (
-            journalBefore!.version.revision !== expected.revision ||
-            journalBefore!.version.digest !== expected.digest
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
-
-          const successorTransitionValue: unknown = successorPlan!.source_transition;
-
-          const sourceTransition =
-            isRecord(successorTransitionValue) && successorTransitionValue.status === 'closed_config_rebind_proven'
-              ? validateClosedConfigRebindProof(successorTransitionValue)
-              : validateClosedConfigTransitionProof(successorTransitionValue);
-
-          const committed = ledger.hostState.commitHistoricalCorrectiveSuccessor({
-            identity: admissionIdentity,
-            attempt: context.attempt,
-            expectedWork: beforeSuccessor.workVersion!,
-            expectedLedger: beforeSuccessor.ledgerVersion!,
-            expectedJournal: journalBefore!.version,
-            expectedMaintenanceGeneration: beforeSuccessor.maintenanceGeneration!,
-            nativeSessionHandle: successorPlan!.native_session_handle,
-            config,
-            targetRuntimeCodeDigest: successorPlan!.target_runtime_code_digest,
-            targetSchemaDigest: successorPlan!.target_schema_digest,
-            sourceTransition,
-          });
-
-          const journalAfter = ledger.hostState.readWorkSessionJournal(admissionIdentity);
-          requireRunValue(journalAfter, 'Correction journal is unavailable after the historical successor.');
-
-          if (
-            committed.status === 'committed' &&
-            (journalAfter!.version.revision !== journalBefore!.version.revision + 1 ||
-              journalAfter!.version.digest !== journalBefore!.version.digest)
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Historical corrective successor journal revision differs unexpectedly.');
-          // The successor bumps the journal revision by one with unchanged
-          // content; this single --correct invocation consumes the refreshed
-          // version internally instead of failing stale after commit.
-          expected.revision = journalAfter!.version.revision;
-          expected.digest = journalAfter!.version.digest;
-        } else if (bindingNow && alreadySuccessorBound) {
-          const journalNow = ledger.hostState.readWorkSessionJournal(admissionIdentity);
-          requireRunValue(journalNow, 'Correction journal is unavailable for the historical successor re-entry.');
-
-          if (
-            journalNow!.version.digest !== expected.digest ||
-            (journalNow!.version.revision !== expected.revision &&
-              journalNow!.version.revision !== expected.revision + 1)
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
-          expected.revision = journalNow!.version.revision;
-          expected.digest = journalNow!.version.digest;
-        } else if (bindingNow && !isWriterCorrection && !successorPlan) {
-          // Schema-only successor detection when no plan was supplied: the
-          // live executing-bundle schema plane decides, not the request.
-          const liveSchemaDigest = sha256Hex(
-            readRuntimePackageResourceBytes(
-              runtimePackageAccess(),
-              'schemas/agent-runtime-config.v1.schema.json',
-              'current runtime schema',
-            ),
-          );
-
-          if (bindingNow.schema_digest !== liveSchemaDigest)
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Historical corrective successor requires its proven transition plan; denied without any CAS write (apply-time cause: successor transaction, not a planner-inspect result).',
-            );
-        }
-
-        assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
-
-        const correctiveAuthorizationArguments = {
-          identity: admissionIdentity,
-          attempt: context.attempt,
-          journal: expected,
-          stageIds: plan.stage_ids,
-        };
-
-        if (plan.implementation_paths)
-          Object.assign(correctiveAuthorizationArguments, {
-            implementationPaths: plan.implementation_paths,
-          });
-
-        let corrective = ledger.hostState.retrieveCorrectiveAuthorization(
-          Object.assign(correctiveAuthorizationArguments, {
-            userInstructionRef: plan.user_instruction_ref,
-          }),
-        );
-
-        if (!corrective) {
-          const current = ledger.resume(context.work_id, context.attempt);
-          requireRunValue(current, 'Correction journal version is stale.');
-
-          if (current.version.revision !== expected.revision || current.version.digest !== expected.digest)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
-
-          if (isWriterCorrection) {
-            const beforeReacquire = ledger.hostState.readHostStateSnapshot(admissionIdentity);
-
-            if (beforeReacquire.work?.execution.status === 'suspended' && beforeReacquire.work.lease === null) {
-              const writerActionId = writerFailedActionIds.find(
-                (actionId) =>
-                  ledger.hostState.readStoppedSourceCaptureReceipt(admissionIdentity, context.attempt, actionId) !==
-                  null,
-              );
-
-              requireRunValue(writerActionId, 'Writer correction capture receipt is unavailable.');
-
-              const receipt = ledger.hostState.readStoppedSourceCaptureReceipt(
-                admissionIdentity,
-                context.attempt,
-                writerActionId!,
-              );
-
-              requireRunValue(receipt?.original_work.lease, 'Writer correction original owner is unavailable.');
-              requireRunValue(
-                beforeReacquire.workVersion && beforeReacquire.ledgerVersion,
-                'Writer correction reacquisition has no current Host CAS versions.',
-              );
-              ledger.hostState.reacquireWriterCorrectionLease({
-                identity: admissionIdentity,
-                attempt: context.attempt,
-                expectedWork: beforeReacquire.workVersion!,
-                expectedLedger: beforeReacquire.ledgerVersion!,
-                nativeSessionHandle: receipt!.original_work.lease!.thread_id,
-                config,
-              });
-            }
-          }
-
-          const host = prepareLifecycleForCorrection({
-            root: values.project_root,
-            config,
-            store: ledger.hostState,
-            identity: admissionIdentity,
-            journal: current,
-            preparationPath: plan.preparation_path,
-          });
-
-          requireRunValue(host.workVersion, 'Correction authorization has no current Host CAS versions.');
-          requireRunValue(host.ledgerVersion, 'Correction authorization has no current Host CAS versions.');
-
-          const correctiveExecutionArguments = {
-            identity: admissionIdentity,
-            attempt: context.attempt,
-            expectedWork: host.workVersion,
-            expectedLedger: host.ledgerVersion,
-            expectedJournal: expected,
-            stageIds: plan.stage_ids,
-          };
-
-          if (plan.implementation_paths)
-            Object.assign(correctiveExecutionArguments, {
-              implementationPaths: plan.implementation_paths,
-            });
-
-          corrective = ledger.hostState.authorizeCorrectiveExecution(
-            Object.assign(correctiveExecutionArguments, {
-              userInstructionRef: plan.user_instruction_ref,
-              config,
-            }),
-          );
-        }
-
-        const current = ledger.resume(context.work_id, context.attempt);
-        requireRunValue(current, 'Correction Journal disappeared after authorization.');
-
-        return {
-          schema: 'VidaAgentRunResult/v1',
-          status: 'correction_authorized',
-          workflow: values.workflow,
-          corrective_execution: corrective,
-          state_version: current.version,
-          issued_actions: [],
-          next_actions: [],
-          next_operation: 'resume_same_work_attempt',
-          initialization_status: initialization.workspace_binding_status,
-        };
-      } catch (error) {
-        correctionCloseOutcome = { ok: false, error };
-        throw error;
-      } finally {
-        finishWorkspaceDatabaseClose(
-          ledger,
-          correctionCloseOutcome,
-          (owner) => owner.close(),
-          'Run operation and owned ledger close both failed',
-        );
-      }
-    }
+    if (values.correct)
+      return runCorrection({
+        values,
+        config,
+        context,
+        ledger,
+        admissionIdentity,
+        initialization,
+        assertAdmittedRuntimeCodeCurrent,
+        correctionPath: values.correct,
+      });
 
     try {
       if (admissionHost.work?.lease && !ledger.resume(context.work_id, context.attempt)?.state.corrective_execution) {
