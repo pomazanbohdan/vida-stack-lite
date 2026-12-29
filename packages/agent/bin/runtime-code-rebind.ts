@@ -1574,50 +1574,52 @@ function verifyConfiguredNativeEndpoint({
   };
 }
 
-/** Plan a same-attempt unissued continuation from actual config and native endpoint evidence. */
+type ContinuationInput = ConfiguredFrontierPlanInput | DeliveredContinuationPlanInput;
 
-function planConfiguredFrontierContinuation({
+function validContinuationOwner(pointer: string) {
+  return (
+    isStringValue(pointer) &&
+    pointer.trim() === pointer &&
+    pointer.length > 0 &&
+    pointer.length <= 2048 &&
+    !/\p{Cc}/u.test(pointer)
+  );
+}
+
+function validContinuationHandle(value: string) {
+  return isStringValue(value) && value.length > 0 && value.length <= 256;
+}
+
+function validContinuationIdentity({ repairId, sourceTransitionId, attempt, nativeHandle }: ContinuationInput) {
+  return (
+    identifier.test(repairId) &&
+    identifier.test(sourceTransitionId) &&
+    Number.isSafeInteger(attempt) &&
+    attempt > 0 &&
+    validContinuationHandle(nativeHandle)
+  );
+}
+
+function validContinuationAttribution({ actor, timestamp, ownerNoCallPointer }: ContinuationInput) {
+  return (
+    isStringValue(actor) &&
+    actor.trim() === actor &&
+    actor.length > 0 &&
+    isStringValue(timestamp) &&
+    !Number.isNaN(Date.parse(timestamp)) &&
+    validContinuationOwner(ownerNoCallPointer)
+  );
+}
+
+function captureContinuationSession({
   database,
   root,
   config,
-  workspaceId,
   projectIds,
   workId,
+  workspaceId,
   attempt,
-  nativeHandle,
-  repairId,
-  actor,
-  timestamp,
-  sourceTransitionId,
-  ownerNoCallPointer,
-  parentManifestRef,
-  successorManifestRef,
-  systemUpdateRef,
-  sourceCorrectionRef,
-}: ConfiguredFrontierPlanInput): DeliveredContinuationPlan {
-  requireRebind(
-    identifier.test(repairId) &&
-      identifier.test(sourceTransitionId) &&
-      Number.isSafeInteger(attempt) &&
-      attempt > 0 &&
-      isStringValue(nativeHandle) &&
-      nativeHandle.trim() === nativeHandle &&
-      nativeHandle.length > 0 &&
-      nativeHandle.length <= 256 &&
-      isStringValue(actor) &&
-      actor.trim() === actor &&
-      actor.length > 0 &&
-      actor.length <= 256 &&
-      isStringValue(timestamp) &&
-      !Number.isNaN(Date.parse(timestamp)) &&
-      isStringValue(ownerNoCallPointer) &&
-      ownerNoCallPointer.trim() === ownerNoCallPointer &&
-      ownerNoCallPointer.length > 0 &&
-      ownerNoCallPointer.length <= 2048 &&
-      !/\p{Cc}/u.test(ownerNoCallPointer),
-    'configured frontier attribution is invalid',
-  );
-
+}: ContinuationInput) {
   const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds),
     identity = {
       repository_id: project.repository_id,
@@ -1631,6 +1633,56 @@ function planConfiguredFrontierContinuation({
     { work: capturedWork, journal: journalRow } = requireCapturedWorkSession(captured),
     work = capturedWork.value,
     journal = journalRow.value;
+
+  return { project, identity, store, state, journalRow, work, journal };
+}
+
+function buildDeliveredContinuationPlan(
+  { repairId, actor, timestamp, sourceTransitionId }: ContinuationInput,
+  runtimePaths: readonly string[],
+  request: DeliveredWorkContinuationRequest,
+): DeliveredContinuationPlan {
+  const body = {
+    schema: 'VidaDeliveredWorkContinuationPlan/v1',
+    repair_id: repairId,
+    actor,
+    timestamp,
+    source_transition_id: sourceTransitionId,
+    runtime_code_paths: runtimePaths,
+    request,
+  } satisfies Omit<DeliveredContinuationPlan, 'digest'>;
+
+  return { ...body, digest: canonicalJsonDigest(body) };
+}
+
+/** Plan a same-attempt unissued continuation from actual config and native endpoint evidence. */
+
+function planConfiguredFrontierContinuation(input: ConfiguredFrontierPlanInput): DeliveredContinuationPlan {
+  const {
+    root,
+    config,
+    workspaceId,
+    workId,
+    attempt,
+    nativeHandle,
+    actor,
+    sourceTransitionId,
+    ownerNoCallPointer,
+    parentManifestRef,
+    successorManifestRef,
+    systemUpdateRef,
+    sourceCorrectionRef,
+  } = input;
+
+  requireRebind(
+    validContinuationIdentity(input) &&
+      validContinuationAttribution(input) &&
+      nativeHandle.trim() === nativeHandle &&
+      actor.length <= 256,
+    'configured frontier attribution is invalid',
+  );
+
+  const { project, identity, state, journalRow, work, journal } = captureContinuationSession(input);
 
   requireRebind(
     work &&
@@ -1780,75 +1832,35 @@ function planConfiguredFrontierContinuation({
     originalRequestPointer: ownerNoCallPointer,
   });
 
-  const body = {
-    schema: 'VidaDeliveredWorkContinuationPlan/v1',
-    repair_id: repairId,
-    actor,
-    timestamp,
-    source_transition_id: sourceTransitionId,
-    runtime_code_paths: runtimePaths,
-    request,
-  } satisfies Omit<DeliveredContinuationPlan, 'digest'>;
-
-  return { ...body, digest: canonicalJsonDigest(body) };
+  return buildDeliveredContinuationPlan(input, runtimePaths, request);
 }
 
-async function planDeliveredWorkContinuation({
-  database,
-  root,
-  config,
-  workspaceId,
-  projectIds,
-  workId,
-  attempt,
-  actionId,
-  issueId,
-  nativeHandle,
-  repairId,
-  actor,
-  timestamp,
-  forwardOperationId,
-  sourceTransitionId,
-  ownerNoCallPointer,
-}: DeliveredContinuationPlanInput): Promise<DeliveredContinuationPlan> {
+async function planDeliveredWorkContinuation(
+  input: DeliveredContinuationPlanInput,
+): Promise<DeliveredContinuationPlan> {
+  const {
+    root,
+    config,
+    workspaceId,
+    workId,
+    attempt,
+    actionId,
+    issueId,
+    nativeHandle,
+    forwardOperationId,
+    sourceTransitionId,
+    ownerNoCallPointer,
+  } = input;
+
   requireRebind(
-    identifier.test(repairId) &&
-      identifier.test(sourceTransitionId) &&
-      Number.isSafeInteger(attempt) &&
-      attempt > 0 &&
+    validContinuationIdentity(input) &&
+      validContinuationAttribution(input) &&
       hash.test(actionId) &&
-      isStringValue(issueId) &&
-      issueId.length > 0 &&
-      issueId.length <= 256 &&
-      isStringValue(nativeHandle) &&
-      nativeHandle.length > 0 &&
-      nativeHandle.length <= 256 &&
-      isStringValue(actor) &&
-      actor.trim() === actor &&
-      actor.length > 0 &&
-      isStringValue(timestamp) &&
-      !Number.isNaN(Date.parse(timestamp)) &&
-      isStringValue(ownerNoCallPointer) &&
-      ownerNoCallPointer.trim() === ownerNoCallPointer &&
-      ownerNoCallPointer.length > 0 &&
-      ownerNoCallPointer.length <= 2048 &&
-      !/\p{Cc}/u.test(ownerNoCallPointer),
+      validContinuationHandle(issueId),
     'delivered continuation attribution or identity is invalid',
   );
 
-  const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds),
-    identity = {
-      repository_id: project.repository_id,
-      project_ids: project.project_ids,
-      integrations_digest: project.integrations_digest,
-      work_id: workId,
-    },
-    store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root),
-    captured = store.readWorkSessionSnapshot(identity, attempt),
-    state = captured.host,
-    { work: capturedWork, journal: journalRow } = requireCapturedWorkSession(captured),
-    work = capturedWork.value,
-    journal = journalRow.value;
+  const { project, identity, store, state, journalRow, work, journal } = captureContinuationSession(input);
 
   requireRebind(
     work &&
@@ -2038,17 +2050,7 @@ async function planDeliveredWorkContinuation({
     originalRequestPointer: ownerNoCallPointer,
   });
 
-  const body = {
-    schema: 'VidaDeliveredWorkContinuationPlan/v1',
-    repair_id: repairId,
-    actor,
-    timestamp,
-    source_transition_id: sourceTransitionId,
-    runtime_code_paths: runtimePaths,
-    request,
-  } satisfies Omit<DeliveredContinuationPlan, 'digest'>;
-
-  return { ...body, digest: canonicalJsonDigest(body) };
+  return buildDeliveredContinuationPlan(input, runtimePaths, request);
 }
 
 /** Apply one frozen delivered-work plan through the Host owner/CAS boundary. */
