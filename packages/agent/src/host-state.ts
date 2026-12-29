@@ -7936,6 +7936,29 @@ function ledgerPairValidator(ledger: CoordinationLedger | null) {
   };
 }
 
+function allowsPrerequisiteSupersede(lineage: CorrectiveAuthorityLineage | undefined, work: WorkState): boolean {
+  // A retained corrective successor receipt must still identify the current binding.
+  return lineage !== undefined && sameJson(lineage.successorBinding, work.binding);
+}
+
+function verifyProgressWriterGrant(
+  before: HostStateSnapshot,
+  work: WorkState,
+  tickets: ReadonlyMap<unknown, CoordinationTicket>,
+  root?: string,
+): void {
+  if (work.lease && work.lifecycle.assurance.correction_count > 0) {
+    const ticket = tickets.get(work.lease.ticket_id);
+
+    if (
+      ticket?.active_resources.some((resource) => resource.startsWith('file:')) &&
+      (before.work?.lease?.ticket_id !== ticket.ticket_id ||
+        before.work.lifecycle.assurance.correction_count !== work.lifecycle.assurance.correction_count)
+    )
+      verifyCorrectiveWriterGrant(work, ticket, root);
+  }
+}
+
 function verifyCorrectiveWriterGrant(work: WorkState, ticket: CoordinationTicket | undefined, root?: string): void {
   const paths = readCurrentCorrectiveWritePaths(work, root);
   const expected = paths.map((path) => 'file:' + path).sort();
@@ -8514,7 +8537,7 @@ function validateProgress(
   admissionHistory: readonly LifecycleArtifactReference[],
   allowPrerequisiteSupersede = false,
   allowWriterCorrection = false,
-): void {
+): ReadonlyMap<unknown, CoordinationTicket> {
   requireState(
     work.revision === (before.work?.revision ?? 0) + 1 && ledger.revision === (before.ledger?.revision ?? 0) + 1,
     'state revisions must advance exactly once',
@@ -9001,6 +9024,8 @@ function validateProgress(
       );
     }
   }
+
+  return nextTickets;
 }
 
 function version(value: { readonly revision: number } | null, kind: 'work' | 'ledger' = 'work'): StateVersion | null {
@@ -13241,31 +13266,20 @@ export class HostStateStore {
     pendingReceipt?: TaskSourceResourceTransitionReceipt,
     options?: { readonly allowWriterCorrection?: boolean },
   ): void {
-    // Prerequisite supersede is permitted only for works joined by a
-    // retained historical corrective successor receipt whose successor
-    // binding is the current binding (the A2 PLAN-append shape).
     const lineage = this.#historicalCorrectiveLineage(work);
-    validateProgress(
+
+    const tickets = validateProgress(
       before,
       work,
       ledger,
       documentationContext,
       taskSourceResourceAdditions,
       this.#admissionHistory(work, pendingReceipt).references,
-      lineage !== undefined && sameJson(lineage.successorBinding, work.binding),
+      allowsPrerequisiteSupersede(lineage, work),
       options?.allowWriterCorrection === true,
     );
 
-    if (work.lease && work.lifecycle.assurance.correction_count > 0) {
-      const ticket = ledger.tickets.find(({ ticket_id }) => ticket_id === work.lease!.ticket_id);
-
-      if (
-        ticket?.active_resources.some((resource) => resource.startsWith('file:')) &&
-        (before.work?.lease?.ticket_id !== ticket.ticket_id ||
-          before.work.lifecycle.assurance.correction_count !== work.lifecycle.assurance.correction_count)
-      )
-        verifyCorrectiveWriterGrant(work, ticket, this.#repositoryRoot);
-    }
+    verifyProgressWriterGrant(before, work, tickets, this.#repositoryRoot);
   }
   #decodeStoredStateRow(
     row: WorkspaceStateSqlRow,
