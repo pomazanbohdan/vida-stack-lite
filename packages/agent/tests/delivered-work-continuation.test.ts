@@ -36,6 +36,8 @@ import {
   originalAdmission,
   publicRepair,
   planFailure,
+  continuationPlannerInputs,
+  invalidFrontierInputs,
   malformedRuntime,
   intakeDrift,
   unknownIssue,
@@ -173,3 +175,13 @@ const projectionChecks = [
 ] as const;
 
 for (const [title, runCase] of projectionChecks) test(title, runCase);
+
+test.each(['configured-frontier-continuation', 'delivered-config-continuation'])(
+  'runtime continuation validates only its own evidence before checking Host state [%s]',
+  continuationPlannerInputs,
+);
+
+test(
+  'initial frontier rejects duplicate or unordered projects and unsafe manifest paths before Host changes',
+  invalidFrontierInputs,
+);

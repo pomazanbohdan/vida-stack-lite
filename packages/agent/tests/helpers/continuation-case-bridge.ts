@@ -807,6 +807,116 @@ const planFailure = async () => {
   );
 };
 
+export const continuationPlannerInputs = async (basis: string) => {
+  const fixture = configuredFrontierRepairHostRoot('normal');
+  const { f } = await openBridgeFixture(fixture);
+  const { runRuntimeCodeRebind } = await import('../../bin/runtime-code-rebind.ts');
+  const before = f.store.readHostStateSnapshot(f.identity);
+
+  const args = [
+    '--kind',
+    'runtime-code',
+    '--basis',
+    basis,
+    '--project-root',
+    fixture.root,
+    '--repair-id',
+    'continuation-check',
+    '--projects',
+    'agent',
+    '--work-id',
+    f.identity.work_id,
+    '--attempt',
+    '1',
+    '--actor',
+    'fixture-owner',
+    '--timestamp',
+    '2026-10-08T00:00:00.000Z',
+    '--source-transition-id',
+    'transition-check',
+  ];
+
+  const evidence = ['--native-handle', 'original-thread', '--owner-no-call-ref', 'WORK.md#request'];
+
+  const details =
+    basis === 'configured-frontier-continuation'
+      ? [
+          '--parent-manifest',
+          'parent',
+          '--successor-manifest',
+          'successor',
+          '--system-update',
+          'update',
+          '--source-correction',
+          'source',
+        ]
+      : ['--action-id', 'a'.repeat(64), '--issue-id', 'original-issue', '--forward-operation-id', 'forward-check'];
+
+  for (const mode of ['inspect', 'plan']) {
+    const command = [...args, '--mode', mode, ...details];
+    const configured = basis === 'configured-frontier-continuation';
+    const foreign = configured ? '--issue-id' : '--parent-manifest';
+
+    await expectRejection(
+      runRuntimeCodeRebind([...command, ...evidence]),
+      configured
+        ? 'original protected intake is missing'
+        : 'exact retained terminal body, owner or original request pointer is unavailable',
+    );
+
+    for (const invalid of [evidence.slice(2), evidence.slice(0, 2), [...evidence, foreign, 'unexpected']]) {
+      await expectRejection(runRuntimeCodeRebind([...command, ...invalid]), 'missing or unexpected arguments');
+    }
+  }
+
+  expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
+};
+
+const invalidFrontierInputs = async () => {
+  const fixture = configuredFrontierRepairHostRoot('normal');
+  const { f } = await openBridgeFixture(fixture);
+  const { runRuntimeCodeRebind } = await import('../../bin/runtime-code-rebind.ts');
+  const before = f.store.readHostStateSnapshot(f.identity);
+
+  for (const [projects, parent] of [
+    ['agent,agent', 'parent'],
+    ['powers,agent', 'parent'],
+    ['agent', '../parent'],
+  ] as const) {
+    await expectRejection(
+      runRuntimeCodeRebind([
+        '--kind',
+        'runtime-code',
+        '--basis',
+        'initial-source-frontier',
+        '--mode',
+        'plan',
+        '--project-root',
+        fixture.root,
+        '--repair-id',
+        'frontier-validation',
+        '--projects',
+        projects,
+        '--work-id',
+        f.identity.work_id,
+        '--attempt',
+        '1',
+        '--action-id',
+        'a'.repeat(64),
+        '--parent-manifest',
+        parent,
+        '--successor-manifest',
+        'successor',
+        '--system-update',
+        'update',
+      ]),
+      'initial-source frontier plan inputs are invalid',
+    );
+  }
+
+  expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
+};
+
 const malformedRuntime = async () => {
   const fixture = configuredFrontierRepairHostRoot('normal');
   const { root } = fixture;
@@ -921,6 +1031,7 @@ export {
   originalAdmission,
   publicRepair,
   planFailure,
+  invalidFrontierInputs,
   malformedRuntime,
   intakeDrift,
   unknownIssue,

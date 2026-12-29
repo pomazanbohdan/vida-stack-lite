@@ -2165,9 +2165,8 @@ function currentPlan(
   config: AgentRuntimeConfig,
   workspaceId: string,
   plan: RuntimeCodeRebindPlan,
+  request = plan.request,
 ): RuntimeCodeRebindPlan {
-  const request = plan.request;
-
   return planRuntimeCodeRebind({
     database,
     root,
@@ -2706,6 +2705,19 @@ function verifyInitialSourceFrontierNativeEndpoint({
   return proof;
 }
 
+function validFrontierProjects(projectIds: readonly string[]) {
+  return (
+    Array.isArray(projectIds) &&
+    projectIds.length > 0 &&
+    projectIds.length <= 64 &&
+    projectIds.every((id, index, ids: readonly string[]) => {
+      const previous = ids[index - 1];
+
+      return isStringValue(id) && identifier.test(id) && (index === 0 || (previous !== undefined && previous < id));
+    })
+  );
+}
+
 function planInitialSourceFrontierCodeRebind({
   database,
   root,
@@ -2739,24 +2751,8 @@ function planInitialSourceFrontierCodeRebind({
       Number.isSafeInteger(attempt) &&
       attempt > 0 &&
       hash.test(actionId) &&
-      stringArray(projectIds) &&
-      projectIds.length > 0 &&
-      projectIds.length <= 64 &&
-      projectIds.every((id, index) => {
-        const previous = projectIds[index - 1];
-
-        return identifier.test(id) && (index === 0 || (previous !== undefined && previous < id));
-      }) &&
-      [parentManifestRef, successorManifestRef, systemUpdateRef].every(
-        (reference) =>
-          isStringValue(reference) &&
-          reference.length > 0 &&
-          reference.length <= 512 &&
-          !reference.startsWith('/') &&
-          !/^[A-Za-z]:/.test(reference) &&
-          !/[\\\p{Cc}]/u.test(reference) &&
-          reference.split('/').every((part) => part && part !== '.' && part !== '..'),
-      ),
+      validFrontierProjects(projectIds) &&
+      [parentManifestRef, successorManifestRef, systemUpdateRef].every(isSafePublishedSourcePath),
     'initial-source frontier plan inputs are invalid',
   );
 
@@ -3087,8 +3083,13 @@ function writeRuntimeCodePlanWhenRequested(mode: string, root: string, plan: Run
   if (mode === 'plan') writePlan(root, plan.repair_id, plan);
 }
 
-/** Existing reconcile-artifacts CLI branch; no native call or approval is synthesized. */
+function retainedContinuationAction(action: DeliveredContinuationPlan['request']['action']) {
+  return action.kind === 'historical_terminal_review'
+    ? { retained_issue_id: action.capture.issue_id }
+    : { retained_unissued_action_id: action.request.action_id };
+}
 
+/** Existing reconcile-artifacts CLI branch; no native call or approval is synthesized. */
 export async function runRuntimeCodeRebind(args: readonly string[]) {
   const values = parse(args);
 
@@ -3121,25 +3122,29 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           projectIds: requiredRuntimeCodeOption(values, '--projects').split(','),
           workId: requiredRuntimeCodeOption(values, '--work-id'),
           attempt: Number(requiredRuntimeCodeOption(values, '--attempt')),
-          actionId: requiredRuntimeCodeOption(values, '--action-id'),
-          issueId: requiredRuntimeCodeOption(values, '--issue-id'),
           nativeHandle: requiredRuntimeCodeOption(values, '--native-handle'),
           repairId: requiredRuntimeCodeOption(values, '--repair-id'),
           actor: requiredRuntimeCodeOption(values, '--actor'),
           timestamp: requiredRuntimeCodeOption(values, '--timestamp'),
-          forwardOperationId: requiredRuntimeCodeOption(values, '--forward-operation-id'),
           sourceTransitionId: requiredRuntimeCodeOption(values, '--source-transition-id'),
           ownerNoCallPointer: requiredRuntimeCodeOption(values, '--owner-no-call-ref'),
-          parentManifestRef: requiredRuntimeCodeOption(values, '--parent-manifest'),
-          successorManifestRef: requiredRuntimeCodeOption(values, '--successor-manifest'),
-          systemUpdateRef: requiredRuntimeCodeOption(values, '--system-update'),
-          sourceCorrectionRef: requiredRuntimeCodeOption(values, '--source-correction'),
         };
 
         const plan =
           basis === 'configured-frontier-continuation'
-            ? planConfiguredFrontierContinuation(plannerInput)
-            : await planDeliveredWorkContinuation(plannerInput);
+            ? planConfiguredFrontierContinuation({
+                ...plannerInput,
+                parentManifestRef: requiredRuntimeCodeOption(values, '--parent-manifest'),
+                successorManifestRef: requiredRuntimeCodeOption(values, '--successor-manifest'),
+                systemUpdateRef: requiredRuntimeCodeOption(values, '--system-update'),
+                sourceCorrectionRef: requiredRuntimeCodeOption(values, '--source-correction'),
+              })
+            : await planDeliveredWorkContinuation({
+                ...plannerInput,
+                actionId: requiredRuntimeCodeOption(values, '--action-id'),
+                issueId: requiredRuntimeCodeOption(values, '--issue-id'),
+                forwardOperationId: requiredRuntimeCodeOption(values, '--forward-operation-id'),
+              });
 
         if (mode === 'plan') writeDeliveredContinuationPlan(root, plan.repair_id, plan);
 
@@ -3147,9 +3152,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           status: values['--mode'] === 'plan' ? 'planned' : 'continuation_ready',
           repair_id: plan.repair_id,
           plan_digest: plan.digest,
-          ...(plan.request.action.kind === 'historical_terminal_review'
-            ? { retained_issue_id: plan.request.action.capture.issue_id }
-            : { retained_unissued_action_id: plan.request.action.request.action_id }),
+          ...retainedContinuationAction(plan.request.action),
           action: plan.request.action,
           runtime_accepted: false,
           accepted_result: false,
@@ -3220,9 +3223,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           status: result.status,
           repair_id: plan.repair_id,
           plan_digest: plan.digest,
-          ...(plan.request.action.kind === 'historical_terminal_review'
-            ? { retained_issue_id: plan.request.action.capture.issue_id }
-            : { retained_unissued_action_id: plan.request.action.request.action_id }),
+          ...retainedContinuationAction(plan.request.action),
           continuation_id: result.receipt.continuation_id,
           action: result.action,
           work_version: result.snapshot.workVersion,
@@ -3390,49 +3391,34 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
     const verifier: RuntimeCodeRebindVerifier = {
       principal: 'vida-agent-forward-runtime-code-rebind',
       verify: (request) => {
-        const current = planRuntimeCodeRebind({
-          database,
-          root,
-          config,
-          workspaceId,
-          projectIds: request.identity.project_ids,
-          workId: request.identity.work_id,
-          attempt: request.attempt,
-          actionId: request.actionId,
-          issueId: request.issueId,
-          nativeHandle: request.nativeSessionHandle,
-          repairId: plan.repair_id,
-          actor: plan.actor,
-          timestamp: plan.timestamp,
-          forwardOperationId: request.forwardOperationId,
-          ...runtimeCodePlanCorrectionOptions(request),
-        });
+        const current = currentPlan(database, root, config, workspaceId, plan, request);
+
+        const requestDigest = canonicalJsonDigest(request);
 
         requireRebind(
-          current.digest === effective.digest && canonicalJsonDigest(current.request) === canonicalJsonDigest(request),
+          current.digest === effective.digest && canonicalJsonDigest(current.request) === requestDigest,
           'frozen rebind plan differs from current state',
         );
 
+        const authorization = {
+          schema: 'VidaRuntimeCodeRebindAuthorization/v1' as const,
+          request_digest: requestDigest,
+          principal: verifier.principal,
+          forward_operation_id: request.forwardOperationId,
+          parent_manifest_digest: request.parentManifestDigest,
+          successor_manifest_digest: request.successorManifestDigest,
+        };
+
         if (request.focusedFailureCorrection) {
           return {
-            schema: 'VidaRuntimeCodeRebindAuthorization/v1',
-            request_digest: canonicalJsonDigest(request),
-            principal: verifier.principal,
-            forward_operation_id: request.forwardOperationId,
-            parent_manifest_digest: request.parentManifestDigest,
-            successor_manifest_digest: request.successorManifestDigest,
+            ...authorization,
             owner_correction_pointer: request.focusedFailureCorrection.ownerCorrectionPointer,
           };
         }
 
         if (request.synthesisCorrection) {
           return {
-            schema: 'VidaRuntimeCodeRebindAuthorization/v1',
-            request_digest: canonicalJsonDigest(request),
-            principal: verifier.principal,
-            forward_operation_id: request.forwardOperationId,
-            parent_manifest_digest: request.parentManifestDigest,
-            successor_manifest_digest: request.successorManifestDigest,
+            ...authorization,
             owner_correction_pointer: request.synthesisCorrection.ownerCorrectionPointer,
             synthesis_correction_digest: request.synthesisCorrection.correctionDigest,
           };
@@ -3441,12 +3427,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
         requireRebind(isStringValue(request.ownerNoCallPointer), 'runtime rebind owner no-call proof is missing');
 
         return {
-          schema: 'VidaRuntimeCodeRebindAuthorization/v1',
-          request_digest: canonicalJsonDigest(request),
-          principal: verifier.principal,
-          forward_operation_id: request.forwardOperationId,
-          parent_manifest_digest: request.parentManifestDigest,
-          successor_manifest_digest: request.successorManifestDigest,
+          ...authorization,
           owner_no_call_pointer: request.ownerNoCallPointer,
         };
       },
