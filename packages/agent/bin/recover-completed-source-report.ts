@@ -690,6 +690,117 @@ function verifyPairedNativeEndpoint(input: {
   );
 }
 
+function assertNativeUpdate(updateValue: unknown): asserts updateValue is NativeUpdate {
+  requireRecord(updateValue, 'native system update');
+  requireRecovery(isStringValue(updateValue.status), 'native update status is invalid');
+  requireRecovery(isStringValue(updateValue.operation_id), 'native update operation ID is invalid');
+  requireRecovery(isStringValue(updateValue.entry), 'native update entry path is invalid');
+  requireRecovery(isStringValue(updateValue.version), 'native update version is invalid');
+  requireRecovery(isStringValue(updateValue.run_id), 'native update run ID is invalid');
+  requireRecovery(isStringValue(updateValue.artifact_id), 'native update artifact ID is invalid');
+  requireRecovery(updateValue.runtime_accepted === false, 'native update runtime acceptance is invalid');
+  requireRecovery(updateValue.developer_unblocked === false, 'native update developer acceptance is invalid');
+}
+
+function verifyNativeInstallation(
+  currentManifest: NativeManifest,
+  currentInstall: NativeInstall,
+  update: NativeUpdate,
+  request: NativeEndpointRequest,
+  self: ReturnType<typeof currentNativeSelfAttestation>,
+) {
+  requireRecovery(self, 'current native self-attestation is missing');
+  requireRecovery(
+    path.resolve(currentInstall.path) === path.resolve(self.executable_path),
+    'current install path differs from self',
+  );
+  requireRecovery(
+    currentManifest.pin === self.bun_version && currentManifest.version === self.package_version,
+    'current native manifest pin or version differs from self',
+  );
+  requireRecovery(
+    currentManifest.payloadId === self.resource_payload_id,
+    'current native manifest payload differs from self',
+  );
+  requireRecovery(
+    currentManifest.asset.sha256 === self.executable_sha256 && currentManifest.asset.bytes === self.executable_bytes,
+    'current native manifest asset differs from self',
+  );
+  requireRecovery(
+    currentInstall.sha256.toLowerCase() === self.executable_sha256 &&
+      currentInstall.bytes === self.executable_bytes &&
+      currentInstall.version === self.package_version,
+    'current install proof differs from self',
+  );
+  requireRecovery(
+    update.installation_observation && same(update.installation_observation, currentInstall),
+    'system update does not retain the exact current install observation',
+  );
+  requireRecovery(update.version === self.package_version, 'system update version or acceptance state differs');
+  requireRecovery(update.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED', 'native update status differs');
+  requireRecovery(update.operation_id === request.systemUpdateOperationId, 'native update operation ID differs');
+  requireRecovery(
+    path.resolve(update.entry) === path.resolve(self.executable_path),
+    'native update executable path differs from current self',
+  );
+
+  return self;
+}
+
+function verifySingleNativeFormation(
+  access: SafeRepositoryAccess,
+  formed: Record<string, RecoveryJsonValue>,
+  request: NativeEndpointRequest,
+  update: NativeUpdate,
+  self: NonNullable<ReturnType<typeof currentNativeSelfAttestation>>,
+  manifest: NativeManifest,
+) {
+  const { digest: formationDigest, ...formationBody } = formed;
+  requireRecovery(
+    formed.schema === 'VidaLocalReleaseFormation/v1' &&
+      formed.authority === 'local_consistency_only' &&
+      formationDigest === sha256Hex(JSON.stringify(formationBody, null, 2) + '\n') &&
+      formed.operation_id === request.systemUpdateOperationId &&
+      formed.version === self.package_version &&
+      formed.run_id === update.run_id &&
+      formed.artifact_id === update.artifact_id &&
+      isStringValue(formed.request_id) &&
+      hashPattern.test(formed.request_id),
+    'current formation owner differs',
+  );
+
+  verifyNativeBuildResult(access, formed.result_sha256, formed.request_id, request, self, manifest);
+}
+
+function verifyNativeBuildResult(
+  access: SafeRepositoryAccess,
+  resultDigest: RecoveryJsonValue | undefined,
+  requestId: string,
+  request: NativeEndpointRequest,
+  self: NonNullable<ReturnType<typeof currentNativeSelfAttestation>>,
+  manifest: NativeManifest,
+) {
+  const formedResult = readStrictJson(
+    access,
+    '.agent/work/agent-local-release/' + request.systemUpdateOperationId + '/ci/' + requestId + '/result.json',
+    'current formed result',
+  );
+
+  requireRecord(formedResult.value, 'current formed result');
+  requireRecovery(
+    sha256Hex(formedResult.bytes) === resultDigest &&
+      formedResult.value.schema === 'VidaCIDeliveryResult/v1' &&
+      formedResult.value.operation_id === request.systemUpdateOperationId &&
+      formedResult.value.request_id === requestId &&
+      formedResult.value.manifest_sha256 === request.currentManifestDigest &&
+      formedResult.value.payload_id === self.resource_payload_id &&
+      same(formedResult.value.asset, manifest.asset) &&
+      Array.isArray(formedResult.value.checks) &&
+      formedResult.value.checks.some(isPassedNativeBuildCheck),
+    'current formed result does not qualify the selected native',
+  );
+}
+
 export function verifyQualifiedRuntimeCodeEndpoints(
   root: string,
   config: AgentRuntimeConfig,
@@ -707,80 +818,21 @@ export function verifyQualifiedRuntimeCodeEndpoints(
       request.currentManifestRef,
       request.currentManifestDigest,
       'current native manifest',
-    ),
-    oldInstall = readNativeInstall(access, request.oldInstallRef, oldManifest.value, 'old installation proof'),
-    currentInstall = readNativeInstall(
+    );
+
+  readNativeInstall(access, request.oldInstallRef, oldManifest.value, 'old installation proof');
+
+  const currentInstall = readNativeInstall(
       access,
       request.currentInstallRef,
       currentManifest.value,
       'current installation proof',
     ),
-    updateValue = readStrictJson(access, request.systemUpdateRef, 'native system update').value,
-    self = currentNativeSelfAttestation();
+    update = readStrictJson(access, request.systemUpdateRef, 'native system update').value,
+    attestation = currentNativeSelfAttestation();
 
-  requireRecord(updateValue, 'native system update');
-  requireRecovery(isStringValue(updateValue.status), 'native update status is invalid');
-  requireRecovery(isStringValue(updateValue.operation_id), 'native update operation ID is invalid');
-  requireRecovery(isStringValue(updateValue.entry), 'native update entry path is invalid');
-  requireRecovery(isStringValue(updateValue.version), 'native update version is invalid');
-  requireRecovery(isStringValue(updateValue.run_id), 'native update run ID is invalid');
-  requireRecovery(isStringValue(updateValue.artifact_id), 'native update artifact ID is invalid');
-  requireRecovery(updateValue.runtime_accepted === false, 'native update runtime acceptance is invalid');
-  requireRecovery(updateValue.developer_unblocked === false, 'native update developer acceptance is invalid');
-
-  const update: NativeUpdate = {
-    ...updateValue,
-    status: updateValue.status,
-    operation_id: updateValue.operation_id,
-    entry: updateValue.entry,
-    version: updateValue.version,
-    run_id: updateValue.run_id,
-    artifact_id: updateValue.artifact_id,
-    runtime_accepted: false,
-    developer_unblocked: false,
-    installation_observation: updateValue.installation_observation,
-  };
-
-  requireRecovery(self, 'current native self-attestation is missing');
-  requireRecovery(
-    path.resolve(currentInstall.path) === path.resolve(self.executable_path),
-    'current install path differs from self',
-  );
-  requireRecovery(
-    currentManifest.value.pin === self.bun_version && currentManifest.value.version === self.package_version,
-    'current native manifest pin or version differs from self',
-  );
-  requireRecovery(
-    currentManifest.value.payloadId === self.resource_payload_id,
-    'current native manifest payload differs from self',
-  );
-  requireRecovery(
-    currentManifest.value.asset.sha256 === self.executable_sha256 &&
-      currentManifest.value.asset.bytes === self.executable_bytes,
-    'current native manifest asset differs from self',
-  );
-  requireRecovery(
-    currentInstall.sha256.toLowerCase() === self.executable_sha256 &&
-      currentInstall.bytes === self.executable_bytes &&
-      currentInstall.version === self.package_version,
-    'current install proof differs from self',
-  );
-  requireRecovery(
-    update.installation_observation && same(update.installation_observation, currentInstall),
-    'system update does not retain the exact current install observation',
-  );
-  requireRecovery(
-    update.version === self.package_version &&
-      update.runtime_accepted === false &&
-      update.developer_unblocked === false,
-    'system update version or acceptance state differs',
-  );
-  requireRecovery(update.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED', 'native update status differs');
-  requireRecovery(update.operation_id === request.systemUpdateOperationId, 'native update operation ID differs');
-  requireRecovery(
-    path.resolve(update.entry) === path.resolve(self.executable_path),
-    'native update executable path differs from current self',
-  );
+  assertNativeUpdate(update);
+  const self = verifyNativeInstallation(currentManifest.value, currentInstall, update, request, attestation);
 
   const formed = readStrictJson(
     access,
@@ -812,39 +864,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
       self,
     });
   } else {
-    const { digest: formationDigest, ...formationBody } = formed;
-    requireRecovery(
-      formed.schema === 'VidaLocalReleaseFormation/v1' &&
-        formed.authority === 'local_consistency_only' &&
-        formationDigest === sha256Hex(JSON.stringify(formationBody, null, 2) + '\n') &&
-        formed.operation_id === request.systemUpdateOperationId &&
-        formed.version === self.package_version &&
-        formed.run_id === update.run_id &&
-        formed.artifact_id === update.artifact_id &&
-        isStringValue(formed.request_id) &&
-        hashPattern.test(formed.request_id),
-      'current formation owner differs',
-    );
-
-    const formedResult = readStrictJson(
-      access,
-      '.agent/work/agent-local-release/' + formed.operation_id + '/ci/' + formed.request_id + '/result.json',
-      'current formed result',
-    );
-
-    requireRecord(formedResult.value, 'current formed result');
-    requireRecovery(
-      sha256Hex(formedResult.bytes) === formed.result_sha256 &&
-        formedResult.value.schema === 'VidaCIDeliveryResult/v1' &&
-        formedResult.value.operation_id === formed.operation_id &&
-        formedResult.value.request_id === formed.request_id &&
-        formedResult.value.manifest_sha256 === request.currentManifestDigest &&
-        formedResult.value.payload_id === self.resource_payload_id &&
-        same(formedResult.value.asset, currentManifest.value.asset) &&
-        Array.isArray(formedResult.value.checks) &&
-        formedResult.value.checks.some(isPassedNativeBuildCheck),
-      'current formed result does not qualify the selected native',
-    );
+    verifySingleNativeFormation(access, formed, request, update, self, currentManifest.value);
   }
 
   const before = snapshotRuntimeManifestSources(oldManifest.value, config.runtime.bundle, request.oldRuntimeCodePaths),
@@ -860,11 +880,6 @@ export function verifyQualifiedRuntimeCodeEndpoints(
     'current native target differs from installed package bytes',
   );
   requireRecovery(before.digest !== target.digest, 'old/current native code endpoints are identical');
-  requireRecovery(
-    oldInstall.sha256.toLowerCase() === oldManifest.value.asset.sha256.toLowerCase() &&
-      oldInstall.bytes === oldManifest.value.asset.bytes,
-    'old install proof differs from its old manifest',
-  );
 
   return {
     oldRuntime: {

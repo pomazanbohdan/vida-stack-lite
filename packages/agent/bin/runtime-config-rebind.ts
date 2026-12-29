@@ -3075,6 +3075,52 @@ function readOperation(
   return { bytes, value };
 }
 
+function reboundReceipt(plan: SourceCorrectionOperationView['plan']) {
+  return json({
+    ...parseRuntimeRebindReceipt(plan.baseline_receipt).value,
+    config_digest: plan.target_config_digest,
+  });
+}
+
+function readNormalConfigRelease(root: string, config: RebindAgentRuntimeConfig, operation: RebindOperationView) {
+  const { plan } = operation;
+  const hostDatabase = database(root, config, true);
+
+  try {
+    const release = createCliHostStateStore(hostDatabase, plan.workspace_id).readMaintenanceFence();
+    requireRebind(
+      release?.status === 'released' &&
+        canonicalJsonDigest(release.binding) === canonicalJsonDigest(fenceBinding(plan, operation.plan_digest)),
+      'normal config operation has no matching typed Host maintenance release',
+    );
+
+    return release;
+  } finally {
+    closeWorkspaceDatabaseWithAdmission(hostDatabase);
+  }
+}
+
+const normalEdgeDiagnostic = 'normal config operation is not the exact released current edge';
+
+function requireNormalConfigOwner(
+  root: string,
+  config: RebindAgentRuntimeConfig,
+  operation: RebindOperationView,
+  receipt: RebindInitializationReceipt,
+) {
+  const { plan } = operation;
+  const projects = sameIdentity(root, config, receipt);
+  requireRebind(
+    operation.schema === 'ConfigRebindOperation/v1' &&
+      operation.phase === 'applied' &&
+      operation.maintenance_released === true &&
+      plan.workspace_id === deriveWorkspaceId(config.repository.repository_id, root) &&
+      plan.repository_id === config.repository.repository_id &&
+      canonicalJsonDigest(plan.project_ids) === canonicalJsonDigest(projects),
+    normalEdgeDiagnostic,
+  );
+}
+
 /** Read an already applied normal config edge; no maintenance or receipt mutation. */
 
 export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgentRuntimeConfig, operationId: string) {
@@ -3092,43 +3138,17 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
     after = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.target_yaml), root),
     receipt = readReceipt(access);
 
-  sameIdentity(root, config, receipt.value);
-  const projects = config.projects.map((project) => project.project_id).sort();
+  requireNormalConfigOwner(root, config, operation, receipt.value);
   requireRebind(
-    operation.schema === 'ConfigRebindOperation/v1' &&
-      operation.phase === 'applied' &&
-      operation.maintenance_released === true &&
-      plan.workspace_id === deriveWorkspaceId(config.repository.repository_id, root) &&
-      plan.repository_id === config.repository.repository_id &&
-      canonicalJsonDigest(plan.project_ids) === canonicalJsonDigest(projects) &&
-      runtimeConfigDigest(before) === plan.old_config_digest &&
+    runtimeConfigDigest(before) === plan.old_config_digest &&
       runtimeConfigDigest(after) === plan.target_config_digest &&
       runtimeConfigDigest(config) === plan.target_config_digest &&
       receipt.value.config_digest === plan.target_config_digest &&
       access.readBytes(configPath, 'current normal config target').equals(Buffer.from(plan.target_yaml)) &&
-      receipt.bytes.equals(
-        Buffer.from(
-          json({
-            ...parseRuntimeRebindReceipt(plan.baseline_receipt).value,
-            config_digest: plan.target_config_digest,
-          }),
-        ),
-      ),
-    'normal config operation is not the exact released current edge',
+      receipt.bytes.equals(Buffer.from(reboundReceipt(plan))),
+    normalEdgeDiagnostic,
   );
-  const hostDatabase = database(root, config, true);
-  let release;
-
-  try {
-    release = createCliHostStateStore(hostDatabase, plan.workspace_id).readMaintenanceFence();
-    requireRebind(
-      release?.status === 'released' &&
-        canonicalJsonDigest(release.binding) === canonicalJsonDigest(fenceBinding(plan, operation.plan_digest)),
-      'normal config operation has no matching typed Host maintenance release',
-    );
-  } finally {
-    closeWorkspaceDatabaseWithAdmission(hostDatabase);
-  }
+  const release = readNormalConfigRelease(root, config, operation);
 
   return {
     ...stored,
@@ -3863,10 +3883,7 @@ async function closedSourceDeliveryTransition({
     currentReceipt = readReceipt(access),
     baseline = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
     target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
-    nextReceipt = json({
-      ...parseRuntimeRebindReceipt(plan.baseline_receipt).value,
-      config_digest: plan.target_config_digest,
-    });
+    nextReceipt = reboundReceipt(plan);
 
   requireRebind(
     operationBytes.length > 0 &&

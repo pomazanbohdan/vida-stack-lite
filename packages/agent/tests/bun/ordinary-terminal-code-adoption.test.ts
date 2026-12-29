@@ -369,19 +369,21 @@ function preparePair(context: Terminal, qualified: Paired) {
   return { releaseDir, manifest, update, install, successorPath };
 }
 
-function checkEndpointRefusals(
+function denyBadEndpoints(
   { f, plan, readRows, rows, write, files: { updatePath } }: Planned,
   { releaseDir, update }: ReturnType<typeof preparePair>,
 ) {
-  const endpointAccess = requireSafeRepositoryAccess(f.root);
-  const verify = () => endpointOwner.verifyQualifiedRuntimeCodeEndpoints(f.root, f.config, endpointAccess, plan);
+  const access = requireSafeRepositoryAccess(f.root);
+  const verify = () => endpointOwner.verifyQualifiedRuntimeCodeEndpoints(f.root, f.config, access, plan);
   const qualifyRead = spyOn(releaseArtifacts, 'readUniquePublicationQualification');
   const inventoryRead = spyOn(runtimeConfig, 'runtimePackageCodePaths');
-  const formationFile = path.join(f.root, releaseDir, 'formed.json');
-  const formationBytes = readFileSync(formationFile);
+  const file = path.join(f.root, releaseDir, 'formed.json');
+  const original = readFileSync(file);
 
   try {
     for (const [badUpdate, diagnostic] of [
+      [{ ...update, runtime_accepted: true }, /native update runtime acceptance is invalid/],
+      [{ ...update, developer_unblocked: true }, /native update developer acceptance is invalid/],
       [{ ...update, status: 'foreign' }, /native update status differs/],
       [{ ...update, operation_id: 'local-foreign' }, /native update operation ID differs/],
       [{ ...update, entry: path.join(f.root, 'foreign-native') }, /native update executable path differs/],
@@ -393,9 +395,9 @@ function checkEndpointRefusals(
     }
 
     write(updatePath, update);
-    const formation: unknown = JSON.parse(formationBytes.toString());
+    const formation: unknown = JSON.parse(original.toString());
     assert.ok(isRecord(formation));
-    writeFileSync(formationFile, JSON.stringify({ ...formation, operation_id: 'local-foreign' }));
+    writeFileSync(file, JSON.stringify({ ...formation, operation_id: 'local-foreign' }));
     assert.throws(verify, /current formation owner differs/);
     expect(readRows()).toEqual(rows);
     expect(qualifyRead).toHaveBeenCalledTimes(0);
@@ -404,7 +406,7 @@ function checkEndpointRefusals(
     qualifyRead.mockRestore();
     inventoryRead.mockRestore();
     write(updatePath, update);
-    writeFileSync(formationFile, formationBytes);
+    writeFileSync(file, original);
   }
 }
 
@@ -486,14 +488,11 @@ test('paired ordinary terminal adoption validates retained qualification before 
       try {
         const planned = await planAdoption(context, successorPath);
         expect(planned.plan.currentRuntimeCodeDigest).toBe(targetDigest);
-        checkEndpointRefusals(planned, pair);
+        denyBadEndpoints(planned, pair);
         await checkRetainedProof(planned, qualified);
         await checkAdoption(planned, targetDigest);
       } finally {
-        installed.mockRestore();
-        snapshots.mockRestore();
-        self.mockRestore();
-        clock.mockRestore();
+        for (const mock of [installed, snapshots, self, clock]) mock.mockRestore();
       }
     });
   });
