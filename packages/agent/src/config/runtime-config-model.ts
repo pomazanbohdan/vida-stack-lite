@@ -530,7 +530,7 @@ function listOrEmpty<T>(value: readonly T[] | null | undefined): readonly T[] {
 }
 
 function yamlText(value: string | undefined): boolean {
-  return value !== undefined && value.length > 0;
+  return Boolean(value);
 }
 
 function yamlMergeItem(item: Pair): boolean {
@@ -628,16 +628,14 @@ function assertRegularSchemaFile(file: string, expectedSha256 = CONFIG_SCHEMA_SH
   return raw;
 }
 
-function yamlNodeChildren(node: Node): readonly (Node | undefined)[] {
-  if (isMap(node))
-    return node.items.flatMap((item) => [
-      isNode(item.key) ? item.key : undefined,
-      isNode(item.value) ? item.value : undefined,
-    ]);
+function yamlNodeChildren(node: Node): readonly (Node | null)[] {
+  if (isMap<Node | null, Node | null>(node)) {
+    assertCondition(!node.items.some(yamlMergeItem), 'runtime YAML merge keys are forbidden');
 
-  if (isSeq(node)) return node.items.map((item) => (isNode(item) ? item : undefined));
+    return node.items.flatMap((item) => [item.key, item.value]);
+  }
 
-  return [];
+  return isSeq<Node | null>(node) ? node.items : [];
 }
 
 function assertSafeYamlNode(node: Node | null | undefined, seen = new WeakSet<object>(), depth = 0): void {
@@ -650,9 +648,6 @@ function assertSafeYamlNode(node: Node | null | undefined, seen = new WeakSet<ob
   assertCondition(!isAlias(node), 'runtime YAML aliases are forbidden');
   assertCondition(!yamlText(node.anchor), 'runtime YAML anchors are forbidden');
   assertCondition(!yamlText(node.tag), 'runtime YAML explicit/custom tags are forbidden');
-  const merge = isMap(node) && node.items.some(yamlMergeItem);
-
-  assertCondition(!merge, 'runtime YAML merge keys are forbidden');
   yamlNodeChildren(node).forEach((child) => assertSafeYamlNode(child, seen, depth + 1));
   seen.delete(node);
 }
@@ -893,7 +888,7 @@ function assertAgentReferences(config: AgentRuntimeConfig): void {
       'research profile ' + id + ' must use gpt-6-luna/xhigh-or-max/fast',
     );
     assertCondition(
-      profile?.reasoning === 'xhigh' || profile?.reasoning === 'max',
+      ['xhigh', 'max'].includes(profile!.reasoning),
       'research profile ' + id + ' must use gpt-6-luna/xhigh-or-max/fast',
     );
     assertCondition(
@@ -945,8 +940,23 @@ function topologicalStages(workflowId: string, workflow: WorkflowDefinition) {
 
     assertCondition(match, 'workflow ' + workflowId + ' stage ' + stage.id + ' prerequisites do not match edges');
   });
-  const indegree = new Map([...incoming].map(([id, values]) => [id, values.size]));
-  const queue = [workflow.entry_stage];
+  const ordered = drainWorkflowStages(workflowId, workflow.entry_stage, byId, incoming, outgoing);
+  assertCondition(
+    ordered.length === workflow.stages.length,
+    'workflow ' + workflowId + ' is cyclic or has unreachable stages',
+  );
+
+  return { ordered, outgoing };
+}
+
+function drainWorkflowStages(
+  workflowId: string,
+  entry: string,
+  byId: ReadonlyMap<string, WorkflowStage>,
+  incoming: Map<string, Set<string>>,
+  outgoing: ReadonlyMap<string, Set<string>>,
+): WorkflowStage[] {
+  const queue = [entry];
   const ordered: WorkflowStage[] = [];
 
   for (let cursor = 0; cursor < queue.length; cursor++) {
@@ -957,19 +967,14 @@ function topologicalStages(workflowId: string, workflow: WorkflowDefinition) {
     ordered.push(stage);
 
     for (const next of outgoing.get(id)!) {
-      const value = indegree.get(next)! - 1;
-      indegree.set(next, value);
+      const pending = incoming.get(next)!;
+      pending.delete(id);
 
-      if (value === 0) queue.push(next);
+      if (pending.size === 0) queue.push(next);
     }
   }
 
-  assertCondition(
-    ordered.length === workflow.stages.length,
-    'workflow ' + workflowId + ' is cyclic or has unreachable stages',
-  );
-
-  return { ordered, outgoing };
+  return ordered;
 }
 
 function inheritedArtifacts(
@@ -1011,7 +1016,8 @@ function assertWorkflowArtifacts(
       ),
     );
     const inherited = inheritedArtifacts(stage, outgoing, outputs);
-    const produced = new Set(stage.produces);
+    // Keep the causal snapshot separate from the later availability read of caller-owned outputs.
+    const produced = [...stage.produces];
     stage.consumes.forEach((artifact) =>
       assertCondition(
         available.has(artifact),
@@ -1028,7 +1034,7 @@ function assertWorkflowArtifacts(
       });
 
     if (outgoing.get(stage.id)!.size) {
-      for (const artifact of produced) inherited.add(artifact);
+      produced.forEach((artifact) => inherited.add(artifact));
       outputs.set(stage.id, inherited);
     }
 

@@ -75,6 +75,13 @@ test('workflow artifacts cannot cross sibling branches before they join', () => 
     workflow.edges.filter(([from]) => from !== producer.id),
   );
   expect(() => validateWorkflowConfiguration(config)).toThrow(/ResearchResult.*without a causal producer/u);
+  setFixtureField(join, 'required_after', [root.id]);
+  setFixtureField(workflow, 'edges', [
+    [root.id, join.id],
+    [root.id, producer.id],
+    [root.id, sibling.id],
+  ]);
+  expect(() => validateWorkflowConfiguration(config)).toThrow(/ResearchResult.*before it is produced/u);
 });
 
 test('workflow admission rejects a prerequisite removed after ordering', () => {
