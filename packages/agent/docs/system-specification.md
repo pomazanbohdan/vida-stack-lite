@@ -4159,6 +4159,18 @@ terminal result. Later attempts retain the ordinary current-binding checks.
 
 ## Qualified code continuation after an installed update
 
+For a paired release, the installed x64 native can emit the current installation
+checkpoint without opening Host or changing the release journal. Use
+`reconcile-artifacts --kind runtime-code --basis installation-checkpoint --mode inspect --project-root ROOT --repair-id OPERATION --successor-manifest MANIFEST --successor-install INSTALL`.
+ROOT is absolute. OPERATION is the current local release operation ID.
+MANIFEST and INSTALL are repository-relative references to the selected
+target manifest and installer JSON. Preserve the returned JSON as the
+`--system-update` input. It retains the installation observation, including
+checksum casing. The unique qualification supplies the run and artifact IDs.
+The current formation, registered and pending operation, selected target,
+installer and native self-attestation must agree. This observation grants
+neither Runtime acceptance nor permission to continue Work.
+
 The existing runtime-code owner exposes the additive `execution-continuation`
 basis. It accepts a new qualified native package for the same quiescent Work
 and attempt. Current Work/Ledger/Journal/maintenance versions, original owner,
