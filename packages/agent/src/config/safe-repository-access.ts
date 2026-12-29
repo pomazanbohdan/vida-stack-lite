@@ -30,7 +30,7 @@ import {
   unlink as unlinkAsync,
 } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { Result } from 'neverthrow';
+import { Result, ResultAsync } from 'neverthrow';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -3206,30 +3206,31 @@ function boundedStatSize(stats: BigIntStats, limit: number, label: string): numb
   return Number(stats.size);
 }
 
-function failDirectoryOpen(fd: number, failures: unknown[], label: string): never {
-  closeDescriptorOnce(fd, failures);
+function verifiedDirectoryHandle(fd: number, root: string, label: string, lookup: Result<string, unknown>): number {
+  try {
+    if (lookup.isErr()) throw lookup.error;
+    reject(lookup.value !== root, `${label} root identity changed during no-follow open`);
 
-  if (failures.length > 1)
-    throw new AggregateError(failures, label + ' root verification and close failed', { cause: failures[0] });
+    return fd;
+  } catch (error) {
+    const failures = [error];
+    closeDescriptorOnce(fd, failures);
 
-  throw failures[0];
+    if (failures.length > 1)
+      throw new AggregateError(failures, label + ' root verification and close failed', { cause: error });
+
+    throw error;
+  }
 }
 
 function directoryHandle(root: string, label: string): number {
   reject(!linuxHandleProvider(), `${label} requires a native directory-handle no-follow provider`);
   assertAncestorChain(root, label);
+  const expected = path.resolve(root);
   const fd = openSync(root, fsConstants.O_RDONLY | directoryFlag | noFollow);
+  const lookup = Result.fromThrowable(() => realpathSync(`/proc/self/fd/${fd}`))();
 
-  try {
-    reject(
-      realpathSync(`/proc/self/fd/${fd}`) !== path.resolve(root),
-      `${label} root identity changed during no-follow open`,
-    );
-
-    return fd;
-  } catch (error) {
-    failDirectoryOpen(fd, [error], label);
-  }
+  return verifiedDirectoryHandle(fd, expected, label, lookup);
 }
 
 /** Raw-descriptor open for the async family: the handle wrapper is discarded; every close stays closeSync (bridge contract). */
@@ -3247,18 +3248,11 @@ async function openDescriptorAsync(target: string, flags: number, mode?: number)
 async function directoryHandleAsync(root: string, label: string): Promise<number> {
   reject(!linuxHandleProvider(), `${label} requires a native directory-handle no-follow provider`);
   assertAncestorChain(root, label);
+  const expected = path.resolve(root);
   const fd = await openDescriptorAsync(root, fsConstants.O_RDONLY | directoryFlag | noFollow);
+  const lookup = await ResultAsync.fromThrowable(() => realpathAsync(`/proc/self/fd/${fd}`))();
 
-  try {
-    reject(
-      (await realpathAsync(`/proc/self/fd/${fd}`)) !== path.resolve(root),
-      `${label} root identity changed during no-follow open`,
-    );
-
-    return fd;
-  } catch (error) {
-    failDirectoryOpen(fd, [error], label);
-  }
+  return verifiedDirectoryHandle(fd, expected, label, lookup);
 }
 
 function childPath(fd: number, segment: string): string {

@@ -55,6 +55,25 @@ test('Linux releases the opened root when descriptor path resolution fails', () 
     }
 
     expect(fs.readdirSync(root)).toEqual([]);
+
+    const cleanup = new Error('root close failed');
+    const close = fs.closeSync;
+    const lookup = spyOn(promises, 'realpath').mockRejectedValueOnce(fault);
+
+    const release = spyOn(fs, 'closeSync').mockImplementationOnce((fd) => {
+      close(fd);
+      throw cleanup;
+    });
+
+    try {
+      const failure = await rejectionReason(access.writeExclusiveAsync('note.txt', 'data', 'write'));
+      expect(failure).toBeInstanceOf(AggregateError);
+      expect(failure).toMatchObject({ cause: fault, errors: [fault, cleanup] });
+      expect(release).toHaveBeenCalledTimes(1);
+    } finally {
+      lookup.mockRestore();
+      release.mockRestore();
+    }
   }));
 
 test('writeExclusiveBytesAsync publishes complete bytes through the async seam', () =>
