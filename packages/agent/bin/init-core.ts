@@ -592,17 +592,12 @@ function renderTemplates(
   });
 }
 
-/** @param {RenderedTemplate[]} rendered @param {readonly ProjectMapping[]} selectedProjects @param {InitializationRequest} [request] @param {string} [executorModel] @param {AgentRuntimeConfig} [archivedConfig] @returns {{ readonly config: AgentRuntimeConfig; readonly validatedConfig: AgentRuntimeConfig }} */
-function configureRenderedTemplates(
-  rendered: RenderedTemplate[],
-  selectedProjects: readonly ProjectMapping[],
+function applyInitializationOverrides(
+  expanded: AgentRuntimeConfig,
   request?: InitializationRequest,
   executorModel?: string,
   archivedConfig?: AgentRuntimeConfig,
-) {
-  const configTemplate = requireEntry(rendered, 2, 'Runtime configuration template');
-  const templateConfig = requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(configTemplate.content);
-  const expanded = expandProjectSet(templateConfig, selectedProjects);
+): AgentRuntimeConfig {
   const seeded = archivedConfig === undefined ? expanded : seedArchivedProjectConfiguration(expanded, archivedConfig);
 
   let config = request?.productModel
@@ -625,6 +620,21 @@ function configureRenderedTemplates(
       },
     });
   }
+
+  return config;
+}
+
+function configureRenderedTemplates(
+  rendered: RenderedTemplate[],
+  selectedProjects: readonly ProjectMapping[],
+  request?: InitializationRequest,
+  executorModel?: string,
+  archivedConfig?: AgentRuntimeConfig,
+) {
+  const configTemplate = requireEntry(rendered, 2, 'Runtime configuration template');
+  const templateConfig = requireRuntimeModule(runtimeConfig).parseRuntimeConfigYaml(configTemplate.content);
+  const expanded = expandProjectSet(templateConfig, selectedProjects);
+  const config = applyInitializationOverrides(expanded, request, executorModel, archivedConfig);
 
   configTemplate.content = requireRuntimeModule(yaml).stringify(config);
   configTemplate.output_sha256 = hash(configTemplate.content);
@@ -1589,12 +1599,14 @@ function assertProductMappings(
 function snapshotInitializationRequest(input: InitializationRequest): InitializationRequest {
   const { projectRoot, repository, projectMappings: mappings, reconcileExisting } = input;
 
-  const model =
-    input.productModel === undefined
-      ? undefined
-      : requireRuntimeModule(productModel).productModelSchema.parse(input.productModel);
+  const definition = input.productModel;
 
-  if (input.legacyProjectIdMap !== undefined && model === undefined)
+  const model =
+    definition === undefined ? undefined : requireRuntimeModule(productModel).productModelSchema.parse(definition);
+
+  const { legacyProjectIdMap } = input;
+
+  if (legacyProjectIdMap !== undefined && model === undefined)
     throw new Error('Legacy project identity mapping requires a complete product model');
 
   if (model) assertProductMappings(model, repository, mappings);
@@ -1612,9 +1624,9 @@ function snapshotInitializationRequest(input: InitializationRequest): Initializa
       productModel: requireRuntimeModule(publicIngress).freezeJsonValue(model),
     });
 
-  if (input.legacyProjectIdMap !== undefined)
+  if (legacyProjectIdMap !== undefined)
     Object.assign(snapshot, {
-      legacyProjectIdMap: Object.freeze({ ...input.legacyProjectIdMap }),
+      legacyProjectIdMap: Object.freeze({ ...legacyProjectIdMap }),
     });
 
   return Object.freeze(snapshot);
@@ -1623,12 +1635,14 @@ function snapshotInitializationRequest(input: InitializationRequest): Initializa
 function snapshotCleanInitializationRequest(input: CleanInitializationRequest): CleanInitializationRequest {
   const snapshot = snapshotInitializationRequest(input);
 
-  if (input.executorModel === undefined) return snapshot;
+  const { executorModel } = input;
 
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(input.executorModel))
+  if (executorModel === undefined) return snapshot;
+
+  if (!isStringValue(executorModel) || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(executorModel))
     throw new Error('Executor model is not a supported scalar');
 
-  return Object.freeze({ ...snapshot, executorModel: input.executorModel });
+  return Object.freeze({ ...snapshot, executorModel });
 }
 
 function snapshotPreparedInitialization(input: PreparedInitialization): PreparedInitialization {

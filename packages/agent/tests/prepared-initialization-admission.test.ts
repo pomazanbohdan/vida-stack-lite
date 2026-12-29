@@ -18,25 +18,7 @@ import * as runtimeConfig from '../src/config/runtime-config.ts';
 import * as admission from '../src/config/storage-read-admission.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH as cleanPath } from '../src/config/project-paths.ts';
-import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
-import { cleanWitness } from './helpers/clean-witness.ts';
-
-function preparedIntentReceipt(intent: string) {
-  const parsed: unknown = JSON.parse(intent);
-
-  if (!isRecord(parsed) || !isStringValue(parsed.provenance) || !Array.isArray(parsed.templates))
-    throw new Error('Prepared initialization intent is malformed');
-  const templates: Array<{ output: string; output_sha256: string }> = [];
-
-  for (const entry of parsed.templates) {
-    if (!isRecord(entry) || !isStringValue(entry.output) || !isStringValue(entry.output_sha256))
-      throw new Error('Prepared initialization intent template is malformed');
-    templates.push({ output: entry.output, output_sha256: entry.output_sha256 });
-  }
-
-  return { provenance: parsed.provenance, templates };
-}
+import { checkExecutorSnapshot, cleanWitness, preparedIntentReceipt } from './helpers/clean-witness.ts';
 
 type Request = Parameters<typeof finishPrepared>[1];
 
@@ -344,7 +326,7 @@ async function checkPreservation(root: string, fixture: Archive, assertWithinBud
   const { archiveConfig, archivePath, configPath } = archive;
   await admission.withExclusiveInitConfigAdmission(root, workspace, async (proof) => {
     assertWithinBudget();
-    const prepared = prepare(proof, request, digest(clean));
+    const prepared = checkExecutorSnapshot(request, (input) => prepare(proof, input, digest(clean)));
     assertWithinBudget();
 
     const receipt = preparedIntentReceipt(prepared.intent);

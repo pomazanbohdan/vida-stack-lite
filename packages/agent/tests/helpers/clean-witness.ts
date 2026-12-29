@@ -1,3 +1,6 @@
+import { expect, mock } from 'bun:test';
+import { isRecord } from '../../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import { sealCleanInitializationOperationV2 } from '../../bin/consumer-clean-initialization-v2.ts';
 import type { PreparedInitialization } from '../../bin/init-core.ts';
 
@@ -61,4 +64,50 @@ export function cleanWitness(
       }),
     ) + '\n'
   );
+}
+
+export function preparedIntentReceipt(intent: string) {
+  const parsed: unknown = JSON.parse(intent);
+
+  if (!isRecord(parsed) || !isStringValue(parsed.provenance) || !Array.isArray(parsed.templates))
+    throw new Error('Prepared initialization intent is malformed');
+  const templates: Array<{ output: string; output_sha256: string }> = [];
+
+  for (const entry of parsed.templates) {
+    if (!isRecord(entry) || !isStringValue(entry.output) || !isStringValue(entry.output_sha256))
+      throw new Error('Prepared initialization intent template is malformed');
+    templates.push({ output: entry.output, output_sha256: entry.output_sha256 });
+  }
+
+  return { provenance: parsed.provenance, templates };
+}
+
+export function checkExecutorSnapshot<T extends { executorModel: string }>(
+  request: T,
+  prepare: (input: T) => PreparedInitialization,
+) {
+  let reads = 0;
+  let mapReads = 0;
+
+  const observed = {
+    ...request,
+    get executorModel() {
+      return ++reads === 1 ? request.executorModel : 'different-model';
+    },
+    get legacyProjectIdMap() {
+      if (++mapReads > 1) throw new Error('Project mapping read after validation');
+
+      return undefined;
+    },
+  };
+
+  const prepared = prepare(observed);
+  expect(reads).toBe(1);
+  expect(mapReads).toBe(1);
+  const toString = mock(() => request.executorModel);
+  const invalid = Object.defineProperty({ ...request }, 'executorModel', { value: { toString } });
+  expect(() => prepare(invalid)).toThrow('Executor model is not a supported scalar');
+  expect(toString).not.toHaveBeenCalled();
+
+  return prepared;
 }
