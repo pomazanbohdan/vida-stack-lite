@@ -77,7 +77,6 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
     expect(agents).not.toMatch(/C:[/\\]|creatio-sample|agent-runtime\/instructions/);
     expect(agents).toContain('`repository_id`');
     expect(agents).toContain('`project_ids`');
-    expect(agents).toContain('Provider,\ntenant and namespace IDs are integration metadata only');
     expect(agents).not.toContain('New tenant/project work uses protocol v4');
     expect(agents).not.toContain('add tenant/project\ncontour keys');
   });

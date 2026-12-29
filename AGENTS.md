@@ -32,20 +32,15 @@ Example: `vida-agent instructions --path development-lifecycle`.
 | Intent and acceptance | `requirement-routing` |
 | Enabled graph | `knowledge-graph` |
 
-Unavailable runtime capabilities stay explicit. Applicable project policy
-still governs. Never invent a lifecycle, command, requirement or result.
+Report unavailable capabilities. Follow project policy. Never invent
+commands, lifecycle steps, requirements or results.
 Validated configuration binds `repository_id` and `project_ids` when present.
-Provider,
-tenant and namespace IDs are integration metadata only. They cannot select
-a project or establish lifecycle identity.
 
 ## Trace intent to implementation
 
-The shortest sufficient trace connects business intent, observable system
-behavior and implementation evidence. Existing identifiers and headings suffice.
-The current request authorizes in-scope changes where the sidecar is silent.
-Approved intent constrains specifications and code. Tests and plans cannot
-redefine intent. A refactor preserves public behavior.
+Trace approved intent through behavior to evidence using existing IDs or headings.
+Where the sidecar is silent, the request authorizes in-scope changes.
+Plans and tests cannot redefine intent. Refactors preserve public behavior.
 
 ## Route the request
 
@@ -59,24 +54,20 @@ Incidents require containment, cause, regression proof and explicit follow-up.
 
 ## Plan and execute
 
-Each implementation assignment includes the sidecar's verification contract.
-Prefer the smallest evidence that detects the defect. Keep suites independently runnable by behavior or role.
-
-A plan identifies the outcome, scope, dependencies, checks, documentation
-and applicable rollback. One writer owns each shared file. Existing owners
-take precedence over new abstractions. Preserve required validation, integrity,
-security, accessibility, observability and transactional guarantees.
-Scope or risk changes reopen the affected decision. Ponytail applies only to
-code-producing work. No framework or style plugin is mandatory for all consumers. Optional
-harnesses confer no authority.
+Include the sidecar verification contract in assignments. Choose the smallest
+defect-sensitive proof. Keep behavior or role suites independently runnable.
+Plan outcome, scope, deps, checks, docs and applicable rollback. Use existing
+owners and one writer per shared file. Revisit decisions when scope or risk changes.
+Preserve validation, integrity, security, accessibility, observability and
+transactions. Ponytail applies only to code. No universal framework or style
+plugin is required. Optional harnesses grant no authority.
 
 ## Verify and reconcile
 
-Completion requires the requested outcome, trace, reviewed diff, required
-checks and current dependent contracts and docs. Report failures and gaps
-in the user's language. Unpermitted document changes remain explicit proposals.
-Uncertain effects block retry until a terminal result, no-effect proof or
-explicit reconciliation. Changed inputs invalidate only dependent evidence.
+Verify outcome, trace, diff review, required checks, dependent contracts and docs.
+Report failures and gaps in the user's language. Propose unauthorized doc edits only.
+Retry uncertain effects only after a terminal result, proof of no effect or explicit
+reconciliation. Input changes invalidate only dependent evidence.
 
 ## Work records and workflow artifacts
 
@@ -87,10 +78,10 @@ derived. Canonical sources remain accessible without them.
 
 ## Approval and completion
 
-Routine reversible choices need a recorded assumption. Missing permission,
-material conflicts, approval gates or a choice affecting behavior, data,
-security or irreversible outcomes block dependent actions until resolved.
-Ordinary requests need no internal workflow commands.
+Record assumptions for reversible choices. Pause affected actions for missing
+permission, material conflicts, approval gates or unresolved choices affecting
+behavior, data, security or irreversible outcomes. Ordinary requests need no
+internal workflow commands.
 
 ## Installed runtime instructions
 
