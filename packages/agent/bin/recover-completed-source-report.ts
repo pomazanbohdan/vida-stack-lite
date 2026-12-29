@@ -4,6 +4,7 @@ import {
   openCliWorkspaceDatabase,
 } from './workspace-database-cli.ts';
 import path from 'node:path';
+import { userInfo } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import { canonicalJsonDigest, optionalCanonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
@@ -27,7 +28,7 @@ import {
 } from '../src/orchestration/completed-source-report-recovery.ts';
 import { currentNativeSelfAttestation } from './runtime-config-rebind.ts';
 import { releaseState, releaseJournalFile, readUniquePublicationQualification } from './local-release-artifacts.ts';
-import { releasePath } from '../src/config/local-release-artifacts-boundary.ts';
+import { readReleaseBytes, releasePath } from '../src/config/local-release-artifacts-boundary.ts';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { sha256Hex as sha256, SHA256_HEX as hashPattern, sha256Hex } from '../src/contracts/check-primitives.ts';
 
@@ -640,6 +641,56 @@ function isPassedNativeBuildCheck(check: unknown) {
   return isPlainRecord(check) && check.id === 'native-build' && check.status === 'passed';
 }
 
+export function verifyWindowsAdapterReceipt(
+  profile: string,
+  install: { path: string; sha256: string; path_added?: unknown },
+) {
+  const bin = 'AppData/Local/Programs/vida-agent/bin';
+  const diagnostic = 'Windows adapter receipt differs from the installed executable';
+  requireRecovery(
+    isBooleanValue(install.path_added) && install.path === path.join(profile, bin, 'vida-agent.exe'),
+    diagnostic,
+  );
+  const bytes = readReleaseBytes(profile, bin + '/installation.json', 4096);
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  const receipt = parseRecoveryJson(bytes, 'Windows adapter receipt');
+  requireRecovery(isPlainRecord(receipt), diagnostic);
+
+  // The adapter emits a flat record. Reject duplicate keys before trusting the parsed values.
+  requireRecovery(text.match(/"\s*:/gu)?.length === 3 && isStringValue(receipt.sha256), diagnostic);
+  requireRecovery(
+    same(receipt, { path: install.path, sha256: receipt.sha256, path_added: install.path_added }) &&
+      receipt.sha256.toLowerCase() === install.sha256.toLowerCase(),
+    diagnostic,
+  );
+}
+
+function verifyPairedInstallOwner(
+  registered: ReturnType<typeof releaseState>,
+  install: NativeInstall,
+  diagnostic: string,
+) {
+  if (Object.hasOwn(registered, 'install_started') || Object.hasOwn(registered, 'path_command')) {
+    requireRecovery(
+      registered.install_started === true &&
+        isStringValue(registered.path_command) &&
+        path.resolve(registered.path_command) === path.resolve(install.path),
+      diagnostic,
+    );
+
+    return;
+  }
+
+  requireRecovery(
+    process.platform === 'win32' &&
+      process.arch === 'x64' &&
+      registered.status === 'awaiting_assurance' &&
+      registered.install_basis?.mode === 'publication',
+    diagnostic,
+  );
+  verifyWindowsAdapterReceipt(userInfo().homedir, install);
+}
+
 function verifyPairedNativeEndpoint(input: {
   root: string;
   operation: string;
@@ -655,7 +706,7 @@ function verifyPairedNativeEndpoint(input: {
   const target = process.platform === 'win32' ? 'bun-windows-x64' : process.platform === 'linux' ? 'bun-linux-x64' : '';
   const row = qualification.producers.find((item) => item.target === target);
   const diagnostic = 'paired qualification, selected target or installed executable differs';
-  requireRecovery(row && isStringValue(registered.path_command), diagnostic);
+  requireRecovery(row, diagnostic);
   requireRecovery(
     isDeepStrictEqual(
       {
@@ -666,8 +717,6 @@ function verifyPairedNativeEndpoint(input: {
         manifest: row.manifest_sha256,
         source: registered.source_binding,
         archive: registered.tarball_sha256,
-        installStarted: registered.install_started,
-        registeredPath: path.resolve(registered.path_command),
         selfPath: path.resolve(self.executable_path),
         executableDigest: self.executable_sha256,
         executableBytes: self.executable_bytes,
@@ -680,8 +729,6 @@ function verifyPairedNativeEndpoint(input: {
         manifest: manifestDigest,
         source: qualification.source_binding,
         archive: row.archive_sha256,
-        installStarted: true,
-        registeredPath: path.resolve(install.path),
         selfPath: path.resolve(install.path),
         executableDigest: manifest.asset.sha256,
         executableBytes: manifest.asset.bytes,
@@ -689,6 +736,8 @@ function verifyPairedNativeEndpoint(input: {
     ),
     diagnostic,
   );
+
+  verifyPairedInstallOwner(registered, install, diagnostic);
 
   return row;
 }
