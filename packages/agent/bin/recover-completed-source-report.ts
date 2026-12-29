@@ -675,7 +675,7 @@ function windowsLocalApplicationData() {
   }
 }
 
-export function verifyWindowsAdapterReceipt(
+function verifyWindowsAdapterReceipt(
   localData: string,
   install: { path: string; sha256: string; path_added?: unknown },
 ) {
@@ -699,10 +699,11 @@ export function verifyWindowsAdapterReceipt(
   );
 }
 
-function verifyPairedInstallOwner(
+export function verifyPairedInstallOwner(
   registered: ReturnType<typeof releaseState>,
-  install: NativeInstall,
+  install: Parameters<typeof verifyWindowsAdapterReceipt>[1],
   diagnostic: string,
+  host = { platform: process.platform, arch: process.arch, localData: windowsLocalApplicationData },
 ) {
   if (Object.hasOwn(registered, 'install_started') || Object.hasOwn(registered, 'path_command')) {
     requireRecovery(
@@ -716,13 +717,13 @@ function verifyPairedInstallOwner(
   }
 
   requireRecovery(
-    process.platform === 'win32' &&
-      process.arch === 'x64' &&
+    host.platform === 'win32' &&
+      host.arch === 'x64' &&
       registered.status === 'awaiting_assurance' &&
       registered.install_basis?.mode === 'publication',
     diagnostic,
   );
-  verifyWindowsAdapterReceipt(windowsLocalApplicationData(), install);
+  verifyWindowsAdapterReceipt(host.localData(), install);
 }
 
 function verifyPairedNativeEndpoint(input: {

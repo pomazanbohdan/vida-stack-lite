@@ -4,17 +4,37 @@ import path from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { runReconcileArtifacts } from '../../bin/reconcile-artifacts.ts';
 
-import { verifyWindowsAdapterReceipt } from '../../bin/recover-completed-source-report.ts';
+import { verifyPairedInstallOwner } from '../../bin/recover-completed-source-report.ts';
 
-function checkAdapterReceipt(root: string, sha256: string) {
+function checkAdapterReceipt(root: string, sha256: string, state: ReturnType<typeof decodeReleaseStateBytes>) {
   const bin = path.join(root, 'Programs/vida-agent/bin');
   mkdirSync(bin, { recursive: true });
   const file = path.join(bin, 'installation.json');
   const install = { path: path.join(bin, 'vida-agent.exe'), sha256, path_added: true };
-  const verify = () => verifyWindowsAdapterReceipt(root, install);
+  delete state.install_started;
+  delete state.path_command;
+  state.status = 'awaiting_assurance';
+  const host = { platform: 'win32', arch: 'x64', localData: () => root } as const;
+  const verify = (journal = state) => verifyPairedInstallOwner(journal, install, 'owner mismatch', host);
+  assert.throws(verify, /ENOENT|missing|unavailable|does not exist/);
   const receipt = JSON.stringify({ ...install, sha256: sha256.toLowerCase() });
   writeFileSync(file, receipt);
   verify();
+
+  for (const invalid of [{ install_started: true }, { path_command: install.path }, { status: 'successful' as const }])
+    assert.throws(() => verify({ ...state, ...invalid }), /owner mismatch/);
+  assert.throws(
+    () => verifyPairedInstallOwner(state, install, 'owner mismatch', { ...host, platform: 'linux' }),
+    /owner mismatch/,
+  );
+  assert.throws(
+    () => verifyPairedInstallOwner(state, install, 'owner mismatch', { ...host, localData: () => bin }),
+    /Windows adapter receipt/,
+  );
+
+  const ordinary = { ...state };
+  delete ordinary.install_basis;
+  assert.throws(() => verify(ordinary), /owner mismatch/);
 
   for (const invalid of [
     receipt.replace('true', 'false'),
@@ -61,12 +81,12 @@ export async function checkInstallationCheckpoint(
   writeFileSync(file, JSON.stringify(install));
   const checkpoint = await inspect();
   assert.deepEqual(checkpoint, { ...update, installation_observation: install });
-  checkAdapterReceipt(root, install.sha256);
   const journal = path.join(root, '.agent/work/agent-local-release', update.operation_id, 'release.json');
   const before = readFileSync(journal);
 
   try {
     const state = decodeReleaseStateBytes(before);
+    checkAdapterReceipt(root, install.sha256, { ...state });
     delete state.path_command;
     writeFileSync(journal, JSON.stringify(state));
     await assert.rejects(inspect, /paired qualification/);
