@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPin, checkManifest } from '../bin/bun.ts';
 import type { CliManifest } from '../bin/cli-metadata.ts';
-import { standaloneBuildInputInventory } from './maintained-source-inventory.ts';
+import { assertStandalonePackageInputs, standaloneBuildInputInventory } from './maintained-source-inventory.ts';
 import { resourceDigest, resourceDirectory, resourceEntryExists, readResource } from '../bin/standalone-resources.ts';
 import {
   cleanupOwnedWorkspace,
@@ -412,7 +412,9 @@ export async function buildStandalone(input: { readonly root: string }): Promise
   const destinationParentIdentity = ownedDirectoryIdentity(destinationParent);
   const payload = new Map<string, Uint8Array>();
   const inputs = sourceInputs(root, payload);
-  const manifest = buildPackageManifest(payloadEntry(payload, 'package.json'));
+  const packageBytes = payloadEntry(payload, 'package.json');
+  assertStandalonePackageInputs(packageBytes, inputs);
+  const manifest = buildPackageManifest(packageBytes);
   const stageWorkspace = ownedTempWorkspace('vida-native-build-');
   const stage = stageWorkspace.dir;
   let publication: string | undefined;

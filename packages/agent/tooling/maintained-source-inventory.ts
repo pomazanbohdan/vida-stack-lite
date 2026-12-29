@@ -328,6 +328,17 @@ function inventoryManifest(bytes: Uint8Array): InventoryManifest {
   return raw;
 }
 
+export function assertStandalonePackageInputs(bytes: Uint8Array, inputs: readonly { path: string }[]): void {
+  const patterns = inventoryManifest(bytes).files.map(String);
+  const { selected } = packageFileSelection(patterns);
+
+  // Bun always packs package.json regardless of the files list.
+  for (const input of inputs) {
+    if (input.path !== 'package.json' && !selected(input.path))
+      throw new Error(`Standalone build input missing from package files: ${input.path}`);
+  }
+}
+
 export function maintainedSourceInventory(
   root: string,
   access?: InventoryAccess,

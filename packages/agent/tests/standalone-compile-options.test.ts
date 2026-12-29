@@ -2,6 +2,17 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import manifest from '../package.json' with { type: 'json' };
 import { standaloneCompileOptions } from '../tooling/build-standalone.ts';
+import { assertStandalonePackageInputs } from '../tooling/maintained-source-inventory.ts';
+
+test('standalone packaging rejects excluded build inputs before compilation', () => {
+  const bytes = Buffer.from(JSON.stringify({ files: ['bin/**', '!bin/omitted.ts'] }));
+  const inputs = [{ path: 'package.json' }, { path: 'bin/main.ts' }];
+  assertStandalonePackageInputs(bytes, inputs);
+  assert.throws(
+    () => assertStandalonePackageInputs(bytes, [...inputs, { path: 'bin/omitted.ts' }]),
+    /bin\/omitted\.ts/,
+  );
+});
 
 test('standalone retains the Bun interpreter for child commands with every autoload disabled', () => {
   assert.deepEqual(standaloneCompileOptions('output/vida-agent.exe'), {
