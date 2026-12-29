@@ -147,28 +147,16 @@ test('rollover schema copy install creates the three tables with their exact col
         .map((row) => row.name);
 
     expect(columns('agent_host_ledger_rollover_pending')).toEqual(['workspace_id', 'revision', 'payload', 'digest']);
-    expect(columns('agent_host_ledger_archive')).toEqual([
-      'workspace_id',
-      'archived_revision',
-      'archived_digest',
-      'operation_id',
-      'ledger_bytes',
-      'receipt_payload',
-      'receipt_digest',
-    ]);
-    expect(columns('agent_host_ledger_archive_locator')).toEqual([
-      'workspace_id',
-      'kind',
-      'work_id',
-      'attempt',
-      'run_id',
-      'work_revision',
-      'operation_id',
-      'archived_revision',
-      'archived_digest',
-      'payload',
-      'digest',
-    ]);
+    expect(columns('agent_host_ledger_archive')).toEqual(
+      'workspace_id archived_revision archived_digest operation_id ledger_bytes receipt_payload receipt_digest'.split(
+        ' ',
+      ),
+    );
+    expect(columns('agent_host_ledger_archive_locator')).toEqual(
+      'workspace_id kind work_id attempt run_id work_revision operation_id archived_revision archived_digest payload digest'.split(
+        ' ',
+      ),
+    );
     expect(() => assertLedgerRolloverSchema(database)).not.toThrow();
     expect(
       database
@@ -398,16 +386,15 @@ test('rollover fence preflight is null and acquisition creates the first fence w
     expect(protectedRows(database)).toEqual(before);
     const receipt = store.acquireLedgerRolloverFence(binding, token, null);
     expect(receipt.token).toBe(token);
-    expect(receipt.fence).toMatchObject({
-      schema: 'MaintenanceFence/v1',
-      workspace_id: workspace,
-      revision: 1,
-      generation: 1,
-      status: 'held',
-      binding,
-    });
+    const initial = { workspace_id: workspace, revision: 1, generation: 1, binding };
+    expect(receipt.fence).toMatchObject({ schema: 'MaintenanceFence/v1', status: 'held', ...initial });
     expect(store.readMaintenanceFence()).toEqual(receipt.fence);
     const { token_digest, ...fields } = receipt.fence;
+    expect(token_digest).toBe(canonicalJsonDigest({ purpose: 'ledger-rollover', ...initial, token, head: null }));
+    expect(() => store.acquireMaintenanceFenceWithRecordedToken(binding, token)).toThrow(
+      'maintenance fence receipt stale or forged',
+    );
+    expect(store.readMaintenanceFence()).toEqual(receipt.fence);
     const { operation_id, ...bindingFields } = binding;
     const inheritedToken = { ...fields, extra: true };
     const inheritedOperation = { ...bindingFields, extra: true };

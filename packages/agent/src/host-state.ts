@@ -12181,10 +12181,41 @@ export class HostStateStore {
       })
       .deferred();
   }
+  #requireMaintenanceReleaseVerifier(): MaintenanceReleaseVerifier['verify'] {
+    if (!this.#verifyMaintenanceRelease) throw new HostStateError('trusted maintenance release verifier required');
+
+    return this.#verifyMaintenanceRelease;
+  }
+  #writeHeldMaintenanceFence(
+    binding: MaintenanceFenceBinding,
+    prior: MaintenanceFence | null,
+    token: string,
+    scope: { purpose: 'general' } | { purpose: 'rollover'; head: StateVersion | null },
+  ): MaintenanceFenceReceipt {
+    const draft: MaintenanceFence = {
+      schema: 'MaintenanceFence/v1',
+      workspace_id: this.#workspaceId,
+      revision: (prior?.revision ?? 0) + 1,
+      generation: maintenanceGenerationOf(prior) + 1,
+      status: 'held',
+      binding,
+      token_digest: '0'.repeat(64),
+    };
+
+    const token_digest =
+      scope.purpose === 'general'
+        ? maintenanceTokenDigest(draft, token)
+        : rolloverTokenDigest(draft, token, scope.head);
+
+    const fence = checkedMaintenanceFence({ ...draft, token_digest });
+    this.#writeMaintenanceFence(fence, prior);
+
+    return snapshot({ fence, token });
+  }
   acquireMaintenanceFence(binding: MaintenanceFenceBinding): MaintenanceFenceReceipt {
     const input = checkedMaintenanceBinding(snapshot(binding));
 
-    if (!this.#verifyMaintenanceRelease) throw new HostStateError('trusted maintenance release verifier required');
+    this.#requireMaintenanceReleaseVerifier();
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#transactionWithProducerFence(() => {
@@ -12195,20 +12226,7 @@ export class HostStateStore {
       this.#assertMaintenanceAcquisition(input, prior);
       const token = randomUUID();
 
-      const draft: MaintenanceFence = {
-        schema: 'MaintenanceFence/v1',
-        workspace_id: this.#workspaceId,
-        revision: (prior?.revision ?? 0) + 1,
-        generation: maintenanceGenerationOf(prior) + 1,
-        status: 'held',
-        binding: input,
-        token_digest: '0'.repeat(64),
-      };
-
-      const fence = checkedMaintenanceFence({ ...draft, token_digest: maintenanceTokenDigest(draft, token) });
-      this.#writeMaintenanceFence(fence, prior);
-
-      return snapshot({ fence, token });
+      return this.#writeHeldMaintenanceFence(input, prior, token, { purpose: 'general' });
     }).immediate();
   }
   /** A durable, pre-recorded token closes the crash window before a repair can save its receipt. */
@@ -12430,23 +12448,12 @@ export class HostStateStore {
 
       if (rollover?.predecessor) assertLedgerFollowsArchive(rollover.predecessor, ledger);
 
-      const draft: MaintenanceFence = {
-        schema: 'MaintenanceFence/v1',
-        workspace_id: this.#workspaceId,
-        revision: (prior?.revision ?? 0) + 1,
-        generation: maintenanceGenerationOf(prior) + 1,
-        status: 'held',
-        binding: input,
-        token_digest: '0'.repeat(64),
-      };
-
-      const token_digest =
-        purpose === 'general' ? maintenanceTokenDigest(draft, token) : rolloverTokenDigest(draft, token, version);
-
-      const fence = checkedMaintenanceFence({ ...draft, token_digest });
-      this.#writeMaintenanceFence(fence, prior);
-
-      return snapshot({ fence, token });
+      return this.#writeHeldMaintenanceFence(
+        input,
+        prior,
+        token,
+        purpose === 'general' ? { purpose } : { purpose, head: version },
+      );
     }, purpose).immediate();
   }
   readMaintenanceFence(): MaintenanceFence | null {
@@ -12756,7 +12763,7 @@ export class HostStateStore {
       .deferred();
   }
   async releaseMaintenanceFence(receipt: MaintenanceFenceReceipt): Promise<MaintenanceFence> {
-    if (!this.#verifyMaintenanceRelease) throw new HostStateError('trusted maintenance release verifier required');
+    const verifyRelease = this.#requireMaintenanceReleaseVerifier();
     const input = snapshot(receipt);
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
@@ -12765,7 +12772,7 @@ export class HostStateStore {
       .deferred();
 
     assertNoPendingRollover(this.#database, this.#workspaceId);
-    const authorization = await this.#verifyMaintenanceRelease(observed);
+    const authorization = await verifyRelease(observed);
     requireState(
       authorization?.schema === 'MaintenanceReleaseAuthorization/v1' &&
         authorization.principal === this.#maintenancePrincipal &&
