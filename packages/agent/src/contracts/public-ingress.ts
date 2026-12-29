@@ -233,22 +233,29 @@ export function isStrictRfc3339Timestamp(value: unknown): value is string {
   return rfc3339TimestampMilliseconds(value) !== null;
 }
 
+type EvidenceTimes<T> = readonly [issued: T, approved: T, expires: T, verified: T];
+
+function assertEvidenceTimes(times: EvidenceTimes<number | null>): asserts times is EvidenceTimes<number> {
+  if (times.includes(null)) throw new Error('governed write evidence timestamps invalid');
+}
+
 function assertFresh(issuedAt: string, approvedAt: string, expiresAt: string, verifiedAt: string): void {
   const now = Date.now();
-  const issued = rfc3339TimestampMilliseconds(issuedAt);
-  const approved = rfc3339TimestampMilliseconds(approvedAt);
-  const expires = rfc3339TimestampMilliseconds(expiresAt);
-  const verified = rfc3339TimestampMilliseconds(verifiedAt);
 
-  if (issued === null || approved === null || expires === null || verified === null)
-    throw new Error('governed write evidence timestamps invalid');
+  const times: EvidenceTimes<number | null> = [
+    rfc3339TimestampMilliseconds(issuedAt),
+    rfc3339TimestampMilliseconds(approvedAt),
+    rfc3339TimestampMilliseconds(expiresAt),
+    rfc3339TimestampMilliseconds(verifiedAt),
+  ];
 
-  reject(
-    [[issued > now + 60_000, approved > now + 60_000, verified > now + 60_000].some(Boolean)],
-    'governed write evidence is from the future',
-  );
+  assertEvidenceTimes(times);
+  reject([!Number.isSafeInteger(now)], 'governed write clock invalid');
+  const [issued, approved, expires, verified] = times;
+  const latest = now + 60_000;
+  reject([issued > latest, approved > latest, verified > latest], 'governed write evidence is from the future');
   reject([approved < issued], 'approval evidence predates authorization receipt');
-  reject([[expires <= now, expires < approved, expires < verified].some(Boolean)], 'approval evidence is expired');
+  reject([expires <= now, expires < approved, expires < verified], 'approval evidence is expired');
   reject([verified < approved], 'approval verification predates approval evidence');
   // Earlier ordering guards establish issued <= approved <= verified.
   reject([now - issued > 5 * 60_000], 'governed write evidence is stale');
@@ -279,24 +286,15 @@ export function validateGovernedWriteRequest(value: unknown): GovernedWriteReque
   });
 
   reject(
-    [[authorization.operation_hash !== expectedHash, request.approval.operation_hash !== expectedHash].some(Boolean)],
+    [authorization.operation_hash !== expectedHash, request.approval.operation_hash !== expectedHash],
     'authorization and approval are not bound to this operation',
   );
   reject(
-    [
-      [
-        authorization.tenant !== authorization.resourceTenant,
-        authorization.project !== authorization.resourceProject,
-      ].some(Boolean),
-    ],
+    [authorization.tenant !== authorization.resourceTenant, authorization.project !== authorization.resourceProject],
     'authorization resource is outside the principal tenant/project scope',
   );
   reject(
-    [
-      [request.approval.tenant !== authorization.tenant, request.approval.project !== authorization.project].some(
-        Boolean,
-      ),
-    ],
+    [request.approval.tenant !== authorization.tenant, request.approval.project !== authorization.project],
     'approval scope does not match authorization scope',
   );
   assertFresh(

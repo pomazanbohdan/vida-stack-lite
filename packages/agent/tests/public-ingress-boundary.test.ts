@@ -387,7 +387,7 @@ describe('direct maintained-source completeness', () => {
     }
 
     using clock = spyOn(Date, 'now').mockReturnValue(now);
-    const { futureBoundary, valid, invalid } = data.evidenceTimes(request, now);
+    const { futureBoundary, expiredBoundary, valid, invalid } = data.evidenceTimes(request, now);
     expect(valid).toHaveLength(3);
     expect(invalid).toHaveLength(11);
 
@@ -402,6 +402,15 @@ describe('direct maintained-source completeness', () => {
     expect(() => validate({ ...request, approval: invalidDate })).toThrow(
       /governed write (request rejected|evidence timestamps invalid)/,
     );
+
+    for (const time of [Number.NaN, Infinity, -Infinity, now + 0.5]) {
+      clock.mockReturnValue(time);
+      assert.throws(() => validate(expiredBoundary), { message: 'governed write clock invalid' });
+      assert.throws(() => validate(request), { message: 'governed write clock invalid' });
+    }
+
+    clock.mockReturnValue(now);
+    expectValid(request, validate);
   });
   test('write operation hashes commit to the write domain and payload boundary', () => {
     const input = {

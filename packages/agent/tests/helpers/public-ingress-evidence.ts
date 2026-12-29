@@ -145,13 +145,15 @@ export function evidenceTimes(request: Request, now: number) {
   const expired = 'approval evidence is expired';
   const stale = 'governed write evidence is stale';
   const futureBoundary = at(60000, 60000, 60000, 120000);
+  const expiredBoundary = at(-2000, -1000, -1000, 0);
 
   return {
     futureBoundary,
+    expiredBoundary,
     valid: [futureBoundary, at(-300000, -300000, -300000, 60000), at(-1000, 1000, 1000, 1000)],
     invalid: [
       [at(-400000, -1000, -1000, 60000), stale],
-      [at(-2000, -1000, -1000, 0), expired],
+      [expiredBoundary, expired],
       [at(-3000, -1000, 3000, 2000), expired],
       [at(-3000, -1000, -2000, 60000), 'approval verification predates approval evidence'],
       [at(120000, null, null, null), future],
