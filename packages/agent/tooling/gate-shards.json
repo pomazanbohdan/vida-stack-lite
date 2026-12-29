@@ -416,21 +416,52 @@
       ["vida-agent run entrypoint copied bundle recovers interrupted implementation_new research preparation by CAS"],
       ["vida-agent run entrypoint copied bundle recovers interrupted implementation_change research preparation by CAS"]
     ],
+    "tests/local-work-item-store.test.ts": [
+      [
+        "native rejects invalid topology and stale revision without effects",
+        "native preserves a completed allocation when its record is missing and the counter is rewound"
+      ],
+      [
+        "native shares numbering and preserves reclassification aliases",
+        "native refuses duplicate allocated numbers across work item types",
+        "native exact retry is idempotent and changed payload conflicts"
+      ],
+      [
+        "native preserves disabled records and explicit root storage",
+        "native creates strict records with provider refs in independent products",
+        "native serializes concurrent allocation without number reuse"
+      ]
+    ],
     "tests/local-work-item-recovery.test.ts": [
       [
         "native retries completed operations after later mutations without reverting history",
-        "native refuses two creation journals that claim the same WorkItem",
-        "native refuses to reserve a rewound counter for completed creates",
-        "native reserved recovery preserves history when an earlier completed record is missing",
-        "native fences WorkItem drift during history index repair",
-        "native retains a pending journal when a completed peer disappears before index publication",
         "native preserves the index when a completed peer record is missing during retry",
         "native fences WorkItem drift during mutation planning",
+        "native refuses a rehashed mutation that changes unrelated record fields",
+        "native recovers create interrupted after derived index publication",
+        "native recovers create interrupted after record publication",
+        "native refuses policy and owner drift during recovery",
+        "native refuses a changed reserved WorkItem postimage before writing"
+      ],
+      [
         "native reserved create requires the earlier record creation journal",
-        "native resumes first create after owner and counter initialization interruptions",
+        "native reserved recovery preserves history when an earlier completed record is missing",
         "native refuses counter byte drift after persisting a new journal",
-        "native fences a relocated WorkItem journal before writes",
-        "native refuses to republish a completed WorkItem mutation"
+        "native verifies the derived index before and after completing a WorkItem journal",
+        "native verifies the newly persisted journal before reserving another number",
+        "native recovers create interrupted before counter reservation",
+        "native fences pending and ambiguous publication without replay",
+        "native refuses inconsistent WorkItem journal status and phase"
+      ],
+      [
+        "native refuses two creation journals that claim the same WorkItem",
+        "native fences WorkItem drift during history index repair",
+        "native refuses to republish a completed WorkItem mutation",
+        "native transitions reordered and whitespace journal preimages",
+        "native retry digest ignores live capabilities and unrelated mappings",
+        "native resumes first create after owner and counter initialization interruptions",
+        "native retains post-effect lock-release uncertainty",
+        "native refuses journal byte drift at CAS without overwrite"
       ]
     ],
     "tests/stopped-source-capture.test.ts": [
