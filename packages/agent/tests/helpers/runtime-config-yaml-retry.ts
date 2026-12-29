@@ -70,6 +70,13 @@ function expectDiagnosticSanitization(config: ReturnType<typeof loadRuntimeConfi
   });
   expect(encodedNestedDiagnostic).not.toContain('encoded-nested-token');
   expect(encodedNestedDiagnostic).not.toContain('encoded-password');
+  const encodedArray = ' \t\r\n' + JSON.stringify([{ token: 'hidden', ok: true }]);
+  expect(JSON.parse(sanitizeDiagnostic(config, JSON.stringify([encodedArray, '42', 'worker'])))).toEqual([
+    JSON.stringify([{ token: '[REDACTED]', ok: true }]),
+    '42',
+    'worker',
+  ]);
+  expect(sanitizeDiagnostic(config, '[broken password=hidden')).toBe('[broken password=[REDACTED]');
   const logInjected = sanitizeDiagnostic(config, 'first-line\r\n\u001b[31msecond-line');
   expect(logInjected).not.toMatch(/\p{Cc}/u);
   expect(sanitizeDiagnostic(config, logInjected)).toBe(logInjected);

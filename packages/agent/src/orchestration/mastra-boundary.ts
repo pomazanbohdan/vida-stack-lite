@@ -474,14 +474,16 @@ function diagnosticKeyIsSensitive(fields: readonly string[], key: string): boole
   return fields.some((field) => normalizedKey.includes(field));
 }
 
-function redactStructuredDiagnosticValue(fields: readonly string[], value: unknown): CanonicalJsonValue {
-  if (value === null || isBooleanValue(value) || isNumberValue(value)) return value;
-
-  if (Array.isArray(value)) return value.map((item: unknown) => redactStructuredDiagnosticValue(fields, item));
-
+function redactDiagnosticScalar(fields: readonly string[], value: unknown): CanonicalJsonValue {
   if (isStringValue(value)) return redactStructuredDiagnostic(fields, value) ?? value;
 
-  if (!isPlainRecord(value)) return null;
+  return isBooleanValue(value) || isNumberValue(value) ? value : null;
+}
+
+function redactStructuredDiagnosticValue(fields: readonly string[], value: unknown): CanonicalJsonValue {
+  if (Array.isArray(value)) return value.map(redactStructuredDiagnosticValue.bind(null, fields));
+
+  if (!isPlainRecord(value)) return redactDiagnosticScalar(fields, value);
 
   const entries: [string, CanonicalJsonValue][] = Object.entries(value).map(([key, nestedValue]) => [
     key,
@@ -492,10 +494,10 @@ function redactStructuredDiagnosticValue(fields: readonly string[], value: unkno
 }
 
 function redactStructuredDiagnostic(fields: readonly string[], value: string): string | undefined {
+  if (!/^[ \t\r\n]*[[{]/.test(value)) return undefined;
+
   try {
     const parsed: unknown = JSON.parse(value);
-
-    if (!Array.isArray(parsed) && !isPlainRecord(parsed)) return undefined;
 
     return JSON.stringify(redactStructuredDiagnosticValue(fields, parsed));
   } catch {
