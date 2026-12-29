@@ -4477,8 +4477,13 @@ function taskSourceReservationResources(
   request: TaskSourceBindingRequest,
   work: WorkState,
   prior: CoordinationTicket,
-  retainedFiles?: readonly string[],
+  reservation?: CoordinationTicket,
 ) {
+  const retainedFiles =
+    reservation && work.lifecycle.assurance.correction_count > 0
+      ? reservation.exclusive_resources.filter((resource) => resource.startsWith('file:'))
+      : undefined;
+
   const sourceRoot = resolveTaskSourceRoot(repositoryRoot, request.source_root),
     added = taskSourceResourcePair(repositoryRoot, request),
     logical =
@@ -5389,9 +5394,9 @@ function taskSourcePriorTicket(
   ledger: CoordinationLedger,
   work: WorkState,
   request: TaskSourceBindingRequest,
+  ownId: string,
 ): CoordinationTicket | null {
-  const ownId = taskSourceTicketId(request),
-    currentTicket = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease?.ticket_id) ?? null;
+  const currentTicket = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease?.ticket_id) ?? null;
 
   if (!currentTicket || currentTicket.ticket_id !== ownId) return currentTicket;
 
@@ -5411,15 +5416,13 @@ function taskSourcePriorTicket(
   return prior[0] ?? null;
 }
 
-function taskSourceTicketMatches(
+function assertTaskSourceTicketMatches(
   ledger: CoordinationLedger,
   work: WorkState,
   request: TaskSourceBindingRequest,
+  ticket: CoordinationTicket,
   resources: readonly string[],
-): CoordinationTicket | null {
-  const ticket = ledger.tickets.find((entry) => entry.ticket_id === taskSourceTicketId(request));
-
-  if (!ticket) return null;
+): void {
   requireState(
     identityKey(ticketIdentity(ticket)) === identityKey(workIdentity(work)) &&
       ticket.thread_id === request.thread_id &&
@@ -5430,37 +5433,56 @@ function taskSourceTicketMatches(
     'TaskSource coordination ticket differs from its exact request',
   );
 
-  if (ticket.status === 'queued')
-    requireState(
-      ticket.claim_ids.length === 0 &&
-        ticket.active_resources.length === 0 &&
-        ticket.expires_at === null &&
-        sameCoordinationStrings(ticket.blocked_resources, resources) &&
-        !ledger.claims.some((claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active'),
-      'queued TaskSource ticket has active or incomplete ownership',
-    );
-  else if (ticket.status === 'active') {
-    const claims = ledger.claims.filter((claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active');
-    requireState(
-      work.lease?.ticket_id === ticket.ticket_id &&
-        work.lease.thread_id === ticket.thread_id &&
-        work.lease.generation === ticket.generation &&
-        ticket.blocked_resources.length === 0 &&
-        sameCoordinationStrings(ticket.active_resources, resources) &&
-        claims.length === 1 &&
-        ticket.claim_ids.includes(claims[0]!.claim_id) &&
-        claims[0]!.work_id === ticket.work_id &&
-        claims[0]!.thread_id === ticket.thread_id &&
-        claims[0]!.generation === ticket.generation &&
-        sameCoordinationStrings(claims[0]!.resources, resources) &&
-        ticket.expires_at !== null &&
-        claims[0]!.lease_expires_at === ticket.expires_at &&
-        timestamp(claims[0]!.lease_expires_at) > Date.now(),
-      'active TaskSource ticket or claim is stale',
-    );
-  } else requireState(false, 'TaskSource ticket is terminal or not ready for issue');
+  if (ticket.status === 'queued') assertQueuedTaskSourceTicket(ledger, ticket, resources);
+  else if (ticket.status === 'active') assertActiveTaskSourceTicket(ledger, work, ticket, resources);
+  else requireState(false, 'TaskSource ticket is terminal or not ready for issue');
+}
 
-  return ticket;
+function assertQueuedTaskSourceTicket(
+  ledger: CoordinationLedger,
+  ticket: CoordinationTicket,
+  resources: readonly string[],
+): void {
+  requireState(
+    ticket.claim_ids.length === 0 &&
+      ticket.active_resources.length === 0 &&
+      ticket.expires_at === null &&
+      sameCoordinationStrings(ticket.blocked_resources, resources) &&
+      !ledger.claims.some((claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active'),
+    'queued TaskSource ticket has active or incomplete ownership',
+  );
+}
+
+function assertActiveTaskSourceTicket(
+  ledger: CoordinationLedger,
+  work: WorkState,
+  ticket: CoordinationTicket,
+  resources: readonly string[],
+): void {
+  const claims = ledger.claims.filter((claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active');
+  requireState(
+    work.lease?.ticket_id === ticket.ticket_id &&
+      work.lease.thread_id === ticket.thread_id &&
+      work.lease.generation === ticket.generation &&
+      ticket.blocked_resources.length === 0 &&
+      sameCoordinationStrings(ticket.active_resources, resources) &&
+      claims.length === 1 &&
+      taskSourceClaimMatches(claims[0]!, ticket, resources),
+    'active TaskSource ticket or claim is stale',
+  );
+}
+
+function taskSourceClaimMatches(claim: CoordinationClaim, ticket: CoordinationTicket, resources: readonly string[]) {
+  return (
+    ticket.claim_ids.includes(claim.claim_id) &&
+    claim.work_id === ticket.work_id &&
+    claim.thread_id === ticket.thread_id &&
+    claim.generation === ticket.generation &&
+    sameCoordinationStrings(claim.resources, resources) &&
+    ticket.expires_at !== null &&
+    claim.lease_expires_at === ticket.expires_at &&
+    timestamp(claim.lease_expires_at) > Date.now()
+  );
 }
 
 function taskSourceExpectedWorkMatches(
@@ -5516,24 +5538,22 @@ function taskSourceReservationForRequest(
   readonly resources: ReturnType<typeof taskSourceReservationResources>;
 } | null {
   if (request.operation === 'inspect' || !host.work || !host.ledger) return null;
-  const prior = taskSourcePriorTicket(host.ledger, host.work, request);
+
+  const ownId = taskSourceTicketId(request),
+    prior = taskSourcePriorTicket(host.ledger, host.work, request, ownId);
 
   if (!prior) return null;
-  const retained = host.ledger.tickets.find(({ ticket_id }) => ticket_id === taskSourceTicketId(request));
+  const retained = host.ledger.tickets.find(({ ticket_id }) => ticket_id === ownId);
 
   if (!retained) return null;
 
-  const retainedFiles =
-    host.work.lifecycle.assurance.correction_count > 0
-      ? retained.exclusive_resources.filter((resource) => resource.startsWith('file:'))
-      : undefined;
+  const resources = taskSourceReservationResources(repositoryRoot, request, host.work, prior, retained);
 
-  const resources = taskSourceReservationResources(repositoryRoot, request, host.work, prior, retainedFiles),
-    ticket = taskSourceTicketMatches(host.ledger, host.work, request, resources.resources);
+  assertTaskSourceTicketMatches(host.ledger, host.work, request, retained, resources.resources);
 
-  if (!ticket || !taskSourceExpectedWorkMatches(host.work, prior, request, resources.added, ticket)) return null;
+  if (!taskSourceExpectedWorkMatches(host.work, prior, request, resources.added, retained)) return null;
 
-  return { prior, ticket, resources };
+  return { prior, ticket: retained, resources };
 }
 
 function validateReferences(refs: readonly ContractReference[]): void {
@@ -15979,7 +15999,8 @@ export class HostStateStore {
     };
 
     const resolveReservation = (ledger: CoordinationLedger, work: WorkState) => {
-      const prior = taskSourcePriorTicket(ledger, work, request);
+      const ownId = taskSourceTicketId(request),
+        prior = taskSourcePriorTicket(ledger, work, request, ownId);
 
       if (
         !(
@@ -15993,7 +16014,6 @@ export class HostStateStore {
         throw new HostStateError('TaskSource reservation has no current active predecessor ticket');
 
       const reservation = taskSourceReservationResources(repositoryRoot, request, work, prior),
-        ownId = taskSourceTicketId(request),
         existingTicket = ledger.tickets.find((ticket) => ticket.ticket_id === ownId) ?? null,
         sequence = existingTicket?.sequence ?? ledger.next_sequence,
         resourceKeys = new Set(reservation.resources.map(coordinationResourceKey)),
@@ -16007,7 +16027,7 @@ export class HostStateStore {
         );
 
       if (existingTicket) {
-        taskSourceTicketMatches(ledger, work, request, reservation.resources);
+        assertTaskSourceTicketMatches(ledger, work, request, existingTicket, reservation.resources);
         requireState(
           taskSourceExpectedWorkMatches(work, prior, request, reservation.added, existingTicket),
           'TaskSource reservation is not a continuation of its original Work scope',
