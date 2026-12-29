@@ -66,9 +66,10 @@ Raw instruction search cannot establish a match.
 
 ## Development policy and checks
 
-The installed lifecycle and allocation owners govern issued work. Source
-references live in `packages/agent/instructions/`. Authorization, CAS, lease,
-no-follow, UNKNOWN, independent assurance and attributable user acceptance
+The installed lifecycle and allocation owners govern issued work. For repository
+changes, read matching sections in `packages/agent/instructions/` on demand.
+Source revisions cannot grant installed Runtime authority.
+Authorization, CAS, lease, no-follow, UNKNOWN, independent assurance and attributable user acceptance
 remain mandatory. Mutation requires authority. Existing failures remain visible.
 
 ### Final-state-only development

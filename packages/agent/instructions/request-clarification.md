@@ -1,5 +1,9 @@
 # Request clarification
 
+Record reversible assumptions. Pause affected actions for missing permission,
+material conflicts, approval gates or unresolved choices affecting behavior,
+data, security or irreversible outcomes.
+
 Current user decisions and approved BR/SR/AC own intent. Clarification is
 derived evidence. The host question tool carries human decisions. Missing
 capability is a GAP. No timeout, inferred answer or silence resolves a question.

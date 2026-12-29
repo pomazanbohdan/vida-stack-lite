@@ -1,5 +1,11 @@
 # Adaptive reporting
 
+Report unavailable capabilities and gaps. Never invent commands, lifecycle
+steps, requirements or results. Propose unauthorized document changes only.
+Use the installed owner for configured CLEAR or DocFlow. Stale or blocked
+closeout remains a gap. Initialization creates missing integration files only.
+Managed updates preserve the documentation contract and project-owned sidecar values.
+
 ## Scope
 
 User messages follow the user's language. Handoffs retain their structured

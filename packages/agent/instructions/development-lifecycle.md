@@ -1,5 +1,41 @@
 # Development lifecycle
 
+## Change routing
+
+Where the sidecar is silent, the request authorizes in-scope changes. Ordinary
+requests need no internal workflow commands. Use existing owners and one writer
+per shared file. Preserve public behavior during refactors and maintain validation,
+integrity, security, accessibility, observability and transaction guarantees.
+
+Small reversible changes need a brief plan and focused proof. Standard work
+needs independent plan review where warranted. Business or high-risk work
+requires confirmed intent, safeguards, independent plan review, verification
+and independent review. High risk includes public contracts, access, privacy,
+secrets, money, migrations, production, distributed state, compliance and
+irreversible effects. Contain incidents, establish cause, prove the regression
+is covered and record follow-up.
+
+Plan outcome, scope, dependencies, checks, docs and applicable rollback.
+Revisit decisions when scope or risk changes. Choose the smallest proof that
+detects the defect. Keep behavior or role suites independently runnable.
+Ponytail applies only to code. No universal framework or style plugin is
+required. Optional harnesses grant no authority.
+
+Keep one record for cross-layer, multi-file, multi-agent, high-risk or resumable
+work. Use the user path, then sidecar, existing convention or
+`.agent/work/<work-id>/WORK.md`. Keep canonical sources accessible independently
+of derived plans, task systems and graphs.
+
+Verify outcome, trace, diff review, checks, dependent contracts and docs.
+Changed inputs invalidate only dependent evidence. Retry uncertain effects only
+after a terminal result, proof of no effect or explicit reconciliation.
+Review grants no write or delivery rights. Distinguish source, artifact,
+delivery, installation and observed Runtime. Separate native and caller-reported
+evidence. Only attributable user testing of the delivered version establishes
+Runtime acceptance. Shared implementation stays in the runtime package.
+
+## Scope
+
 The installed selector binds authority. Project data and work records stay
 outside the bundle. A copied bundle grants no authority. Execution and
 evidence apply to governed work. Self-development and cutover apply only

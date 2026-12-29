@@ -62,21 +62,16 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
     expect(readFileSync(path.join(consumer, 'AGENTS.md'), 'utf8')).toBe(agents);
     expect(agents).not.toContain('{{BUNDLE}}');
     expect(agents).toContain(`runtime-package: ${bundleName}`);
-    expect(agents).toContain('vida-agent instructions --path development-lifecycle');
     expect(agents).toContain('vida-agent instructions --path NAME');
+    expect(agents).toContain('./AGENT.sidecar.md');
 
-    const boundary = agents.indexOf('## Trace intent to implementation');
-    expect(boundary).toBeGreaterThan(0);
-    const bootstrapSection = agents.slice(0, boundary);
+    const routes = [...agents.matchAll(/^- .+ → `([a-z-]+)`$/gm)].map((match) => match[1]);
 
-    expect(bootstrapSection).toContain('Mandatory bootstrap');
-
-    for (const name of required) expect(bootstrapSection).toContain(name);
+    expect(routes).toHaveLength(required.length);
+    expect(new Set(routes)).toEqual(new Set(required));
     expect(existsSync(path.join(consumer, 'vida-agent'))).toBe(false);
     expect(agents).not.toContain(bundle);
     expect(agents).not.toMatch(/C:[/\\]|creatio-sample|agent-runtime\/instructions/);
-    expect(agents).toContain('`repository_id`');
-    expect(agents).toContain('`project_ids`');
     expect(agents).not.toContain('New tenant/project work uses protocol v4');
     expect(agents).not.toContain('add tenant/project\ncontour keys');
   });
@@ -122,6 +117,12 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
       const content = readFileSync(instruction.path, 'utf8');
       expect(content).toBe(readFileSync(path.join(bundleRoot, 'instructions', name + '.md'), 'utf8'));
       expect(content.trim().length).toBeGreaterThan(0);
+
+      if (name === 'requirement-routing') {
+        expect(content).toContain('`repository_id`');
+        expect(content).toContain('`project_ids`');
+      }
+
       expect(content).not.toMatch(
         /\b(?:crmbx|3mob|creatio-sample|agentsustem)\b|C:[/\\]|\/(?:Users|home)\/|agent-runtime\//i,
       );

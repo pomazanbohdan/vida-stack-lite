@@ -1,5 +1,8 @@
 # Requirement routing
 
+Validated configuration binds `repository_id` and `project_ids` when present.
+Use existing IDs or headings to trace intent. Plans and tests cannot redefine it.
+
 `BR → SR → AC → evidence/GAP` links owner intent, observable behavior,
 verifiable conditions and proof or unresolved gaps. The living specification
 owns accepted state. An approved work order bounds its delta. Before mutation

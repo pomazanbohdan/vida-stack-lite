@@ -1,5 +1,7 @@
 # Agent allocation
 
+Include the sidecar verification contract in each assignment.
+
 The lead owns planning, overlapping writes and verification. Roles alone
 create no processes. A specialist needs authorized frozen input, disjoint
 paths or read-only scope, an output and a join. Research is read-only.
