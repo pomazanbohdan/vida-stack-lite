@@ -3206,6 +3206,15 @@ function boundedStatSize(stats: BigIntStats, limit: number, label: string): numb
   return Number(stats.size);
 }
 
+function failDirectoryOpen(fd: number, failures: unknown[], label: string): never {
+  closeDescriptorOnce(fd, failures);
+
+  if (failures.length > 1)
+    throw new AggregateError(failures, label + ' root verification and close failed', { cause: failures[0] });
+
+  throw failures[0];
+}
+
 function directoryHandle(root: string, label: string): number {
   reject(!linuxHandleProvider(), `${label} requires a native directory-handle no-follow provider`);
   assertAncestorChain(root, label);
@@ -3218,12 +3227,8 @@ function directoryHandle(root: string, label: string): number {
     );
 
     return fd;
-  } finally {
-    choose(
-      realpathSync(`/proc/self/fd/${fd}`) !== path.resolve(root),
-      () => closeSync(fd),
-      () => undefined,
-    );
+  } catch (error) {
+    failDirectoryOpen(fd, [error], label);
   }
 }
 
@@ -3251,12 +3256,8 @@ async function directoryHandleAsync(root: string, label: string): Promise<number
     );
 
     return fd;
-  } finally {
-    choose(
-      (await realpathAsync(`/proc/self/fd/${fd}`)) !== path.resolve(root),
-      () => closeSync(fd),
-      () => undefined,
-    );
+  } catch (error) {
+    failDirectoryOpen(fd, [error], label);
   }
 }
 

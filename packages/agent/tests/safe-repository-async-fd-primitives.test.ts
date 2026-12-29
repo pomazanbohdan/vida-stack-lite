@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as fs from 'node:fs';
+import * as promises from 'node:fs/promises';
 import { rejectionReason } from './helpers/expect-rejection.ts';
 import { expect, spyOn, test } from 'bun:test';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
@@ -22,6 +23,39 @@ async function withRepository(
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+test('Linux releases the opened root when descriptor path resolution fails', () =>
+  withRepository(async (access, root) => {
+    if (process.platform !== 'linux') return;
+
+    const fault = new Error('root lookup failed');
+
+    const probe = new Proxy(fs.realpathSync, {
+      apply() {
+        throw fault;
+      },
+    });
+
+    const sync = spyOn(fs, 'realpathSync').mockImplementationOnce(probe);
+    const pending = spyOn(promises, 'realpath').mockRejectedValueOnce(fault);
+    let paths: string[];
+
+    try {
+      expect(() => access.directoryIdentity('.', 'root')).toThrow(fault);
+      expect(await rejectionReason(access.writeExclusiveAsync('note.txt', 'data', 'write'))).toBe(fault);
+      paths = [String(sync.mock.calls[0]?.[0]), String(pending.mock.calls[0]?.[0])];
+    } finally {
+      sync.mockRestore();
+      pending.mockRestore();
+    }
+
+    for (const file of paths) {
+      expect(file).toMatch(/^\/proc\/self\/fd\/\d+$/);
+      expect(() => fs.fstatSync(Number(path.basename(file)))).toThrow(/EBADF/);
+    }
+
+    expect(fs.readdirSync(root)).toEqual([]);
+  }));
 
 test('writeExclusiveBytesAsync publishes complete bytes through the async seam', () =>
   withRepository(async (access, root) => {
