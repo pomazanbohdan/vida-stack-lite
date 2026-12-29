@@ -10160,6 +10160,125 @@ export class HostStateStore {
       }
     }).immediate();
 
+    const applyFiles = (): T => {
+      const result = files();
+      requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
+
+      return result;
+    };
+
+    const validatePairs = (rows: MigrationRows, ledger: CoordinationLedger | null): void => {
+      const validateEntry = ledgerPairValidator(ledger);
+
+      for (const row of rows.agent_host_state)
+        if (row.kind === 'work') validateEntry(this.#checkedWork(readMigrationRowValue(row)));
+    };
+
+    const applyBaseline = (works: readonly WorkState[], prior: { payload: string; digest: string } | null) => {
+      if (prior) {
+        const parsedPlan: unknown = JSON.parse(prior.payload);
+
+        // SAFETY: stored-plan payloads are JSON.parse output, canonical by construction (JSON-representable values only - no bigint, undefined members, class instances or symbols), and the immediately following assertConsumerMigrationBaselineRetry digest-binds the bytes (sha256(prior.payload) === prior.digest) before trusting the plan; isPlainRecord's gate cannot narrow to canonical and the {} fallback is trivially canonical, so assert at this single producer bridge - its Readonly<Record<string, unknown>> consumer accepts the narrowed type.
+        const plan: Record<string, CanonicalJsonValue> = (isPlainRecord(parsedPlan) ? parsedPlan : {}) as Record<
+          string,
+          CanonicalJsonValue
+        >;
+
+        assertConsumerMigrationBaselineRetry(prior, plan, receipt.fence.binding, tables, readRows, admissions);
+        const result = applyFiles();
+
+        return {
+          schema: 'ConsumerMigrationState/v1' as const,
+          operation_id: operationId,
+          status: 'baseline' as const,
+          result,
+        };
+      }
+
+      const { validatedLedger, rows: before } = checkSettled(works);
+      const attemptBaseline = admissions();
+      validatePairs(before, validatedLedger);
+
+      const result = applyFiles();
+
+      for (const table of tables)
+        if (before[table].length)
+          this.#database.query(`DELETE FROM ${table} WHERE workspace_id=?`).run(this.#workspaceId);
+
+      const plan = {
+        schema: 'ConsumerMigrationState/v1',
+        operation_id: operationId,
+        binding: receipt.fence.binding,
+        status: 'baseline',
+        before,
+        after: readRows(),
+        admissions: attemptBaseline,
+      };
+
+      this.#database
+        .query('INSERT INTO agent_host_consumer_migration VALUES(?,?,?,?)')
+        .run(this.#workspaceId, operationId, ...encodePlan(plan));
+
+      return {
+        schema: 'ConsumerMigrationState/v1' as const,
+        operation_id: operationId,
+        status: 'baseline' as const,
+        result,
+      };
+    };
+
+    const validateBeforeImage = (before: MigrationRows): void => {
+      // Verify all schemas and digests before checking pairs or restoring rows.
+      for (const row of before.agent_host_state) {
+        requireState(row.kind === 'work' || row.kind === 'ledger', 'consumer migration state kind invalid');
+        const value = readMigrationRowValue(row);
+
+        if (row.kind === 'work') this.#checkedWork(value);
+        else checkedLedger(value);
+
+        requireState(canonicalJsonDigest(value) === row.digest, 'consumer migration beforeimage integrity differs');
+      }
+
+      const ledgerRow = before.agent_host_state.find((row) => row.kind === 'ledger');
+      const priorLedger = ledgerRow ? checkedLedger(readMigrationRowValue(ledgerRow)) : null;
+
+      validatePairs(before, priorLedger);
+    };
+
+    const restoreTables = (before: MigrationRows): void => {
+      const tableColumns = new Map<string, string[]>();
+
+      for (const table of tables) {
+        const columns = this.#database
+          .query<{ name: string }, []>(`PRAGMA table_info(${table})`)
+          .all()
+          .map((column) => column.name);
+
+        tableColumns.set(table, columns);
+        const sortedColumns = [...columns].sort();
+
+        for (const row of before[table])
+          requireState(sameJson(sortedColumns, Object.keys(row).sort()), 'consumer migration row columns differ');
+      }
+
+      for (const table of tables)
+        for (const row of before[table]) {
+          const columns = tableColumns.get(table)!;
+
+          const bindings: SQLQueryBindings[] = columns.map((column) => {
+            const cell: unknown = row[column];
+
+            if (cell === null || isStringValue(cell) || isNumberValue(cell) || cell instanceof Uint8Array) return cell;
+
+            throw new HostStateError('consumer migration row value invalid');
+          });
+
+          this.#database
+            .query(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`)
+            .run(...bindings);
+        }
+    };
+
     return this.#transactionWithProducerFence(() => {
       const { works } = this.#assertMaintenanceReceipt(receipt);
 
@@ -10169,67 +10288,7 @@ export class HostStateStore {
         )
         .get(this.#workspaceId, operationId);
 
-      if (mode === 'baseline') {
-        if (prior) {
-          const parsedPlan: unknown = JSON.parse(prior.payload);
-
-          // SAFETY: stored-plan payloads are JSON.parse output, canonical by construction (JSON-representable values only - no bigint, undefined members, class instances or symbols), and the immediately following assertConsumerMigrationBaselineRetry digest-binds the bytes (sha256(prior.payload) === prior.digest) before trusting the plan; isPlainRecord's gate cannot narrow to canonical and the {} fallback is trivially canonical, so assert at this single producer bridge - its Readonly<Record<string, unknown>> consumer accepts the narrowed type.
-          const plan: Record<string, CanonicalJsonValue> = (isPlainRecord(parsedPlan) ? parsedPlan : {}) as Record<
-            string,
-            CanonicalJsonValue
-          >;
-
-          assertConsumerMigrationBaselineRetry(prior, plan, receipt.fence.binding, tables, readRows, admissions);
-          const result = files();
-          requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
-
-          return {
-            schema: 'ConsumerMigrationState/v1' as const,
-            operation_id: operationId,
-            status: 'baseline' as const,
-            result,
-          };
-        }
-
-        const { validatedLedger, rows: before } = checkSettled(works);
-        const attemptBaseline = admissions();
-        // Validate every current-v1 pair before hiding old tasks; retired readers are never selected.
-
-        for (const row of before.agent_host_state)
-          if (row.kind === 'work') {
-            const work = this.#checkedWork(readMigrationRowValue(row));
-            validatePair(work, validatedLedger);
-          }
-
-        const result = files();
-
-        requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
-
-        for (const table of tables)
-          if (before[table].length)
-            this.#database.query(`DELETE FROM ${table} WHERE workspace_id=?`).run(this.#workspaceId);
-
-        const plan = {
-          schema: 'ConsumerMigrationState/v1',
-          operation_id: operationId,
-          binding: receipt.fence.binding,
-          status: 'baseline',
-          before,
-          after: readRows(),
-          admissions: attemptBaseline,
-        };
-
-        this.#database
-          .query('INSERT INTO agent_host_consumer_migration VALUES(?,?,?,?)')
-          .run(this.#workspaceId, operationId, ...encodePlan(plan));
-
-        return {
-          schema: 'ConsumerMigrationState/v1' as const,
-          operation_id: operationId,
-          status: 'baseline' as const,
-          result,
-        };
-      }
+      if (mode === 'baseline') return applyBaseline(works, prior);
 
       if (!(prior && sha256Hex(prior.payload) === prior.digest))
         throw new HostStateError('consumer migration baseline corrupt');
@@ -10240,9 +10299,7 @@ export class HostStateStore {
           sameRows(readRows(), plan.before) && sameRecords(admissions(), plan.admissions),
           'restored consumer state changed',
         );
-        const result = files();
-
-        requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
+        const result = applyFiles();
 
         return {
           schema: 'ConsumerMigrationState/v1' as const,
@@ -10258,63 +10315,11 @@ export class HostStateStore {
         'consumer migration restore postimage differs',
       );
       checkSettled(works, rows);
-      // Schema validation precedes filesystem effects; exact historic payloads and revisions are retained.
-
-      for (const row of plan.before.agent_host_state) {
-        if (row.kind === 'work') this.#checkedWork(readMigrationRowValue(row));
-        else {
-          requireState(row.kind === 'ledger', 'consumer migration state kind invalid');
-          checkedLedger(readMigrationRowValue(row));
-        }
-
-        requireState(
-          canonicalJsonDigest(readMigrationRowValue(row)) === row.digest,
-          'consumer migration beforeimage integrity differs',
-        );
-      }
-
-      const ledgerRow = plan.before.agent_host_state.find((row) => row.kind === 'ledger');
-      const priorLedger = ledgerRow ? checkedLedger(readMigrationRowValue(ledgerRow)) : null;
-
-      for (const row of plan.before.agent_host_state)
-        if (row.kind === 'work') validatePair(this.#checkedWork(readMigrationRowValue(row)), priorLedger);
-      const tableColumns = new Map<string, string[]>();
-
-      for (const table of tables) {
-        const columns = this.#database.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-        tableColumns.set(
-          table,
-          columns.map((column) => column.name),
-        );
-
-        for (const row of plan.before[table])
-          requireState(
-            sameJson(columns.map((column) => column.name).sort(), Object.keys(row).sort()),
-            'consumer migration row columns differ',
-          );
-      }
-
-      for (const table of tables)
-        for (const row of plan.before[table]) {
-          const columns = tableColumns.get(table)!;
-
-          const bindings: SQLQueryBindings[] = columns.map((column) => {
-            const cell: unknown = row[column];
-
-            if (cell === null || isStringValue(cell) || isNumberValue(cell) || cell instanceof Uint8Array) return cell;
-
-            throw new HostStateError('consumer migration row value invalid');
-          });
-
-          this.#database
-            .query(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`)
-            .run(...bindings);
-        }
+      validateBeforeImage(plan.before);
+      restoreTables(plan.before);
 
       requireState(sameRows(readRows(), plan.before), 'consumer migration restored rows differ');
-      const result = files();
-
-      requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
+      const result = applyFiles();
       requireState(sameRows(readRows(), plan.before), 'consumer migration restored rows differ');
       plan.status = 'restored';
       this.#database
