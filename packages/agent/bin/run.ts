@@ -8981,6 +8981,101 @@ function assertReplacementOutput(
     fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research output differs from required scope.');
 }
 
+type WorkflowBridgeArgs = Parameters<
+  (typeof import('../src/orchestration/mastra-session-bridge.ts'))['MastraSessionBridge']['open']
+>[0];
+
+function readWorkflowContinuation(
+  store: RunLedger['hostState'],
+  identity: AdmittedRun['admissionIdentity'],
+  attempt: number,
+) {
+  const view = store.readConfiguredFrontierRecoveryView(identity, attempt);
+  const initial = store.readInitialSourceContinuationReceipt(identity, attempt);
+
+  if (initial && view) fail('GAP-VIDA-RUN-CONTEXT-001', 'Multiple Host producer continuation receipts are ambiguous.');
+
+  if (initial) {
+    return {
+      kind: 'initial' as const,
+      receipt: initial,
+      rebind: store.readInitialSourceFrontierCodeRebindReceipt(identity, attempt, initial.continuation_id),
+      recovery: store.readCompletedSourceReportRecoveryReceipt(identity, attempt),
+    };
+  }
+
+  if (view) return { kind: 'configured' as const, receipt: view.original, history: view.runtimeCodeContinuations };
+
+  return null;
+}
+
+type WorkflowContinuation = ReturnType<typeof readWorkflowContinuation>;
+
+function bindWorkflowBridge(
+  args: WorkflowBridgeArgs,
+  identity: AdmittedRun['admissionIdentity'],
+  journal: SourceJournal | null,
+  continuation: WorkflowContinuation,
+  sessionBridgeRunId: typeof import('../src/orchestration/mastra-session-bridge-contract.ts').sessionBridgeRunId,
+) {
+  const correction = journal?.state.corrective_execution;
+  const { context, workspaceId, workflowId } = args;
+
+  const expectedRunId =
+    continuation?.receipt.prior_work.execution.run_id ??
+    correction?.engine_run_id ??
+    sessionBridgeRunId(workspaceId, context, workflowId);
+
+  if (journal && journal.state.run_id !== expectedRunId)
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'The persisted attempt differs from the current launcher context.');
+
+  const bridgeArgs = { ...args };
+
+  if (correction) bridgeArgs.correctiveExecution = correction;
+
+  if (continuation?.kind === 'configured') bridgeArgs.configuredFrontier = { identity, attempt: context.attempt };
+
+  if (continuation?.kind === 'initial') bridgeArgs.initialSourceContinuation = { identity, attempt: context.attempt };
+
+  return { bridgeArgs, expectedRunId };
+}
+
+async function readWorkflowEngine(
+  binding: WorkflowBridgeArgs & { runId: string },
+  continuation: WorkflowContinuation,
+  host: import('../src/host-state.ts').HostStateSnapshot,
+  journal: SourceJournal | null,
+) {
+  const engine = await import('../src/orchestration/session-engine-snapshot.ts');
+
+  if (!continuation) return engine.readSessionEngineSnapshot(binding);
+
+  if (continuation.kind === 'configured')
+    return engine.readConfiguredContinuationSessionEngineSnapshot(binding, continuation.receipt, continuation.history);
+
+  const { receipt, rebind, recovery } = continuation;
+
+  if (!host.work || !journal || binding.context.scope_digest !== receipt.request.currentSourceScope.digest)
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Initial Source receipt no longer binds the active Work and Journal.');
+
+  const { validateInitialSourceContinuationLineage } =
+    await import('../src/orchestration/admitted-development-packet.ts');
+
+  validateInitialSourceContinuationLineage(
+    host.work,
+    receipt,
+    journal.state,
+    rebind,
+    recovery,
+    host.runtimeCodeContinuations,
+  );
+
+  return requireRunData(
+    engine.readInitialSourceContinuationSessionEngineSnapshot(binding, receipt, journal, host, rebind, recovery),
+    'The receipt-bound retained Mastra run is missing.',
+  );
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -10442,28 +10537,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
         admittedSource,
       });
 
-      const configuredView = ledger.hostState.readConfiguredFrontierRecoveryView(admissionIdentity, context.attempt);
-      const configuredContinuation = configuredView?.original ?? null;
-
-      const initialSourceContinuation = ledger.hostState.readInitialSourceContinuationReceipt(
-        admissionIdentity,
-        context.attempt,
-      );
-
-      const initialSourceFrontierCodeRebind = initialSourceContinuation
-        ? ledger.hostState.readInitialSourceFrontierCodeRebindReceipt(
-            admissionIdentity,
-            context.attempt,
-            initialSourceContinuation.continuation_id,
-          )
-        : null;
-
-      const completedSourceReportRecovery = initialSourceContinuation
-        ? ledger.hostState.readCompletedSourceReportRecoveryReceipt(admissionIdentity, context.attempt)
-        : null;
-
-      if (configuredContinuation && initialSourceContinuation)
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Multiple Host producer continuation receipts are ambiguous.');
+      const recovery = readWorkflowContinuation(ledger.hostState, admissionIdentity, context.attempt);
+      const initialSourceContinuation = recovery?.kind === 'initial' ? recovery.receipt : null;
 
       if (initialSourceContinuation)
         verifyInitialWriterScope({
@@ -10477,32 +10552,24 @@ export async function run(args: string[] = process.argv.slice(2)) {
           compare: compareScopedSourceSnapshots,
         });
 
-      const bridgeCorrection = currentJournal?.state.corrective_execution;
+      const { bridgeArgs, expectedRunId } = bindWorkflowBridge(
+        {
+          ledger,
+          projectIds: admissionProject.project_ids,
+          repositoryRoot: values.project_root,
+          config,
+          selection,
+          context,
+          workflowId: values.workflow,
+          workspaceId: initialization.workspace_id,
+          lifecycleRisk,
+        },
+        admissionIdentity,
+        currentJournal,
+        recovery,
+        sessionBridgeRunId,
+      );
 
-      if (configuredContinuation && !configuredView)
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured frontier recovery view is unavailable.');
-
-      const bridgeArgs: Parameters<
-        (typeof import('../src/orchestration/mastra-session-bridge.ts'))['MastraSessionBridge']['open']
-      >[0] = {
-        ledger,
-        projectIds: admissionProject.project_ids,
-        repositoryRoot: values.project_root,
-        config,
-        selection,
-        context,
-        workflowId: values.workflow,
-        workspaceId: initialization.workspace_id,
-        lifecycleRisk,
-      };
-
-      if (bridgeCorrection) bridgeArgs.correctiveExecution = bridgeCorrection;
-
-      if (configuredContinuation)
-        bridgeArgs.configuredFrontier = { identity: admissionIdentity, attempt: context.attempt };
-
-      if (initialSourceContinuation)
-        bridgeArgs.initialSourceContinuation = { identity: admissionIdentity, attempt: context.attempt };
       /** @returns {Promise<RunSessionBridge>} */
 
       const openBridge = async () =>
@@ -10510,72 +10577,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
           await import('../src/orchestration/mastra-session-bridge.ts')
         ).MastraSessionBridge.open(bridgeArgs));
 
-      const {
-        readSessionEngineSnapshot,
-        readConfiguredContinuationSessionEngineSnapshot,
-        readInitialSourceContinuationSessionEngineSnapshot,
-      } = await import('../src/orchestration/session-engine-snapshot.ts');
-
-      const expectedRunId =
-        initialSourceContinuation?.prior_work.execution.run_id ??
-        configuredContinuation?.prior_work.execution.run_id ??
-        bridgeArgs.correctiveExecution?.engine_run_id ??
-        sessionBridgeRunId(initialization.workspace_id, context, values.workflow);
-
-      const persistedJournal = currentJournal;
-
-      const configuredViewForEngine = configuredContinuation
-        ? requireRunData(configuredView, 'Configured frontier recovery view is unavailable.')
-        : undefined;
-
-      if (persistedJournal && persistedJournal.state.run_id !== expectedRunId)
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'The persisted attempt differs from the current launcher context.');
-
-      if (initialSourceContinuation) {
-        if (
-          !workflowHost.work ||
-          !persistedJournal ||
-          context.scope_digest !== initialSourceContinuation.request.currentSourceScope.digest
-        )
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Initial Source receipt no longer binds the active Work and Journal.');
-
-        const { validateInitialSourceContinuationLineage } =
-          await import('../src/orchestration/admitted-development-packet.ts');
-
-        validateInitialSourceContinuationLineage(
-          workflowHost.work,
-          initialSourceContinuation,
-          persistedJournal.state,
-          initialSourceFrontierCodeRebind,
-          completedSourceReportRecovery,
-          workflowHost.runtimeCodeContinuations,
-        );
-      }
-
-      const engineBinding = { ...bridgeArgs, runId: expectedRunId };
-
-      let workflowSnapshot = configuredContinuation
-        ? readConfiguredContinuationSessionEngineSnapshot(
-            engineBinding,
-            configuredContinuation,
-            requireRunData(configuredViewForEngine, 'Configured frontier recovery view is unavailable.')
-              .runtimeCodeContinuations,
-          )
-        : initialSourceContinuation
-          ? readInitialSourceContinuationSessionEngineSnapshot(
-              engineBinding,
-              initialSourceContinuation,
-              requireRunData(persistedJournal, 'Initial Source continuation journal is unavailable.'),
-              workflowHost,
-              initialSourceFrontierCodeRebind,
-              completedSourceReportRecovery,
-            )
-          : readSessionEngineSnapshot(engineBinding);
+      let workflowSnapshot = await readWorkflowEngine(
+        { ...bridgeArgs, runId: expectedRunId },
+        recovery,
+        workflowHost,
+        currentJournal,
+      );
 
       const created = !workflowSnapshot;
-
-      if (initialSourceContinuation && !workflowSnapshot)
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'The receipt-bound retained Mastra run is missing.');
 
       if (!workflowSnapshot) {
         if (values.issue_wave || values.report || values.reconcile)

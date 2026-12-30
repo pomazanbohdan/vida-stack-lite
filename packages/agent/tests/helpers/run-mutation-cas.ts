@@ -168,6 +168,19 @@ const checkAttemptBinding = async () => {
     });
     expect(inspectHost()).toEqual(beforeRenewal);
 
+    const contract = await import('../../src/orchestration/mastra-session-bridge-contract.ts');
+    const launcher = spyOn(contract, 'sessionBridgeRunId').mockReturnValue('foreign-launcher-run');
+
+    try {
+      await assert.rejects(run(admitted.args), {
+        code: 'GAP-VIDA-RUN-CONTEXT-001',
+        message: 'The persisted attempt differs from the current launcher context.',
+      });
+      expect(inspectHost()).toEqual(beforeRenewal);
+    } finally {
+      launcher.mockRestore();
+    }
+
     const resumedPrepared = requireRecord(
       await runSuccessfully(admitted.args),
       'persisted prepared attempt public re-entry',
