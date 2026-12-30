@@ -7402,6 +7402,226 @@ function assertReportBinding(
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Recorded observation belongs to another current work binding.');
 }
 
+interface AdmittedRun {
+  values: StandardRunOptions;
+  config: RunConfig;
+  context: import('../src/orchestration/session-handoff.ts').SessionHandoffContext;
+  ledger: RunLedger;
+  admissionIdentity: Parameters<RunLedger['hostState']['readHostStateSnapshot']>[0];
+  initialization: Awaited<ReturnType<typeof initializeRun>>['initialization'];
+  assertAdmittedRuntimeCodeCurrent: typeof import('../src/orchestration/admitted-session-execution.ts').assertAdmittedRuntimeCodeCurrent;
+}
+
+type AssuranceJournal = ReturnType<RunLedger['hostState']['readFinalAssurance']>;
+
+type AssuranceAction = import('../src/orchestration/final-assurance.ts').FinalAssuranceState['actions'][number];
+
+async function runFinalAssurance(
+  input: AdmittedRun,
+  finalJournal: AssuranceJournal,
+  reportValue: CanonicalJsonValue | undefined,
+  projectId: string,
+) {
+  const { values, config, context, ledger, admissionIdentity, initialization, assertAdmittedRuntimeCodeCurrent } =
+    input;
+
+  let assuranceCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
+  try {
+    const {
+      prepareFinalAssurance,
+      issueFinalAssuranceWave,
+      reportFinalAssurance,
+      finalAssuranceStatus,
+      finalAssuranceReceiptReferences,
+    } = await import('../src/orchestration/final-assurance.ts');
+
+    const expected = readExpectedStateVersion(values.expected_revision, values.expected_digest);
+
+    function prepareJournal() {
+      const preparationPath = values.prepare_assurance;
+
+      if (!preparationPath) return finalJournal;
+
+      if (finalJournal) {
+        if (
+          path.relative(values.project_root, preparationPath).split(path.sep).join('/') !==
+          finalJournal.state.packet.preparation_path
+        )
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Assurance preparation retry differs from the current packet.');
+
+        return finalJournal;
+      }
+
+      requireRunValue(expected, 'Assurance preparation has no expected Journal version.');
+      assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
+      const journal = ledger.resume(context.work_id, context.attempt);
+
+      if (!journal || journal.version.revision !== expected.revision || journal.version.digest !== expected.digest)
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Assurance preparation journal version is stale.');
+
+      return prepareFinalAssurance({
+        root: values.project_root,
+        config,
+        store: ledger.hostState,
+        identity: admissionIdentity,
+        journal,
+        preparationPath: path.relative(values.project_root, preparationPath).split(path.sep).join('/'),
+      });
+    }
+
+    const journal = prepareJournal();
+    requireRunValue(journal, 'Final assurance state is unavailable.');
+
+    function advanceAssurance(current: NonNullable<AssuranceJournal>) {
+      if (!values.issue_wave && !values.report) return { assurance: current, status: 'assurance_resumed', issued: [] };
+
+      let assurance = current;
+
+      requireRunValue(expected, 'Final assurance operation has no expected Journal version.');
+      assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
+
+      const next = values.issue_wave
+        ? issueFinalAssuranceWave(assurance.state)
+        : reportFinalAssurance(assurance.state, reportValue);
+
+      const duplicate = canonicalJsonDigest(next) === canonicalJsonDigest(assurance.state);
+
+      const commitAssurance = () => {
+        if (assurance.version.revision !== expected.revision || assurance.version.digest !== expected.digest)
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Final assurance journal version is stale.');
+        const host = ledger.hostState.readHostStateSnapshot(admissionIdentity);
+        requireRunValue(host.workVersion, 'Final assurance compare-and-swap has no current Host versions.');
+        requireRunValue(host.ledgerVersion, 'Final assurance compare-and-swap has no current Host versions.');
+
+        return ledger.hostState.compareAndSwapFinalAssurance({
+          identity: admissionIdentity,
+          attempt: context.attempt,
+          expected: assurance.version,
+          expectedWork: host.workVersion,
+          expectedLedger: host.ledgerVersion,
+          next,
+        });
+      };
+
+      if (!duplicate) assurance = commitAssurance();
+
+      const status = values.issue_wave
+        ? 'assurance_wave_issued'
+        : duplicate
+          ? 'assurance_report_retrieved'
+          : 'assurance_reported';
+
+      const issued = values.issue_wave
+        ? assurance.state.actions.filter((action) => action.issue_id && !action.observation)
+        : [];
+
+      return { assurance, status, issued };
+    }
+
+    const { assurance, status, issued } = advanceAssurance(journal);
+    const assuranceStatus = finalAssuranceStatus(assurance.state);
+
+    function deliverReviewedWork() {
+      let host = ledger.hostState.readHostStateSnapshot(admissionIdentity),
+        deliveryGap = null;
+
+      requireRunValue(host.work, 'Final assurance has no current Host work.');
+      const assuranceWork = host.work;
+
+      if (
+        (values.report || values.prepare_assurance) &&
+        assuranceStatus === 'reviewed' &&
+        assuranceWork.lifecycle.phase === 'VERIFY'
+      ) {
+        try {
+          const expectedWork = host.workVersion;
+          const expectedLedger = host.ledgerVersion;
+          requireRunValue(expectedWork, 'Final assurance delivery has no current Host CAS versions.');
+          requireRunValue(expectedLedger, 'Final assurance delivery has no current Host CAS versions.');
+          const references = finalAssuranceReceiptReferences(values.project_root, assuranceWork, assurance.state);
+          host = ledger.hostState.commitFinalAssuranceDelivery({
+            identity: admissionIdentity,
+            attempt: context.attempt,
+            expected: assurance.version,
+            expectedWork,
+            expectedLedger,
+            references,
+            documentationContext: {
+              repository_root: values.project_root,
+              repository_id: admissionIdentity.repository_id,
+              project_id: projectId,
+              work_id: context.work_id,
+            },
+          });
+        } catch (error) {
+          deliveryGap = error instanceof Error ? error.message : String(error);
+        }
+      }
+
+      requireRunValue(host.work, 'Final assurance delivery has no current Host work.');
+
+      return { work: host.work, deliveryGap };
+    }
+
+    const { work, deliveryGap } = deliverReviewedWork();
+
+    const action = (entry: AssuranceAction) => ({
+      ...entry,
+      role: assurance.state.packet.role,
+      model: assurance.state.packet.model,
+      reasoning: assurance.state.packet.reasoning,
+      packet: assurance.state.packet,
+      review:
+        entry.kind === 'reverse'
+          ? assurance.state.actions.find(
+              (review) => review.kind === 'review' && review.perspective === entry.perspective,
+            )?.observation
+          : null,
+      tool: entry.kind === 'review' ? 'spawn_agent' : 'followup_task',
+      instruction:
+        entry.kind === 'review'
+          ? 'Fresh isolated blind review. Observe correctness, security and assurance checks explicitly; report only actual findings.'
+          : 'Same reviewer performs a separate reverse validation of its accepted review, scope/trace, tests/security/rollback and evidence/invalidation/bindings.',
+    });
+
+    const nextKind = assurance.state.actions
+      .filter((entry) => entry.kind === 'review')
+      .every((entry) => entry.observation?.verdict === 'pass')
+      ? 'reverse'
+      : 'review';
+
+    return {
+      schema: 'VidaAgentRunResult/v1',
+      status: work.lifecycle.phase === 'DELIVERY' ? 'delivery' : status,
+      assurance_status: assuranceStatus,
+      workflow: values.workflow,
+      state_version: assurance.version,
+      issued_actions: issued.map(action),
+      next_actions:
+        assuranceStatus === 'ready'
+          ? assurance.state.actions.filter((entry) => isUnissuedKind(entry, nextKind)).map(action)
+          : [],
+      delivery_gap: deliveryGap,
+      delivery_manifest:
+        work.lifecycle.references.find((ref) => ref.kind === 'delivery_manifest' && ref.disposition === 'current') ??
+        null,
+      runtime_acceptance: 'pending_attributable_user_testing',
+      initialization_status: initialization.workspace_binding_status,
+    };
+  } catch (error) {
+    assuranceCloseOutcome = { ok: false, error };
+    throw error;
+  } finally {
+    finishWorkspaceDatabaseClose(
+      ledger,
+      assuranceCloseOutcome,
+      (owner) => owner.close(),
+      'Run operation and owned ledger close both failed',
+    );
+  }
+}
+
 async function runCorrection({
   values,
   config,
@@ -7411,16 +7631,7 @@ async function runCorrection({
   initialization,
   assertAdmittedRuntimeCodeCurrent,
   correctionPath,
-}: {
-  values: StandardRunOptions;
-  config: RunConfig;
-  context: import('../src/orchestration/session-handoff.ts').SessionHandoffContext;
-  ledger: RunLedger;
-  admissionIdentity: Parameters<RunLedger['hostState']['readHostStateSnapshot']>[0];
-  initialization: Awaited<ReturnType<typeof initializeRun>>['initialization'];
-  assertAdmittedRuntimeCodeCurrent: typeof import('../src/orchestration/admitted-session-execution.ts').assertAdmittedRuntimeCodeCurrent;
-  correctionPath: string;
-}) {
+}: AdmittedRun & { correctionPath: string }) {
   let correctionCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
 
   try {
@@ -8579,188 +8790,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
       );
     }
 
-    let finalJournal = readRunLedger(ledger, () =>
+    const finalJournal = readRunLedger(ledger, () =>
       ledger.hostState.readFinalAssurance(admissionIdentity, context.attempt),
     );
 
     if (values.prepare_assurance || (finalJournal && !values.correct)) {
-      let assuranceCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
-
-      try {
-        const {
-          prepareFinalAssurance,
-          issueFinalAssuranceWave,
-          reportFinalAssurance,
-          finalAssuranceStatus,
-          finalAssuranceReceiptReferences,
-        } = await import('../src/orchestration/final-assurance.ts');
-
-        const expected = readExpectedStateVersion(values.expected_revision, values.expected_digest);
-
-        if (
-          values.prepare_assurance &&
-          finalJournal &&
-          path.relative(values.project_root, values.prepare_assurance).split(path.sep).join('/') !==
-            finalJournal.state.packet.preparation_path
-        )
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Assurance preparation retry differs from the current packet.');
-
-        if (values.prepare_assurance && !finalJournal) {
-          requireRunValue(expected, 'Assurance preparation has no expected Journal version.');
-          assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
-          const journal = ledger.resume(context.work_id, context.attempt);
-
-          if (!journal || journal.version.revision !== expected.revision || journal.version.digest !== expected.digest)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Assurance preparation journal version is stale.');
-          finalJournal = prepareFinalAssurance({
-            root: values.project_root,
-            config,
-            store: ledger.hostState,
-            identity: admissionIdentity,
-            journal,
-            preparationPath: path.relative(values.project_root, values.prepare_assurance).split(path.sep).join('/'),
-          });
-        }
-
-        requireRunValue(finalJournal, 'Final assurance state is unavailable.');
-        let assurance = finalJournal;
-
-        let status = 'assurance_resumed',
-          /** @type {import('../src/orchestration/final-assurance.ts').FinalAssuranceState['actions'][number][]} */
-          issued: import('../src/orchestration/final-assurance.ts').FinalAssuranceState['actions'][number][] = [];
-
-        if (values.issue_wave || values.report) {
-          requireRunValue(expected, 'Final assurance operation has no expected Journal version.');
-          assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
-
-          const next = values.issue_wave
-            ? issueFinalAssuranceWave(assurance.state)
-            : reportFinalAssurance(assurance.state, reportValue);
-
-          const duplicate = canonicalJsonDigest(next) === canonicalJsonDigest(assurance.state);
-
-          if (!duplicate) {
-            if (assurance.version.revision !== expected.revision || assurance.version.digest !== expected.digest)
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Final assurance journal version is stale.');
-            const host = ledger.hostState.readHostStateSnapshot(admissionIdentity);
-            requireRunValue(host.workVersion, 'Final assurance compare-and-swap has no current Host versions.');
-            requireRunValue(host.ledgerVersion, 'Final assurance compare-and-swap has no current Host versions.');
-            assurance = ledger.hostState.compareAndSwapFinalAssurance({
-              identity: admissionIdentity,
-              attempt: context.attempt,
-              expected: assurance.version,
-              expectedWork: host.workVersion,
-              expectedLedger: host.ledgerVersion,
-              next,
-            });
-          }
-
-          status = values.issue_wave
-            ? 'assurance_wave_issued'
-            : duplicate
-              ? 'assurance_report_retrieved'
-              : 'assurance_reported';
-
-          if (values.issue_wave)
-            issued = assurance.state.actions.filter((action) => action.issue_id && !action.observation);
-        }
-
-        let host = ledger.hostState.readHostStateSnapshot(admissionIdentity),
-          deliveryGap = null;
-
-        requireRunValue(host.work, 'Final assurance has no current Host work.');
-        const assuranceWork = host.work;
-
-        if (
-          (values.report || values.prepare_assurance) &&
-          finalAssuranceStatus(assurance.state) === 'reviewed' &&
-          assuranceWork.lifecycle.phase === 'VERIFY'
-        ) {
-          try {
-            const expectedWork = host.workVersion;
-            const expectedLedger = host.ledgerVersion;
-            requireRunValue(expectedWork, 'Final assurance delivery has no current Host CAS versions.');
-            requireRunValue(expectedLedger, 'Final assurance delivery has no current Host CAS versions.');
-            const references = finalAssuranceReceiptReferences(values.project_root, assuranceWork, assurance.state);
-            host = ledger.hostState.commitFinalAssuranceDelivery({
-              identity: admissionIdentity,
-              attempt: context.attempt,
-              expected: assurance.version,
-              expectedWork,
-              expectedLedger,
-              references,
-              documentationContext: {
-                repository_root: values.project_root,
-                repository_id: admissionIdentity.repository_id,
-                project_id: pathProject.project_id,
-                work_id: context.work_id,
-              },
-            });
-          } catch (error) {
-            deliveryGap = error instanceof Error ? error.message : String(error);
-          }
-        }
-
-        requireRunValue(host.work, 'Final assurance delivery has no current Host work.');
-        /** @param {import('../src/orchestration/final-assurance.ts').FinalAssuranceState['actions'][number]} entry */
-
-        const action = (
-          entry: import('../src/orchestration/final-assurance.ts').FinalAssuranceState['actions'][number],
-        ) => ({
-          ...entry,
-          role: assurance.state.packet.role,
-          model: assurance.state.packet.model,
-          reasoning: assurance.state.packet.reasoning,
-          packet: assurance.state.packet,
-          review:
-            entry.kind === 'reverse'
-              ? assurance.state.actions.find(
-                  (review) => review.kind === 'review' && review.perspective === entry.perspective,
-                )?.observation
-              : null,
-          tool: entry.kind === 'review' ? 'spawn_agent' : 'followup_task',
-          instruction:
-            entry.kind === 'review'
-              ? 'Fresh isolated blind review. Observe correctness, security and assurance checks explicitly; report only actual findings.'
-              : 'Same reviewer performs a separate reverse validation of its accepted review, scope/trace, tests/security/rollback and evidence/invalidation/bindings.',
-        });
-
-        const nextKind = assurance.state.actions
-          .filter((entry) => entry.kind === 'review')
-          .every((entry) => entry.observation?.verdict === 'pass')
-          ? 'reverse'
-          : 'review';
-
-        return {
-          schema: 'VidaAgentRunResult/v1',
-          status: host.work.lifecycle.phase === 'DELIVERY' ? 'delivery' : status,
-          assurance_status: finalAssuranceStatus(assurance.state),
-          workflow: values.workflow,
-          state_version: assurance.version,
-          issued_actions: issued.map(action),
-          next_actions:
-            finalAssuranceStatus(assurance.state) === 'ready'
-              ? assurance.state.actions.filter((entry) => isUnissuedKind(entry, nextKind)).map(action)
-              : [],
-          delivery_gap: deliveryGap,
-          delivery_manifest:
-            host.work.lifecycle.references.find(
-              (ref) => ref.kind === 'delivery_manifest' && ref.disposition === 'current',
-            ) ?? null,
-          runtime_acceptance: 'pending_attributable_user_testing',
-          initialization_status: initialization.workspace_binding_status,
-        };
-      } catch (error) {
-        assuranceCloseOutcome = { ok: false, error };
-        throw error;
-      } finally {
-        finishWorkspaceDatabaseClose(
-          ledger,
-          assuranceCloseOutcome,
-          (owner) => owner.close(),
-          'Run operation and owned ledger close both failed',
-        );
-      }
+      return runFinalAssurance(
+        { values, config, context, ledger, admissionIdentity, initialization, assertAdmittedRuntimeCodeCurrent },
+        finalJournal,
+        reportValue,
+        pathProject.project_id,
+      );
     }
 
     let admissionIntake;
