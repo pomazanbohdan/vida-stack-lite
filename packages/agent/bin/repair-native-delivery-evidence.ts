@@ -134,17 +134,13 @@ const targets = (op: string): [string, string, string] => [
   base(op) + '/assurance.json',
 ];
 
-const phaseNames = [
-  'planning',
-  'custody',
-  'tests_pending',
-  'tests_removed',
-  'source_seal_pending',
-  'source_seal_removed',
-  'assurance_pending',
-  'assurance_removed',
-  'complete',
+const removalSteps = [
+  { pending: 'tests_pending', done: 'tests_removed', index: 0, label: 'tests' },
+  { pending: 'source_seal_pending', done: 'source_seal_removed', index: 1, label: 'source_seal' },
+  { pending: 'assurance_pending', done: 'assurance_removed', index: 2, label: 'assurance' },
 ];
+
+const phaseNames = ['planning', 'custody', ...removalSteps.flatMap(({ pending, done }) => [pending, done]), 'complete'];
 
 const pathFields = new Set([
   'path',
@@ -242,7 +238,7 @@ function hasUnsafeReferenceCharacter(value: string) {
 
 function addRef(
   root: string,
-  enqueue: (relative: string, validatePath?: boolean) => void,
+  enqueue: (relative: string) => void,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   value: unknown,
   packageRelative: boolean = false,
@@ -254,12 +250,12 @@ function addRef(
     !path.isAbsolute(value) &&
     !hasUnsafeReferenceCharacter(value), 'native evidence dependency reference invalid');
   const candidate = packageRelative ? 'packages/agent/' + value : value;
-  enqueue(candidate, true);
+  enqueue(candidate);
 }
 
 function addStandaloneInputs(
   root: string,
-  enqueue: (relative: string, validatePath?: boolean) => void,
+  enqueue: (relative: string) => void,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   inputs: unknown,
 ) {
@@ -273,7 +269,7 @@ function addStandaloneInputs(
 
 function addInputReferences(
   root: string,
-  enqueue: (relative: string, validatePath?: boolean) => void,
+  enqueue: (relative: string) => void,
   key: string,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   child: unknown,
@@ -289,7 +285,7 @@ function addInputReferences(
 
 function addFilenameReference(
   root: string,
-  enqueue: (relative: string, validatePath?: boolean) => void,
+  enqueue: (relative: string) => void,
   key: string,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   child: unknown,
@@ -305,7 +301,7 @@ function addFilenameReference(
 
 function addEntryReferences(
   root: string,
-  enqueue: (relative: string, validatePath?: boolean) => void,
+  enqueue: (relative: string) => void,
   key: string,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   child: unknown,
@@ -320,7 +316,7 @@ function addEntryReferences(
 
 function addStructuredReference(
   root: string,
-  enqueue: (relative: string, validatePath?: boolean) => void,
+  enqueue: (relative: string) => void,
   key: string,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   child: unknown,
@@ -338,7 +334,7 @@ function addStructuredReference(
 
 function references(
   root: string,
-  enqueue: (relative: string, validatePath?: boolean) => void,
+  enqueue: (relative: string) => void,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   value: unknown,
   packageRelative: boolean = false,
@@ -365,7 +361,7 @@ function seedClosureReferences(
   seal: SourceSeal,
   sourcePass: RepairSourcePass,
   releaseProjection: ReleaseRecord | undefined,
-  enqueue: (relative: string, validatePath?: boolean) => void,
+  enqueue: (relative: string) => void,
 ) {
   const releaseValue = releaseProjection ?? object(root, base(operation) + '/release.json');
   require(isRecord(releaseValue) && Array.isArray(releaseValue.pack_metadata), 'release metadata invalid');
@@ -461,10 +457,8 @@ function closure(
   const nodes = new Set<string>();
   const queued = new Set<string>();
 
-  const enqueue = (relative: string, validatePath: boolean = false) => {
+  const enqueue = (relative: string) => {
     const normalized = releaseRelative(relative);
-
-    if (validatePath) releaseRelative(relative);
 
     if (queued.has(normalized)) return;
     queued.add(normalized);
@@ -547,22 +541,39 @@ function closure(
     );
   };
 
-  for (let cursor = 0; cursor < queue.length; cursor++) {
-    const relative = queue[cursor];
-
-    if (relative === undefined) continue;
-
-    if (relative.startsWith(repair(operation) + '/') || directories.has(relative)) continue;
+  const observeDependency = (relative: string) => {
+    if (relative.startsWith(repair(operation) + '/') || directories.has(relative)) return;
     const inventoried = files.get(relative);
 
     if (inventoried) {
       expandJson(relative, inventoried);
-      continue;
+
+      return;
     }
 
     const file = releasePath(root, relative, true),
       stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
 
+    observeParent(relative);
+
+    registerClosureNode(nodes, relative, sourcePass);
+
+    if (!stat) {
+      files.set(relative, fileObservation(root, relative, jsonImages));
+
+      return;
+    }
+
+    if (stat.isDirectory()) {
+      walk(relative, true);
+    } else {
+      const observed = fileObservation(root, relative, jsonImages);
+      files.set(relative, observed);
+      expandJson(relative, observed);
+    }
+  };
+
+  function observeParent(relative: string) {
     const parent = path.posix.dirname(relative),
       parentPath = parent === '.' ? null : releasePath(root, parent, true),
       parentStat = parentPath ? lstatSync(parentPath, { bigint: true, throwIfNoEntry: false }) : null;
@@ -581,21 +592,12 @@ function closure(
         members,
       });
     }
+  }
 
-    registerClosureNode(nodes, relative, sourcePass);
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const relative = queue[cursor];
 
-    if (!stat) {
-      files.set(relative, fileObservation(root, relative, jsonImages));
-      continue;
-    }
-
-    if (stat.isDirectory()) {
-      walk(relative, true);
-    } else {
-      const observed = fileObservation(root, relative, jsonImages);
-      files.set(relative, observed);
-      expandJson(relative, observed);
-    }
+    if (relative !== undefined) observeDependency(relative);
   }
   // Preserve explicit absences for the three repair targets and all reader references.
 
@@ -1061,8 +1063,7 @@ function validateContinuity(
   operation: string,
   plan: RepairPlan,
   state: RepairState,
-  allowTargetOutputs: boolean = false,
-  sourcePass?: RepairSourcePass,
+  sourcePass: RepairSourcePass,
 ) {
   const eligibleRelease = eligible(root, operation);
   const original = eligibleRelease.state;
@@ -1077,37 +1078,19 @@ function validateContinuity(
   }) === json(releaseBefore), 'release identity changed');
   require(json({ operation_id: pending.operation_id, version: pending.version }) ===
     json(frozenPending), 'pending identity changed');
-  require(sourcePass, 'repair Source pass missing');
   sameClosure(root, plan.closure, operation, sourcePass);
   custodyRows(root, operation, plan);
 
-  if (state.phase === 'complete') {
-    if (!allowTargetOutputs)
-      for (const entry of plan.beforeimages)
-        require(!currentTarget(root, entry).exists, 'completed repair target reappeared');
+  const order = phaseNames.indexOf(state.phase);
 
-    return;
-  }
+  for (const step of removalSteps) {
+    const entry = plan.beforeimages[step.index];
+    require(entry, 'repair beforeimage missing');
+    const current = currentTarget(root, entry);
 
-  for (const entry of plan.beforeimages) {
-    const current = currentTarget(root, entry),
-      at = plan.beforeimages.indexOf(entry);
-
-    const order = [
-      'tests_pending',
-      'tests_removed',
-      'source_seal_pending',
-      'source_seal_removed',
-      'assurance_pending',
-      'assurance_removed',
-      'complete',
-    ].indexOf(state.phase);
-
-    const pendingIndex = [0, 2, 4].includes(order) ? [0, 2, 4].indexOf(order) : -1;
-
-    if (entry.exists && order >= 0 && at < Math.floor((order + 1) / 2)) {
+    if (order >= phaseNames.indexOf(step.done)) {
       require(!current.exists, 'removed evidence unexpectedly returned');
-    } else if (entry.exists && pendingIndex === at) {
+    } else if (entry.exists && state.phase === step.pending) {
       require(!current.exists ||
         current.sha256 === entry.sha256, 'in-progress evidence is neither beforeimage nor absent postimage');
     } else
@@ -1174,7 +1157,7 @@ function inspectStoredRepair(root: string, operation: string, sourcePass: Repair
   require(state, 'repair phase missing; UNKNOWN');
 
   if (state.phase === 'complete') validateCompletedReset(root, operation, plan, state, sourcePass);
-  else validateContinuity(root, operation, plan, state, true, sourcePass);
+  else validateContinuity(root, operation, plan, state, sourcePass);
 
   return {
     status: state.phase === 'complete' ? 'awaiting_new_qualification' : state.phase,
@@ -1326,6 +1309,32 @@ export async function planNativeDeliveryEvidenceRepair(
   return finishPlan(root, operation, plan, options);
 }
 
+function awaitingQualification(operation: string, version: string) {
+  return {
+    status: 'awaiting_new_qualification',
+    operation_id: operation,
+    version,
+    gaps: [
+      'fresh current local tests, source seal, CI/CD results and three reviews with reverse validation and current CLEAR remain required',
+    ],
+    qualified: false,
+  };
+}
+
+async function removeEvidence(
+  root: string,
+  api: Awaited<ReturnType<typeof safeRoot>>,
+  before: FileObservation,
+  observed: FileObservation,
+) {
+  if (!before.exists || !observed.exists) return;
+  await api.remove(before.path, {
+    assertBeforeMutation() {
+      require(json(currentTarget(root, before)) === json(observed), 'evidence changed before removal');
+    },
+  });
+}
+
 async function apply(
   root: string,
   operation: string,
@@ -1345,29 +1354,15 @@ async function apply(
     if (current.phase === 'complete') {
       validateCompletedReset(root, operation, plan, current, createRepairSourcePass());
 
-      return {
-        status: 'awaiting_new_qualification',
-        operation_id: operation,
-        version: plan.version,
-        gaps: [
-          'fresh current local tests, source seal, CI/CD results and three reviews with reverse validation and current CLEAR remain required',
-        ],
-        qualified: false,
-      };
+      return awaitingQualification(operation, plan.version);
     }
 
-    validateContinuity(root, operation, plan, current, false, createRepairSourcePass());
-
-    const sequence = [
-      { pending: 'tests_pending', done: 'tests_removed', index: 0, label: 'tests' },
-      { pending: 'source_seal_pending', done: 'source_seal_removed', index: 1, label: 'source_seal' },
-      { pending: 'assurance_pending', done: 'assurance_removed', index: 2, label: 'assurance' },
-    ];
+    validateContinuity(root, operation, plan, current, createRepairSourcePass());
 
     let phaseValue = current.phase;
 
-    for (const item of sequence) {
-      if (phaseNames.indexOf(phaseValue) > phaseNames.indexOf(item.done)) continue;
+    for (const item of removalSteps) {
+      if (phaseNames.indexOf(phaseValue) >= phaseNames.indexOf(item.done)) continue;
       const before = plan.beforeimages[item.index];
       require(before, 'repair beforeimage missing');
       const observed = currentTarget(root, before);
@@ -1375,17 +1370,15 @@ async function apply(
         !observed.exists ||
         observed.sha256 === before.sha256, 'evidence is neither exact beforeimage nor absent postimage');
 
-      if (phaseValue !== item.pending && phaseValue !== item.done) {
-        require(phaseValue === 'custody' ||
-          phaseValue === 'tests_removed' ||
-          phaseValue === 'source_seal_removed', 'repair phase ordering differs');
+      if (phaseValue !== item.pending) {
+        require(phaseNames.indexOf(phaseValue) + 1 ===
+          phaseNames.indexOf(item.pending), 'repair phase ordering differs');
         await savePhase(api, operation, plan, item.pending);
-        phaseValue = item.pending;
       }
 
       await options.onPhase?.(item.pending);
 
-      if (before.exists && observed.exists) await api.remove(before.path);
+      await removeEvidence(root, api, before, observed);
       await options.onPhase?.(item.label + '_effect');
       require(!currentTarget(root, before).exists, 'evidence removal postcondition differs');
       await savePhase(api, operation, plan, item.done);
@@ -1400,15 +1393,7 @@ async function apply(
     await savePhase(api, operation, plan, 'complete');
     await options.onPhase?.('complete');
 
-    return {
-      status: 'awaiting_new_qualification',
-      operation_id: operation,
-      version: plan.version,
-      gaps: [
-        'fresh current local tests, source seal, CI/CD results and three reviews with reverse validation and current CLEAR remain required',
-      ],
-      qualified: false,
-    };
+    return awaitingQualification(operation, plan.version);
   });
 }
 

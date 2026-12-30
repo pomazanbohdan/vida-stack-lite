@@ -458,15 +458,15 @@ test('source or dependency drift, installing state, malformed seals and partial 
 });
 
 test('evidence added after custody is never deleted or absorbed by a frozen repair', async () => {
+  await repair.verifyPendingReplacement();
+
   const f = fixture();
   await plan(f.root);
   const lateEvidence = base + '/late-result.json';
   write(f.root, lateEvidence, json({ schema: 'SyntheticLateResult/v1', status: 'observed' }));
   await Promise.resolve(assert.rejects(() => apply(f.root), /dependency.*changed|membership/i));
   assert.equal(present(f.root, lateEvidence), true);
-
-  for (const name of ['tests.json', 'source-seal.json', 'assurance.json'])
-    assert.equal(present(f.root, base + '/' + name), true);
+  joins(f.root, true);
 });
 
 test('strict fixed-kind routing rejects extra fields and unknown kinds before acquiring locks', async () => {

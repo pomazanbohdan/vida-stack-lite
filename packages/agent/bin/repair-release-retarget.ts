@@ -640,6 +640,47 @@ function publishedCandidateObservations(root: string, operation: string, seal: R
   ];
 }
 
+function candidateSource(
+  sourceTree: string,
+  seal: RetargetSeal,
+  boundSource?: BoundCommittedReleaseSource,
+  committedSource?: CommittedReleaseEvidence,
+) {
+  const source = committedSource || boundSource ? null : releaseSourceBinding(sourceTree, true);
+
+  const sourceBinding = boundSource
+    ? readBoundRetargetSource(sourceTree, boundSource).source_binding
+    : (committedSource?.source_binding ?? source?.source_binding);
+
+  const packageManifest = retargetSourceManifest(sourceTree, committedSource);
+  require(isRecord(packageManifest) &&
+    seal.version === packageManifest.version &&
+    seal.source_binding === sourceBinding, 'candidate Source differs');
+
+  return { source, packageManifest };
+}
+
+function candidateManifest(
+  metadata: ReturnType<typeof captureNativeMetadata>,
+  version: string,
+  target: NativeReleaseTarget | undefined,
+  packageManifest?: ReturnType<typeof candidateSource>['packageManifest'],
+) {
+  const { manifest: observedManifest, pin } = metadata.read();
+  const manifestValue: unknown = JSON.parse(observedManifest.bytes.toString('utf8'));
+  require(parseReleaseVersion(pin) !== null, 'candidate source Bun pin differs');
+
+  if (packageManifest)
+    require(isRecord(packageManifest.engines) &&
+      packageManifest.engines.bun === pin &&
+      packageManifest.packageManager === `bun@${pin}`, 'candidate source Bun pin differs');
+  const manifest = nativeManifest(manifestValue, version, pin);
+
+  if (target !== undefined) require(manifest.target === target, 'candidate manifest target differs');
+
+  return { manifest, observedManifest };
+}
+
 /** Read only: exact sealed archive-owned bytes; no generated Source output or qualification. */
 
 export function readNativeRetargetCandidate({
@@ -677,25 +718,8 @@ export function readNativeRetargetCandidate({
   const metadata = captureNativeMetadata(folder);
   const { seal, observations } = candidateSeal(root, operation, layout, metadata.files);
   observations.push(...eligibilityObservations);
-  const source = committedSource || boundSource ? null : releaseSourceBinding(sourceTree, true);
-
-  const sourceBinding = boundSource
-    ? readBoundRetargetSource(sourceTree, boundSource).source_binding
-    : (committedSource?.source_binding ?? source?.source_binding);
-
-  const packageManifest = retargetSourceManifest(sourceTree, committedSource);
-  require(isRecord(packageManifest) &&
-    seal.version === packageManifest.version &&
-    seal.source_binding === sourceBinding, 'candidate Source differs');
-  const { manifest: observedManifest, pin } = metadata.read();
-  const manifestValue: unknown = JSON.parse(observedManifest.bytes.toString('utf8'));
-  require(parseReleaseVersion(pin) !== null &&
-    isRecord(packageManifest.engines) &&
-    packageManifest.engines.bun === pin &&
-    packageManifest.packageManager === `bun@${pin}`, 'candidate source Bun pin differs');
-  const manifest = nativeManifest(manifestValue, seal.version, pin);
-
-  if (target !== undefined) require(manifest.target === target, 'candidate manifest target differs');
+  const { source, packageManifest } = candidateSource(sourceTree, seal, boundSource, committedSource);
+  const { manifest, observedManifest } = candidateManifest(metadata, seal.version, target, packageManifest);
   assertNativeBuildInputs(
     releasePath(root, folder + '/payload'),
     manifest,
@@ -823,6 +847,25 @@ function assertCandidateAsset(folder: string, payload: readonly ReadObservation[
     asset.identity[2] === native.asset.bytes, 'native asset differs');
 }
 
+function requireStageChannel(candidate: NativeCandidate, original: EligibleRelease) {
+  require(packedDistribution(original.pack_metadata) === 'npm' &&
+    candidate.version === original.version &&
+    packedDistribution(candidate.pack_metadata) === 'native', 'candidate channel or version differs');
+}
+
+function requireStageArchive(operation: string, candidate: NativeCandidate, original: EligibleRelease) {
+  releaseRelative(candidate.archive);
+  require(candidate.pack_metadata[0].filename === original.pack_metadata[0].filename &&
+    candidate.archive !==
+      archivePath(operation, original.pack_metadata[0].filename), 'candidate archive location differs');
+}
+
+function requireMatchingStage(seal: RetargetSeal, candidate: NativeCandidate, input: ReadObservation) {
+  require(seal.source_binding === candidate.source_binding &&
+    json(seal.pack_metadata) === json(candidate.pack_metadata) &&
+    seal.archive_sha256 === input.sha256, 'existing candidate stage differs');
+}
+
 /** Consume an already formed archive. This does not build, execute, install or qualify it. */
 
 export async function stageNativeRetargetCandidate({
@@ -854,9 +897,7 @@ export async function stageNativeRetargetCandidate({
   };
 
   const original = eligible(root, operation, sourceTree);
-  require(packedDistribution(original.pack_metadata) === 'npm' &&
-    candidate.version === original.version &&
-    packedDistribution(candidate.pack_metadata) === 'native', 'candidate channel or version differs');
+  requireStageChannel(candidate, original);
 
   const candidateEntries = () => {
     const source = boundSource?.readBinding() ?? releaseSourceBinding(sourceTree);
@@ -866,10 +907,7 @@ export async function stageNativeRetargetCandidate({
   };
 
   const unboundEntries = boundSource ? undefined : candidateEntries();
-  releaseRelative(candidate.archive);
-  require(candidate.pack_metadata[0].filename === original.pack_metadata[0].filename &&
-    candidate.archive !==
-      archivePath(operation, original.pack_metadata[0].filename), 'candidate archive location differs');
+  requireStageArchive(operation, candidate, original);
 
   const { archive: selected, observed: input } = observeSelectedTarball(
     root,
@@ -891,9 +929,7 @@ export async function stageNativeRetargetCandidate({
 
   if (identity(root, folder + '/seal.json')) {
     const { seal } = candidateSeal(root, operation, layout);
-    require(seal.source_binding === candidate.source_binding &&
-      json(seal.pack_metadata) === json(candidate.pack_metadata) &&
-      seal.archive_sha256 === input.sha256, 'existing candidate stage differs');
+    requireMatchingStage(seal, candidate, input);
     sameObservations(root, [input]);
 
     return { status: 'staged', operation_id: operation, version: seal.version };
@@ -941,12 +977,7 @@ export async function stageNativeRetargetCandidate({
     fileSizes,
   );
 
-  const { manifest: observedManifest, pin } = metadata.read();
-  require(parseReleaseVersion(pin) !== null, 'candidate source Bun pin differs');
-  const manifestValue: unknown = JSON.parse(observedManifest.bytes.toString('utf8'));
-  const native = nativeManifest(manifestValue, candidate.version, pin);
-
-  if (candidate.target !== undefined) require(native.target === candidate.target, 'candidate manifest target differs');
+  const { manifest: native } = candidateManifest(metadata, candidate.version, candidate.target);
   const packageRoot = path.join(sourceTree, 'packages/agent');
   assertNativeBuildInputs(
     packageRoot,
@@ -1028,20 +1059,35 @@ function retainedFiles(root: string, operation: string, original: EligibleReleas
     retainPath(base(operation) + '/' + name);
   }
 
+  const rejectStagingReference = (relative: string) => {
+    const staging = repair(operation);
+    require(relative !== staging && !relative.startsWith(staging + '/'), 'receipt cannot reference repair staging');
+  };
+
+  const retainInputs = (inputs: JsonValue): void => {
+    if (!Array.isArray(inputs)) return visit(inputs);
+
+    for (const input of inputs) {
+      if (!isStringValue(input)) continue;
+      rejectStagingReference(input);
+
+      if (input.startsWith('.tmp/')) {
+        releaseRelative(input);
+        retainPath(input);
+      }
+    }
+  };
+
   const visit = (value: JsonValue) => {
     if (!value || !isObjectValue(value)) return;
 
     for (const [key, child] of Object.entries(value)) {
       if (['path', 'reverse_path', 'scope_path', 'clear_path'].includes(key) && isStringValue(child)) {
         releaseRelative(child);
-        require(!child.startsWith(repair(operation) + '/'), 'receipt cannot reference repair staging');
+        rejectStagingReference(child);
         files.add(child);
-      } else if (key === 'inputs' && Array.isArray(child)) {
-        for (const input of child)
-          if (isStringValue(input) && input.startsWith('.tmp/')) {
-            releaseRelative(input);
-            retainPath(input);
-          }
+      } else if (key === 'inputs') {
+        retainInputs(child);
       } else if (key !== 'entries' && key !== 'files') visit(child);
     }
   };
@@ -1504,6 +1550,45 @@ function repairResumePhase(phase: string | undefined, archivePublished: boolean,
   return phase;
 }
 
+function matchesPreviousRelease(
+  previousState: ReturnType<typeof readRetargetPreviousRelease>,
+  plan: RetargetPlan,
+  candidateMetadata: [PackMetadataEntry],
+) {
+  return (
+    previousState.operation_id === plan.operation_id &&
+    previousState.version === plan.version &&
+    previousState.status === 'awaiting_assurance' &&
+    !previousState.install_started &&
+    previousState.tarball_sha256 === plan.archive_before &&
+    packedDistribution(previousState.pack_metadata) === 'npm' &&
+    packedDistribution(candidateMetadata) === 'native'
+  );
+}
+
+function retargetAfterImage(
+  original: ReturnType<typeof readRetargetPreviousRelease>,
+  seal: Pick<RetargetSeal, 'pack_metadata' | 'source_binding' | 'archive_sha256'>,
+) {
+  return {
+    ...original,
+    pack_metadata: seal.pack_metadata,
+    source_binding: seal.source_binding,
+    tarball_sha256: seal.archive_sha256,
+  };
+}
+
+function assertFrozenContinuity(root: string, operation: string, plan: RetargetPlan, seal: RetargetSeal) {
+  const original = readRetargetPreviousRelease(root, plan);
+
+  require(original.operation_id === operation &&
+    matchesPreviousRelease(original, plan, seal.pack_metadata) &&
+    seal.archive_sha256 === plan.archive_after &&
+    seal.version === plan.version &&
+    seal.source_binding === plan.source_binding &&
+    json(retargetAfterImage(original, seal)) === json(plan.release_after), 'frozen three-field continuity differs');
+}
+
 /** Known-phase reconciliation only. The optional observer is a fault-test seam, never a CLI input. */
 
 export async function applyReleaseRetarget(
@@ -1526,26 +1611,7 @@ export async function applyReleaseRetarget(
 
   observeRetainedCustody(root, plan, stable, 'apply');
 
-  const original = readRetargetPreviousRelease(root, plan);
-
-  const expected = {
-    ...original,
-    pack_metadata: seal.pack_metadata,
-    source_binding: seal.source_binding,
-    tarball_sha256: seal.archive_sha256,
-  };
-
-  require(original.operation_id === operation &&
-    original.version === plan.version &&
-    original.status === 'awaiting_assurance' &&
-    !original.install_started &&
-    original.tarball_sha256 === plan.archive_before &&
-    seal.archive_sha256 === plan.archive_after &&
-    seal.version === plan.version &&
-    seal.source_binding === plan.source_binding &&
-    packedDistribution(original.pack_metadata) === 'npm' &&
-    packedDistribution(seal.pack_metadata) === 'native' &&
-    json(expected) === json(plan.release_after), 'frozen three-field continuity differs');
+  assertFrozenContinuity(root, operation, plan, seal);
   const archive = archivePath(operation, archiveName(plan.release_after.pack_metadata));
   const observedArchive = observation(root, archive, binaryLimit);
   const publication = observation(root, repair(operation) + '/custody/publication.tgz', binaryLimit);
@@ -1726,13 +1792,11 @@ function completedRetargetCustodyObservations(
 
 function completedRetargetPreviousRelease(root: string, plan: RetargetPlan, candidateMetadata: [PackMetadataEntry]) {
   const previousState = readRetargetPreviousRelease(root, plan);
-  require(previousState.operation_id === plan.operation_id &&
-    previousState.version === plan.version &&
-    previousState.status === 'awaiting_assurance' &&
-    !previousState.install_started &&
-    previousState.tarball_sha256 === plan.archive_before &&
-    packedDistribution(previousState.pack_metadata) === 'npm' &&
-    packedDistribution(candidateMetadata) === 'native', 'completed retarget previous release image differs');
+  require(matchesPreviousRelease(
+    previousState,
+    plan,
+    candidateMetadata,
+  ), 'completed retarget previous release image differs');
 
   const previous = {
     ...previousState,
@@ -1750,12 +1814,7 @@ function assertCompletedContinuity(
   published: ReturnType<typeof readNativeRetargetCandidate>,
   previous: ReturnType<typeof completedRetargetPreviousRelease>,
 ) {
-  const expectedCurrent = {
-    ...previous,
-    pack_metadata: published.pack_metadata,
-    source_binding: published.source_binding,
-    tarball_sha256: published.archive_sha256,
-  };
+  const expectedCurrent = retargetAfterImage(previous, published);
 
   require(published.version === plan.version &&
     json(expectedCurrent) === json(plan.release_after), 'completed retarget three-field continuity differs');

@@ -611,6 +611,20 @@ recoveryCases.push([
 ]);
 
 recoveryCases.push([
+  'retarget receipts cannot consume their own repair staging as an input',
+  async () => {
+    const value = await fixture();
+    await value.stage();
+    const staging = folder + '/retarget';
+    write(value.root, folder + '/input-receipt.json', { inputs: [staging + '/plan.json'] });
+    await assert.rejects(plan(value), /receipt cannot reference repair staging/);
+    assert.equal(existsSync(path.join(value.root, staging, 'plan.json')), false);
+    assert.deepEqual(read(value.root, archive), value.oldBytes);
+    assert.deepEqual(obj(value.root, folder + '/release.json'), value.original);
+  },
+]);
+
+recoveryCases.push([
   'retarget rejects wrong publication bytes before custody acknowledgement',
   async () => {
     const value = await fixture();

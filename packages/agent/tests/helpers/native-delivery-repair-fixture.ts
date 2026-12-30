@@ -394,6 +394,25 @@ export function retainRoot(root: string, label: string): void {
   console.error(`${label}; retained root: ${root}`);
 }
 
+export async function verifyPendingReplacement() {
+  const changed = fixture();
+  await plan(changed.root);
+  const target = base + '/tests.json';
+  const replacement = json({ status: 'replacement' });
+  await assert.rejects(
+    applyNativeDeliveryEvidenceRepair(input(changed.root), {
+      onPhase(phase) {
+        if (phase === 'tests_pending') write(changed.root, target, replacement);
+      },
+    }),
+    /evidence changed before removal/,
+  );
+  assert.equal(load(changed.root, target).status, 'replacement');
+  assert.equal(load(changed.root, repairRoot + '/state.json').phase, 'tests_pending');
+  await assert.rejects(apply(changed.root), /in-progress evidence/);
+  assert.equal(load(changed.root, target).status, 'replacement');
+}
+
 export async function interrupt(root: string, stoppedAt: string) {
   await plan(root);
   await Promise.resolve(
