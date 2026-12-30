@@ -5537,28 +5537,34 @@ const historicalTaskSourceActionPairDiagnostics: TaskSourceActionPairDiagnostics
   status: 'historical task source effect remains issued or unknown',
 });
 
-function validateTaskSourceActionPair(
+function checkedTaskSourceRow(row: TaskSourceOperationRow | TaskSourceActionRow, message: string) {
+  const payload = row.value;
+  requireState(
+    isObjectRecord(payload) &&
+      payload.operation_id === row.operation_id &&
+      payload.request_id === row.request_id &&
+      payload.revision === row.revision &&
+      isStringValue(payload.created_at) &&
+      Number.isFinite(Date.parse(payload.created_at)) &&
+      canonicalJsonDigest(payload) === row.digest,
+    message,
+  );
+
+  return payload;
+}
+
+function checkedTaskSourcePreparation(
   operationRow: TaskSourceOperationRow,
-  actionRow: TaskSourceActionRow,
   diagnostics: TaskSourceActionPairDiagnostics,
   expectedRequest?: TaskSourceBindingRequest,
 ) {
-  const operationValue: unknown = operationRow.value;
-
-  requireState(isObjectRecord(operationValue), diagnostics.preparation);
-  const operation = operationValue;
+  const operation = checkedTaskSourceRow(operationRow, diagnostics.preparation);
   requireState(
     Object.keys(operation).sort().join(',') ===
       'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
       operation.schema === 'TaskSourceBindingOperation/v1' &&
       operation.status === 'prepared' &&
-      isStringValue(operation.created_at) &&
-      Number.isFinite(Date.parse(operation.created_at)) &&
-      operation.operation_id === operationRow.operation_id &&
-      operation.revision === operationRow.revision &&
-      operation.request_id === operationRow.request_id &&
-      operation.request_digest === operationRow.request_digest &&
-      canonicalJsonDigest(operation) === operationRow.digest,
+      operation.request_digest === operationRow.request_digest,
     diagnostics.preparation,
   );
   const request = validateTaskSourceBindingRequest(operation.request);
@@ -5570,29 +5576,56 @@ function validateTaskSourceActionPair(
       (expectedRequest === undefined || sameJson(request, validateTaskSourceBindingRequest(expectedRequest))),
     diagnostics.request,
   );
-  const actionValue: unknown = actionRow.value;
 
-  requireState(isObjectRecord(actionValue), diagnostics.action);
-  const action = actionValue;
+  return { operation, request };
+}
+
+function checkedTaskSourceAction(actionRow: TaskSourceActionRow, diagnostics: TaskSourceActionPairDiagnostics) {
+  const action = checkedTaskSourceRow(actionRow, diagnostics.action);
   requireState(
     Object.keys(action).sort().join(',') ===
       'command_argv,created_at,issue_id,operation_digest,operation_id,policy_decision,prepared_state_version,recovery_report,recovery_report_digest,report,report_digest,request_id,revision,schema,status,updated_at' &&
       action.schema === 'TaskSourceBindingAction/v1' &&
-      action.operation_id === operationRow.operation_id &&
-      actionRow.operation_id === operationRow.operation_id &&
-      action.request_id === operationRow.request_id &&
-      actionRow.request_id === operationRow.request_id &&
-      action.revision === actionRow.revision &&
-      canonicalJsonDigest(action) === actionRow.digest &&
-      action.operation_digest === operationRow.digest &&
-      sameJson(action.prepared_state_version, { revision: operationRow.revision, digest: operationRow.digest }) &&
       isStringValue(action.issue_id) &&
       action.issue_id.length > 0 &&
-      isStringValue(action.created_at) &&
-      Number.isFinite(Date.parse(action.created_at)) &&
-      (action.updated_at === null ||
-        (isStringValue(action.updated_at) && Number.isFinite(Date.parse(action.updated_at)))) &&
-      ['issued', 'reported', 'unknown'].includes(String(action.status)),
+      (action.status === 'issued' || action.status === 'unknown' || action.status === 'reported'),
+    diagnostics.action,
+  );
+  requireState(
+    action.updated_at === null || (isStringValue(action.updated_at) && Number.isFinite(Date.parse(action.updated_at))),
+    diagnostics.action,
+  );
+
+  return action;
+}
+
+function matchesTaskSourceReportPair(
+  action: ReturnType<typeof checkedTaskSourceAction>,
+  report: TaskSourceBindingReport | null,
+  recovery: TaskSourceBindingReport | null,
+) {
+  if (!report) return action.status === 'issued' && !recovery && action.updated_at === null;
+
+  if (action.updated_at === null || action.status === 'issued') return false;
+
+  if (recovery) return action.status === 'reported' && report.status === 'unknown' && recovery.status === 'observed';
+
+  return (action.status === 'reported') === (report.status === 'observed');
+}
+
+function validateTaskSourceActionPair(
+  operationRow: TaskSourceOperationRow,
+  actionRow: TaskSourceActionRow,
+  diagnostics: TaskSourceActionPairDiagnostics,
+  expectedRequest?: TaskSourceBindingRequest,
+) {
+  const { operation, request } = checkedTaskSourcePreparation(operationRow, diagnostics, expectedRequest);
+  const action = checkedTaskSourceAction(actionRow, diagnostics);
+  requireState(
+    action.operation_id === operationRow.operation_id &&
+      action.request_id === operationRow.request_id &&
+      action.operation_digest === operationRow.digest &&
+      sameJson(action.prepared_state_version, { revision: operationRow.revision, digest: operationRow.digest }),
     diagnostics.action,
   );
 
@@ -5612,14 +5645,9 @@ function validateTaskSourceActionPair(
   const report = checkedReport(action.report, action.report_digest),
     recoveryReport = checkedReport(action.recovery_report, action.recovery_report_digest);
 
+  const expectedRevision = 1 + Number(report !== null) + Number(recoveryReport !== null);
   requireState(
-    action.status === 'issued'
-      ? report === null && recoveryReport === null && action.updated_at === null
-      : action.status === 'unknown'
-        ? report !== null && report.status !== 'observed' && recoveryReport === null
-        : recoveryReport !== null
-          ? report?.status === 'unknown' && recoveryReport.status === 'observed'
-          : report?.status === 'observed',
+    action.revision === expectedRevision && matchesTaskSourceReportPair(action, report, recoveryReport),
     diagnostics.status,
   );
 

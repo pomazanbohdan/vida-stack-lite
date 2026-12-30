@@ -2,7 +2,19 @@ import * as preflight from '../src/orchestration/source-preflight.ts';
 import { existsSync } from 'node:fs';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { openBindingCase, closeBindingCase, initial } from './helpers/binding-case-state.ts';
+import {
+  openBindingCase,
+  closeBindingCase,
+  initial,
+  database,
+  workspace,
+  request,
+  inspectAction,
+  store,
+  identity,
+  verifyCurrent,
+} from './helpers/binding-case-state.ts';
+import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { createTaskSourceMutationPolicyRequest } from '../src/host-state.ts';
 import {
   prepareRetry,
@@ -13,7 +25,7 @@ import {
   missingWork,
   policyEvidence,
   policyFirst,
-  unknownReport,
+  unknownReport as recoverUnknownReport,
   history,
   symlink,
   hardLink,
@@ -61,6 +73,30 @@ describe('persisted TaskSource binding operations', () => {
     history,
   );
 });
+
+async function unknownReport() {
+  await recoverUnknownReport();
+  const { action } = inspectAction();
+
+  if (!action) throw new Error('Missing recovered action');
+
+  const overwrite = database.query(
+    'UPDATE agent_host_task_source_binding_action SET revision=?,payload=?,digest=? WHERE workspace_id=? AND operation_id=?',
+  );
+
+  for (const [patch, revision, reason] of [
+    [{ status: ['reported'] }, 3, /action\/preparation row binding differs/],
+    [{ updated_at: null }, 3, /status differs from its retained report pair/],
+    [{}, 2, /status differs from its retained report pair/],
+  ] as const) {
+    const changed = { ...action, ...patch, revision };
+    expect(
+      overwrite.run(revision, canonicalJson(changed), canonicalJsonDigest(changed), workspace, request.operation_id)
+        .changes,
+    ).toBe(1);
+    expect(() => store.inspectTaskSourceBindingAction({ request, identity, verifyCurrent })).toThrow(reason);
+  }
+}
 
 async function policyDto() {
   const input = await checkPreparedPolicy();
