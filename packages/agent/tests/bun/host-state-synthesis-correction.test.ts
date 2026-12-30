@@ -92,8 +92,17 @@ async function withSynthesisStage(run: (stage: SynthesisStage) => Promise<void> 
       });
 
       fixture = current;
-      const prepared = await prepareNativeUnnormalizedSynthesis(current, { inspectSynthesisActivation });
       const host = initialSourceHostStore(current);
+
+      const prepared = await prepareNativeUnnormalizedSynthesis(current, {
+        inspectSynthesisActivation,
+        async inspectResearchReplay(replay) {
+          const prior = host.readHostStateSnapshot(current.identity);
+          await replay();
+          expect(host.readHostStateSnapshot(current.identity)).toEqual(prior);
+        },
+      });
+
       const ledger = initialSourceHostLedger(current);
       const admitted = requiredValue(current.input, 'Native synthesis admission');
       const before = presentSnapshot(host.readHostStateSnapshot(current.identity));

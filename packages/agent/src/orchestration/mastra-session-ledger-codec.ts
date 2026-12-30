@@ -98,6 +98,28 @@ export function parseMastraSessionLedgerState(value: unknown): MastraSessionLedg
   return deepFreezeClone(parseStateFields(value));
 }
 
+function matchesResearchActivation(
+  item: MastraLedgerItem,
+  state: MastraSessionLedgerState,
+  binding: (plan: ObservedActivationUseWritePlan) => boolean,
+): boolean {
+  const activation = item.research_activation;
+
+  if (!activation) return true;
+
+  if (Object.keys(activation).sort().join(',') !== 'plan,use') return false;
+  const use = validateActivationUse(activation.use);
+  const plan = validateObservedActivationUseWritePlan(activation.plan);
+
+  return (
+    binding(plan) &&
+    plan.use_digest === use.digest &&
+    use.work_item_id === state.work_id &&
+    use.source_revision === plan.binding.source_revision &&
+    use.scope_id === plan.binding.scope_id
+  );
+}
+
 export function validateResearchJournalItem(item: MastraLedgerItem, state: MastraSessionLedgerState): boolean {
   if (
     Object.keys(item).some(
@@ -123,20 +145,7 @@ export function validateResearchJournalItem(item: MastraLedgerItem, state: Mastr
     plan.binding.scope_digest === item.request.scope_digest &&
     plan.binding.config_digest === item.request.config_digest;
 
-  if (item.research_activation) {
-    if (Object.keys(item.research_activation).sort().join(',') !== 'plan,use') return false;
-    const use = validateActivationUse(item.research_activation.use);
-    const plan = validateObservedActivationUseWritePlan(item.research_activation.plan);
-
-    if (
-      !binding(plan) ||
-      plan.use_digest !== use.digest ||
-      use.work_item_id !== state.work_id ||
-      use.source_revision !== plan.binding.source_revision ||
-      use.scope_id !== plan.binding.scope_id
-    )
-      return false;
-  }
+  if (!matchesResearchActivation(item, state, binding)) return false;
 
   if (item.research_normalization) {
     const plan = validateObservedResearchRecordPlan(item.research_normalization);

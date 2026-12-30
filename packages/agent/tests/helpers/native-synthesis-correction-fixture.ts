@@ -54,9 +54,11 @@ export async function prepareNativeUnnormalizedSynthesis(
   {
     stopBeforeSynthesisReport = false,
     normalizeResearch,
+    inspectResearchReplay,
     inspectSynthesisActivation,
   }: {
     readonly stopBeforeSynthesisReport?: boolean;
+    readonly inspectResearchReplay?: (replay: () => Promise<void>) => Promise<void>;
     readonly inspectSynthesisActivation?: (
       input: Parameters<typeof issueObservedResearchActivation>[0],
     ) => Promise<void>;
@@ -254,7 +256,9 @@ export async function prepareNativeUnnormalizedSynthesis(
       readCurrent,
       plan,
     });
-    await commitObservedResearchArtifact({ ...bindingInput, result });
+    const commit = () => commitObservedResearchArtifact({ ...bindingInput, result });
+    await commit();
+    await inspectResearchReplay?.(commit);
     producedResults.push(result);
     reports.push(report);
   }

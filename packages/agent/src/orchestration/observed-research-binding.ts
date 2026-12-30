@@ -7,17 +7,22 @@ function requireBinding(condition: unknown, message: string): asserts condition 
   if (!condition) throw new Error(`observed research binding: ${message}`);
 }
 
-/** Re-read the issued action, admitted work, live cooperative lease and exact source scope. */
-export function currentObservedResearchBinding(input: {
+interface ResearchBindingInput {
   readonly repositoryRoot: string;
   readonly ledger: MastraSessionLedger;
   readonly identity: WorkIdentity;
   readonly workId: string;
   readonly attempt: number;
   readonly actionId: string;
-}): ObservedResearchBinding {
-  const journal = input.ledger.resume(input.workId, input.attempt);
-  const item = journal?.state.items.find((entry) => entry.request.action_id === input.actionId);
+}
+
+export function currentObservedResearchBinding(input: ResearchBindingInput): ObservedResearchBinding {
+  return readObservedResearchContext(input).binding;
+}
+
+const staleBinding = 'issued action, admitted state or lease is stale';
+
+function readResearchOwner(input: ResearchBindingInput) {
   const host = input.ledger.hostState.readHostStateSnapshot(input.identity);
   const work = host.work;
   const lease = work?.lease;
@@ -33,24 +38,37 @@ export function currentObservedResearchBinding(input: {
   );
 
   requireBinding(
-    journal &&
-      item?.issue_id &&
-      work &&
+    work &&
       lease &&
       ticket &&
       claim &&
-      work.binding.lifecycle_work_id === input.workId &&
-      work.binding.provider_work_item_id === input.workId &&
-      work.binding.config_digest === item.request.config_digest &&
       ticket.status === 'active' &&
       ticket.thread_id === lease.thread_id &&
       ticket.generation === lease.generation &&
       ticket.source_revision === work.binding.work_source_revision &&
-      Date.parse(claim.lease_expires_at) > Date.now() &&
+      Date.parse(claim.lease_expires_at) > Date.now(),
+    staleBinding,
+  );
+
+  return { host, work, lease };
+}
+
+/** Re-read the issued action, admitted work, live cooperative lease and exact source scope. */
+export function readObservedResearchContext(input: ResearchBindingInput) {
+  const journal = input.ledger.resume(input.workId, input.attempt);
+  const item = journal?.state.items.find((entry) => entry.request.action_id === input.actionId);
+  const { host, work, lease } = readResearchOwner(input);
+
+  requireBinding(
+    journal &&
+      item?.issue_id &&
+      work.binding.lifecycle_work_id === input.workId &&
+      work.binding.provider_work_item_id === input.workId &&
+      work.binding.config_digest === item.request.config_digest &&
       journal.state.source_scope &&
       journal.state.run_id === item.request.run_id &&
       item.request.scope_digest === journal.state.source_scope.digest,
-    'issued action, admitted state or lease is stale',
+    staleBinding,
   );
 
   const source = snapshotAdmittedTaskSources({
@@ -66,7 +84,7 @@ export function currentObservedResearchBinding(input: {
     'declared source changed before research evidence use',
   );
 
-  return {
+  const binding: ObservedResearchBinding = {
     work_id: input.workId,
     attempt: input.attempt,
     run_id: journal.state.run_id,
@@ -82,4 +100,6 @@ export function currentObservedResearchBinding(input: {
     lease_thread_id: lease.thread_id,
     lease_generation: lease.generation,
   };
+
+  return { binding, item, host };
 }
