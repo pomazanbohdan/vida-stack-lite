@@ -17,7 +17,7 @@ import {
   type ConfiguredFrontierReceipt,
 } from './delivered-work-continuation-repair.js';
 import { isObjectValue, isStringValue, joinedKeysMatch } from '../contracts/predicate-primitives.js';
-import { sha256Hex, hasCoercedPositiveStateVersionFields } from '../contracts/check-primitives.js';
+import { sha256Hex, hasPositiveStateVersionFields } from '../contracts/check-primitives.js';
 
 export interface FailedPrewriterTransitionRequest {
   readonly schema: 'FailedPrewriterTransitionRequest/v1';
@@ -165,7 +165,15 @@ function requireTransition(condition: unknown, message: string): asserts conditi
 const exactKeys = (value: unknown, expected: string) =>
   value !== null && isObjectValue(value) && joinedKeysMatch(value, expected.split(','), ',');
 
-const stateVersion = (value: StateVersion) => value && hasCoercedPositiveStateVersionFields(value);
+function hasTransitionVersions(request: FailedPrewriterTransitionRequest) {
+  return (
+    [request.expectedWork, request.expectedLedger, request.expectedJournal].every(
+      (value) => value && hasPositiveStateVersionFields(value),
+    ) &&
+    Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
+    request.expectedMaintenanceGeneration >= 0
+  );
+}
 
 export function validateFailedPrewriterTransitionRequest(
   request: FailedPrewriterTransitionRequest,
@@ -176,26 +184,20 @@ export function validateFailedPrewriterTransitionRequest(
       'schema,recovery_id,identity,attempt,nativeSessionHandle,expectedWork,expectedLedger,expectedJournal,expectedMaintenanceGeneration',
     ) &&
       request.schema === 'FailedPrewriterTransitionRequest/v1' &&
+      isStringValue(request.recovery_id) &&
       /^[a-z0-9][a-z0-9._-]{0,79}$/.test(request.recovery_id) &&
       isStringValue(request.nativeSessionHandle) &&
       request.nativeSessionHandle.length > 0 &&
       Number.isSafeInteger(request.attempt) &&
       request.attempt > 0 &&
-      stateVersion(request.expectedWork) &&
-      stateVersion(request.expectedLedger) &&
-      stateVersion(request.expectedJournal) &&
-      Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
-      request.expectedMaintenanceGeneration >= 0,
+      hasTransitionVersions(request),
     'request identity, keys or current versions differ',
   );
 
   return request;
 }
 
-/** Validate a durable transition without granting caller or execution authority. */
-export function validateFailedPrewriterRecoveryReceipt(
-  receipt: FailedPrewriterRecoveryReceipt,
-): FailedPrewriterRecoveryReceipt {
+function validateRecoveryDisposition(receipt: FailedPrewriterRecoveryReceipt) {
   requireTransition(
     exactKeys(
       receipt,
@@ -205,9 +207,13 @@ export function validateFailedPrewriterRecoveryReceipt(
       receipt.rights_granted === false &&
       receipt.accepted_result === false &&
       receipt.runtime_acceptance === false &&
+      isStringValue(receipt.created_at) &&
       Number.isFinite(Date.parse(receipt.created_at)),
     'receipt keys or disposition differ',
   );
+}
+
+function validatedRecoveryRequest(receipt: FailedPrewriterRecoveryReceipt) {
   const request = validateFailedPrewriterTransitionRequest(receipt.request);
   requireTransition(
     receipt.request_digest === canonicalJsonDigest(request) &&
@@ -216,6 +222,16 @@ export function validateFailedPrewriterRecoveryReceipt(
       same(receipt.prior_journal_version, request.expectedJournal),
     'receipt request or prior versions differ',
   );
+
+  return request;
+}
+
+/** Validate a durable transition without granting caller or execution authority. */
+export function validateFailedPrewriterRecoveryReceipt(
+  receipt: FailedPrewriterRecoveryReceipt,
+): FailedPrewriterRecoveryReceipt {
+  validateRecoveryDisposition(receipt);
+  const request = validatedRecoveryRequest(receipt);
 
   for (const [before, after, beforeVersion, afterVersion, digest] of [
     [receipt.prior_work, receipt.successor_work, receipt.prior_work_version, receipt.work_version, canonicalJsonDigest],

@@ -1,6 +1,10 @@
 import fc from 'fast-check';
 import { assertProperty } from '../helpers/assert-property.js';
 import { validateFailedPrewriterRecoveryBasis } from '../../src/orchestration/failed-prewriter-recovery.ts';
+import {
+  validateFailedPrewriterTransitionRequest,
+  validateFailedPrewriterRecoveryReceipt,
+} from '../../src/orchestration/failed-prewriter-transition.ts';
 import { expect, test } from 'bun:test';
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -219,6 +223,42 @@ function rejectChangedOwner(
   });
 }
 
+function rejectExpiredClaim(
+  host: Awaited<ReturnType<typeof failReview>>['host'],
+  request: Parameters<typeof validateFailedPrewriterTransitionRequest>[0],
+) {
+  const clock = Date.now;
+
+  try {
+    expect(() =>
+      host.transitionFailedPrewriter({
+        request,
+        verifyCurrent: () => {
+          Date.now = () => clock() + 3600001;
+        },
+      }),
+    ).toThrow(/ticket or claim differs/u);
+  } finally {
+    Date.now = clock;
+  }
+}
+
+function rejectCoercedRequest(request: Parameters<typeof validateFailedPrewriterTransitionRequest>[0]) {
+  const invalidId = Object.assign({ ...request }, { recovery_id: null });
+  expect(() => validateFailedPrewriterTransitionRequest(invalidId)).toThrow(/request identity/u);
+  const journal = request.expectedJournal;
+  const invalidVersion = Object.assign({ ...journal }, { digest: [journal.digest] });
+  expect(() => validateFailedPrewriterTransitionRequest({ ...request, expectedJournal: invalidVersion })).toThrow(
+    /request identity/u,
+  );
+}
+
+function rejectCoercedTime(receipt: Parameters<typeof validateFailedPrewriterRecoveryReceipt>[0] | null) {
+  if (!receipt) throw new Error('missing applied recovery receipt');
+  const invalidTime = Object.assign({ ...receipt }, { created_at: [receipt.created_at] });
+  expect(() => validateFailedPrewriterRecoveryReceipt(invalidTime)).toThrow(/receipt keys or disposition/u);
+}
+
 test('ordinary failed prewriter renews execution only and archives one wave before fresh issuance', async () => {
   const f = await createInitialSourceWorkFixture();
 
@@ -235,21 +275,8 @@ test('ordinary failed prewriter renews execution only and archives one wave befo
       const plan = transitionFailedPrewriter(args('inspect', transition));
 
       if (plan.status !== 'failed_prewriter_transition_ready') throw new Error('transition inspection failed');
-      const clock = Date.now;
-
-      try {
-        expect(() =>
-          host.transitionFailedPrewriter({
-            request: plan.request,
-            verifyCurrent: () => {
-              Date.now = () => clock() + 3600001;
-            },
-          }),
-        ).toThrow(/ticket or claim differs/u);
-      } finally {
-        Date.now = clock;
-      }
-
+      rejectCoercedRequest(plan.request);
+      rejectExpiredClaim(host, plan.request);
       expect(continuationState(f)).toEqual(renewed);
       const apply = () => transitionFailedPrewriter(args('apply', { ...transition, request: plan.request }));
       db.exec(
@@ -265,6 +292,7 @@ test('ordinary failed prewriter renews execution only and archives one wave befo
       }
 
       expect(apply().status).toBe('failed_prewriter_transition_applied');
+      rejectCoercedTime(host.readFailedPrewriterRecoveryReceipt(identity, 1));
       const reset = continuationState(f);
       expect(reset.journal.items).toEqual([{ request: item.request, issue_id: null, observation: null }]);
       expect(reset.journal.completed).toEqual(stopped.state.completed);
