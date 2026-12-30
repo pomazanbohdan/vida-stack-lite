@@ -1178,6 +1178,92 @@ export function projectHistoricalTerminalReviewAction(input: {
   return action;
 }
 
+const invalidRequestBinding = 'continuation request identity, scope, transition or action binding is invalid';
+const requestField = requiredProofField(invalidRequestBinding);
+
+function requestText(value: CanonicalContinuationJson | undefined, limit: number, trimmed = true): string {
+  requireContinuation(
+    isStringValue(value) &&
+      value.length > 0 &&
+      value.length <= limit &&
+      (!trimmed || value.trim() === value) &&
+      !/\p{Cc}/u.test(value),
+    invalidRequestBinding,
+  );
+
+  return value;
+}
+
+function requestCounter(value: CanonicalContinuationJson | undefined, minimum: number): number {
+  requireContinuation(isNumberValue(value) && Number.isSafeInteger(value) && value >= minimum, invalidRequestBinding);
+
+  return value;
+}
+
+function requestTransition(transitionCandidate: CanonicalContinuationJson | undefined) {
+  const transitionStatus = isObjectRecord(transitionCandidate) ? transitionCandidate.status : undefined;
+
+  return transitionStatus === 'closed_config_rebind_proven'
+    ? validateClosedConfigRebindProof(transitionCandidate)
+    : validateClosedConfigTransitionProof(transitionCandidate);
+}
+
+function requireRebindEndpoints(request: DeliveredWorkContinuationRequest) {
+  const { sourceTransition: transition, action, identity } = request;
+  requireContinuation(
+    transition.status !== 'closed_config_rebind_proven' ||
+      (action.kind === 'configured_frontier' &&
+        transition.transition.repository_id === identity.repository_id &&
+        transition.transition.prior_runtime_code_digest === request.priorRuntimeCodeDigest &&
+        transition.transition.target_runtime_code_digest === request.targetRuntimeCodeDigest &&
+        transition.transition.target_schema_digest === request.targetSchemaDigest),
+    'normal config proof is not bound to the configured frontier and exact runtime endpoints',
+  );
+}
+
+function requireDeliveryBinding(
+  request: DeliveredWorkContinuationRequest,
+  proofBinding: ReturnType<typeof deliveredContinuationProofBinding>,
+) {
+  const {
+    sourceTransition: transition,
+    identity,
+    forwardOperationId,
+    parentManifestDigest,
+    successorManifestDigest,
+    priorConfigDigest,
+    targetConfigDigest,
+  } = request;
+
+  requireContinuation(
+    proofBinding.maintenance_generation === undefined ||
+      request.expectedMaintenanceGeneration === proofBinding.maintenance_generation,
+    'delivered continuation maintenance fence differs',
+  );
+  requireContinuation(
+    transition.operation_id.length > 0 &&
+      forwardOperationId === proofBinding.forward_operation_id &&
+      parentManifestDigest === proofBinding.parent_manifest_digest &&
+      successorManifestDigest === proofBinding.successor_manifest_digest &&
+      transition.transition.target_config_digest === targetConfigDigest &&
+      transition.baseline_config_digest === priorConfigDigest &&
+      canonicalJsonDigest(proofBinding.project_ids) === canonicalJsonDigest(identity.project_ids),
+    invalidRequestBinding,
+  );
+}
+
+function requireActionBinding(request: DeliveredWorkContinuationRequest) {
+  const { action, currentSourceScope, originalRequestPointer, targetConfigDigest, priorConfigDigest } = request;
+  requireContinuation(
+    action.target_config_digest === targetConfigDigest &&
+      action.source_scope_digest === currentSourceScope.digest &&
+      (action.kind !== 'historical_terminal_review' || action.original_request_pointer === originalRequestPointer) &&
+      (action.kind !== 'configured_frontier' || action.request.config_digest === priorConfigDigest) &&
+      action.workflow_id.length > 0,
+    invalidRequestBinding,
+  );
+}
+
 // Boundary: raw request value from callers (decoded receipts/snapshots); validated here.
 // (Mixed callers: typed re-validation in host-state.ts and raw receipt fields in repair.)
 export function validateDeliveredWorkContinuationRequest(value: unknown): DeliveredWorkContinuationRequest {
@@ -1209,128 +1295,44 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
   const captured = captureContinuationData(value);
   requireContinuation(hasExactKeys(captured, keys), 'continuation request fields are invalid');
 
-  const request = captured,
-    transitionCandidate = request.sourceTransition,
-    transitionStatus = isObjectRecord(transitionCandidate) ? transitionCandidate.status : undefined;
+  const request = captured;
+  requireContinuation(request.schema === 'DeliveredWorkContinuationRequest/v1', invalidRequestBinding);
 
-  const transition =
-    transitionStatus === 'closed_config_rebind_proven'
-      ? validateClosedConfigRebindProof(transitionCandidate)
-      : validateClosedConfigTransitionProof(transitionCandidate);
-
-  const action = validateDeliveredWorkContinuationAction(request.action);
-
-  const proofBinding = deliveredContinuationProofBinding(transition),
-    identityCandidate = request.identity,
-    identityRepositoryId = isObjectRecord(identityCandidate) ? identityCandidate.repository_id : undefined;
-
-  requireContinuation(
-    transition.status !== 'closed_config_rebind_proven' ||
-      (action.kind === 'configured_frontier' &&
-        transition.transition.repository_id === identityRepositoryId &&
-        transition.transition.prior_runtime_code_digest === request.priorRuntimeCodeDigest &&
-        transition.transition.target_runtime_code_digest === request.targetRuntimeCodeDigest &&
-        transition.transition.target_schema_digest === request.targetSchemaDigest),
-    'normal config proof is not bound to the configured frontier and exact runtime endpoints',
-  );
-
-  const identity = parseWorkIdentity(request.identity),
-    attempt = request.attempt,
-    nativeSessionHandle = request.nativeSessionHandle,
-    expectedWork = parseVersion(request.expectedWork),
-    expectedLedger = parseVersion(request.expectedLedger),
-    expectedJournal = parseVersion(request.expectedJournal),
-    expectedMaintenanceGeneration = request.expectedMaintenanceGeneration,
-    priorConfigDigest = parseDigest(request.priorConfigDigest),
-    targetConfigDigest = parseDigest(request.targetConfigDigest),
-    targetSchemaDigest = parseDigest(request.targetSchemaDigest),
-    targetProjectContextDigest = parseDigest(request.targetProjectContextDigest),
-    priorRuntimeCodeDigest = parseDigest(request.priorRuntimeCodeDigest),
-    targetRuntimeCodeDigest = parseDigest(request.targetRuntimeCodeDigest),
-    forwardOperationId = request.forwardOperationId,
-    parentManifestDigest = parseDigest(request.parentManifestDigest),
-    successorManifestDigest = parseDigest(request.successorManifestDigest),
-    currentSourceScope = parseContinuationScope(request.currentSourceScope),
-    authorizedSourceChanges = parseScopedSourceChanges(request.authorizedSourceChanges),
-    originalRequestPointer = request.originalRequestPointer;
-
-  requireContinuation(
-    request.schema === 'DeliveredWorkContinuationRequest/v1' &&
-      identity !== null &&
-      isNumberValue(attempt) &&
-      Number.isSafeInteger(attempt) &&
-      attempt > 0 &&
-      isStringValue(nativeSessionHandle) &&
-      nativeSessionHandle.length > 0 &&
-      nativeSessionHandle.length <= 256 &&
-      nativeSessionHandle.trim() === nativeSessionHandle &&
-      !/\p{Cc}/u.test(nativeSessionHandle) &&
-      expectedWork !== null &&
-      expectedLedger !== null &&
-      expectedJournal !== null &&
-      isNumberValue(expectedMaintenanceGeneration) &&
-      Number.isSafeInteger(expectedMaintenanceGeneration) &&
-      expectedMaintenanceGeneration >= 0 &&
-      priorConfigDigest !== null &&
-      targetConfigDigest !== null &&
-      targetSchemaDigest !== null &&
-      targetProjectContextDigest !== null &&
-      priorRuntimeCodeDigest !== null &&
-      targetRuntimeCodeDigest !== null &&
-      parentManifestDigest !== null &&
-      successorManifestDigest !== null &&
-      priorConfigDigest !== targetConfigDigest &&
-      priorRuntimeCodeDigest !== targetRuntimeCodeDigest &&
-      isStringValue(forwardOperationId) &&
-      forwardOperationId.length > 0 &&
-      forwardOperationId.length <= 512 &&
-      !/\p{Cc}/u.test(forwardOperationId) &&
-      currentSourceScope !== null &&
-      authorizedSourceChanges !== null &&
-      transition.operation_id.length > 0 &&
-      forwardOperationId === proofBinding.forward_operation_id &&
-      parentManifestDigest === proofBinding.parent_manifest_digest &&
-      successorManifestDigest === proofBinding.successor_manifest_digest &&
-      transition.transition.target_config_digest === targetConfigDigest &&
-      transition.baseline_config_digest === priorConfigDigest &&
-      action.target_config_digest === targetConfigDigest &&
-      action.source_scope_digest === currentSourceScope.digest &&
-      (action.kind !== 'historical_terminal_review' || action.original_request_pointer === originalRequestPointer) &&
-      (action.kind !== 'configured_frontier' || action.request.config_digest === priorConfigDigest) &&
-      canonicalJsonDigest(proofBinding.project_ids) === canonicalJsonDigest(identity.project_ids) &&
-      action.workflow_id.length > 0 &&
-      isStringValue(originalRequestPointer) &&
-      originalRequestPointer.length > 0 &&
-      originalRequestPointer.length <= 2048 &&
-      originalRequestPointer.trim() === originalRequestPointer &&
-      !/\p{Cc}/u.test(originalRequestPointer),
-    'continuation request identity, scope, transition or action binding is invalid',
-  );
-
-  return {
-    schema: 'DeliveredWorkContinuationRequest/v1',
-    identity,
-    attempt,
-    nativeSessionHandle,
-    expectedWork,
-    expectedLedger,
-    expectedJournal,
-    expectedMaintenanceGeneration,
-    priorConfigDigest,
-    targetConfigDigest,
-    targetSchemaDigest,
-    targetProjectContextDigest,
-    priorRuntimeCodeDigest,
-    targetRuntimeCodeDigest,
-    forwardOperationId,
-    parentManifestDigest,
-    successorManifestDigest,
-    currentSourceScope,
-    authorizedSourceChanges,
-    sourceTransition: transition,
-    action,
-    originalRequestPointer,
+  const parsed: DeliveredWorkContinuationRequest = {
+    schema: request.schema,
+    identity: requestField(parseWorkIdentity(request.identity)),
+    attempt: requestCounter(request.attempt, 1),
+    nativeSessionHandle: requestText(request.nativeSessionHandle, 256),
+    expectedWork: requestField(parseVersion(request.expectedWork)),
+    expectedLedger: requestField(parseVersion(request.expectedLedger)),
+    expectedJournal: requestField(parseVersion(request.expectedJournal)),
+    expectedMaintenanceGeneration: requestCounter(request.expectedMaintenanceGeneration, 0),
+    priorConfigDigest: requestField(parseDigest(request.priorConfigDigest)),
+    targetConfigDigest: requestField(parseDigest(request.targetConfigDigest)),
+    targetSchemaDigest: requestField(parseDigest(request.targetSchemaDigest)),
+    targetProjectContextDigest: requestField(parseDigest(request.targetProjectContextDigest)),
+    priorRuntimeCodeDigest: requestField(parseDigest(request.priorRuntimeCodeDigest)),
+    targetRuntimeCodeDigest: requestField(parseDigest(request.targetRuntimeCodeDigest)),
+    forwardOperationId: requestText(request.forwardOperationId, 512, false),
+    parentManifestDigest: requestField(parseDigest(request.parentManifestDigest)),
+    successorManifestDigest: requestField(parseDigest(request.successorManifestDigest)),
+    currentSourceScope: requestField(parseContinuationScope(request.currentSourceScope)),
+    authorizedSourceChanges: requestField(parseScopedSourceChanges(request.authorizedSourceChanges)),
+    originalRequestPointer: requestText(request.originalRequestPointer, 2048),
+    sourceTransition: requestTransition(request.sourceTransition),
+    action: validateDeliveredWorkContinuationAction(request.action),
   };
+
+  requireRebindEndpoints(parsed);
+  requireContinuation(
+    parsed.priorConfigDigest !== parsed.targetConfigDigest &&
+      parsed.priorRuntimeCodeDigest !== parsed.targetRuntimeCodeDigest,
+    invalidRequestBinding,
+  );
+  requireDeliveryBinding(parsed, deliveredContinuationProofBinding(parsed.sourceTransition));
+  requireActionBinding(parsed);
+
+  return parsed;
 }
 
 // Boundary: raw authorization value from callers (verifier snapshots); validated here.

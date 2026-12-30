@@ -1,5 +1,6 @@
-import { afterEach, test } from 'bun:test';
-import { cleanupContinuationFixtures } from './helpers/delivered-work-continuation-fixture.ts';
+import { afterEach, expect, test } from 'bun:test';
+import { validateDeliveredWorkContinuationRequest } from '../src/orchestration/delivered-work-continuation.ts';
+import { cleanupContinuationFixtures, requestFixture } from './helpers/delivered-work-continuation-fixture.ts';
 import { depth } from './helpers/continuation-case-checks.ts';
 import {
   releasedCustody,
@@ -57,6 +58,17 @@ import {
 test('canonical envelope depth keeps exact ordinary component node and byte budgets', depth);
 
 afterEach(() => cleanupContinuationFixtures());
+
+test('delivered continuation requires the maintenance generation from the closed delivery proof', () => {
+  const historical = requestFixture();
+  expect(validateDeliveredWorkContinuationRequest(historical)).toEqual(historical);
+  expect(() =>
+    validateDeliveredWorkContinuationRequest({
+      ...historical,
+      expectedMaintenanceGeneration: historical.expectedMaintenanceGeneration + 1,
+    }),
+  ).toThrow(/maintenance fence differs/);
+});
 
 test('continued ticket inherits the captured release contour despite an earlier matching ticket', () =>
   continueAfterEarlierRelease(/original owner lease or FIFO position/));

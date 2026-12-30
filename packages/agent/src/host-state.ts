@@ -19757,12 +19757,6 @@ export class HostStateStore {
       action = input.action,
       proofBinding = contract.deliveredContinuationProofBinding(input.sourceTransition);
 
-    requireState(
-      proofBinding.maintenance_generation === undefined ||
-        input.expectedMaintenanceGeneration === proofBinding.maintenance_generation,
-      'delivered continuation maintenance fence differs',
-    );
-
     const actionId = deliveredActionId(action),
       lookupExisting = (): DeliveredWorkContinuationReceipt | null => {
         const table = this.#database

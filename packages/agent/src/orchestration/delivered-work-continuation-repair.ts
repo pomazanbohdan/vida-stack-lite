@@ -182,11 +182,6 @@ function readFrontierContext(receipt: ConfiguredFrontierReceipt) {
     proofBinding = deliveredContinuationProofBinding(request.sourceTransition);
 
   required(action.kind === 'configured_frontier', 'repair-only frontier validator received a historical action');
-  required(
-    proofBinding.maintenance_generation === undefined ||
-      request.expectedMaintenanceGeneration === proofBinding.maintenance_generation,
-    'configured-frontier receipt maintenance generation differs from its closed transition fence',
-  );
 
   return { receipt, request, action, proofBinding };
 }
