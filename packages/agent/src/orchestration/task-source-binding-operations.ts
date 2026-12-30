@@ -18,7 +18,11 @@ import {
   type StateVersion,
   type WorkIdentity,
 } from '../host-state.js';
-import { readLocalSourceWriteAuthorization, type LocalSourceWriteAuthorization } from './local-source-authorization.js';
+import {
+  hasConflictingSourceContinuations,
+  readLocalSourceWriteAuthorization,
+  type LocalSourceWriteAuthorization,
+} from './local-source-authorization.js';
 import {
   configuredHostPreOpenValidator,
   openConfiguredMastraSessionLedger,
@@ -365,18 +369,15 @@ function currentSourceAuthority(
   identity: WorkIdentity,
   initialContinuation: InitialSourceContinuationLineageView | null,
   successorReceipt: HistoricalCorrectiveSuccessorReceipt | null,
-  configuredFrontier?: ReturnType<HostStateStore['readConfiguredFrontierRecoveryView']>,
+  configuredFrontier: ReturnType<HostStateStore['readConfiguredFrontierRecoveryView']>,
 ) {
   const config = currentSourceConfig(repositoryRoot, request, identity);
   requireSourceOwner(request, work, journal, config, identity);
-  const { reference, authorizationSourceRevision } = sourceApproval(work, journal, initialContinuation);
-  // A successor receipt coexisting with either an initial-lineage or a
-  // configured-frontier custody record is ambiguous and joins nothing —
-  // the same exclusivity the writer verifier and packet resolvers enforce.
   requireOperation(
-    !(successorReceipt && (initialContinuation || configuredFrontier)),
+    !hasConflictingSourceContinuations(initialContinuation, successorReceipt, configuredFrontier),
     'task source operation authorization continuation is ambiguous',
   );
+  const { reference, authorizationSourceRevision } = sourceApproval(work, journal, initialContinuation);
 
   const { authorization, sha256 } = readLocalSourceWriteAuthorization(repositoryRoot, reference.path);
 

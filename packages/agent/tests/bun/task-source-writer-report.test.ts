@@ -1,4 +1,5 @@
 import { captureMethod } from '../helpers/capture-method.js';
+import { invokeUntrusted } from '../helpers/untrusted-call.ts';
 import { checkFinalAssurance } from '../helpers/host-case-assurance.ts';
 import assert from 'node:assert/strict';
 import { expect, spyOn, test } from 'bun:test';
@@ -132,6 +133,19 @@ async function bindSplitRootForWriter(f: Fixture): Promise<string> {
   return sourceRoot;
 }
 
+async function denyConflictingContinuations(repositoryRoot: string, requestPath: string) {
+  using initial = spyOn(HostStateStore.prototype, 'readInitialSourceContinuationLineageView');
+  using configured = spyOn(HostStateStore.prototype, 'readConfiguredFrontierRecoveryView');
+  // Presence alone must deny the join before either receipt is interpreted.
+  invokeUntrusted(initial.mockReturnValue.bind(initial), [{}]);
+  invokeUntrusted(configured.mockReturnValue.bind(configured), [{}]);
+  await Promise.resolve(
+    expect(executeTaskSourceBindingOperation({ repositoryRoot, mode: 'prepare', requestPath })).rejects.toThrow(
+      'task source operation authorization continuation is ambiguous',
+    ),
+  );
+}
+
 async function reportBinding(
   root: string,
   request: TaskSourceBindingRequest,
@@ -149,6 +163,7 @@ async function reportBinding(
     ),
   );
   writeFileSync(path.join(root, requestPath), JSON.stringify(request));
+  await denyConflictingContinuations(root, requestPath);
   const prepared = await executeTaskSourceBindingOperation({ repositoryRoot: root, mode: 'prepare', requestPath });
   assert.equal(prepared.status, 'prepared');
   const issued = await executeTaskSourceBindingOperation({ repositoryRoot: root, mode: 'issue', requestPath });

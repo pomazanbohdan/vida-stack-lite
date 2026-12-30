@@ -158,27 +158,32 @@ function readBoundAuthorization(
   }
 }
 
+export function hasConflictingSourceContinuations(
+  initial: ReturnType<typeof readInitialSourceContinuationLineageView>,
+  successor: ReturnType<HostStateStore['readHistoricalCorrectiveSuccessor']>,
+  configured: ReturnType<HostStateStore['readConfiguredFrontierRecoveryView']>,
+): boolean {
+  return [initial, successor, configured].filter(Boolean).length > 1;
+}
+
 function readApprovalLineage(store: HostStateStore, request: ApprovalRequest) {
   const journal = store.readWorkSessionJournal(request.identity);
 
   const initialContinuation = journal
     ? readInitialSourceContinuationLineageView(store, request.identity, journal.attempt)
     : null;
-  // Historical corrective successor join: the retained A-bound scoped
-  // authorization may join the B request only through the Host-stored
-  // successor receipt. A successor coexisting with an initial or
-  // configured-frontier continuation is ambiguous and joins nothing.
 
   let successorReceipt: ReturnType<HostStateStore['readHistoricalCorrectiveSuccessor']>;
 
   try {
     successorReceipt = journal ? store.readHistoricalCorrectiveSuccessor(request.identity, journal.attempt) : null;
 
-    if (
-      successorReceipt &&
-      (initialContinuation || store.readConfiguredFrontierRecoveryView(request.identity, journal!.attempt))
-    )
-      return null;
+    const configured =
+      journal && (initialContinuation || successorReceipt)
+        ? store.readConfiguredFrontierRecoveryView(request.identity, journal.attempt)
+        : null;
+
+    if (hasConflictingSourceContinuations(initialContinuation, successorReceipt, configured)) return null;
   } catch {
     return null;
   }
