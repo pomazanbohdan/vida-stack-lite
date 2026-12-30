@@ -211,6 +211,7 @@ export const hostStateContour = {
     'src/config/repair-payload-boundary.ts',
     'src/config/task-source-payload-boundary.ts',
     'src/orchestration/host-state-error.ts',
+    'src/orchestration/host-workflow-attempt.ts',
     'src/orchestration/maintenance-fence.ts',
   ],
   tests: [
@@ -497,8 +498,9 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     {
       name: 'bun-cli-public-entrypoints',
       environment: 'bun',
-      sources: ['bin/repair-work-state.ts', 'bin/scope.ts', 'bin/vida-agent.ts'],
+      sources: ['bin/instruction-sections.ts', 'bin/repair-work-state.ts', 'bin/scope.ts', 'bin/vida-agent.ts'],
       tests: [
+        'tests/portable-instructions.test.ts',
         'tests/scope-help-parity.test.ts',
         'tests/scoped-source-snapshot.test.ts',
         'tests/run-entrypoint.test.ts',
@@ -657,6 +659,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'src/orchestration/admitted-development-packet.ts',
         'src/contracts/acceptance-manifest-schema.ts',
         'src/orchestration/admitted-implementation-result.ts',
+        'src/orchestration/observed-action-binding.ts',
         'src/orchestration/observed-validation.ts',
         'src/orchestration/observed-verdicts.ts',
         'src/orchestration/observed-evidence-references.ts',

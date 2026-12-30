@@ -183,6 +183,12 @@ test('contract and fuzz scenarios are selected by their source owners', () => {
   const inventory = maintainedSourceInventory(path.resolve(import.meta.dirname, '..'));
   const assigned = new Set(active.flatMap(mutationPartitionSources));
   expect([...assigned].sort()).toEqual([...inventory.mutationSources].sort());
+  const cli = active.find((row) => row.name === 'bun-cli-public-entrypoints');
+  expect(cli?.sources).toContain('bin/instruction-sections.ts');
+  expect(cli?.tests).toContain('tests/portable-instructions.test.ts');
+  const validation = active.find((row) => row.name === 'bun-observed-validation');
+  expect(validation?.sources).toContain('src/orchestration/observed-action-binding.ts');
+  expect(validation?.tests).toContain('tests/observed-testing.test.ts');
   const assurance = active.find((row) => row.name === 'bun-final-assurance');
   expect(assurance?.tests).toContain('tests/writer-capture-receipt.test.ts');
   const config = active.find((row) => row.name === 'main-config');
@@ -217,6 +223,7 @@ test('contract and fuzz scenarios are selected by their source owners', () => {
       'src/config/repair-payload-boundary.ts',
       'src/config/task-source-payload-boundary.ts',
       'src/orchestration/host-state-error.ts',
+      'src/orchestration/host-workflow-attempt.ts',
       'src/orchestration/maintenance-fence.ts',
     ],
     tests: [
