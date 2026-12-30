@@ -129,6 +129,29 @@ test('TaskSource uses a canonical FIFO reservation, then promotes the same ticke
   );
 });
 
+test('TaskSource rejects a foreign thread or config before calling the authority verifier', async () => {
+  await withFixture({}, async (fixture) => {
+    const before = fixture.store.readHostStateSnapshot(identity);
+    let calls = 0;
+
+    const verifyCurrent = (): never => {
+      calls++;
+      throw new Error('unexpected authority check');
+    };
+
+    for (const change of [{ thread_id: 'foreign-thread' }, { config_digest: '0'.repeat(64) }]) {
+      const request = { ...fixture.request, ...change };
+      expect(() => fixture.store.prepareTaskSourceBindingOperation({ identity, request, verifyCurrent })).toThrow(
+        'task source preparation has no matching active Host owner',
+      );
+    }
+
+    expect(calls).toBe(0);
+    expect(fixture.store.readHostStateSnapshot(identity)).toEqual(before);
+    expectNoBindingTables(fixture);
+  });
+});
+
 test('issue rechecks canonical owner expiry after async policy before writing action or exposing argv', async () => {
   const expiresAt = new Date(Date.now() + 500).toISOString();
   const policyEntered = Promise.withResolvers<void>();

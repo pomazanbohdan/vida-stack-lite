@@ -1444,6 +1444,20 @@ function expiredExecutionClaim(
   );
 }
 
+function soleExecutionClaim(ticket: CoordinationTicket, claims: readonly CoordinationClaim[], resource: string) {
+  const claim = claims[0];
+
+  return (
+    claims.length === 1 &&
+    claim !== undefined &&
+    sameCoordinationStrings(ticket.claim_ids, [claim.claim_id]) &&
+    claim.thread_id === ticket.thread_id &&
+    claim.generation === ticket.generation &&
+    claim.work_id === ticket.work_id &&
+    ownsOnlyExecutionResource(ticket, claim, resource)
+  );
+}
+
 function ownsOnlyExecutionResource(ticket: CoordinationTicket, claim: CoordinationClaim, resource: string) {
   return (
     sameCoordinationStrings(ticket.exclusive_resources, [resource]) &&
@@ -5893,16 +5907,76 @@ function assertActiveTaskSourceTicket(
   );
 }
 
-function taskSourceClaimMatches(claim: CoordinationClaim, ticket: CoordinationTicket, resources: readonly string[]) {
+function liveTaskSourceClaim(
+  claim: CoordinationClaim,
+  ticket: CoordinationTicket,
+  resources: readonly string[],
+  now: number,
+) {
   return (
     ticket.claim_ids.includes(claim.claim_id) &&
     claim.work_id === ticket.work_id &&
     claim.thread_id === ticket.thread_id &&
     claim.generation === ticket.generation &&
     sameCoordinationStrings(claim.resources, resources) &&
+    timestamp(claim.lease_expires_at) > now
+  );
+}
+
+function taskSourceClaimMatches(claim: CoordinationClaim, ticket: CoordinationTicket, resources: readonly string[]) {
+  return (
     ticket.expires_at !== null &&
     claim.lease_expires_at === ticket.expires_at &&
-    timestamp(claim.lease_expires_at) > Date.now()
+    liveTaskSourceClaim(claim, ticket, resources, Date.now())
+  );
+}
+
+function taskSourcePriorLease(
+  work: WorkState,
+  prior: CoordinationTicket,
+  ticket: CoordinationTicket,
+  revisionDelta: number,
+) {
+  if (ticket.status === 'queued') return revisionDelta === 1 ? work.lease : null;
+
+  if (revisionDelta < 1 || revisionDelta > 2) return null;
+
+  return { ticket_id: prior.ticket_id, thread_id: prior.thread_id, generation: prior.generation };
+}
+
+function matchesTaskSourceWorkOwner(
+  work: WorkState,
+  request: TaskSourceBindingRequest,
+  identity: WorkIdentity,
+): work is WorkState & { lease: NonNullable<WorkState['lease']> } {
+  return (
+    work.execution.status === 'active' &&
+    work.lease?.thread_id === request.thread_id &&
+    work.lease.ticket_id.length > 0 &&
+    work.binding.lifecycle_work_id === request.work_id &&
+    work.binding.repository_id === identity.repository_id &&
+    sameJson(work.binding.project_ids, identity.project_ids) &&
+    work.binding.integrations_digest === identity.integrations_digest &&
+    work.binding.config_digest === request.config_digest
+  );
+}
+
+function matchesTaskSourceTicket(
+  ticket: CoordinationTicket,
+  identity: WorkIdentity,
+  lease: NonNullable<WorkState['lease']>,
+  now: number,
+) {
+  return (
+    ticket.status === 'active' &&
+    ticket.work_id === identity.work_id &&
+    ticket.thread_id === lease.thread_id &&
+    ticket.generation === lease.generation &&
+    ticket.repository_id === identity.repository_id &&
+    ticket.integrations_digest === identity.integrations_digest &&
+    sameCoordinationStrings(ticket.project_ids, identity.project_ids) &&
+    ticket.expires_at !== null &&
+    timestamp(ticket.expires_at) > now
   );
 }
 
@@ -5918,12 +5992,7 @@ function taskSourceExpectedWorkMatches(
   if (work.revision === expected.revision && canonicalJsonDigest(work) === expected.digest) return true;
   const revisionDelta = work.revision - expected.revision;
 
-  if (ticket.status === 'queued' ? revisionDelta !== 1 : revisionDelta < 1 || revisionDelta > 2) return false;
-
-  const expectedLease =
-    ticket.status === 'queued'
-      ? work.lease
-      : { ticket_id: prior.ticket_id, thread_id: prior.thread_id, generation: prior.generation };
+  const expectedLease = taskSourcePriorLease(work, prior, ticket, revisionDelta);
 
   if (!expectedLease) return false;
   const subsets = [[], ...addedResources.map((resource) => [resource]), [...addedResources]];
@@ -12225,23 +12294,15 @@ export class HostStateStore {
     requireState(!!(work && ledger && work.lease), 'unprepared recovery owner missing');
     const context = checkContext(work);
 
-    const ticket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id),
-      claims = ledger.claims.filter((item) => item.ticket_id === ticket?.ticket_id && item.status === 'active'),
-      resources = ['execution:' + input.identity.work_id];
+    const { ticket, claims } = leaseTicketAndClaims(ledger, work.lease),
+      resource = 'execution:' + input.identity.work_id;
 
     requireState(
       ticket?.status === 'active' &&
         sameJson(ticketIdentity(ticket), input.identity, coordinationComponentJson) &&
         ticket.thread_id === input.operatorHandle &&
         ticket.generation === work.lease.generation &&
-        sameCoordinationStrings(ticket.exclusive_resources, resources) &&
-        sameCoordinationStrings(ticket.active_resources, resources) &&
-        ticket.blocked_resources.length === 0 &&
-        claims.length === 1 &&
-        sameCoordinationStrings(ticket.claim_ids, [claims[0]!.claim_id]) &&
-        claims[0]!.thread_id === input.operatorHandle &&
-        claims[0]!.generation === ticket.generation &&
-        sameCoordinationStrings(claims[0]!.resources, resources),
+        soleExecutionClaim(ticket, claims, resource),
       'unprepared recovery exact execution ownership differs',
     );
     requireState(
@@ -12250,8 +12311,7 @@ export class HostStateStore {
           item.ticket_id !== ticket.ticket_id &&
           ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(item.status) &&
           (item.work_id === input.identity.work_id ||
-            (item.sequence < ticket.sequence &&
-              item.exclusive_resources.some((resource) => resources.includes(resource)))),
+            (item.sequence < ticket.sequence && item.exclusive_resources.includes(resource))),
       ),
       'unprepared recovery pending ownership or FIFO conflict',
     );
@@ -16089,21 +16149,13 @@ export class HostStateStore {
         ledger &&
         host.workVersion &&
         host.ledgerVersion &&
-        work.execution.status === 'active' &&
-        work.lease &&
-        work.lease.thread_id === request.thread_id &&
-        work.lease.ticket_id.length > 0 &&
-        journal.attempt === request.attempt &&
-        work.binding.lifecycle_work_id === request.work_id &&
-        work.binding.repository_id === identity.repository_id &&
-        sameJson(work.binding.project_ids, identity.project_ids) &&
-        work.binding.config_digest === request.config_digest
+        matchesTaskSourceWorkOwner(work, request, identity) &&
+        journal.attempt === request.attempt
       ),
       'task source preparation has no matching active Host owner',
     );
 
-    const ticket = ledger.tickets.find((entry) => entry.ticket_id === work.lease!.ticket_id),
-      claims = ledger.claims.filter((entry) => entry.ticket_id === work.lease!.ticket_id && entry.status === 'active'),
+    const { ticket, claims } = leaseTicketAndClaims(ledger, work.lease),
       journalScope = validateTaskSourceJournalScope(journal.state.source_scope),
       now = Date.now();
 
@@ -16112,22 +16164,9 @@ export class HostStateStore {
     requireState(
       !!(
         ticket &&
-        ticket.status === 'active' &&
-        ticket.work_id === identity.work_id &&
-        ticket.thread_id === request.thread_id &&
-        ticket.generation === work.lease.generation &&
-        ticket.repository_id === identity.repository_id &&
-        sameCoordinationStrings(ticket.project_ids, identity.project_ids) &&
-        ticket.expires_at !== null &&
-        timestamp(ticket.expires_at) > now &&
+        matchesTaskSourceTicket(ticket, identity, work.lease, now) &&
         claims.length === 1 &&
-        ticket.claim_ids.includes(claims[0]!.claim_id) &&
-        claims[0]!.work_id === identity.work_id &&
-        claims[0]!.thread_id === request.thread_id &&
-        claims[0]!.generation === work.lease.generation &&
-        timestamp(claims[0]!.lease_expires_at) > now &&
-        sameCoordinationStrings(claims[0]!.resources, ticket.active_resources) &&
-        journalScope.digest.length === 64
+        liveTaskSourceClaim(claims[0]!, ticket, ticket.active_resources, now)
       ),
       'task source owner ticket, claim, lease expiry or journal scope is stale',
     );
@@ -16269,8 +16308,6 @@ export class HostStateStore {
 
       if (!(work && ledger)) throw new HostStateError('task source preparation Host work or ledger is missing');
       this.#assertLiveTaskSourceOwner(before, request, identity, journal);
-      const journalScope = validateTaskSourceJournalScope(journal.state.source_scope);
-      requireState(journalScope.digest.length === 64, 'task source preparation current journal scope is invalid');
 
       const checked = input.verifyCurrent({
         work,
