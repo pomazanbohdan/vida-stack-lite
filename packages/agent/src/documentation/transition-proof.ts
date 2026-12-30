@@ -134,17 +134,11 @@ type LeafProof = {
   changes: FileChange[];
 };
 
-/** New leaf changes require their actual applied dependency, never an ancestor fallback. */
-export function verifySelectedForwardPolicyProof(input: LeafProof): string {
-  const operation = parseDocumentationPolicyTransitionEnvelope(input.operationBytes);
-  const { plan, closeout: reference } = operation;
-  const admission = plan.source_admission;
-  const baseline = parseForwardClearCheckpoint(input.baselineBytes);
-  const closeout = parseForwardClearCheckpoint(input.closeoutBytes);
-  requireProof(
-    operation.phase === 'applied' && operation.maintenance_released === true && admission && reference,
-    'selected policy leaf has no applied transition closure',
-  );
+type TransitionPlan = DocumentationPolicyTransitionEnvelope['plan'];
+
+type ClearCheckpoint = ReturnType<typeof parseForwardClearCheckpoint>;
+
+function requireLeafAdmission(input: LeafProof, plan: TransitionPlan, admission: RecordValue) {
   requireProof(
     admission.operation_id === input.operationId &&
       admission.parent_selector_sha256 === input.parentSelectorDigest &&
@@ -156,6 +150,9 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
       plan.operation_id === input.operationId,
     'selected policy source admission differs from committed forward',
   );
+}
+
+function leafPolicyPreimages(input: LeafProof, plan: TransitionPlan, admission: RecordValue) {
   const policyPath = String(plan.policy_path);
   const change = input.changes.find((entry) => entry.path === policyPath);
 
@@ -171,6 +168,11 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
       admission.target_sha256 === change.new_sha256,
     'policy preimages differ from committed manifests',
   );
+
+  return { policyPath, change, beforeBytes, afterBytes };
+}
+
+function acceptedMapAdditions(input: LeafProof, plan: TransitionPlan, baseline: ClearCheckpoint) {
   const scope: unknown = JSON.parse(Buffer.from(input.scopeBytes).toString('utf8'));
   requireProof(
     validScope(scope) &&
@@ -183,64 +185,106 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
 
   const addedMaps = plan.added_maps;
   const addedPaths = addedMaps.map((entry) => entry.path).sort(compareStrings);
-  const oldDocuments = baseline.documents;
+  const oldDocuments = new Set(baseline.documents.map((entry) => entry.path));
   requireProof(
     digest(addedPaths) ===
-      digest(
-        scope.documentation_paths
-          .filter((file) => !oldDocuments.some((entry) => entry.path === file))
-          .sort(compareStrings),
-      ),
+      digest(scope.documentation_paths.filter((file) => !oldDocuments.has(file)).sort(compareStrings)),
     'policy addition differs from accepted documentation target',
   );
 
-  for (const entry of addedMaps) {
+  return addedPaths;
+}
+
+function requireMapPreimages(input: LeafProof, plan: TransitionPlan, closeout: ClearCheckpoint) {
+  const documents = new Map(closeout.documents.map((entry) => [entry.path, entry]));
+
+  for (const entry of plan.added_maps) {
+    const successor = input.successorFiles.find((file) => file.path === entry.path);
     const prior = input.priorFiles.find((file) => file.path === entry.path);
     requireProof(
       sha(entry.bytes) === entry.sha256 &&
         Buffer.byteLength(entry.bytes) === entry.size &&
         prior?.sha256 === entry.sha256 &&
         prior?.size === entry.size &&
-        input.successorFiles.some((file) => file.path === entry.path),
+        successor,
       'added map preimage differs from committed manifests',
     );
+    const document = documents.get(entry.path);
+    requireProof(
+      document && document.sha256 === successor.sha256 && document.size === successor.size,
+      'added map successor differs from CLEAR closeout',
+    );
   }
+}
 
+function registeredLeafPolicy(
+  beforeBytes: string,
+  afterBytes: string,
+  policyPath: string,
+  addedPaths: readonly string[],
+) {
   const before: unknown = JSON.parse(beforeBytes);
   const after: unknown = JSON.parse(afterBytes);
+  requireProof(validPolicy(before) && validPolicy(after), 'selected policy must add only accepted map registration');
+  const previous = new Set(before.map_paths);
   requireProof(
-    validPolicy(before) &&
-      validPolicy(after) &&
-      before.source_path === policyPath &&
+    before.source_path === policyPath &&
       after.source_path === policyPath &&
       new Set(after.map_paths).size === after.map_paths.length &&
-      digest(after.map_paths.filter((file) => before.map_paths.includes(file))) === digest(before.map_paths) &&
-      digest(after.map_paths.filter((file) => !before.map_paths.includes(file)).sort(compareStrings)) ===
-        digest(addedPaths) &&
+      digest(after.map_paths.filter((file) => previous.has(file))) === digest(before.map_paths) &&
+      digest(after.map_paths.filter((file) => !previous.has(file)).sort(compareStrings)) === digest(addedPaths) &&
       digest({ ...after, map_paths: before.map_paths }) === digest(before),
     'selected policy must add only accepted map registration',
   );
+
+  return after;
+}
+
+function matchesLeafCheckpoint(
+  checkpoint: ClearCheckpoint,
+  plan: TransitionPlan,
+  change: FileChange,
+  phase: 'baseline' | 'closeout',
+) {
+  return (
+    checkpoint.phase === phase &&
+    checkpoint.work_id === plan.work_id &&
+    checkpoint.source_revision === plan.source_revision &&
+    checkpoint.policy_path === change.path &&
+    checkpoint.policy_digest === (phase === 'baseline' ? change.old_sha256 : change.new_sha256) &&
+    (['repository_id', 'project_id', 'project_context_digest', 'config_digest', 'scope_digest'] as const).every(
+      (field) => checkpoint[field] === plan[field],
+    )
+  );
+}
+
+function requireLeafCheckpoints(
+  input: LeafProof,
+  plan: TransitionPlan,
+  baseline: ClearCheckpoint,
+  closeout: ClearCheckpoint,
+  reference: NonNullable<DocumentationPolicyTransitionEnvelope['closeout']>,
+  change: FileChange,
+) {
   requireProof(
-    baseline.phase === 'baseline' &&
-      closeout.phase === 'closeout' &&
-      baseline.work_id === plan.work_id &&
-      closeout.work_id === plan.work_id &&
-      baseline.source_revision === plan.source_revision &&
-      closeout.source_revision === plan.source_revision &&
-      baseline.policy_path === policyPath &&
-      closeout.policy_path === policyPath &&
-      baseline.policy_digest === change.old_sha256 &&
-      closeout.policy_digest === change.new_sha256 &&
+    matchesLeafCheckpoint(baseline, plan, change, 'baseline') &&
+      matchesLeafCheckpoint(closeout, plan, change, 'closeout') &&
       baseline.digest === plan.baseline_digest &&
       sha(input.baselineBytes) === plan.baseline_file_digest &&
       closeout.baseline_digest === baseline.digest &&
-      sha(input.closeoutBytes) === reference.sha256 &&
       closeout.digest === reference.checkpoint_digest &&
-      (['repository_id', 'project_id', 'project_context_digest', 'config_digest', 'scope_digest'] as const).every(
-        (field) => baseline[field] === closeout[field] && baseline[field] === plan[field],
-      ),
+      sha(input.closeoutBytes) === reference.sha256,
     'actual leaf CLEAR binding differs',
   );
+}
+
+function requireLeafEvents(
+  input: LeafProof,
+  operation: DocumentationPolicyTransitionEnvelope,
+  policyPath: string,
+  after: PolicyProjection,
+) {
+  const { plan } = operation;
   const events = operation.events;
   const policyEvent = events.find((entry) => entry.path === policyPath);
   requireProof(policyEvent, 'actual policy event missing');
@@ -269,6 +313,26 @@ export function verifySelectedForwardPolicyProof(input: LeafProof): string {
         .startsWith(String(plan.changelog_preimage) + events.map((entry) => entry.bytes).join('')),
     'actual leaf event publication differs',
   );
+}
+
+/** New leaf changes require their actual applied dependency, never an ancestor fallback. */
+export function verifySelectedForwardPolicyProof(input: LeafProof): string {
+  const operation = parseDocumentationPolicyTransitionEnvelope(input.operationBytes);
+  const { plan, closeout: reference } = operation;
+  const admission = plan.source_admission;
+  const baseline = parseForwardClearCheckpoint(input.baselineBytes);
+  const closeout = parseForwardClearCheckpoint(input.closeoutBytes);
+  requireProof(
+    operation.phase === 'applied' && operation.maintenance_released === true && admission && reference,
+    'selected policy leaf has no applied transition closure',
+  );
+  requireLeafAdmission(input, plan, admission);
+  const { policyPath, change, beforeBytes, afterBytes } = leafPolicyPreimages(input, plan, admission);
+  const addedPaths = acceptedMapAdditions(input, plan, baseline);
+  requireMapPreimages(input, plan, closeout);
+  const after = registeredLeafPolicy(beforeBytes, afterBytes, policyPath, addedPaths);
+  requireLeafCheckpoints(input, plan, baseline, closeout, reference, change);
+  requireLeafEvents(input, operation, policyPath, after);
 
   return policyPath;
 }
@@ -282,15 +346,7 @@ type ParentProof = {
   changes: FileChange[];
 };
 
-/** Observes an already committed parent. It grants no new policy-effect authority. */
-export function verifyCommittedParentPolicyProof(input: ParentProof): string {
-  const baseline = parseForwardClearCheckpoint(input.baselineBytes);
-  const closeout = parseForwardClearCheckpoint(input.closeoutBytes);
-  const policyEvent = parseForwardDocumentationEvent(input.policyEventBytes);
-  const documentEvent = parseForwardDocumentationEvent(input.documentEventBytes);
-  const policyPath = String(baseline.policy_path);
-  const policyChange = input.changes.find((entry) => entry.path === policyPath);
-  const documentChange = input.changes.find((entry) => entry.path === documentEvent.path_after);
+function requireParentCheckpoints(input: ParentProof, baseline: ClearCheckpoint, closeout: ClearCheckpoint) {
   requireProof(
     baseline.phase === 'baseline' &&
       closeout.phase === 'closeout' &&
@@ -311,36 +367,22 @@ export function verifyCommittedParentPolicyProof(input: ParentProof): string {
       ).every((field) => baseline[field] === closeout[field]),
     'committed parent CLEAR pair differs',
   );
-  requireProof(
-    policyChange &&
-      documentChange &&
-      policyPath !== documentChange.path &&
-      baseline.policy_digest === policyChange.new_sha256 &&
-      closeout.policy_digest === policyChange.new_sha256,
-    'committed parent policy/CLEAR identity differs',
-  );
+}
 
-  for (const [event, change] of [
-    [policyEvent, policyChange],
-    [documentEvent, documentChange],
-  ] as const) {
-    requireProof(
-      change &&
-        event.work_id === baseline.work_id &&
-        event.source_revision === baseline.source_revision &&
-        event.operation === 'finalize' &&
-        event.path_before === change.path &&
-        event.path_after === change.path &&
-        event.before_sha256 === change.old_sha256 &&
-        event.after_sha256 === change.new_sha256,
-      'committed parent event differs from work/source/manifests',
-    );
-  }
-
+function requireParentEvent(event: RecordValue, change: FileChange, baseline: ClearCheckpoint) {
   requireProof(
-    policyEvent.actor === documentEvent.actor && policyEvent.pointer === documentEvent.pointer,
-    'committed parent event attribution differs',
+    event.work_id === baseline.work_id &&
+      event.source_revision === baseline.source_revision &&
+      event.operation === 'finalize' &&
+      event.path_before === change.path &&
+      event.path_after === change.path &&
+      event.before_sha256 === change.old_sha256 &&
+      event.after_sha256 === change.new_sha256,
+    'committed parent event differs from work/source/manifests',
   );
+}
+
+function requireParentDocument(baseline: ClearCheckpoint, closeout: ClearCheckpoint, documentChange: FileChange) {
   const before = baseline.documents.find((entry) => entry.path === documentChange.path);
   const after = closeout.documents.find((entry) => entry.path === documentChange.path);
   requireProof(
@@ -350,6 +392,33 @@ export function verifyCommittedParentPolicyProof(input: ParentProof): string {
       after?.size === documentChange.new_size,
     'committed parent document CLEAR bytes differ',
   );
+}
+
+/** Observes an already committed parent. It grants no new policy-effect authority. */
+export function verifyCommittedParentPolicyProof(input: ParentProof): string {
+  const baseline = parseForwardClearCheckpoint(input.baselineBytes);
+  const closeout = parseForwardClearCheckpoint(input.closeoutBytes);
+  const policyEvent = parseForwardDocumentationEvent(input.policyEventBytes);
+  const documentEvent = parseForwardDocumentationEvent(input.documentEventBytes);
+  const policyPath = String(baseline.policy_path);
+  const policyChange = input.changes.find((entry) => entry.path === policyPath);
+  const documentChange = input.changes.find((entry) => entry.path === documentEvent.path_after);
+  requireParentCheckpoints(input, baseline, closeout);
+  requireProof(
+    policyChange &&
+      documentChange &&
+      policyPath !== documentChange.path &&
+      baseline.policy_digest === policyChange.new_sha256 &&
+      closeout.policy_digest === policyChange.new_sha256,
+    'committed parent policy/CLEAR identity differs',
+  );
+  requireParentEvent(policyEvent, policyChange, baseline);
+  requireParentEvent(documentEvent, documentChange, baseline);
+  requireProof(
+    policyEvent.actor === documentEvent.actor && policyEvent.pointer === documentEvent.pointer,
+    'committed parent event attribution differs',
+  );
+  requireParentDocument(baseline, closeout, documentChange);
   // The historical baseline already saw the target policy. No additive-policy
   // comparison or pre-edit policy-body claim follows from its digest alone.
 

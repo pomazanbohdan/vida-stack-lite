@@ -9,7 +9,11 @@ import { prepareAuditedPolicyTransition } from './helpers/documentation-policy-c
 import { runReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
 import { executeDocumentationClearFromWork } from '../src/documentation/clear.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
-import { verifySelectedForwardPolicyProof } from '../src/documentation/transition-proof.ts';
+import {
+  parseDocumentationPolicyTransitionEnvelope,
+  verifySelectedForwardPolicyProof,
+} from '../src/documentation/transition-proof.ts';
+import { sha256Hex } from '../src/contracts/check-primitives.ts';
 import { expectAsyncReturned, expectRejection } from './helpers/expect-rejection.ts';
 import {
   documentationPolicyTransitionPath,
@@ -195,6 +199,52 @@ test('public policy transition denies forward overlay inspection without sealed 
   expect(existsSync(path.join(f.root, documentationPolicyTransitionPath(f.work)))).toBe(false);
 });
 
+function checkForwardLeaf(input: Parameters<typeof verifySelectedForwardPolicyProof>[0]) {
+  const { operation_digest: _digest, ...body } = parseDocumentationPolicyTransitionEnvelope(input.operationBytes);
+  const { old_policy_bytes: before, target_policy_bytes: after, added_maps: maps } = body.plan;
+
+  if (!isStringValue(before) || !isStringValue(after) || maps.length !== 1)
+    throw new Error('expected one map registration');
+
+  const change = {
+    path: String(body.plan.policy_path),
+    old_sha256: sha256Hex(before),
+    new_sha256: sha256Hex(after),
+    old_size: Buffer.byteLength(before),
+    new_size: Buffer.byteLength(after),
+  };
+
+  const source_admission = {
+    operation_id: input.operationId,
+    payload_root: 'fixture-parent',
+    parent_selector_sha256: input.parentSelectorDigest,
+    parent_manifest_sha256: input.parentManifestDigest,
+    successor_manifest_sha256: input.successorManifestDigest,
+    intent_sha256: input.intentDigest,
+    authorization_sha256: input.authorizationDigest,
+    target_path: change.path,
+    target_sha256: change.new_sha256,
+  };
+
+  const admitted = { ...body.plan, source_admission };
+  const plan = { ...admitted, fence_binding: documentationPolicyTransitionFence(admitted) };
+  const applied = { ...body, plan, plan_digest: canonicalJsonDigest(plan) };
+  const operationBytes = Buffer.from(JSON.stringify({ ...applied, operation_digest: canonicalJsonDigest(applied) }));
+  const map = maps[0]!;
+  const proof = { ...input, operationBytes, priorFiles: maps, successorFiles: maps, changes: [change] };
+  expect(verifySelectedForwardPolicyProof(proof)).toBe(change.path);
+  expect(() => verifySelectedForwardPolicyProof({ ...proof, successorFiles: [] })).toThrow('added map preimage');
+
+  for (const successor of [
+    { ...map, size: map.size + 1 },
+    { ...map, sha256: sha256Hex('changed') },
+  ]) {
+    expect(() => verifySelectedForwardPolicyProof({ ...proof, successorFiles: [successor] })).toThrow(
+      'added map successor',
+    );
+  }
+}
+
 test('public policy transition preserves genuine baseline and completes one audited cycle', async () => {
   const { f, baseline, input, args } = await prepareAuditedPolicyTransition();
   expect((await executeDocumentationClearFromWork(input, 'verify')).status).toBe('verified');
@@ -215,24 +265,27 @@ test('public policy transition preserves genuine baseline and completes one audi
     throw new Error('fixture plan digests required');
   const parentManifestDigest = plan.bundle_digest;
 
-  expect(() =>
-    verifySelectedForwardPolicyProof({
-      operationBytes,
-      baselineBytes,
-      closeoutBytes,
-      changelogBytes: readFileSync(path.join(f.root, f.oldPolicy.changelog_path)),
-      scopeBytes,
-      priorFiles: [],
-      successorFiles: [],
-      operationId: String(plan.operation_id),
-      parentSelectorDigest: String(plan.selector_digest),
-      parentManifestDigest,
-      successorManifestDigest: canonicalJsonDigest(plan.target_policy_bytes),
-      intentDigest: canonicalJsonDigest(plan),
-      authorizationDigest: canonicalJsonDigest(scopeBytes.toString('utf8')),
-      changes: [],
-    }),
-  ).toThrow('selected policy leaf has no applied transition closure');
+  const proof = {
+    operationBytes,
+    baselineBytes,
+    closeoutBytes,
+    changelogBytes: readFileSync(path.join(f.root, f.oldPolicy.changelog_path)),
+    scopeBytes,
+    priorFiles: [],
+    successorFiles: [],
+    operationId: String(plan.operation_id),
+    parentSelectorDigest: String(plan.selector_digest),
+    parentManifestDigest,
+    successorManifestDigest: canonicalJsonDigest(plan.target_policy_bytes),
+    intentDigest: canonicalJsonDigest(plan),
+    authorizationDigest: canonicalJsonDigest(scopeBytes.toString('utf8')),
+    changes: [],
+  };
+
+  expect(() => verifySelectedForwardPolicyProof(proof)).toThrow(
+    'selected policy leaf has no applied transition closure',
+  );
+  checkForwardLeaf(proof);
   await expectRejection(runReconcileArtifacts(args('restore')), 'rollback');
 }, 30000);
 
