@@ -1466,14 +1466,6 @@
       "count": 2
     }
   },
-  "tests/source-preflight-producer.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/staged-runtime-witness.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1

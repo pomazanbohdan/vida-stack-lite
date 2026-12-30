@@ -1040,6 +1040,64 @@ function historicalTerminalSynthesisCaptureRequest(
   return { bodyBytes, bodyBase64, request, requestDigest: canonicalJsonDigest(request) };
 }
 
+function matchesSourceOperation(request: WorkflowAttemptApprovalRequest) {
+  const { schema, operation_hash, ...operation } = request;
+
+  return (
+    schema === 'WorkflowAttemptApprovalRequest/v1' &&
+    request.action === 'source.write' &&
+    isStringValue(request.store_id) &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(request.store_id) &&
+    isObjectRecord(request.identity) &&
+    Array.isArray(request.identity.project_ids) &&
+    canonicalJsonDigest(operation) === operation_hash
+  );
+}
+
+function validSourceAssignment(request: WorkflowAttemptApprovalRequest) {
+  return (
+    isStringValue(request.workflow_id) &&
+    request.workflow_id.length > 0 &&
+    isStringValue(request.stage_id) &&
+    request.stage_id.length > 0 &&
+    isStringValue(request.assignment_id) &&
+    hashPattern.test(request.assignment_id) &&
+    Number.isSafeInteger(request.assignment_index) &&
+    request.assignment_index >= 0
+  );
+}
+
+function validSourcePrincipal(principal: string) {
+  return (
+    isStringValue(principal) && principal.trim().length > 0 && principal.length <= 256 && !/\p{Cc}/u.test(principal)
+  );
+}
+
+function matchesSourceApprover(
+  request: WorkflowAttemptApprovalRequest,
+  receipt: EdictumWorkflowApprovalReceipt,
+  principal: string,
+) {
+  return (
+    receipt.schema === 'EdictumWorkflowApproval/v1' &&
+    receipt.stage_id === request.stage_id &&
+    receipt.approver === principal &&
+    receipt.operation_hash === request.operation_hash &&
+    receipt.tenant === request.identity.repository_id &&
+    request.identity.project_ids.includes(receipt.project)
+  );
+}
+
+function validSourceApprovalEvidence(receipt: EdictumWorkflowApprovalReceipt) {
+  const { evidence_digest, ...evidence } = receipt;
+
+  return (
+    timestamp(receipt.approved_at) <= Date.now() &&
+    timestamp(receipt.expires_at) > Date.now() &&
+    evidence_digest === computeEdictumWorkflowApprovalEvidenceDigest(evidence)
+  );
+}
+
 /** Keep local human permission distinct from the configured Edictum policy evaluation. */
 export function canonicalHostSourceWriteApproval(
   requestCandidate: WorkflowAttemptApprovalRequest,
@@ -1078,59 +1136,19 @@ export function canonicalHostSourceWriteApproval(
     ];
 
   requireState(
-    Object.keys(request).length === requestKeys.length &&
-      requestKeys.every((key) => Object.hasOwn(request, key)) &&
-      request.schema === 'WorkflowAttemptApprovalRequest/v1' &&
-      request.action === 'source.write' &&
-      isStringValue(request.store_id) &&
-      /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(request.store_id) &&
-      request.identity !== null &&
-      isObjectValue(request.identity) &&
-      isStringValue(request.config_digest) &&
-      hashPattern.test(request.config_digest) &&
-      isStringValue(request.workflow_id) &&
-      request.workflow_id.length > 0 &&
-      isStringValue(request.stage_id) &&
-      request.stage_id.length > 0 &&
-      isStringValue(request.assignment_id) &&
-      hashPattern.test(request.assignment_id) &&
-      Number.isSafeInteger(request.assignment_index) &&
-      request.assignment_index >= 0 &&
-      isStringValue(request.request_digest) &&
-      hashPattern.test(request.request_digest) &&
-      isStringValue(request.attempt_id) &&
-      hashPattern.test(request.attempt_id) &&
-      isStringValue(request.operation_hash) &&
-      hashPattern.test(request.operation_hash) &&
-      isStringValue(principal) &&
-      principal.trim().length > 0 &&
-      principal.length <= 256 &&
-      !/\p{Cc}/u.test(principal),
+    exactJsonKeys(request, requestKeys) &&
+      matchesSourceOperation(request) &&
+      validSourceAssignment(request) &&
+      [request.config_digest, request.request_digest, request.attempt_id].every(
+        (value) => isStringValue(value) && hashPattern.test(value),
+      ) &&
+      validSourcePrincipal(principal),
     'canonical Host source-write request or principal invalid',
   );
   requireState(
-    Object.keys(receipt).length === receiptKeys.length &&
-      receiptKeys.every((key) => Object.hasOwn(receipt, key)) &&
-      receipt.schema === 'EdictumWorkflowApproval/v1' &&
-      receipt.stage_id === request.stage_id &&
-      receipt.approver === principal &&
-      receipt.operation_hash === request.operation_hash &&
-      receipt.tenant === request.identity.repository_id &&
-      request.identity.project_ids.includes(receipt.project) &&
-      timestamp(receipt.approved_at) <= Date.now() &&
-      timestamp(receipt.expires_at) > Date.now() &&
-      receipt.evidence_digest ===
-        computeEdictumWorkflowApprovalEvidenceDigest({
-          schema: receipt.schema,
-          stage_id: receipt.stage_id,
-          approval_id: receipt.approval_id,
-          approver: receipt.approver,
-          operation_hash: receipt.operation_hash,
-          tenant: receipt.tenant,
-          project: receipt.project,
-          approved_at: receipt.approved_at,
-          expires_at: receipt.expires_at,
-        }),
+    exactJsonKeys(receipt, receiptKeys) &&
+      matchesSourceApprover(request, receipt, principal) &&
+      validSourceApprovalEvidence(receipt),
     'canonical Host source-write receipt differs from its pending request',
   );
 

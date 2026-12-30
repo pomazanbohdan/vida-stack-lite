@@ -108,6 +108,15 @@ test('source writer queues once for a case-folded file conflict and replays with
     ).toHaveLength(1);
     expect(contender.acquire).toThrow(denial);
     expect(contender.read()).toEqual(queued);
+    const next = writer('next', 'AGENT.sidecar.md');
+    expect(next.acquire).toThrow(denial);
+    const waiting = next.read();
+    assertCompleteHostSnapshot(waiting);
+    const positions = waiting.ledger.tickets.filter((ticket) => ticket.status === 'queued');
+    expect(positions.map((ticket) => ticket.work_id)).toEqual(['contender', 'next']);
+    expect(positions[1]!.sequence).toBeGreaterThan(positions[0]!.sequence);
+    expect(contender.acquire).toThrow(denial);
+    expect(next.read()).toEqual(waiting);
   } finally {
     f.close();
   }

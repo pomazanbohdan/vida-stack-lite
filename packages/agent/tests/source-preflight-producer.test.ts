@@ -31,12 +31,6 @@ import {
   type SourceWritePreflightApprovalInput,
 } from '../src/orchestration/source-preflight-operations.ts';
 
-type UnknownCallable = (this: unknown, ...args: unknown[]) => Promise<void>;
-
-function isUnknownCallable(value: unknown): value is UnknownCallable {
-  return typeof value === 'function';
-}
-
 function fixture(role = 'developer-orchestrator') {
   const { repositoryRoot, config, context: projectContext } = configuredTestContext();
   const projectId = projectContext.project_ids[0];
@@ -457,18 +451,19 @@ function fixture(role = 'developer-orchestrator') {
     expect(currentWork.execution.assignment_attempts).toEqual([]);
   };
 
-  return { input, checkEffects };
-}
-
-async function withoutPermission(input: SourceWritePreflightApprovalInput): Promise<void> {
-  const produce: unknown = produceSourceWritePreflightApproval;
-
-  if (!isUnknownCallable(produce)) throw new Error('produceSourceWritePreflightApproval is unavailable');
-  await produce.call(undefined, { ...input, hostApproval: null });
+  return { input, checkEffects, hostApproval };
 }
 
 test('configured Source producer passes the pending Edictum gate without reserving a Host attempt', async () => {
-  const { input, checkEffects } = fixture();
+  const { input, checkEffects, hostApproval } = fixture();
+  const { request, principal, receipt } = hostApproval;
+  expect(() =>
+    canonicalHostSourceWriteApproval(
+      { ...request, assignment_index: request.assignment_index + 1 },
+      principal,
+      receipt,
+    ),
+  ).toThrow('canonical Host source-write request or principal invalid');
   await produceSourceWritePreflightApproval(input);
   checkEffects(2);
 });
@@ -481,7 +476,8 @@ test('configured Cedar denial stops the Source producer before any Host attempt 
 
 test('missing Host-local permission blocks even when configured Cedar and Edictum policy pass', async () => {
   const { input, checkEffects } = fixture();
-  await assert.rejects(withoutPermission(input), /Host-local permission receipt is missing/);
+  assert.equal(Reflect.set(input, 'hostApproval', null), true);
+  await assert.rejects(produceSourceWritePreflightApproval(input), /Host-local permission receipt is missing/);
   checkEffects(2);
 });
 

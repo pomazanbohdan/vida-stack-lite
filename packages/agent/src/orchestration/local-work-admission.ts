@@ -1048,8 +1048,7 @@ function writerQueuePosition(
   return { queued, ticketId, sequence, conflicts };
 }
 
-/** Queue or acquire exact ownership immediately before the configured source writer is issued. */
-export function acquireLocalSourceWriterLease(input: WriterAdmission): HostStateSnapshot {
+function writerSnapshot(input: WriterAdmission) {
   const before = input.store.readHostStateSnapshot(input.identity);
   const work = before.work;
   const ledger = before.ledger;
@@ -1069,6 +1068,13 @@ export function acquireLocalSourceWriterLease(input: WriterAdmission): HostState
       work.lease.thread_id === input.nativeSessionHandle,
     'source writer configuration or owner changed',
   );
+
+  return { before, work, ledger, lease: work.lease };
+}
+
+type WriterSnapshot = ReturnType<typeof writerSnapshot>;
+
+function writerSources(input: WriterAdmission, { before, work }: WriterSnapshot) {
   const sourceAttempt = input.expectedSessionJournal?.attempt;
 
   const sourceRootInput: Parameters<typeof resolveCurrentTaskSourceFileRoot>[0] = {
@@ -1083,6 +1089,10 @@ export function acquireLocalSourceWriterLease(input: WriterAdmission): HostState
     sourceAccess = requireSafeRepositoryAccess(sourceRoot),
     source = snapshotDeclaredSources(sourceAccess, work.lifecycle.scope.allowed_paths);
 
+  return { sourceAccess, source };
+}
+
+function writerAuthority(input: WriterAdmission, work: WriterSnapshot['work'], sourceDigest: string) {
   const correctiveJournal =
     work.lifecycle.assurance.correction_count > 0 ? input.store.readWorkSessionJournal(input.identity) : null;
 
@@ -1099,68 +1109,49 @@ export function acquireLocalSourceWriterLease(input: WriterAdmission): HostState
   requireAdmission(
     correctiveState
       ? correctiveState.corrective_execution?.correction_generation === work.lifecycle.assurance.correction_count &&
-          correctiveState.source_scope?.digest === source.digest &&
+          correctiveState.source_scope?.digest === sourceDigest &&
           Boolean(
             input.expectedSessionJournal &&
             canonicalJsonDigest(correctiveJournal!.version) ===
               canonicalJsonDigest(input.expectedSessionJournal.version),
           )
-      : source.digest === work.binding.work_source_revision,
+      : sourceDigest === work.binding.work_source_revision,
     'declared source changed before source writer acquisition',
   );
 
-  const reconciled = input.store.reconcileCompletedSourceOwnership({
-    identity: input.identity,
-    nativeSessionHandle: input.nativeSessionHandle,
-    verifyCurrent: () =>
-      requireAdmission(
-        runtimeConfigDigest(input.config) === work.binding.config_digest &&
-          snapshotDeclaredSources(sourceAccess, work.lifecycle.scope.allowed_paths).digest === source.digest,
-        'completed source ownership changed before reconciliation',
-      ),
-  });
+  return authority;
+}
 
-  if (reconciled.workVersion?.digest !== before.workVersion?.digest)
-    return acquireLocalSourceWriterLease({
-      ...input,
-      expectedWork: reconciled.workVersion!,
-      expectedLedger: reconciled.ledgerVersion!,
-    });
-  const prior = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id);
+function writerPredecessor(input: WriterAdmission, { work, ledger, lease }: WriterSnapshot) {
+  const prior = ledger.tickets.find((ticket) => ticket.ticket_id === lease.ticket_id);
   requireAdmission(
     prior?.status === 'active' &&
+      prior.work_id === input.identity.work_id &&
+      prior.repository_id === input.identity.repository_id &&
+      prior.integrations_digest === input.identity.integrations_digest &&
+      sameCoordinationStrings(prior.project_ids, input.identity.project_ids) &&
       prior.thread_id === input.nativeSessionHandle &&
-      prior.generation === work.lease.generation &&
+      prior.generation === lease.generation &&
       prior.source_revision === work.binding.work_source_revision,
     'source writer lease ticket changed',
   );
 
-  const paths = authority
-    ? correctiveImplementationPaths(work, authority.allowed_paths)
-    : work.binding.implementation_paths;
+  return prior;
+}
 
-  const resources = [
-    ...paths.map((item) => 'file:' + item),
-    ...prior.exclusive_resources.filter((resource) => !resource.startsWith('file:')),
-  ].sort();
-
-  if (prior.exclusive_resources.some((resource) => resource.startsWith('file:'))) {
-    requireAdmission(
-      prior.blocked_resources.length === 0 &&
-        includesAll(prior.active_resources, resources) &&
-        Date.parse(prior.expires_at ?? '') > Date.now(),
-      'source writer exact ownership is stale',
-    );
-
-    return before;
-  }
-
+function prepareWriterTicket(
+  input: WriterAdmission,
+  ledger: CoordinationLedger,
+  prior: CoordinationTicket,
+  resources: string[],
+  sourceDigest: string,
+) {
   const { queued, ticketId, sequence, conflicts } = writerQueuePosition(ledger, prior, resources, input);
 
   if (conflicts && queued) throw new Error('source writer ownership is queued behind an earlier exclusive resource');
   const now = new Date().toISOString();
   const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-  const claimId = 'writer-claim-' + canonicalJsonDigest({ ticketId, source: source.digest }).slice(0, 40);
+  const claimId = 'writer-claim-' + canonicalJsonDigest({ ticketId, source: sourceDigest }).slice(0, 40);
 
   const ticket = {
     ...prior,
@@ -1177,6 +1168,20 @@ export function acquireLocalSourceWriterLease(input: WriterAdmission): HostState
     created_at: queued?.created_at ?? now,
   };
 
+  return { queued, ticketId, conflicts, ticket, now, claimId, expiry };
+}
+
+type WriterTicket = ReturnType<typeof prepareWriterTicket>;
+
+function writerLedger(
+  input: WriterAdmission,
+  { ledger, work }: WriterSnapshot,
+  prior: CoordinationTicket,
+  promotion: WriterTicket,
+) {
+  const { queued, ticketId, conflicts, ticket, now, claimId, expiry } = promotion;
+  const resources = ticket.exclusive_resources;
+
   const releasedPrior = {
     ...prior,
     status: 'released' as const,
@@ -1185,7 +1190,7 @@ export function acquireLocalSourceWriterLease(input: WriterAdmission): HostState
     expires_at: null,
   };
 
-  const nextLedger = {
+  return {
     ...ledger,
     revision: ledger.revision + 1,
     next_sequence: ledger.next_sequence + (queued ? 0 : 1),
@@ -1242,6 +1247,17 @@ export function acquireLocalSourceWriterLease(input: WriterAdmission): HostState
           ]),
     ],
   };
+}
+
+function commitWriterLease(
+  input: WriterAdmission,
+  state: WriterSnapshot,
+  prior: CoordinationTicket,
+  promotion: WriterTicket,
+) {
+  const { before, work } = state;
+  const { ticketId, ticket, conflicts } = promotion;
+  const nextLedger = writerLedger(input, state, prior, promotion);
 
   const hostStateInput = {
     expectedWork: input.expectedWork,
@@ -1272,4 +1288,53 @@ export function acquireLocalSourceWriterLease(input: WriterAdmission): HostState
   if (conflicts) throw new Error('source writer ownership is queued behind an earlier exclusive resource');
 
   return host;
+}
+
+/** Queue or acquire exact ownership immediately before the configured source writer is issued. */
+export function acquireLocalSourceWriterLease(input: WriterAdmission): HostStateSnapshot {
+  const state = writerSnapshot(input);
+  const { before, work, ledger } = state;
+  const { sourceAccess, source } = writerSources(input, state);
+  const authority = writerAuthority(input, work, source.digest);
+
+  const reconciled = input.store.reconcileCompletedSourceOwnership({
+    identity: input.identity,
+    nativeSessionHandle: input.nativeSessionHandle,
+    verifyCurrent: () =>
+      requireAdmission(
+        runtimeConfigDigest(input.config) === work.binding.config_digest &&
+          snapshotDeclaredSources(sourceAccess, work.lifecycle.scope.allowed_paths).digest === source.digest,
+        'completed source ownership changed before reconciliation',
+      ),
+  });
+
+  if (reconciled.workVersion?.digest !== before.workVersion?.digest)
+    return acquireLocalSourceWriterLease({
+      ...input,
+      expectedWork: reconciled.workVersion!,
+      expectedLedger: reconciled.ledgerVersion!,
+    });
+  const prior = writerPredecessor(input, state);
+
+  const paths = authority
+    ? correctiveImplementationPaths(work, authority.allowed_paths)
+    : work.binding.implementation_paths;
+
+  const resources = [
+    ...paths.map((item) => 'file:' + item),
+    ...prior.exclusive_resources.filter((resource) => !resource.startsWith('file:')),
+  ].sort();
+
+  if (prior.exclusive_resources.some((resource) => resource.startsWith('file:'))) {
+    requireAdmission(
+      prior.blocked_resources.length === 0 &&
+        includesAll(prior.active_resources, resources) &&
+        Date.parse(prior.expires_at ?? '') > Date.now(),
+      'source writer exact ownership is stale',
+    );
+
+    return before;
+  }
+
+  return commitWriterLease(input, state, prior, prepareWriterTicket(input, ledger, prior, resources, source.digest));
 }
