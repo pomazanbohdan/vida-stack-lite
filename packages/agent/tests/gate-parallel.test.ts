@@ -35,25 +35,29 @@ const discovered = discoverTestFiles();
 const { excluded } = readShardPlan();
 
 test('recovery shares one package per worker and covers each route and future cases once', () => {
-  const file = 'tests/run-entrypoint-recovery.test.ts';
+  const recovery = 'tests/run-entrypoint-recovery.test.ts';
 
-  const names = ['information_research_light', 'implementation_new', 'implementation_change', 'bug_fix', 'future'].map(
+  const routes = ['information_research_light', 'implementation_new', 'implementation_change', 'bug_fix', 'future'].map(
     (route) => 'vida-agent run entrypoint copied bundle recovers interrupted ' + route + ' research preparation by CAS',
   );
 
   const plan = readShardPlan();
 
-  for (const jobs of [1, 2, 3, 4, 8]) {
-    const units = parallelPlan([file], plan, jobs);
-    expect(units).toHaveLength(Math.min(jobs, 4));
-    const patterns = units.map((unit) => new RegExp(unit.pattern!));
+  for (const file of [recovery, 'tests/run-entrypoint-mutation.test.ts']) {
+    const names = file === recovery ? routes : [...plan.shards[file]!.flat(), 'future mutation case'];
 
-    for (const name of names) expect(patterns.filter((pattern) => pattern.test(name))).toHaveLength(1);
+    for (const jobs of [1, 2, 3, 4, 8]) {
+      const units = parallelPlan([file], plan, jobs);
+      expect(units).toHaveLength(Math.min(jobs, 4));
+      const patterns = units.map((unit) => new RegExp(unit.pattern!));
 
-    if (jobs === 2)
-      expect(patterns.map((pattern) => names.slice(0, 4).filter((name) => pattern.test(name)).length)).toEqual([2, 2]);
+      for (const name of names) expect(patterns.filter((pattern) => pattern.test(name))).toHaveLength(1);
 
-    expect(taskUnits(path.resolve(import.meta.dirname, '..'), file, jobs)).toEqual(units);
+      if (file === recovery && jobs === 2)
+        expect(patterns.map((re) => routes.slice(0, 4).filter((name) => re.test(name)).length)).toEqual([2, 2]);
+
+      expect(taskUnits(path.resolve(import.meta.dirname, '..'), file, jobs)).toEqual(units);
+    }
   }
 });
 
@@ -414,19 +418,21 @@ test('staged capture counts each passed case once and requires the reused case a
   expect(() => isolatedTaskSuite(undefined)).toThrow('isolated staged suite');
   expect(() => isolatedTaskSuite(path.resolve('other', file))).toThrow('isolated staged suite');
 
+  const mutation = 'tests/run-entrypoint-mutation.test.ts';
+
   for (const selected of [
     file,
     'tests/release-retarget-state.test.ts',
     'tests/automatic-work-correction.test.ts',
     'tests/bun/historical-corrective-rebind.test.ts',
     'tests/bun/persistent-session-handoff.test.ts',
-    'tests/run-entrypoint-mutation.test.ts',
+    mutation,
     'tests/run-entrypoint-recovery.test.ts',
   ]) {
     expect(isolatedTaskSuite(path.resolve(selected))).toBe(selected);
     expect(taskShardJobs('packages/agent/' + selected, '1')).toBe(1);
     expect(taskShardJobs('packages/agent/' + selected, '8', undefined, {})).toBe(
-      [recovery, retarget].includes('packages/agent/' + selected) ? 4 : 3,
+      [recovery, retarget, 'packages/agent/' + mutation].includes('packages/agent/' + selected) ? 4 : 3,
     );
     const units = parallelPlan([selected], readShardPlan());
 

@@ -6,6 +6,7 @@ import {
   type GateUnit,
   gateReportCases,
   jobCount,
+  mutationSuite,
   parallelPlan,
   readShardPlan,
   recoverySuite,
@@ -33,7 +34,7 @@ const stagedSuites = [
   correctionSuite,
   'tests/bun/historical-corrective-rebind.test.ts',
   'tests/bun/persistent-session-handoff.test.ts',
-  'tests/run-entrypoint-mutation.test.ts',
+  mutationSuite,
 ];
 
 export function isolatedTaskSuite(absolute: string | undefined): string {
@@ -64,7 +65,10 @@ export function taskShardJobs(
 
   if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
 
-  const limit = recovery || host || retarget || file === 'packages/agent/' + rebindSuite ? 4 : 3;
+  const limit =
+    recovery || host || retarget || [rebindSuite, mutationSuite].some((suite) => file === 'packages/agent/' + suite)
+      ? 4
+      : 3;
 
   return Math.min(limit, jobCount(freemem(), availableParallelism(), requested));
 }
@@ -160,7 +164,7 @@ export function taskUnits(root: string, file: string, jobs?: number): readonly G
   }
 
   const units = parallelPlan([file], plan, jobs);
-  const minimum = file === recoverySuite && jobs === 1 ? 1 : 2;
+  const minimum = (file === recoverySuite || file === mutationSuite) && jobs === 1 ? 1 : 2;
 
   if (
     !stagedSuites.includes(file) ||

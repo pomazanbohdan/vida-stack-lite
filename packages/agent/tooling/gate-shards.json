@@ -554,11 +554,24 @@
     ],
     "tests/run-entrypoint-mutation.test.ts": [
       [
-        "vida-agent run mutation path validates an accepted delivery proposal through public run",
+        "vida-agent run mutation path binds admission to the released journal and released maintenance proof",
+        "vida-agent run mutation path binds admission to the staged journal and released maintenance proof",
+        "vida-agent run mutation path inspects completed task_execution readonly owner in the Source project",
+        "vida-agent run mutation path recovers an unexposed research wave after activation preparation fails"
+      ],
+      [
         "vida-agent run mutation path keeps CAS and report handling bound to one admitted attempt",
+        "vida-agent run mutation path inspects completed task_execution readonly owner against the suspended configured frontier",
+        "vida-agent run mutation path reports a fresh paused read-only replacement through public run",
+        "vida-agent run mutation path refuses partially issued research preparation before context admission through public run"
+      ],
+      [
+        "vida-agent run mutation path validates an accepted delivery proposal through public run",
         "vida-agent run mutation path returns terminal research synthesis bound to its admitted artifact and rejects changed bytes",
-        "vida-agent run mutation path accepts a changed initial Source writer report through public run",
-        "vida-agent run mutation path inspects completed task_execution readonly owner against the suspended configured frontier"
+        "vida-agent run mutation path accepts the same configured project set in either receipt order",
+        "vida-agent run mutation path rejects a configured-frontier report whose action was not issued",
+        "vida-agent run mutation path requires current Host Work before starting a configured workflow",
+        "vida-agent run mutation path closes admission after the caller intake changes between public reads"
       ]
     ],
     "tests/bun/historical-corrective-rebind.test.ts": [

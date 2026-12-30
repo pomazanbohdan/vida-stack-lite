@@ -84,13 +84,14 @@ export function shardPatterns(groups: readonly (readonly string[])[]): readonly 
   return [...groups.map((group) => `^${alternation(group)}$`), `^(?!${alternation(names)}$)`];
 }
 
+export const mutationSuite = 'tests/run-entrypoint-mutation.test.ts';
 export const recoverySuite = 'tests/run-entrypoint-recovery.test.ts';
 export const retargetSuite = 'tests/release-retarget-state.test.ts';
 
 function suitePatterns(file: string, shards: string[][], jobs: number) {
   const patterns = shardPatterns(shards);
 
-  if (file === recoverySuite) return recoveryPatterns(patterns, jobs);
+  if (file === recoverySuite || file === mutationSuite) return workerPatterns(patterns, jobs);
 
   if (file !== retargetSuite || jobs !== 3 || shards.length !== 3) return patterns;
 
@@ -104,12 +105,12 @@ function suitePatterns(file: string, shards: string[][], jobs: number) {
   ]);
 }
 
-function recoveryPatterns(patterns: readonly string[], jobs: number) {
+function workerPatterns(patterns: readonly string[], jobs: number) {
   if (jobs >= patterns.length) return patterns;
 
   if (jobs === 1) return [patterns.join('|')];
 
-  // Pair the longest route with the short complement. With three workers start the combined group first.
+  // Pair the first group with the complement. With three workers start the combined group first.
   if (jobs === 2) return [[patterns[0], patterns.at(-1)].join('|'), patterns.slice(1, -1).join('|')];
 
   return [patterns.slice(jobs - 1).join('|'), ...patterns.slice(0, jobs - 1)];
