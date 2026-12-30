@@ -22,9 +22,12 @@ const statements = [
   'UPDATE agent_host_task_source_binding_action SET revision=?,payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND revision=? AND digest=?',
   'UPDATE agent_host_task_source_binding_operation SET work_id=? WHERE workspace_id=? AND operation_id=? AND revision=? AND digest=? AND request_id=? AND request_digest=?',
   'UPDATE agent_host_work_state_repair SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND digest=?',
+  'INSERT INTO agent_host_state (revision, payload, digest, workspace_id, kind, id) VALUES (?, ?, ?, ?, ?, ?)',
 ];
 
 const sites: [number, string][] = [
+  [14, 'atomic assurance delivery CAS conflict'],
+  [14, 'state write did not change exactly one row'],
   [0, 'delivered-work continuation repair row CAS changed'],
   [1, 'final assurance journal CAS conflict'],
   [2, 'governance compare-and-swap conflict'],
@@ -42,7 +45,6 @@ const sites: [number, string][] = [
   [6, 'reconciliation gate compare-and-swap conflict'],
   [7, 'attempt work compare-and-swap conflict'],
   [7, 'migration rebind compare-and-swap conflict'],
-  [7, 'state write did not change exactly one row'],
   [8, 'Ledger rollover compare-and-swap conflict'],
   [8, 'successor ledger CAS conflict'],
   [9, 'repair work CAS conflict'],
@@ -58,18 +60,22 @@ const sites: [number, string][] = [
   [10, 'initial Source continuation Host CAS conflict'],
   [10, 'lease renewal host CAS conflict'],
   [10, 'runtime-code rebind work CAS conflict'],
+  [10, 'state write did not change exactly one row'],
   [10, 'writer correction reacquisition Host CAS conflict'],
   [11, 'task source report compare-and-swap conflict'],
   [12, 'task source projection repair row compare-and-swap conflict'],
   [13, 'repair operation CAS conflict'],
 ];
 
-/** UPDATE statement and refusal text of every compare-and-swap site, in either source form. */
+/** SQL and refusal text of each compare-and-swap site, including the shared pair writer. */
 function casSites(source: string): [string, string][] {
   const ast = parse(source, { sourceType: 'module', plugins: ['typescript'] });
   const nodes: Node[] = [];
+  let pairWriter: Node | undefined;
 
   traverse(ast.program, (node) => {
+    if (node.type === 'ClassPrivateMethod' && node.key.id.name === 'writeHostPair') pairWriter = node;
+
     if (node.type === 'VariableDeclarator' || node.type === 'CallExpression') nodes.push(node);
   });
 
@@ -86,12 +92,29 @@ function casSites(source: string): [string, string][] {
 
   const sites: [string, string][] = [];
 
+  const pairMessages = nodes.flatMap((node) =>
+    node.type === 'CallExpression' && text(node.callee) === 'this.#writeHostPair' ? [sql(node.arguments[3]!)] : [],
+  );
+
   for (const node of nodes) {
     if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier') continue;
 
     const [first, second] = node.arguments;
 
-    if (node.callee.name === 'casUpdate') sites.push([sql(second!), text(node.arguments[3]!).slice(1, -1)]);
+    if (node.callee.name === 'casUpdate') {
+      const message = node.arguments[3]!;
+
+      const messages =
+        message.type === 'Identifier' &&
+        message.name === 'message' &&
+        pairWriter &&
+        node.start! > pairWriter.start! &&
+        node.end! < pairWriter.end!
+          ? pairMessages
+          : [text(message).slice(1, -1)];
+
+      for (const refusal of messages) sites.push([sql(second!), refusal]);
+    }
 
     if (node.callee.name !== 'requireState' || first?.type !== 'BinaryExpression') continue;
 
@@ -149,6 +172,16 @@ test.each<[number, string]>([
   const invalidVerifiers: unknown[] = [null, {}, { principal: ' padded ', verify }, { principal, verify: true }];
 
   if (position === 8) invalidVerifiers.push({ verify: true });
+
+  if (position === 5) {
+    const release = { principal, verify, projectIds: ['project'] };
+    invalidVerifiers.push(
+      Object.setPrototypeOf({ ...release }, { verifyAcquisition: async () => undefined }),
+      Object.defineProperty({ ...release }, 'verifyFirstProfileRollover', { value: verify }),
+      Object.defineProperty({ ...release }, 'verifyAcquisition', { enumerable: true, get: () => verify }),
+      { ...release, projectIds: new Array<string>(1) },
+    );
+  }
 
   for (const invalid of invalidVerifiers)
     expect(() => constructWithVerifier(position, invalid)).toThrow(new Error(message));

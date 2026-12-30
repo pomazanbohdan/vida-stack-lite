@@ -2513,6 +2513,67 @@ function hasVerificationFunction(verifier: { readonly verify: (...args: never[])
   return isFunctionValue(verifier.verify);
 }
 
+function validMaintenanceProjects(ids: readonly string[]): boolean {
+  if (!Array.isArray(ids) || ids.length === 0) return false;
+  let previous = '';
+
+  for (const id of ids) {
+    if (!isStringValue(id) || !maintenanceIdPattern.test(id) || previous >= id) return false;
+    previous = id;
+  }
+
+  return true;
+}
+
+function synchronousMaintenanceMethod(
+  value: MaintenanceReleaseVerifier['verifyAcquisition' | 'verifyFirstProfileRollover'],
+): boolean {
+  return isFunctionValue(value) && value.constructor.name !== 'AsyncFunction';
+}
+
+function validMaintenanceMethods(verifier: MaintenanceReleaseVerifier): boolean {
+  if (!Object.values(Object.getOwnPropertyDescriptors(verifier)).every((field) => 'value' in field && field.enumerable))
+    return false;
+  const keys = ['principal', 'verify', 'projectIds'];
+
+  if ('verifyAcquisition' in verifier) {
+    keys.push('verifyAcquisition');
+
+    if (!synchronousMaintenanceMethod(verifier.verifyAcquisition)) return false;
+
+    if ('verifyFirstProfileRollover' in verifier) {
+      keys.push('verifyFirstProfileRollover');
+
+      if (!synchronousMaintenanceMethod(verifier.verifyFirstProfileRollover)) return false;
+    }
+  } else if ('verifyFirstProfileRollover' in verifier) return false;
+
+  return exactJsonKeys(verifier, keys);
+}
+
+function requireMaintenanceVerifier(verifier: MaintenanceReleaseVerifier | undefined): void {
+  if (verifier === undefined) return;
+  requireState(
+    isPlainRecord(verifier) &&
+      validMaintenanceMethods(verifier) &&
+      trustedPrincipal(verifier.principal) &&
+      validMaintenanceProjects(verifier.projectIds) &&
+      isFunctionValue(verifier.verify),
+    'trusted maintenance release verifier invalid',
+  );
+}
+
+function requireTaskSourceVerifier(verifyTaskSourceMutation: TaskSourceMutationPolicyVerifier | undefined): void {
+  requireState(
+    verifyTaskSourceMutation === undefined ||
+      (verifyTaskSourceMutation !== null &&
+        isObjectValue(verifyTaskSourceMutation) &&
+        Object.keys(verifyTaskSourceMutation).length === 1 &&
+        hasVerificationFunction(verifyTaskSourceMutation)),
+    'trusted task source policy verifier invalid',
+  );
+}
+
 /** An absent verifier is admitted; a present one is exactly `{ principal, verify }`. */
 function trustedVerifier(
   verifier: { readonly principal: string; readonly verify: (...args: never[]) => void } | undefined,
@@ -11363,14 +11424,7 @@ export class HostStateStore {
       admitControlCharacters: true,
     });
     this.#verifyRuntimeCodeRebind = verifyRuntimeCodeRebind?.verify.bind(verifyRuntimeCodeRebind);
-    requireState(
-      verifyTaskSourceMutation === undefined ||
-        (verifyTaskSourceMutation !== null &&
-          isObjectValue(verifyTaskSourceMutation) &&
-          Object.keys(verifyTaskSourceMutation).length === 1 &&
-          hasVerificationFunction(verifyTaskSourceMutation)),
-      'trusted task source policy verifier invalid',
-    );
+    requireTaskSourceVerifier(verifyTaskSourceMutation);
     this.#verifyTaskSourceMutation = verifyTaskSourceMutation?.verify.bind(verifyTaskSourceMutation);
     trustedVerifier(verifyDeliveredWorkContinuation, 'trusted delivered-work continuation verifier invalid');
     this.#verifyDeliveredWorkContinuation = verifyDeliveredWorkContinuation?.verify.bind(
@@ -11394,29 +11448,7 @@ export class HostStateStore {
     });
     this.#verifyWorkflowApproval = verifyWorkflowApproval?.verify.bind(verifyWorkflowApproval);
     this.#workflowApprovalPrincipal = verifyWorkflowApproval?.principal;
-    requireState(
-      verifyMaintenanceRelease === undefined ||
-        (verifyMaintenanceRelease !== null &&
-          isObjectValue(verifyMaintenanceRelease) &&
-          (Object.keys(verifyMaintenanceRelease).length === 3 ||
-            ((Object.keys(verifyMaintenanceRelease).length === 4 ||
-              (Object.keys(verifyMaintenanceRelease).length === 5 &&
-                isFunctionValue(verifyMaintenanceRelease.verifyFirstProfileRollover) &&
-                verifyMaintenanceRelease.verifyFirstProfileRollover.constructor.name !== 'AsyncFunction')) &&
-              isFunctionValue(verifyMaintenanceRelease.verifyAcquisition) &&
-              verifyMaintenanceRelease.verifyAcquisition.constructor.name !== 'AsyncFunction')) &&
-          trustedPrincipal(verifyMaintenanceRelease.principal) &&
-          Array.isArray(verifyMaintenanceRelease.projectIds) &&
-          verifyMaintenanceRelease.projectIds.length > 0 &&
-          verifyMaintenanceRelease.projectIds.every(
-            (id, index) =>
-              isStringValue(id) &&
-              maintenanceIdPattern.test(id) &&
-              (index === 0 || verifyMaintenanceRelease.projectIds[index - 1]! < id),
-          ) &&
-          isFunctionValue(verifyMaintenanceRelease.verify)),
-      'trusted maintenance release verifier invalid',
-    );
+    requireMaintenanceVerifier(verifyMaintenanceRelease);
     this.#verifyMaintenanceRelease = verifyMaintenanceRelease?.verify.bind(verifyMaintenanceRelease);
     this.#verifyFirstProfileRollover =
       verifyMaintenanceRelease?.verifyFirstProfileRollover?.bind(verifyMaintenanceRelease);
