@@ -260,12 +260,7 @@ const policyDto = async () => {
     );
   }
 
-  expect(() =>
-    createTaskSourceMutationPolicyRequest({
-      ...policyInput,
-      hostSnapshot: { ...initial, workVersion: { ...initial.workVersion, digest: 'd'.repeat(64) } },
-    }),
-  ).toThrow(/stale/);
+  return policyInput;
 };
 
 const snapshotBinding = () => {

@@ -1275,14 +1275,12 @@ export interface TaskSourceMutationPolicyVerifier {
   }): Promise<TaskSourceMutationPolicyDecision>;
 }
 
-/** Host-created policy input for the one permitted TaskSource create effect. */
-export function createTaskSourceMutationPolicyRequest(input: {
-  readonly repositoryRoot: string;
-  readonly operation: Readonly<Record<string, unknown>>;
-  readonly preparedStateVersion: StateVersion;
-  readonly hostSnapshot: HostStateSnapshot;
-}): TaskSourceMutationPolicyRequest {
-  const { repositoryRoot, operation, preparedStateVersion, hostSnapshot } = input;
+const staleTaskSourcePolicy = 'task source mutation request is stale, same-root, or not a create proposal';
+
+function preparedTaskSourceRequest(
+  repositoryRoot: string,
+  operation: Parameters<TaskSourceMutationPolicyVerifier['verify']>[0]['operation'],
+) {
   requireState(
     path.isAbsolute(repositoryRoot) &&
       path.resolve(repositoryRoot) === repositoryRoot &&
@@ -1294,64 +1292,70 @@ export function createTaskSourceMutationPolicyRequest(input: {
     'task source mutation policy requires a canonical Host root and prepared operation',
   );
 
-  const request = validateTaskSourceBindingRequest(operation.request),
-    work = hostSnapshot.work,
-    lease = work?.lease,
-    stateVersion =
-      operation.revision === preparedStateVersion.revision &&
-      isStringValue(preparedStateVersion.digest) &&
-      hashPattern.test(preparedStateVersion.digest)
-        ? preparedStateVersion
-        : null;
+  return validateTaskSourceBindingRequest(operation.request);
+}
 
-  const reservationTicket =
-    work && hostSnapshot.ledger && request.operation !== 'inspect'
-      ? (hostSnapshot.ledger.tickets.find((ticket) => ticket.ticket_id === taskSourceTicketId(request)) ?? null)
-      : null;
+function matchesTaskSourceHostCas(request: TaskSourceBindingRequest, work: StateVersion, ledger: StateVersion) {
+  const expected = request.expected_host;
 
-  let reservationMatches = false;
+  return (
+    work.revision === expected.work.revision &&
+    work.digest === expected.work.digest &&
+    ledger.revision === expected.ledger.revision &&
+    ledger.digest === expected.ledger.digest
+  );
+}
 
-  if (work && hostSnapshot.ledger && reservationTicket) {
-    reservationMatches = taskSourceReservationForRequest(repositoryRoot, hostSnapshot, request) !== null;
-  }
+function matchesActiveTaskSourceOwner(work: WorkState, request: TaskSourceBindingRequest) {
+  return (
+    work.execution.status === 'active' &&
+    work.lease?.thread_id === request.thread_id &&
+    work.binding.lifecycle_work_id === request.work_id &&
+    work.binding.config_digest === request.config_digest
+  );
+}
 
-  const expectedWorkMatches =
-    (hostSnapshot.workVersion?.revision === request.expected_host.work.revision &&
-      hostSnapshot.workVersion.digest === request.expected_host.work.digest) ||
-    reservationMatches;
-
-  const expectedLedgerMatches =
-    (hostSnapshot.ledgerVersion?.revision === request.expected_host.ledger.revision &&
-      hostSnapshot.ledgerVersion.digest === request.expected_host.ledger.digest) ||
-    reservationMatches;
-
+function taskSourcePolicyOwner(repositoryRoot: string, host: HostStateSnapshot, request: TaskSourceBindingRequest) {
+  const reservation = taskSourceReservationForRequest(repositoryRoot, host, request);
+  const { work, workVersion, ledgerVersion } = host;
   requireState(
-    stateVersion !== null &&
-      request.operation === 'propose-create' &&
-      request.canonical_host_root === repositoryRoot &&
-      work !== null &&
-      work !== undefined &&
-      lease !== null &&
-      lease !== undefined &&
-      hostSnapshot.workVersion !== null &&
-      hostSnapshot.workVersion !== undefined &&
-      hostSnapshot.ledgerVersion !== null &&
-      hostSnapshot.ledgerVersion !== undefined &&
-      expectedWorkMatches &&
-      expectedLedgerMatches &&
-      hostSnapshot.maintenanceGeneration === request.expected_host.maintenance_generation &&
-      work.execution.status === 'active' &&
-      lease.thread_id === request.thread_id &&
-      work.binding.lifecycle_work_id === request.work_id &&
-      work.binding.config_digest === request.config_digest &&
-      request.source_root !== undefined &&
-      resolveTaskSourceRoot(repositoryRoot, request.source_root) !== repositoryRoot &&
-      request.branch_ref !== undefined,
-    'task source mutation request is stale, same-root, or not a create proposal',
+    !!work?.lease &&
+      !!workVersion &&
+      !!ledgerVersion &&
+      (matchesTaskSourceHostCas(request, workVersion, ledgerVersion) || reservation !== null) &&
+      host.maintenanceGeneration === request.expected_host.maintenance_generation &&
+      matchesActiveTaskSourceOwner(work, request),
+    staleTaskSourcePolicy,
   );
 
-  const sourceRoot = resolveTaskSourceRoot(repositoryRoot, request.source_root),
-    branchName = request.branch_ref.slice('refs/heads/'.length),
+  return { work, lease: work.lease };
+}
+
+/** Host-created policy input for the one permitted TaskSource create effect. */
+export function createTaskSourceMutationPolicyRequest(input: {
+  readonly repositoryRoot: string;
+  readonly operation: Readonly<Record<string, unknown>>;
+  readonly preparedStateVersion: StateVersion;
+  readonly hostSnapshot: HostStateSnapshot;
+}): TaskSourceMutationPolicyRequest {
+  const { repositoryRoot, operation, preparedStateVersion, hostSnapshot } = input;
+
+  const request = preparedTaskSourceRequest(repositoryRoot, operation);
+  const { work, lease } = taskSourcePolicyOwner(repositoryRoot, hostSnapshot, request);
+  requireState(
+    operation.revision === preparedStateVersion.revision &&
+      isStringValue(preparedStateVersion.digest) &&
+      hashPattern.test(preparedStateVersion.digest) &&
+      request.operation === 'propose-create' &&
+      request.canonical_host_root === repositoryRoot &&
+      request.source_root !== undefined &&
+      request.branch_ref !== undefined,
+    staleTaskSourcePolicy,
+  );
+  const sourceRoot = resolveTaskSourceRoot(repositoryRoot, request.source_root);
+  requireState(sourceRoot !== repositoryRoot, staleTaskSourcePolicy);
+
+  const branchName = request.branch_ref.slice('refs/heads/'.length),
     unsigned = {
       schema: 'TaskSourceMutationPolicyRequest/v1' as const,
       action: 'source.write' as const,
@@ -1367,7 +1371,7 @@ export function createTaskSourceMutationPolicyRequest(input: {
       proposed_argv: Object.freeze(['git', '-C', repositoryRoot, 'worktree', 'add', '-b', branchName, sourceRoot]),
       prepared_record_cas: Object.freeze({
         operation_id: request.operation_id,
-        state_version: Object.freeze({ revision: stateVersion.revision, digest: stateVersion.digest }),
+        state_version: Object.freeze({ revision: preparedStateVersion.revision, digest: preparedStateVersion.digest }),
       }),
     };
 
@@ -5771,13 +5775,13 @@ function taskSourceReservationForRequest(
 } | null {
   if (request.operation === 'inspect' || !host.work || !host.ledger) return null;
 
-  const ownId = taskSourceTicketId(request),
-    prior = taskSourcePriorTicket(host.ledger, host.work, request, ownId);
-
-  if (!prior) return null;
+  const ownId = taskSourceTicketId(request);
   const retained = host.ledger.tickets.find(({ ticket_id }) => ticket_id === ownId);
 
   if (!retained) return null;
+  const prior = taskSourcePriorTicket(host.ledger, host.work, request, ownId);
+
+  if (!prior) return null;
 
   const resources = taskSourceReservationResources(repositoryRoot, request, host.work, prior, retained);
 
@@ -16934,12 +16938,6 @@ export class HostStateStore {
 
     if (existing) return result('already_issued', existing);
 
-    const matchesHostCas = (work: StateVersion, ledger: StateVersion) =>
-      work.revision === request.expected_host.work.revision &&
-      work.digest === request.expected_host.work.digest &&
-      ledger.revision === request.expected_host.ledger.revision &&
-      ledger.digest === request.expected_host.ledger.digest;
-
     const checkPreparedJournal = () => {
       const journalRow = readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, request.work_id);
 
@@ -17006,10 +17004,7 @@ export class HostStateStore {
           before.ledger &&
           before.workVersion &&
           before.ledgerVersion &&
-          before.work.execution.status === 'active' &&
-          before.work.lease?.thread_id === request.thread_id &&
-          before.work.binding.lifecycle_work_id === request.work_id &&
-          before.work.binding.config_digest === request.config_digest &&
+          matchesActiveTaskSourceOwner(before.work, request) &&
           before.work.binding.work_source_revision === recordField(operation.authority, 'source_scope_digest')
         )
       )
@@ -17028,7 +17023,7 @@ export class HostStateStore {
 
         const reservation = taskSourceReservationForRequest(repositoryRoot, before, request);
         requireState(
-          matchesHostCas(workVersion, ledgerVersion) || reservation !== null,
+          matchesTaskSourceHostCas(request, workVersion, ledgerVersion) || reservation !== null,
           'task source issue Host compare-and-swap changed outside its canonical reservation',
         );
         requireState(
@@ -17297,7 +17292,7 @@ export class HostStateStore {
       checkIssueOwner(current);
       const reservation = taskSourceReservationForRequest(repositoryRoot, current, request);
       requireState(
-        matchesHostCas(current.workVersion, current.ledgerVersion) || reservation !== null,
+        matchesTaskSourceHostCas(request, current.workVersion, current.ledgerVersion) || reservation !== null,
         'task source Host compare-and-swap changed outside its canonical reservation',
       );
       requireState(

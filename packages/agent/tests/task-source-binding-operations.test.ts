@@ -2,10 +2,11 @@ import * as preflight from '../src/orchestration/source-preflight.ts';
 import { existsSync } from 'node:fs';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { openBindingCase, closeBindingCase } from './helpers/binding-case-state.ts';
+import { openBindingCase, closeBindingCase, initial } from './helpers/binding-case-state.ts';
+import { createTaskSourceMutationPolicyRequest } from '../src/host-state.ts';
 import {
   prepareRetry,
-  policyDto,
+  policyDto as checkPreparedPolicy,
   snapshotBinding,
   denyPayload,
   inspectLazy,
@@ -60,6 +61,25 @@ describe('persisted TaskSource binding operations', () => {
     history,
   );
 });
+
+async function policyDto() {
+  const input = await checkPreparedPolicy();
+  const { workVersion, ledgerVersion, maintenanceGeneration } = initial;
+
+  for (const change of [
+    { workVersion: { ...workVersion, digest: 'd'.repeat(64) } },
+    { workVersion: { ...workVersion, revision: workVersion.revision + 1 } },
+    { ledgerVersion: { ...ledgerVersion, revision: ledgerVersion.revision + 1 } },
+    { ledgerVersion: { ...ledgerVersion, digest: 'd'.repeat(64) } },
+    { maintenanceGeneration: maintenanceGeneration + 1 },
+    { workVersion: null },
+    { ledgerVersion: null },
+  ]) {
+    expect(() => createTaskSourceMutationPolicyRequest({ ...input, hostSnapshot: { ...initial, ...change } })).toThrow(
+      /stale/,
+    );
+  }
+}
 
 describe('TaskSource Host database filesystem identity', () => {
   test('rejects a real symlink before following its outside target and accepts the in-root database', symlink, 5_000);
