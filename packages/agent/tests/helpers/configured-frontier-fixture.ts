@@ -350,11 +350,11 @@ export function configuredFrontierRepairFixture(
         ...source.entries.map((entry) => 'file:' + entry.path),
       ],
       config_digest: requestBase.priorConfigDigest,
-      runtime_code_digest: requestBase.priorRuntimeCodeDigest,
-      runtime_source_revision: requestBase.priorRuntimeCodeDigest,
       schema_digest: '3'.repeat(64),
       work_source_revision: source.digest,
       ...packet?.host.work.binding,
+      runtime_code_digest: requestBase.priorRuntimeCodeDigest,
+      runtime_source_revision: requestBase.priorRuntimeCodeDigest,
       project_ids: [...(packet?.host.work.binding.project_ids ?? requestBase.identity.project_ids)],
     } satisfies WorkState['binding'];
 
