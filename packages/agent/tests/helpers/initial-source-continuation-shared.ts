@@ -59,7 +59,6 @@ import { readInitialSourceContinuationSessionEngineSnapshot } from '../../src/or
 import { bindControlledRuntimeInitialization } from './controlled-runtime-initialization-fixture.ts';
 import { lifecyclePreparationObservationSchema } from '../../src/orchestration/final-assurance.ts';
 import { run } from '../../bin/run.ts';
-import { runQualifiedRuntimeCodeContinuation } from '../../bin/qualified-runtime-code-continuation.ts';
 import {
   validateInitialSourceContinuationReceipt,
   validateInitialSourceContinuationRequest,
@@ -1506,20 +1505,34 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         expect(planAccess.readBytes(planPath, 'exact retry')).toEqual(newPlanBytes);
         expect(continuationState(f)).toEqual(beforeCodeAdoption);
 
-        // Both public modes contend on the same existing owner before native checks.
+        // Same-process callers queue behind this callback. A competing process sees the filesystem lock.
         await planAccess.withExclusiveLockAsync(
           planDirectory + '/.qualified-code-plan-owner',
           'fixture owner',
           async () => {
             for (const mode of ['apply', 'refresh']) {
-              await expectRejection(
-                runQualifiedRuntimeCodeContinuation({
-                  '--project-root': f.root,
-                  '--repair-id': 'fixture-prepared-code',
-                  '--mode': mode,
-                }),
-                /lock/i,
-              );
+              const options = { '--project-root': f.root, '--repair-id': 'fixture-prepared-code', '--mode': mode };
+
+              const contender = `
+                import { runQualifiedRuntimeCodeContinuation } from './bin/qualified-runtime-code-continuation.ts';
+                import { SafeRepositoryLockContentionError } from './src/config/safe-repository-access.ts';
+                try {
+                  await runQualifiedRuntimeCodeContinuation(${JSON.stringify(options)});
+                  throw new Error('competing owner entered');
+                } catch (error) {
+                  if (!(error instanceof SafeRepositoryLockContentionError)) throw error;
+                  console.log('owner blocked');
+                }
+              `;
+
+              const child = await runBoundedSubprocess(process.execPath, ['-e', contender], {
+                cwd: bundle,
+                env: pinnedEnvironment(process.execPath, process.env, bundle),
+                timeoutMs: 10_000,
+              });
+
+              expect(child.exitCode, Buffer.from(child.stderr).toString()).toBe(0);
+              expect(Buffer.from(child.stdout).toString().trim()).toBe('owner blocked');
               expect(continuationState(f)).toEqual(beforeCodeAdoption);
               expect(planAccess.readBytes(planPath, 'blocked public mode')).toEqual(newPlanBytes);
             }

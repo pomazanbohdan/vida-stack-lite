@@ -376,15 +376,19 @@ type DeniedJournal = State['journal'] | (Omit<State['journal'], 'items'> & { ite
 function expectJournalDenial(f: Fixture, baseline: State, journal: DeniedJournal) {
   const request = fixture.initialRequest(f);
   const journalVersion = { ...baseline.journalVersion, digest: canonicalJsonDigest(journal) };
-  const changedRequest = { ...request, expectedJournal: journalVersion };
+  const changed = { ...baseline, journal, journalVersion };
   fixture.withExpiredOwner(f, () => {
-    expect(() => validateInitialSourceContinuationRequest(request, baseline, f.config)).not.toThrow();
     const validate: unknown = validateInitialSourceContinuationRequest;
 
     if (!isUnknownCallable(validate)) throw new Error('Initial Source validator unavailable');
-    expect(() => validate.call(undefined, changedRequest, { ...baseline, journal, journalVersion }, f.config)).toThrow(
-      'Work is not the expired, execution-only, unissued first readonly wave',
-    );
+    const check = (input: typeof request, state: typeof changed) => () => validate(input, state, f.config);
+    const denial = 'Work is not the expired, execution-only, unissued first readonly wave';
+    const current = request.currentInitialRequest;
+    const shifted = { ...current, assignment_index: current.assignment_index + 1 };
+    expect(check(request, baseline)).not.toThrow();
+    expect(check({ ...request, expectedJournal: journalVersion }, changed)).toThrow(denial);
+    expect(check(request, { ...baseline, ledger: { ...baseline.ledger, claims: [] } })).toThrow(denial);
+    expect(check({ ...request, currentInitialRequest: shifted }, baseline)).toThrow('Source bridge changed paths');
   });
   expect(fixture.continuationState(f)).toEqual(baseline);
   expect(fixture.hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toBeNull();
@@ -393,13 +397,13 @@ function expectJournalDenial(f: Fixture, baseline: State, journal: DeniedJournal
 test(
   'denies preparation and possible exposure on an unissued initial wave',
   ownedFixture(import.meta.path, async () => {
-    for (const marker of ['preparing', 'possible'] as const)
-      await withInitialWork(async (f) => {
-        fixture.changeOneAcceptedDocument(f);
-        const baseline = fixture.continuationState(f);
-        const journal: State['journal'] = { ...baseline.journal, research_wave_exposure: marker };
-        expectJournalDenial(f, baseline, journal);
-      });
+    await withInitialWork(async (f) => {
+      fixture.changeOneAcceptedDocument(f);
+      const baseline = fixture.continuationState(f);
+
+      for (const research_wave_exposure of ['preparing', 'possible'] as const)
+        expectJournalDenial(f, baseline, { ...baseline.journal, research_wave_exposure });
+    });
   }),
   fixtureTimeout,
 );
