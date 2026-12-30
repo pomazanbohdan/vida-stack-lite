@@ -138,6 +138,8 @@ test(
   checkPublicContinuation,
 );
 
+test('repair and forward authority validate evidence without mutating inputs', checkAuthorityInputIntegrity);
+
 if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   test(
     'forward authority parses an admitted CLEAR journal and rejects a noncanonical mapped-document identity',
@@ -149,8 +151,6 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     'forward authority refuses linked malformed records before reading review receipts or writing',
     checkLinkedForwardRecords,
   );
-
-  test('repair and forward authority validate evidence without mutating inputs', checkAuthorityInputIntegrity);
 
   test(
     'interrupted source retirement decoders reject malformed requests before database access',

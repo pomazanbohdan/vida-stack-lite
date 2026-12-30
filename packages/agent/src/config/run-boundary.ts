@@ -356,19 +356,6 @@ export function parsePreparedPayloadEntry(value: unknown, fail: RunFail): Prepar
 }
 
 /**
- * Legacy requireSelectorRecord: the isRecord gate with the injected caller
- * fail, then the narrowed record. The return type keeps the legacy
- * Record<string, unknown> shape; the gate proves the record shape before the
- * return because the injected fail returns never.
- */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type -- boundary entry: the record arrives unvalidated from caller data; the isRecord gate validates before the return, and the legacy return shape is byte-exact.
-export function requireSelectorRecord(value: unknown, fail: RunFail): Record<string, unknown> {
-  if (!isRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Configured mutable output record is invalid.');
-
-  return value;
-}
-
-/**
  * Evidence-kind entry boundary for bin/run.ts (anti-slop campaign B-E12).
  * The legacy cluster gated each evidence-kind entry with isEvidenceKindEntry -
  * the isRecord gate then the string-kind check - and isEvidenceKindArray

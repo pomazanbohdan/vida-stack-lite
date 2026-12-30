@@ -152,7 +152,6 @@ const {
   isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
   parsePreparedPayloadEntry: boundaryParsePreparedPayloadEntry,
-  requireSelectorRecord: boundaryRequireSelectorRecord,
   hasEvidenceKinds: boundaryHasEvidenceKinds,
   requireForwardReviewEvidence: boundaryRequireForwardReviewEvidence,
   requireForwardUpdatePlan: boundaryRequireForwardUpdatePlan,
@@ -420,11 +419,51 @@ function requireForwardParentSelector(value: unknown): asserts value is ActiveRu
   boundaryRequireForwardParentSelector(value, fail);
 }
 
-/** @param {string | undefined} leaf @returns {string} */
-function requireForwardFileLeaf(leaf: string | undefined): string {
-  if (!leaf) fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed forward bundle path is invalid.');
+function allStringFields<K extends string>(value: unknown, fields: readonly K[]): value is Record<K, string> {
+  return exactStringFields(value, fields, fields);
+}
 
-  return leaf;
+function selectorIntentDigest({ activation_decision_sha256: _ignored, ...intent }: ActiveRuntimeSelectorRecord) {
+  return digest(Buffer.from(controllerJson(intent)));
+}
+
+function validReviewPath(relative: unknown, generation: string): relative is string {
+  return (
+    isStringValue(relative) &&
+    relative.startsWith(`.agent/cutover/${generation}/`) &&
+    !relative.includes('\\') &&
+    !relative.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':'))
+  );
+}
+
+function verifyInstalledEntry(
+  projectRoot: string,
+  relative: string,
+  entry: PreparedPayloadEntry,
+  kind: 'repair' | 'forward',
+) {
+  const parts = relative.split('/');
+  let at = projectRoot;
+
+  for (const part of parts.slice(0, -1)) {
+    at = path.join(at, part);
+    checkedDirectory(at);
+  }
+
+  const leaf = parts.at(-1);
+
+  if (!leaf)
+    fail(
+      'GAP-VIDA-RUN-SELECTOR-001',
+      kind === 'repair' ? 'Installed repair path is invalid.' : 'Installed forward bundle path is invalid.',
+    );
+  const actual = regularFile(path.join(at, leaf));
+
+  if (actual.length !== entry.size || digest(actual) !== entry.sha256)
+    fail(
+      'GAP-VIDA-RUN-SELECTOR-001',
+      kind === 'repair' ? 'Installed repair payload drift.' : 'Installed forward bundle drift.',
+    );
 }
 
 /**
@@ -511,8 +550,6 @@ export function repairAuthority(
   generationRoot: string,
   skipInstalledBundle: boolean = false,
 ): void {
-  const hash = SHA256_HEX;
-
   const plan = readControllerRecord(
     path.join(generationRoot, 'repair-plan.v1.json'),
     'VidaActiveLauncherRepairPlan/v1',
@@ -534,35 +571,19 @@ export function repairAuthority(
   );
 
   if (
-    !exactStringFields(
-      plan,
-      [
-        'schema',
-        'repair_id',
-        'operator',
-        'parent_cutover_id',
-        'parent_selector_sha256',
-        'parent_payload_manifest_sha256',
-        'parent_launcher_sha256',
-        'successor_payload_manifest_sha256',
-        'successor_launcher_sha256',
-        'archive_manifest_sha256',
-        'authorization_sha256',
-      ],
-      [
-        'schema',
-        'repair_id',
-        'operator',
-        'parent_cutover_id',
-        'parent_selector_sha256',
-        'parent_payload_manifest_sha256',
-        'parent_launcher_sha256',
-        'successor_payload_manifest_sha256',
-        'successor_launcher_sha256',
-        'archive_manifest_sha256',
-        'authorization_sha256',
-      ],
-    ) ||
+    !allStringFields(plan, [
+      'schema',
+      'repair_id',
+      'operator',
+      'parent_cutover_id',
+      'parent_selector_sha256',
+      'parent_payload_manifest_sha256',
+      'parent_launcher_sha256',
+      'successor_payload_manifest_sha256',
+      'successor_launcher_sha256',
+      'archive_manifest_sha256',
+      'authorization_sha256',
+    ]) ||
     !exactStringFields(
       authorization,
       [
@@ -581,75 +602,129 @@ export function repairAuthority(
       ],
       ['schema', 'repair_id', 'operator', 'outcome', 'pointer'],
     ) ||
-    !exactStringFields(
-      decision,
-      ['schema', 'repair_id', 'operator', 'plan_sha256', 'authorization_sha256', 'selector_intent_sha256', 'outcome'],
-      ['schema', 'repair_id', 'operator', 'plan_sha256', 'authorization_sha256', 'selector_intent_sha256', 'outcome'],
-    ) ||
-    !exactStringFields(
-      commit,
-      ['schema', 'repair_id', 'plan_sha256', 'decision_sha256', 'selector_sha256'],
-      ['schema', 'repair_id', 'plan_sha256', 'decision_sha256', 'selector_sha256'],
-    ) ||
-    plan.repair_id !== selector.generation ||
-    !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.parent_cutover_id) ||
-    !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.operator) ||
-    decision.repair_id !== selector.generation ||
-    commit.repair_id !== selector.generation ||
-    authorization.repair_id !== selector.generation ||
-    plan.operator !== authorization.operator ||
-    plan.operator !== decision.operator ||
-    !hash.test(plan.parent_selector_sha256) ||
-    !hash.test(plan.parent_payload_manifest_sha256) ||
-    !hash.test(plan.parent_launcher_sha256) ||
-    !hash.test(plan.successor_launcher_sha256) ||
-    !hash.test(plan.authorization_sha256) ||
-    selector.plan_sha256 !== digest(Buffer.from(controllerJson(plan))) ||
-    plan.archive_manifest_sha256 !== selector.archive_manifest_sha256 ||
-    plan.successor_payload_manifest_sha256 !== selector.payload_manifest_sha256 ||
-    plan.authorization_sha256 !== digest(Buffer.from(controllerJson(authorization))) ||
-    authorization.outcome !== 'approved' ||
-    decision.outcome !== 'approved' ||
-    !authorization.pointer?.trim() ||
-    authorization.old_generation !== plan.parent_cutover_id ||
-    authorization.old_selector_sha256 !== plan.parent_selector_sha256 ||
-    authorization.old_payload_manifest_sha256 !== plan.parent_payload_manifest_sha256 ||
-    authorization.old_launcher_sha256 !== plan.parent_launcher_sha256 ||
-    authorization.new_payload_manifest_sha256 !== plan.successor_payload_manifest_sha256 ||
-    authorization.new_launcher_sha256 !== plan.successor_launcher_sha256 ||
-    decision.plan_sha256 !== selector.plan_sha256 ||
-    decision.authorization_sha256 !== plan.authorization_sha256 ||
-    decision.selector_intent_sha256 !==
-      digest(
-        Buffer.from(controllerJson((({ activation_decision_sha256: _ignored, ...intent }) => intent)(selector))),
-      ) ||
-    selector.activation_decision_sha256 !== digest(Buffer.from(controllerJson(decision))) ||
-    commit.plan_sha256 !== selector.plan_sha256 ||
-    commit.decision_sha256 !== selector.activation_decision_sha256 ||
-    commit.selector_sha256 !== selectorSha
+    !allStringFields(decision, [
+      'schema',
+      'repair_id',
+      'operator',
+      'plan_sha256',
+      'authorization_sha256',
+      'selector_intent_sha256',
+      'outcome',
+    ]) ||
+    !allStringFields(commit, ['schema', 'repair_id', 'plan_sha256', 'decision_sha256', 'selector_sha256'])
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair authority is invalid.');
 
-  if (!boundaryHasEvidenceKinds(authorization.evidence, ['assurance', 'correctness', 'security']))
+  const checkRepairIdentity = () => {
+    if (
+      plan.repair_id !== selector.generation ||
+      !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.parent_cutover_id) ||
+      !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.operator) ||
+      decision.repair_id !== selector.generation ||
+      commit.repair_id !== selector.generation ||
+      authorization.repair_id !== selector.generation ||
+      plan.operator !== authorization.operator ||
+      plan.operator !== decision.operator
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair authority is invalid.');
+  };
+
+  const checkRepairDigests = () => {
+    if (
+      !SHA256_HEX.test(plan.parent_selector_sha256) ||
+      !SHA256_HEX.test(plan.parent_payload_manifest_sha256) ||
+      !SHA256_HEX.test(plan.parent_launcher_sha256) ||
+      !SHA256_HEX.test(plan.successor_launcher_sha256) ||
+      !SHA256_HEX.test(plan.authorization_sha256) ||
+      selector.plan_sha256 !== digest(Buffer.from(controllerJson(plan))) ||
+      plan.archive_manifest_sha256 !== selector.archive_manifest_sha256 ||
+      plan.successor_payload_manifest_sha256 !== selector.payload_manifest_sha256 ||
+      plan.authorization_sha256 !== digest(Buffer.from(controllerJson(authorization)))
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair authority is invalid.');
+  };
+
+  const checkRepairApproval = () => {
+    if (
+      authorization.outcome !== 'approved' ||
+      decision.outcome !== 'approved' ||
+      !authorization.pointer?.trim() ||
+      authorization.old_generation !== plan.parent_cutover_id ||
+      authorization.old_selector_sha256 !== plan.parent_selector_sha256 ||
+      authorization.old_payload_manifest_sha256 !== plan.parent_payload_manifest_sha256 ||
+      authorization.old_launcher_sha256 !== plan.parent_launcher_sha256 ||
+      authorization.new_payload_manifest_sha256 !== plan.successor_payload_manifest_sha256 ||
+      authorization.new_launcher_sha256 !== plan.successor_launcher_sha256
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair authority is invalid.');
+  };
+
+  const checkRepairCommit = () => {
+    if (
+      decision.plan_sha256 !== selector.plan_sha256 ||
+      decision.authorization_sha256 !== plan.authorization_sha256 ||
+      decision.selector_intent_sha256 !== selectorIntentDigest(selector) ||
+      selector.activation_decision_sha256 !== digest(Buffer.from(controllerJson(decision))) ||
+      commit.plan_sha256 !== selector.plan_sha256 ||
+      commit.decision_sha256 !== selector.activation_decision_sha256 ||
+      commit.selector_sha256 !== selectorSha
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair authority is invalid.');
+  };
+
+  checkRepairIdentity();
+  checkRepairDigests();
+  checkRepairApproval();
+  checkRepairCommit();
+
+  verifyRepairReviews(projectRoot, selector.generation, authorization.evidence);
+  verifyRepairParent(projectRoot, generationRoot, selector, plan);
+  verifyRepairPayload(projectRoot, generationRoot, plan, skipInstalledBundle);
+  verifyRepairRelease(generationRoot, selector, selectorSha, plan.operator);
+}
+
+type RepairPlan = Record<
+  | 'parent_cutover_id'
+  | 'parent_selector_sha256'
+  | 'parent_payload_manifest_sha256'
+  | 'successor_payload_manifest_sha256'
+  | 'parent_launcher_sha256'
+  | 'successor_launcher_sha256',
+  string
+>;
+
+function verifyRepairReviews(projectRoot: string, generation: string, evidence: CanonicalJsonValue) {
+  if (!boundaryHasEvidenceKinds(evidence, ['assurance', 'correctness', 'security']))
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair review bindings are invalid.');
   const evidencePaths = new Set();
 
-  for (const entry of authorization.evidence) {
+  for (const entry of evidence) {
     if (
-      !exactStringFields(entry, ['kind', 'path', 'sha256', 'status'], ['kind', 'path', 'sha256', 'status']) ||
+      !allStringFields(entry, ['kind', 'path', 'sha256', 'status']) ||
       entry.status !== 'passed' ||
-      !hash.test(entry.sha256) ||
-      !isStringValue(entry.path) ||
-      !entry.path.startsWith(`.agent/cutover/${selector.generation}/`) ||
-      entry.path.includes('\\') ||
-      entry.path.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':')) ||
+      !SHA256_HEX.test(entry.sha256) ||
+      !validReviewPath(entry.path, generation) ||
       evidencePaths.has(entry.path) ||
       digest(regularFile(path.join(projectRoot, ...entry.path.split('/')))) !== entry.sha256
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair review bindings are invalid.');
     evidencePaths.add(entry.path);
   }
+}
 
+function matchesParentPlan(
+  record: { cutover_id: string; plan_sha256: string },
+  parent: { generation: string; plan_sha256: string },
+) {
+  return record.cutover_id === parent.generation && record.plan_sha256 === parent.plan_sha256;
+}
+
+function verifyRepairParent(
+  projectRoot: string,
+  generationRoot: string,
+  selector: ActiveRuntimeSelectorRecord,
+  plan: RepairPlan,
+) {
   const parent = readControllerRecord(path.join(generationRoot, 'parent-selector.v1.json'), 'ActiveRuntimeSelector/v1');
   const parentRoot = path.join(projectRoot, '.agent', 'cutover', plan.parent_cutover_id);
   checkedDirectory(parentRoot);
@@ -691,38 +766,25 @@ export function repairAuthority(
   const parentEvidenceKinds = ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime'];
 
   if (
-    !exactStringFields(
-      parent,
-      [
-        'schema',
-        'generation',
-        'runtime',
-        'bundle_root',
-        'config_path',
-        'archive_manifest_sha256',
-        'plan_sha256',
-        'payload_manifest_sha256',
-        'state_policy',
-        'activation_decision_sha256',
-      ],
-      [
-        'schema',
-        'generation',
-        'runtime',
-        'bundle_root',
-        'config_path',
-        'archive_manifest_sha256',
-        'plan_sha256',
-        'payload_manifest_sha256',
-        'state_policy',
-        'activation_decision_sha256',
-      ],
-    ) ||
-    !exactStringFields(
-      parentCommit,
-      ['schema', 'cutover_id', 'plan_sha256', 'activation_decision_sha256', 'selector_sha256'],
-      ['schema', 'cutover_id', 'plan_sha256', 'activation_decision_sha256', 'selector_sha256'],
-    ) ||
+    !allStringFields(parent, [
+      'schema',
+      'generation',
+      'runtime',
+      'bundle_root',
+      'config_path',
+      'archive_manifest_sha256',
+      'plan_sha256',
+      'payload_manifest_sha256',
+      'state_policy',
+      'activation_decision_sha256',
+    ]) ||
+    !allStringFields(parentCommit, [
+      'schema',
+      'cutover_id',
+      'plan_sha256',
+      'activation_decision_sha256',
+      'selector_sha256',
+    ]) ||
     !exactStringFields(
       parentDecision,
       [
@@ -747,34 +809,17 @@ export function repairAuthority(
         'selector_intent_sha256',
       ],
     ) ||
-    !exactStringFields(
-      parentJournal,
-      [
-        'schema',
-        'cutover_id',
-        'plan_sha256',
-        'archive_manifest_sha256',
-        'payload_manifest_sha256',
-        'archive_scope',
-        'state_policy',
-        'status',
-      ],
-      [
-        'schema',
-        'cutover_id',
-        'plan_sha256',
-        'archive_manifest_sha256',
-        'payload_manifest_sha256',
-        'archive_scope',
-        'state_policy',
-        'status',
-      ],
-    ) ||
-    !exactStringFields(
-      parentReady,
-      ['schema', 'cutover_id', 'plan_sha256', 'archive_scope', 'state_policy', 'status'],
-      ['schema', 'cutover_id', 'plan_sha256', 'archive_scope', 'state_policy', 'status'],
-    ) ||
+    !allStringFields(parentJournal, [
+      'schema',
+      'cutover_id',
+      'plan_sha256',
+      'archive_manifest_sha256',
+      'payload_manifest_sha256',
+      'archive_scope',
+      'state_policy',
+      'status',
+    ]) ||
+    !allStringFields(parentReady, ['schema', 'cutover_id', 'plan_sha256', 'archive_scope', 'state_policy', 'status']) ||
     !exactStringFields(
       parentLock,
       [
@@ -805,87 +850,123 @@ export function repairAuthority(
         'state_policy',
       ],
     ) ||
-    !exactStringFields(
-      parentRelease,
-      ['schema', 'cutover_id', 'operator', 'lock_sha256', 'status'],
-      ['schema', 'cutover_id', 'operator', 'lock_sha256', 'status'],
-    ) ||
+    !allStringFields(parentRelease, ['schema', 'cutover_id', 'operator', 'lock_sha256', 'status']) ||
     !exactStringFields(
       parentCutoff,
       ['schema', 'generation', 'selector_sha256', 'first_admitted_work_attempt'],
       ['schema', 'generation', 'selector_sha256'],
     ) ||
-    !exactKeys(parentDecision.evidence, parentEvidenceKinds) ||
-    parentSha !== plan.parent_selector_sha256 ||
-    parent.generation !== plan.parent_cutover_id ||
-    parent.runtime !== 'vida-agent' ||
-    parent.bundle_root !== 'vida-agent' ||
-    parent.config_path !== 'agent-runtime.config.v1.yaml' ||
-    parent.archive_manifest_sha256 !== selector.archive_manifest_sha256 ||
-    parent.payload_manifest_sha256 !== plan.parent_payload_manifest_sha256 ||
-    parentCommit.cutover_id !== parent.generation ||
-    parentCommit.plan_sha256 !== parent.plan_sha256 ||
-    parentCommit.selector_sha256 !== parentSha ||
-    parentCommit.activation_decision_sha256 !== parent.activation_decision_sha256 ||
-    digest(Buffer.from(controllerJson(parentDecision))) !== parent.activation_decision_sha256 ||
-    parentDecision.outcome !== 'approved' ||
-    parentDecision.cutover_id !== parent.generation ||
-    parentDecision.plan_sha256 !== parent.plan_sha256 ||
-    parentDecision.payload_manifest_sha256 !== parent.payload_manifest_sha256 ||
-    parentDecision.selector_intent_sha256 !== digest(Buffer.from(controllerJson(parentIntent))) ||
-    parentJournal.cutover_id !== parent.generation ||
-    parentJournal.plan_sha256 !== parent.plan_sha256 ||
-    parentJournal.payload_manifest_sha256 !== parent.payload_manifest_sha256 ||
-    parentJournal.archive_manifest_sha256 !== parent.archive_manifest_sha256 ||
-    parentJournal.state_policy !== parent.state_policy ||
-    parentJournal.status !== 'installing' ||
-    parentReady.cutover_id !== parent.generation ||
-    parentReady.plan_sha256 !== parent.plan_sha256 ||
-    parentReady.state_policy !== parent.state_policy ||
-    parentReady.status !== 'ready_for_selector' ||
-    parentLock.cutover_id !== parent.generation ||
-    parentLock.plan_sha256 !== parent.plan_sha256 ||
-    parentLock.archive_manifest_sha256 !== parent.archive_manifest_sha256 ||
-    parentLock.payload_manifest_sha256 !== parent.payload_manifest_sha256 ||
-    parentLock.attestation !== 'old_runtime_quiesced' ||
-    parentLock.state_policy !== parent.state_policy ||
-    !isRepairParentLockBound(parentLock, parent) ||
-    parentLock.activation_decision_path !== `.agent/cutover/${parent.generation}/activation-decision.v1.json` ||
-    parentLock.activation_decision_sha256 !== parent.activation_decision_sha256 ||
-    parentRelease.cutover_id !== parent.generation ||
-    parentRelease.operator !== parentLock.operator ||
-    parentRelease.lock_sha256 !== digest(Buffer.from(controllerJson(parentLock))) ||
-    parentRelease.status !== 'released_by_explicit_operator_action' ||
-    parentCutoff.generation !== parent.generation ||
-    parentCutoff.selector_sha256 !== parentSha ||
-    parentCutoff.first_admitted_work_attempt !== null ||
-    pathExists(path.join(parentRoot, 'maintenance-lock.v1.json')) ||
-    pathExists(path.join(parentRoot, 'cutoff-witness.lock'))
+    !exactKeys(parentDecision.evidence, parentEvidenceKinds)
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent authority is invalid.');
 
+  const checkParentSelector = () => {
+    if (
+      parentSha !== plan.parent_selector_sha256 ||
+      parent.generation !== plan.parent_cutover_id ||
+      parent.runtime !== 'vida-agent' ||
+      parent.bundle_root !== 'vida-agent' ||
+      parent.config_path !== 'agent-runtime.config.v1.yaml' ||
+      parent.archive_manifest_sha256 !== selector.archive_manifest_sha256 ||
+      parent.payload_manifest_sha256 !== plan.parent_payload_manifest_sha256
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent authority is invalid.');
+  };
+
+  const checkParentDecision = () => {
+    if (
+      !matchesParentPlan(parentCommit, parent) ||
+      parentCommit.selector_sha256 !== parentSha ||
+      parentCommit.activation_decision_sha256 !== parent.activation_decision_sha256 ||
+      digest(Buffer.from(controllerJson(parentDecision))) !== parent.activation_decision_sha256 ||
+      parentDecision.outcome !== 'approved' ||
+      !matchesParentPlan(parentDecision, parent) ||
+      parentDecision.payload_manifest_sha256 !== parent.payload_manifest_sha256 ||
+      parentDecision.selector_intent_sha256 !== digest(Buffer.from(controllerJson(parentIntent)))
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent authority is invalid.');
+  };
+
+  const checkParentInstall = () => {
+    if (
+      !matchesParentPlan(parentJournal, parent) ||
+      parentJournal.payload_manifest_sha256 !== parent.payload_manifest_sha256 ||
+      parentJournal.archive_manifest_sha256 !== parent.archive_manifest_sha256 ||
+      parentJournal.state_policy !== parent.state_policy ||
+      parentJournal.status !== 'installing' ||
+      !matchesParentPlan(parentReady, parent) ||
+      parentReady.state_policy !== parent.state_policy ||
+      parentReady.status !== 'ready_for_selector'
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent authority is invalid.');
+  };
+
+  const checkParentLock = () => {
+    if (
+      !matchesParentPlan(parentLock, parent) ||
+      parentLock.archive_manifest_sha256 !== parent.archive_manifest_sha256 ||
+      parentLock.payload_manifest_sha256 !== parent.payload_manifest_sha256 ||
+      parentLock.attestation !== 'old_runtime_quiesced' ||
+      parentLock.state_policy !== parent.state_policy ||
+      !isRepairParentLockBound(parentLock, parent) ||
+      parentLock.activation_decision_path !== `.agent/cutover/${parent.generation}/activation-decision.v1.json` ||
+      parentLock.activation_decision_sha256 !== parent.activation_decision_sha256
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent authority is invalid.');
+  };
+
+  const checkParentRelease = () => {
+    if (
+      parentRelease.cutover_id !== parent.generation ||
+      parentRelease.operator !== parentLock.operator ||
+      parentRelease.lock_sha256 !== digest(Buffer.from(controllerJson(parentLock))) ||
+      parentRelease.status !== 'released_by_explicit_operator_action' ||
+      parentCutoff.generation !== parent.generation ||
+      parentCutoff.selector_sha256 !== parentSha ||
+      parentCutoff.first_admitted_work_attempt !== null ||
+      pathExists(path.join(parentRoot, 'maintenance-lock.v1.json')) ||
+      pathExists(path.join(parentRoot, 'cutoff-witness.lock'))
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent authority is invalid.');
+  };
+
+  checkParentSelector();
+  checkParentDecision();
+  checkParentInstall();
+  checkParentLock();
+  checkParentRelease();
+
+  verifyParentEvidence(projectRoot, parent.generation, parentDecision.evidence, parentEvidenceKinds);
+}
+
+function verifyParentEvidence(
+  projectRoot: string,
+  generation: string,
+  evidence: Record<string, CanonicalJsonValue>,
+  parentEvidenceKinds: string[],
+) {
   for (const kind of parentEvidenceKinds) {
-    const item = runRecordField(parentDecision.evidence, kind, fail);
+    const item = runRecordField(evidence, kind, fail);
 
     if (
-      !exactStringFields(
-        item,
-        ['actor', 'path', 'pointer', 'sha256', 'status'],
-        ['actor', 'path', 'pointer', 'sha256', 'status'],
-      ) ||
+      !allStringFields(item, ['actor', 'path', 'pointer', 'sha256', 'status']) ||
       item.status !== 'passed' ||
-      !hash.test(item.sha256) ||
+      !SHA256_HEX.test(item.sha256) ||
       !item.actor ||
       !item.pointer ||
-      !isStringValue(item.path) ||
-      !item.path.startsWith(`.agent/cutover/${parent.generation}/`) ||
-      item.path.includes('\\') ||
-      item.path.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':')) ||
+      !validReviewPath(item.path, generation) ||
       digest(regularFile(path.join(projectRoot, ...item.path.split('/')))) !== item.sha256
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent evidence is invalid.');
   }
+}
 
+function verifyRepairPayload(
+  projectRoot: string,
+  generationRoot: string,
+  plan: RepairPlan,
+  skipInstalledBundle: boolean,
+) {
   const parentManifest = readBoundManifest(
     path.join(generationRoot, 'parent-payload.manifest.v1.json'),
     plan.parent_payload_manifest_sha256,
@@ -910,29 +991,23 @@ export function repairAuthority(
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload delta is invalid.');
 
+  if (skipInstalledBundle) return;
+
   for (const [relative, entry] of successorManifest.files) {
-    if (skipInstalledBundle) continue;
     // Root integration outputs can change through governed work after the repair;
     // the installed bundle remains immutable admission authority.
 
     if (!relative.startsWith('vida-agent/')) continue;
-    const parts = relative.split('/');
-    let at = projectRoot;
-
-    for (const part of parts.slice(0, -1)) {
-      at = path.join(at, part);
-      checkedDirectory(at);
-    }
-
-    const leaf = parts.at(-1);
-
-    if (!leaf) fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed repair path is invalid.');
-    const actual = regularFile(path.join(at, leaf));
-
-    if (actual.length !== entry.size || digest(actual) !== entry.sha256)
-      fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed repair payload drift.');
+    verifyInstalledEntry(projectRoot, relative, entry, 'repair');
   }
+}
 
+function verifyRepairRelease(
+  generationRoot: string,
+  selector: ActiveRuntimeSelectorRecord,
+  selectorSha: string,
+  operator: string,
+) {
   const lockPath = path.join(generationRoot, 'maintenance-lock.v1.json');
 
   if (pathExists(lockPath)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Launcher repair maintenance is still active.');
@@ -952,25 +1027,40 @@ export function repairAuthority(
   if (
     !exactKeys(lock, ['schema', 'repair_id', 'operator', 'plan_sha256', 'decision_sha256', 'selector_sha256']) ||
     !exactKeys(release, ['schema', 'repair_id', 'operator', 'lock_sha256', 'status']) ||
-    !exactKeys(cutoff, ['schema', 'generation', 'selector_sha256', 'first_admitted_work_attempt']) ||
-    cutoff.generation !== selector.generation ||
-    cutoff.selector_sha256 !== selectorSha ||
-    !(
-      cutoff.first_admitted_work_attempt === null ||
-      (isStringValue(cutoff.first_admitted_work_attempt) && cutoff.first_admitted_work_attempt.length > 0)
-    ) ||
-    pathExists(path.join(generationRoot, 'cutoff-witness.lock')) ||
-    lock.repair_id !== selector.generation ||
-    lock.operator !== plan.operator ||
-    lock.plan_sha256 !== selector.plan_sha256 ||
-    lock.decision_sha256 !== selector.activation_decision_sha256 ||
-    lock.selector_sha256 !== selectorSha ||
-    release.repair_id !== selector.generation ||
-    release.operator !== lock.operator ||
-    release.status !== 'released_by_explicit_operator_action' ||
-    release.lock_sha256 !== digest(Buffer.from(controllerJson(lock)))
+    !exactKeys(cutoff, ['schema', 'generation', 'selector_sha256', 'first_admitted_work_attempt'])
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair release proof is invalid.');
+
+  const checkCutoff = () => {
+    if (
+      cutoff.generation !== selector.generation ||
+      cutoff.selector_sha256 !== selectorSha ||
+      !(
+        cutoff.first_admitted_work_attempt === null ||
+        (isStringValue(cutoff.first_admitted_work_attempt) && cutoff.first_admitted_work_attempt.length > 0)
+      ) ||
+      pathExists(path.join(generationRoot, 'cutoff-witness.lock'))
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair release proof is invalid.');
+  };
+
+  const checkRelease = () => {
+    if (
+      lock.repair_id !== selector.generation ||
+      lock.operator !== operator ||
+      lock.plan_sha256 !== selector.plan_sha256 ||
+      lock.decision_sha256 !== selector.activation_decision_sha256 ||
+      lock.selector_sha256 !== selectorSha ||
+      release.repair_id !== selector.generation ||
+      release.operator !== lock.operator ||
+      release.status !== 'released_by_explicit_operator_action' ||
+      release.lock_sha256 !== digest(Buffer.from(controllerJson(lock)))
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair release proof is invalid.');
+  };
+
+  checkCutoff();
+  checkRelease();
 }
 
 /** @param {string} projectRoot @param {string} relative @returns {Buffer} */
@@ -1319,8 +1409,47 @@ export function forwardUpdateAuthority(
   if (seen.has(selector.generation) || seen.size >= 8)
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward parent chain cycles or exceeds bound.');
   seen.add(selector.generation);
-  const hash = SHA256_HEX;
 
+  const { plan, authorization, parent } = readForwardProof(generationRoot, selector, selectorSha);
+
+  verifyForwardLineage(projectRoot, selector, plan, authorization, parent, seen);
+
+  const oldManifest = readBoundManifest(
+    path.join(generationRoot, 'parent-payload.manifest.v1.json'),
+    plan.old_payload_manifest_sha256,
+  );
+
+  const newManifest = readBoundManifest(
+    path.join(generationRoot, 'successor-payload.manifest.v1.json'),
+    plan.new_payload_manifest_sha256,
+  );
+
+  verifyManifestRetirement(plan, oldManifest, newManifest);
+  const preserved = verifyPreservedOutput(plan, oldManifest, newManifest);
+
+  verifyForwardChanges({
+    projectRoot,
+    generationRoot,
+    plan,
+    authorization,
+    skipInstalledBundle,
+    historical: skipInstalledBundle && seen.size > 1,
+    oldManifest,
+    newManifest,
+  });
+
+  if (!skipInstalledBundle)
+    installedBundleInventory(
+      projectRoot,
+      new Set([...newManifest.files.keys()].filter((item) => item.startsWith('vida-agent/'))),
+    );
+
+  return skipInstalledBundle ? null : preserved;
+}
+
+type BoundManifest = ReturnType<typeof readBoundManifest>;
+
+function readForwardProof(generationRoot: string, selector: ActiveRuntimeSelectorRecord, selectorSha: string) {
   const plan = readControllerRecord(
     path.join(generationRoot, 'forward-intent.v1.json'),
     'VidaForwardUpdateMaintenance/v1',
@@ -1387,90 +1516,114 @@ export function forwardUpdateAuthority(
       ['schema', 'operation_id', 'operator', 'outcome', 'pointer', 'plan_sha256', 'evidence'],
       ['schema', 'operation_id', 'operator', 'outcome', 'pointer', 'plan_sha256'],
     ) ||
-    !exactStringFields(
-      decision,
-      [
-        'schema',
-        'operation_id',
-        'operator',
-        'plan_sha256',
-        'authorization_sha256',
-        'selector_intent_sha256',
-        'outcome',
-      ],
-      [
-        'schema',
-        'operation_id',
-        'operator',
-        'plan_sha256',
-        'authorization_sha256',
-        'selector_intent_sha256',
-        'outcome',
-      ],
-    ) ||
-    !exactStringFields(
-      commit,
-      ['schema', 'operation_id', 'plan_sha256', 'decision_sha256', 'selector_sha256'],
-      ['schema', 'operation_id', 'plan_sha256', 'decision_sha256', 'selector_sha256'],
-    ) ||
-    !exactStringFields(
-      release,
-      ['schema', 'operation_id', 'operator', 'lock_sha256', 'status'],
-      ['schema', 'operation_id', 'operator', 'lock_sha256', 'status'],
-    ) ||
+    !allStringFields(decision, [
+      'schema',
+      'operation_id',
+      'operator',
+      'plan_sha256',
+      'authorization_sha256',
+      'selector_intent_sha256',
+      'outcome',
+    ]) ||
+    !allStringFields(commit, ['schema', 'operation_id', 'plan_sha256', 'decision_sha256', 'selector_sha256']) ||
+    !allStringFields(release, ['schema', 'operation_id', 'operator', 'lock_sha256', 'status']) ||
     !exactStringFields(
       cutoff,
       ['schema', 'generation', 'selector_sha256', 'first_admitted_work_attempt'],
       ['schema', 'generation', 'selector_sha256'],
-    ) ||
-    !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.operation_id) ||
-    !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.operator) ||
-    plan.operation_id !== selector.generation ||
-    plan.operation_id === plan.parent_generation ||
-    authorization.operation_id !== plan.operation_id ||
-    authorization.operator !== plan.operator ||
-    authorization.outcome !== 'approved' ||
-    !authorization.pointer?.trim() ||
-    authorization.plan_sha256 !== selector.plan_sha256 ||
-    decision.operation_id !== plan.operation_id ||
-    decision.operator !== plan.operator ||
-    decision.plan_sha256 !== selector.plan_sha256 ||
-    decision.outcome !== 'approved' ||
-    decision.authorization_sha256 !== digest(Buffer.from(controllerJson(authorization))) ||
-    commit.operation_id !== plan.operation_id ||
-    commit.plan_sha256 !== selector.plan_sha256 ||
-    commit.decision_sha256 !== selector.activation_decision_sha256 ||
-    commit.selector_sha256 !== selectorSha ||
-    release.operation_id !== plan.operation_id ||
-    release.operator !== plan.operator ||
-    release.lock_sha256 !== digest(Buffer.from(controllerJson(lock))) ||
-    release.status !== 'released_by_explicit_operator_action' ||
-    digest(Buffer.from(controllerJson(plan))) !== selector.plan_sha256 ||
-    digest(Buffer.from(controllerJson(decision))) !== selector.activation_decision_sha256 ||
-    decision.selector_intent_sha256 !==
-      digest(
-        Buffer.from(controllerJson((({ activation_decision_sha256: _ignored, ...intent }) => intent)(selector))),
-      ) ||
-    !hash.test(plan.parent_selector_sha256) ||
-    !hash.test(plan.parent_cutoff_sha256) ||
-    !hash.test(plan.old_payload_manifest_sha256) ||
-    !hash.test(plan.new_payload_manifest_sha256) ||
-    selector.payload_manifest_sha256 !== plan.new_payload_manifest_sha256 ||
-    selector.archive_manifest_sha256 !== parent.archive_manifest_sha256 ||
-    selector.state_policy !== 'forward_only_preserve_work' ||
-    lock.operation_id !== plan.operation_id ||
-    !Buffer.from(controllerJson(lock)).equals(Buffer.from(controllerJson(plan))) ||
-    pathExists(path.join(generationRoot, 'maintenance-lock.v1.json')) ||
-    cutoff.generation !== selector.generation ||
-    cutoff.selector_sha256 !== selectorSha ||
-    cutoff.first_admitted_work_attempt !== plan.first_admitted_work_attempt
+    )
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update proof is invalid.');
+
+  const checkForwardIdentity = () => {
+    if (
+      !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.operation_id) ||
+      !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.operator) ||
+      plan.operation_id !== selector.generation ||
+      plan.operation_id === plan.parent_generation ||
+      authorization.operation_id !== plan.operation_id ||
+      authorization.operator !== plan.operator ||
+      authorization.outcome !== 'approved' ||
+      !authorization.pointer?.trim() ||
+      authorization.plan_sha256 !== selector.plan_sha256
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update proof is invalid.');
+  };
+
+  const checkForwardDecision = () => {
+    if (
+      decision.operation_id !== plan.operation_id ||
+      decision.operator !== plan.operator ||
+      decision.plan_sha256 !== selector.plan_sha256 ||
+      decision.outcome !== 'approved' ||
+      decision.authorization_sha256 !== digest(Buffer.from(controllerJson(authorization)))
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update proof is invalid.');
+  };
+
+  const checkForwardCommit = () => {
+    if (
+      commit.operation_id !== plan.operation_id ||
+      commit.plan_sha256 !== selector.plan_sha256 ||
+      commit.decision_sha256 !== selector.activation_decision_sha256 ||
+      commit.selector_sha256 !== selectorSha ||
+      release.operation_id !== plan.operation_id ||
+      release.operator !== plan.operator ||
+      release.lock_sha256 !== digest(Buffer.from(controllerJson(lock))) ||
+      release.status !== 'released_by_explicit_operator_action'
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update proof is invalid.');
+  };
+
+  const checkForwardDigests = () => {
+    if (
+      digest(Buffer.from(controllerJson(plan))) !== selector.plan_sha256 ||
+      digest(Buffer.from(controllerJson(decision))) !== selector.activation_decision_sha256 ||
+      decision.selector_intent_sha256 !== selectorIntentDigest(selector) ||
+      !SHA256_HEX.test(plan.parent_selector_sha256) ||
+      !SHA256_HEX.test(plan.parent_cutoff_sha256) ||
+      !SHA256_HEX.test(plan.old_payload_manifest_sha256) ||
+      !SHA256_HEX.test(plan.new_payload_manifest_sha256)
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update proof is invalid.');
+  };
+
+  const checkForwardCutoff = () => {
+    if (
+      selector.payload_manifest_sha256 !== plan.new_payload_manifest_sha256 ||
+      selector.archive_manifest_sha256 !== parent.archive_manifest_sha256 ||
+      selector.state_policy !== 'forward_only_preserve_work' ||
+      lock.operation_id !== plan.operation_id ||
+      !Buffer.from(controllerJson(lock)).equals(Buffer.from(controllerJson(plan))) ||
+      pathExists(path.join(generationRoot, 'maintenance-lock.v1.json')) ||
+      cutoff.generation !== selector.generation ||
+      cutoff.selector_sha256 !== selectorSha ||
+      cutoff.first_admitted_work_attempt !== plan.first_admitted_work_attempt
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update proof is invalid.');
+  };
+
+  checkForwardIdentity();
+  checkForwardDecision();
+  checkForwardCommit();
+  checkForwardDigests();
+  checkForwardCutoff();
   requireForwardUpdatePlan(plan);
   requireForwardUpdateAuthorization(authorization);
   requireForwardParentSelector(parent);
   requireForwardReviewEvidence(authorization.evidence);
 
+  return { plan, authorization, parent };
+}
+
+function verifyForwardLineage(
+  projectRoot: string,
+  selector: ActiveRuntimeSelectorRecord,
+  plan: ForwardUpdatePlan,
+  authorization: ForwardUpdateAuthorization,
+  parent: ActiveRuntimeSelectorRecord,
+  seen: Set<string>,
+) {
   try {
     verifyForwardReviewSet(projectRoot, selector.generation, authorization.plan_sha256, authorization.evidence);
   } catch {
@@ -1500,17 +1653,9 @@ export function forwardUpdateAuthority(
 
   if (parentForward) forwardUpdateAuthority(projectRoot, parent, plan.parent_selector_sha256, parentRoot, true, seen);
   else repairAuthority(projectRoot, parent, plan.parent_selector_sha256, parentRoot, true);
+}
 
-  const oldManifest = readBoundManifest(
-    path.join(generationRoot, 'parent-payload.manifest.v1.json'),
-    plan.old_payload_manifest_sha256,
-  );
-
-  const newManifest = readBoundManifest(
-    path.join(generationRoot, 'successor-payload.manifest.v1.json'),
-    plan.new_payload_manifest_sha256,
-  );
-
+function verifyManifestRetirement(plan: ForwardUpdatePlan, oldManifest: BoundManifest, newManifest: BoundManifest) {
   if (
     !Array.isArray(plan.changed) ||
     !Array.isArray(plan.preserved_mutable_outputs) ||
@@ -1524,36 +1669,82 @@ export function forwardUpdateAuthority(
     JSON.stringify(retired) !== JSON.stringify(['AGENT.sidecar.md', 'agent-runtime.config.v1.yaml'])
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Only the complete project-owned integration pair may retire.');
+}
 
-  if (plan.preserved_mutable_outputs.length) {
-    const preserved = plan.preserved_mutable_outputs[0];
-    const configEntry = oldManifest.files.get('agent-runtime.config.v1.yaml');
-    const nextConfig = newManifest.files.get('agent-runtime.config.v1.yaml');
+function verifyPreservedOutput(plan: ForwardUpdatePlan, oldManifest: BoundManifest, newManifest: BoundManifest) {
+  if (!plan.preserved_mutable_outputs.length) return null;
+  const preserved = plan.preserved_mutable_outputs[0];
+  const configEntry = oldManifest.files.get('agent-runtime.config.v1.yaml');
+  const nextConfig = newManifest.files.get('agent-runtime.config.v1.yaml');
 
-    if (
-      !exactStringFields(
-        preserved,
-        ['path', 'config_path', 'config_pointer', 'config_sha256', 'staged_sha256', 'installed_sha256_at_inspection'],
-        ['path', 'config_path', 'config_pointer', 'config_sha256', 'staged_sha256', 'installed_sha256_at_inspection'],
-      ) ||
-      (configEntry && nextConfig && configEntry.sha256 !== nextConfig.sha256) ||
-      preserved.config_path !== 'agent-runtime.config.v1.yaml' ||
-      preserved.config_pointer !== 'research_decision.paths.changelog' ||
-      !hash.test(preserved.config_sha256) ||
-      (configEntry && preserved.config_sha256 !== configEntry.sha256) ||
-      !oldManifest.files.has(preserved.path) ||
-      preserved.staged_sha256 !== oldManifest.files.get(preserved.path)?.sha256 ||
-      newManifest.files.get(preserved.path)?.sha256 !== preserved.staged_sha256 ||
-      !hash.test(preserved.installed_sha256_at_inspection)
-    )
-      fail('GAP-VIDA-RUN-SELECTOR-001', 'Configured mutable-output preservation proof invalid.');
-  }
+  if (
+    !allStringFields(preserved, [
+      'path',
+      'config_path',
+      'config_pointer',
+      'config_sha256',
+      'staged_sha256',
+      'installed_sha256_at_inspection',
+    ]) ||
+    (configEntry && nextConfig && configEntry.sha256 !== nextConfig.sha256)
+  )
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Configured mutable-output preservation proof invalid.');
 
+  verifyPreservedDigests(preserved, configEntry, oldManifest, newManifest);
+
+  return preserved;
+}
+
+function verifyPreservedDigests(
+  preserved: Record<
+    'path' | 'config_path' | 'config_pointer' | 'config_sha256' | 'staged_sha256' | 'installed_sha256_at_inspection',
+    string
+  >,
+  configEntry: PreparedPayloadEntry | undefined,
+  oldManifest: BoundManifest,
+  newManifest: BoundManifest,
+) {
+  if (
+    preserved.config_path !== 'agent-runtime.config.v1.yaml' ||
+    preserved.config_pointer !== 'research_decision.paths.changelog' ||
+    !SHA256_HEX.test(preserved.config_sha256) ||
+    (configEntry && preserved.config_sha256 !== configEntry.sha256) ||
+    !oldManifest.files.has(preserved.path) ||
+    preserved.staged_sha256 !== oldManifest.files.get(preserved.path)?.sha256 ||
+    newManifest.files.get(preserved.path)?.sha256 !== preserved.staged_sha256 ||
+    !SHA256_HEX.test(preserved.installed_sha256_at_inspection)
+  )
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Configured mutable-output preservation proof invalid.');
+}
+
+function payloadEntryChanged(before: PreparedPayloadEntry | undefined, after: PreparedPayloadEntry) {
+  return !before || before.sha256 !== after.sha256 || before.size !== after.size;
+}
+
+function verifyForwardChanges({
+  projectRoot,
+  generationRoot,
+  plan,
+  authorization,
+  skipInstalledBundle,
+  historical,
+  oldManifest,
+  newManifest,
+}: {
+  projectRoot: string;
+  generationRoot: string;
+  plan: ForwardUpdatePlan;
+  authorization: ForwardUpdateAuthorization;
+  skipInstalledBundle: boolean;
+  historical: boolean;
+  oldManifest: BoundManifest;
+  newManifest: BoundManifest;
+}) {
   const changed = [];
 
   for (const [relative, after] of [...newManifest.files].sort(([left], [right]) => compareStrings(left, right))) {
     const before = oldManifest.files.get(relative);
-    const changedEntry = !before || before.sha256 !== after.sha256 || before.size !== after.size;
+    const changedEntry = payloadEntryChanged(before, after);
 
     if (changedEntry) {
       if (!relative.startsWith('vida-agent/') && relative !== 'AGENTS.md')
@@ -1563,7 +1754,7 @@ export function forwardUpdateAuthority(
           plan,
           authorization,
           relative,
-          skipInstalledBundle && seen.size > 1,
+          historical,
           oldManifest,
           newManifest,
         );
@@ -1575,72 +1766,70 @@ export function forwardUpdateAuthority(
         new_size: after.size,
       });
     }
-    // Older repair-base manifests retain source preimage hashes; only the selected
-    // installed successor asserts that a non-generated mapping is same-byte.
 
-    if (
-      !skipInstalledBundle &&
-      relative !== 'AGENTS.md' &&
-      after.source_path !== undefined &&
-      (after.source_path !== relative || after.source_sha256 !== after.sha256)
-    )
-      fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected source provenance differs.');
-
-    if (relative === 'AGENTS.md' && changedEntry) {
-      const template = newManifest.files.get('vida-agent/templates/AGENTS.template.md');
-
-      if (
-        !template ||
-        after.source_path !== 'vida-agent/templates/AGENTS.template.md' ||
-        after.source_sha256 !== template.sha256
-      )
-        fail('GAP-VIDA-RUN-SELECTOR-001', 'Generated root AGENTS provenance differs.');
-
-      if (!skipInstalledBundle) {
-        const templateBytes = regularFile(path.join(projectRoot, 'vida-agent/templates/AGENTS.template.md'));
-        const expected = Buffer.from(templateBytes.toString('utf8').replaceAll('{{BUNDLE}}', 'vida-agent'));
-
-        if (
-          templateBytes.length !== template.size ||
-          digest(templateBytes) !== template.sha256 ||
-          !templateBytes.includes(Buffer.from('{{BUNDLE}}')) ||
-          expected.length !== after.size ||
-          digest(expected) !== after.sha256 ||
-          !regularFile(path.join(projectRoot, relative)).equals(expected)
-        )
-          fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed generated root AGENTS drift.');
-      }
-    }
-
-    if (!skipInstalledBundle && (relative.startsWith('vida-agent/') || (changedEntry && relative !== 'AGENTS.md'))) {
-      const parts = relative.split('/');
-      let at = projectRoot;
-
-      for (const part of parts.slice(0, -1)) {
-        at = path.join(at, part);
-        checkedDirectory(at);
-      }
-
-      const actual = regularFile(path.join(at, requireForwardFileLeaf(parts.at(-1))));
-
-      if (actual.length !== after.size || digest(actual) !== after.sha256)
-        fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed forward bundle drift.');
-    }
+    verifyForwardEntry(projectRoot, relative, after, changedEntry, skipInstalledBundle, newManifest);
   }
 
   if (JSON.stringify(changed) !== JSON.stringify(plan.changed) || !changed.length)
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward changed-path proof differs.');
+}
 
-  if (!skipInstalledBundle)
-    installedBundleInventory(
-      projectRoot,
-      new Set([...newManifest.files.keys()].filter((item) => item.startsWith('vida-agent/'))),
-    );
+function verifyForwardEntry(
+  projectRoot: string,
+  relative: string,
+  after: PreparedPayloadEntry,
+  changedEntry: boolean,
+  skipInstalledBundle: boolean,
+  newManifest: BoundManifest,
+) {
+  if (relative === 'AGENTS.md') {
+    if (changedEntry) verifyGeneratedAgents(projectRoot, after, skipInstalledBundle, newManifest);
 
-  if (skipInstalledBundle || plan.preserved_mutable_outputs.length === 0) return null;
+    return;
+  }
 
-  // SAFETY: plan comes from readControllerRecord, whose canonical encoding is asserted byte-for-byte, and preserved_mutable_outputs[0] was validated above by exactStringFields into exactly six string keys; requireSelectorRecord's isRecord gate cannot narrow to canonical, so assert at this single producer bridge.
-  return boundaryRequireSelectorRecord(plan.preserved_mutable_outputs[0], fail) as Record<string, CanonicalJsonValue>;
+  if (skipInstalledBundle) return;
+
+  // Older repair-base manifests retain source preimage hashes; only the selected
+  // installed successor asserts that a non-generated mapping is same-byte.
+
+  if (after.source_path !== undefined && (after.source_path !== relative || after.source_sha256 !== after.sha256))
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected source provenance differs.');
+
+  if (relative.startsWith('vida-agent/') || changedEntry) verifyInstalledEntry(projectRoot, relative, after, 'forward');
+}
+
+function verifyGeneratedAgents(
+  projectRoot: string,
+  after: PreparedPayloadEntry,
+  skipInstalledBundle: boolean,
+  newManifest: BoundManifest,
+) {
+  const template = newManifest.files.get('vida-agent/templates/AGENTS.template.md');
+
+  if (
+    !template ||
+    after.source_path !== 'vida-agent/templates/AGENTS.template.md' ||
+    after.source_sha256 !== template.sha256
+  )
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Generated root AGENTS provenance differs.');
+
+  if (!skipInstalledBundle) verifyInstalledAgents(projectRoot, after, template);
+}
+
+function verifyInstalledAgents(projectRoot: string, after: PreparedPayloadEntry, template: PreparedPayloadEntry) {
+  const templateBytes = regularFile(path.join(projectRoot, 'vida-agent/templates/AGENTS.template.md'));
+  const expected = Buffer.from(templateBytes.toString('utf8').replaceAll('{{BUNDLE}}', 'vida-agent'));
+
+  if (
+    templateBytes.length !== template.size ||
+    digest(templateBytes) !== template.sha256 ||
+    !templateBytes.includes(Buffer.from('{{BUNDLE}}')) ||
+    expected.length !== after.size ||
+    digest(expected) !== after.sha256 ||
+    !regularFile(path.join(projectRoot, 'AGENTS.md')).equals(expected)
+  )
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Installed generated root AGENTS drift.');
 }
 
 /** @param {string} projectRoot @returns {ActiveSelectorState | null} */

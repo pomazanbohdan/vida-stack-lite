@@ -32,6 +32,7 @@ async function checkAuthorityInputIntegrity() {
   for (const scenario of [
     'parent-evidence-mismatch',
     'repair-review-entry-status',
+    'repair-review-duplicate-path',
     'repair-parent-selector-extra-field',
     'repair-default-installed-bundle',
     'repair-payload-delta-mismatch',
@@ -443,6 +444,13 @@ async function checkAuthorityInputIntegrity() {
         };
       });
 
+      if (scenario === 'repair-review-duplicate-path') {
+        const [first, second] = childEvidence;
+        assert.ok(first && second);
+        second.path = first.path;
+        second.sha256 = first.sha256;
+      }
+
       const repairAuthorization = {
         schema: 'VidaActiveLauncherRepairAuthorization/v1',
         repair_id: childGeneration,
@@ -849,6 +857,7 @@ async function checkAuthorityInputIntegrity() {
         scenario === 'malformed-payload-manifest' ||
         scenario === 'duplicate-payload-path' ||
         scenario === 'repair-review-entry-status' ||
+        scenario === 'repair-review-duplicate-path' ||
         scenario === 'repair-parent-selector-extra-field' ||
         scenario === 'repair-payload-delta-mismatch' ||
         scenario === 'repair-release-proof-extra-field'
@@ -860,7 +869,7 @@ async function checkAuthorityInputIntegrity() {
           message:
             scenario === 'malformed-payload-manifest'
               ? 'Repair payload manifest is invalid.'
-              : scenario === 'repair-review-entry-status'
+              : scenario === 'repair-review-entry-status' || scenario === 'repair-review-duplicate-path'
                 ? 'Repair review bindings are invalid.'
                 : scenario === 'repair-parent-selector-extra-field'
                   ? 'Repair parent authority is invalid.'
