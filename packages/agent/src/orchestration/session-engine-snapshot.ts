@@ -718,17 +718,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
   }
 }
 
-/**
- * Read the configured-graph continuation while retaining the original Mastra
- * run. The old graph is accepted only as the persisted input and completed
- * prefix; the replacement prewriter wave and every later wave use the current
- * configuration and source scope.
- */
-export function readConfiguredContinuationSessionEngineSnapshot(
-  binding: SessionEngineBinding,
-  receipt: ConfiguredFrontierReceipt,
-  runtimeCodeContinuations?: readonly QualifiedRuntimeCodeContinuationReceipt[],
-): SessionBridgeSnapshot {
+function requireConfiguredReceipt(receipt: ConfiguredFrontierReceipt) {
   requireEngine(
     receipt?.schema === 'DeliveredWorkContinuationReceipt/v1' &&
       receipt.status === 'action_ready' &&
@@ -737,8 +727,15 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       receipt.runtime_acceptance === false &&
       receipt.historical_capture === null &&
       receipt.request?.schema === 'DeliveredWorkContinuationRequest/v1' &&
-      receipt.request_digest === canonicalJsonDigest(receipt.request) &&
-      receipt.authorization?.request_digest === receipt.request_digest &&
+      receipt.request_digest === canonicalJsonDigest(receipt.request),
+    'configured continuation receipt identity or integrity binding differs',
+  );
+  requireConfiguredAuthorization(receipt);
+}
+
+function requireConfiguredAuthorization(receipt: ConfiguredFrontierReceipt) {
+  requireEngine(
+    receipt.authorization?.request_digest === receipt.request_digest &&
       receipt.authorization.action_digest === canonicalJsonDigest(receipt.request.action) &&
       receipt.authorization.transition_digest === receipt.request.sourceTransition.transition_digest &&
       receipt.attempt === receipt.request.attempt &&
@@ -748,7 +745,33 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       SHA256_HEX.test(receipt.frontier_snapshot.snapshot_sha256),
     'configured continuation receipt identity or integrity binding differs',
   );
+}
 
+function configuredPriorScope(binding: SessionEngineBinding, receipt: ConfiguredFrontierReceipt, boundaryWave: number) {
+  const { prior_work: priorWork, prior_journal: priorJournal } = receipt;
+  const priorScope = priorJournal.source_scope;
+  requireEngine(
+    priorWork.execution.run_id === priorJournal.run_id &&
+      priorWork.binding.work_source_revision === priorScope?.digest &&
+      validRetainedSourceScope(priorScope) &&
+      priorJournal.corrective_execution == null &&
+      binding.correctiveExecution == null &&
+      priorJournal.research_wave_exposure === undefined &&
+      Number.isSafeInteger(boundaryWave) &&
+      boundaryWave >= 0 &&
+      priorJournal.completed.length === boundaryWave,
+    'configured continuation Host, run or graph binding differs',
+  );
+
+  return priorScope;
+}
+
+function configuredPlan(
+  binding: SessionEngineBinding,
+  receipt: ConfiguredFrontierReceipt,
+  runtimeCodeContinuations?: readonly QualifiedRuntimeCodeContinuationReceipt[],
+) {
+  requireConfiguredReceipt(receipt);
   const frontierView: Parameters<typeof effectiveConfiguredFrontier>[0] = { original: receipt };
 
   if (runtimeCodeContinuations !== undefined) Object.assign(frontierView, { runtimeCodeContinuations });
@@ -760,7 +783,6 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   const action = request.action,
     priorWork = receipt.prior_work,
     priorJournal = receipt.prior_journal,
-    priorScope = priorJournal.source_scope,
     oldRunId = priorWork.execution.run_id,
     boundaryWave = action.request.wave_index,
     boundaryStep = 'wave-' + boundaryWave,
@@ -776,18 +798,10 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       binding.context.scope_digest === currentScope.digest &&
       binding.workflowId === action.workflow_id &&
       currentConfigDigest === request.targetConfigDigest &&
-      priorWork.binding.config_digest === request.priorConfigDigest &&
-      priorWork.execution.run_id === priorJournal.run_id &&
-      priorWork.binding.work_source_revision === priorScope?.digest &&
-      validRetainedSourceScope(priorScope) &&
-      priorJournal.corrective_execution == null &&
-      binding.correctiveExecution == null &&
-      priorJournal.research_wave_exposure === undefined &&
-      Number.isSafeInteger(boundaryWave) &&
-      boundaryWave >= 0 &&
-      priorJournal.completed.length === boundaryWave,
+      priorWork.binding.config_digest === request.priorConfigDigest,
     'configured continuation Host, run or graph binding differs',
   );
+  const priorScope = configuredPriorScope(binding, receipt, boundaryWave);
 
   const priorBinding: SessionEngineBinding = {
     ...binding,
@@ -797,6 +811,28 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     lifecycleRisk: priorWork.lifecycle.risk,
   };
 
+  return {
+    receipt,
+    binding,
+    action,
+    priorWork,
+    priorJournal,
+    priorScope,
+    oldRunId,
+    boundaryStep,
+    boundaryWave,
+    currentScope,
+    currentConfigDigest,
+    request,
+    effective,
+    priorBinding,
+  };
+}
+
+type ConfiguredPlan = ReturnType<typeof configuredPlan>;
+
+function configuredBeforeImage(plan: ConfiguredPlan) {
+  const { receipt, oldRunId, boundaryStep, action } = plan;
   const beforeImageBytes = Buffer.from(receipt.frontier_snapshot.snapshot_bytes_base64, 'base64');
   requireEngine(
     beforeImageBytes.toString('base64') === receipt.frontier_snapshot.snapshot_bytes_base64 &&
@@ -845,6 +881,12 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       canonicalJsonDigest(normalizedBeforeImage) === action.engine_snapshot_digest,
     'configured continuation beforeimage digest differs from its action',
   );
+
+  return normalizedBeforeImage;
+}
+
+function readConfiguredPersistence(plan: ConfiguredPlan) {
+  const { binding, oldRunId, action } = plan;
 
   const access = requireSafeRepositoryAccess(binding.repositoryRoot),
     relative = sessionBridgeDatabaseRelativePath(binding.config);
@@ -905,6 +947,15 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     );
   }
 
+  return persisted;
+}
+
+function configuredEngine(plan: ConfiguredPlan) {
+  const { binding, action, priorBinding, priorWork, priorJournal, boundaryStep, currentScope, effective, receipt } =
+    plan;
+
+  const normalizedBeforeImage = configuredBeforeImage(plan);
+  const persisted = readConfiguredPersistence(plan);
   const beforeStep = decodeMastraStep(persisted.context[boundaryStep]);
   requireEngine(beforeStep, 'configured continuation boundary step is missing');
 
@@ -941,114 +992,165 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     'configured continuation receipt current prewriter requests differ',
   );
 
-  if (beforeStep.status === 'suspended') {
-    requireEngine(persisted.status === 'suspended', 'configured continuation suspended beforewriter graph differs');
+  return { normalizedBeforeImage, persisted, beforeStep, context, currentRequests };
+}
 
-    return {
-      run_id: oldRunId,
-      status: 'suspended',
-      step_id: boundaryStep,
-      requests: currentRequests,
-      observations: normalizedBeforeImage.observations,
-    };
-  }
+type ConfiguredEngine = ReturnType<typeof configuredEngine>;
 
-  requireEngine(
-    beforeStep.status === 'success' && persisted.status !== 'failed' && persisted.status !== 'canceled',
-    'configured continuation current prewriter wave is partial or failed',
-  );
+type RunState = ReturnType<typeof parseSessionBridgeRunState>;
 
-  type RunState = ReturnType<typeof parseSessionBridgeRunState>;
+function configuredStateParser(plan: ConfiguredPlan, configDigest: string, scopeDigest: string, message: string) {
+  const { request, receipt, action, binding } = plan;
 
-  const parseOldState = (value: unknown): RunState => {
+  return (value: unknown): RunState => {
     const state = parseSessionBridgeRunState(value);
     requireEngine(
       isDeepStrictEqual(state, value) &&
         state.work_id === request.identity.work_id &&
         state.attempt === receipt.attempt &&
         state.workflow_id === action.workflow_id &&
-        state.config_digest === request.priorConfigDigest &&
-        state.scope_digest === priorScope.digest &&
+        state.config_digest === configDigest &&
+        state.scope_digest === scopeDigest &&
         isDeepStrictEqual(state.selection, binding.selection) &&
         state.observations.every(
           (observation) => observation.output_digest === canonicalJsonDigest(observation.summary),
         ) &&
         new Set(state.observations.map((observation) => observation.action_id)).size === state.observations.length,
-      'configured continuation original input or prefix state differs',
-    );
-
-    return state;
-  };
-
-  const parseCurrentState = (value: unknown): RunState => {
-    const state = parseSessionBridgeRunState(value);
-    requireEngine(
-      isDeepStrictEqual(state, value) &&
-        state.work_id === request.identity.work_id &&
-        state.attempt === receipt.attempt &&
-        state.workflow_id === action.workflow_id &&
-        state.config_digest === currentConfigDigest &&
-        state.scope_digest === currentScope.digest &&
-        isDeepStrictEqual(state.selection, binding.selection) &&
-        state.observations.every(
-          (observation) => observation.output_digest === canonicalJsonDigest(observation.summary),
-        ) &&
-        new Set(state.observations.map((observation) => observation.action_id)).size === state.observations.length,
-      'configured continuation current state differs',
-    );
-
-    return state;
-  };
-
-  const parseRequests = (
-    values: readonly unknown[] | undefined,
-    expected: readonly SessionBridgeRequest[],
-    message: string,
-    completed = false,
-  ) => {
-    if (completed && values === undefined) return;
-    requireEngine(Array.isArray(values), message);
-
-    const parsed = values.map((entry) => {
-      const value = parseSessionBridgeRequest(entry);
-      requireEngine(isDeepStrictEqual(value, entry), message);
-
-      return value;
-    });
-
-    requireEngine(isDeepStrictEqual(parsed, expected), message);
-
-    return parsed;
-  };
-
-  const parseCompleteObservations = (
-    values: readonly unknown[] | undefined,
-    expected: readonly SessionBridgeRequest[],
-    message: string,
-  ) => {
-    requireEngine(Array.isArray(values) && values.length === expected.length, message);
-
-    const parsed = values.map((entry) => {
-      const value = parseSessionBridgeObservation(entry);
-      requireEngine(isDeepStrictEqual(value, entry), message);
-
-      return value;
-    });
-
-    const expectedIds = new Set(expected.map((entry) => entry.action_id));
-    requireEngine(
-      new Set(parsed.map((entry) => entry.action_id)).size === expected.length &&
-        parsed.every(
-          (entry) =>
-            expectedIds.has(entry.action_id) &&
-            entry.status === 'reported_complete' &&
-            entry.output_digest === canonicalJsonDigest(entry.summary),
-        ),
       message,
     );
 
-    return parsed;
+    return state;
   };
+}
+
+const parseRequests = (
+  values: readonly unknown[] | undefined,
+  expected: readonly SessionBridgeRequest[],
+  message: string,
+  completed = false,
+) => {
+  if (completed && values === undefined) return;
+  requireEngine(Array.isArray(values), message);
+
+  const parsed = values.map((entry) => {
+    const value = parseSessionBridgeRequest(entry);
+    requireEngine(isDeepStrictEqual(value, entry), message);
+
+    return value;
+  });
+
+  requireEngine(isDeepStrictEqual(parsed, expected), message);
+
+  return parsed;
+};
+
+const parseCompleteObservations = (
+  values: readonly unknown[] | undefined,
+  expected: readonly SessionBridgeRequest[],
+  message: string,
+) => {
+  requireEngine(Array.isArray(values) && values.length === expected.length, message);
+
+  const parsed = values.map((entry) => {
+    const value = parseSessionBridgeObservation(entry);
+    requireEngine(isDeepStrictEqual(value, entry), message);
+
+    return value;
+  });
+
+  const expectedIds = new Set(expected.map((entry) => entry.action_id));
+  requireEngine(
+    new Set(parsed.map((entry) => entry.action_id)).size === expected.length &&
+      parsed.every(
+        (entry) =>
+          expectedIds.has(entry.action_id) &&
+          entry.status === 'reported_complete' &&
+          entry.output_digest === canonicalJsonDigest(entry.summary),
+      ),
+    message,
+  );
+
+  return parsed;
+};
+
+function originalWaveRequests(
+  plan: ConfiguredPlan,
+  wave: MastraSessionLedgerState['completed'][number],
+  waveIndex: number,
+  oldState: RunState,
+  originalActionIds: Set<string>,
+) {
+  const { oldRunId, action, request, priorScope, receipt } = plan;
+
+  return wave.items.map((item) => {
+    const parsed = parseSessionBridgeRequest(item.request);
+    requireEngine(
+      canonicalJson(parsed) === canonicalJson(item.request) &&
+        parsed.run_id === oldRunId &&
+        parsed.workflow_id === action.workflow_id &&
+        parsed.wave_index === waveIndex &&
+        parsed.config_digest === request.priorConfigDigest &&
+        parsed.scope_digest === priorScope.digest &&
+        parsed.bindings_manifest_ref ===
+          canonicalJsonDigest({
+            config_digest: request.priorConfigDigest,
+            scope_digest: priorScope.digest,
+            work_id: request.identity.work_id,
+            attempt: receipt.attempt,
+            action_id: parsed.action_id,
+            stage_id: parsed.stage_id,
+            configured_context_digest: parsed.configured_context_digest ?? null,
+            wave_index: waveIndex,
+            prior_results: oldState.observations.map((entry) => entry.output_digest),
+          }) &&
+        !originalActionIds.has(parsed.action_id),
+      'configured continuation original prefix request binding differs',
+    );
+    originalActionIds.add(parsed.action_id);
+
+    return parsed;
+  });
+}
+
+function originalWaveObservations(wave: MastraSessionLedgerState['completed'][number]) {
+  requireEngine(
+    wave.items.every(
+      (item) =>
+        item.issue_id !== null &&
+        item.observation !== null &&
+        item.host_reservation === undefined &&
+        item.research_activation === undefined &&
+        item.research_normalization === undefined &&
+        item.request.corrective_execution === undefined,
+    ),
+    'configured continuation original prefix contains unresolved actions',
+  );
+
+  return wave.items.map((item) => {
+    const parsed = parseSessionBridgeObservation(item.observation);
+    requireEngine(
+      canonicalJson(parsed) === canonicalJson(item.observation) &&
+        parsed.issue_id === item.issue_id &&
+        parsed.action_id === item.request.action_id &&
+        parsed.status === 'reported_complete' &&
+        parsed.output_digest === canonicalJsonDigest(parsed.summary),
+      'configured continuation original prefix observation differs',
+    );
+
+    return parsed;
+  });
+}
+
+function configuredPrefix(plan: ConfiguredPlan, engine: ConfiguredEngine) {
+  const { priorJournal, request, priorScope } = plan;
+  const { persisted, beforeStep } = engine;
+
+  const parseOldState = configuredStateParser(
+    plan,
+    request.priorConfigDigest,
+    priorScope.digest,
+    'configured continuation original input or prefix state differs',
+  );
 
   const originalInput = parseOldState(persisted.context.input);
   requireEngine(
@@ -1068,68 +1170,14 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       'configured continuation original successful prefix differs',
     );
 
-    const expected = wave.items.map((item) => {
-      const parsed = parseSessionBridgeRequest(item.request);
-      requireEngine(
-        canonicalJson(parsed) === canonicalJson(item.request) &&
-          parsed.run_id === oldRunId &&
-          parsed.workflow_id === action.workflow_id &&
-          parsed.wave_index === waveIndex &&
-          parsed.config_digest === request.priorConfigDigest &&
-          parsed.scope_digest === priorScope.digest &&
-          parsed.bindings_manifest_ref ===
-            canonicalJsonDigest({
-              config_digest: request.priorConfigDigest,
-              scope_digest: priorScope.digest,
-              work_id: request.identity.work_id,
-              attempt: receipt.attempt,
-              action_id: parsed.action_id,
-              stage_id: parsed.stage_id,
-              configured_context_digest: parsed.configured_context_digest ?? null,
-              wave_index: waveIndex,
-              prior_results: oldState.observations.map((entry) => entry.output_digest),
-            }) &&
-          !originalActionIds.has(parsed.action_id),
-        'configured continuation original prefix request binding differs',
-      );
-      originalActionIds.add(parsed.action_id);
-
-      return parsed;
-    });
-
+    const expected = originalWaveRequests(plan, wave, waveIndex, oldState, originalActionIds);
     parseRequests(
       row.suspendPayload?.requests,
       expected,
       'configured continuation original prefix requests differ',
       true,
     );
-    requireEngine(
-      wave.items.every(
-        (item) =>
-          item.issue_id !== null &&
-          item.observation !== null &&
-          item.host_reservation === undefined &&
-          item.research_activation === undefined &&
-          item.research_normalization === undefined &&
-          item.request.corrective_execution === undefined,
-      ),
-      'configured continuation original prefix contains unresolved actions',
-    );
-
-    const observations = wave.items.map((item) => {
-      const parsed = parseSessionBridgeObservation(item.observation);
-      requireEngine(
-        canonicalJson(parsed) === canonicalJson(item.observation) &&
-          parsed.issue_id === item.issue_id &&
-          parsed.action_id === item.request.action_id &&
-          parsed.status === 'reported_complete' &&
-          parsed.output_digest === canonicalJsonDigest(parsed.summary),
-        'configured continuation original prefix observation differs',
-      );
-
-      return parsed;
-    });
-
+    const observations = originalWaveObservations(wave);
     requireEngine(
       isDeepStrictEqual(row.resumePayload?.observations?.map(parseSessionBridgeObservation), observations),
       'configured continuation original prefix resume reports differ',
@@ -1146,6 +1194,18 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     isDeepStrictEqual(parseOldState(beforeStep.payload), oldState),
     'configured continuation prewriter input differs from the original prefix',
   );
+
+  return oldState;
+}
+
+function configuredBoundaryOutput(
+  plan: ConfiguredPlan,
+  engine: ConfiguredEngine,
+  parseCurrentState: ReturnType<typeof configuredStateParser>,
+) {
+  const { currentConfigDigest, currentScope } = plan;
+  const { beforeStep, currentRequests } = engine;
+  const oldState = configuredPrefix(plan, engine);
   parseRequests(
     beforeStep.suspendPayload?.requests,
     currentRequests,
@@ -1170,6 +1230,13 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     isDeepStrictEqual(currentBoundaryOutput, expectedBoundaryOutput),
     'configured continuation current prewriter output or context binding differs',
   );
+
+  return currentBoundaryOutput;
+}
+
+function configuredSuffix(plan: ConfiguredPlan, engine: ConfiguredEngine) {
+  const { binding, action, priorWork, boundaryWave, oldRunId, currentConfigDigest } = plan;
+  const { context, persisted } = engine;
 
   const actionProjector = createSessionActionProjector(
       binding.config,
@@ -1222,6 +1289,23 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     index,
     row: decodeMastraStep(persisted.context['wave-' + index]),
   }));
+
+  return { suffixRows, presentIndexes, expectedCurrentRequests, executedWaves };
+}
+
+function replayConfiguredSuffix(plan: ConfiguredPlan, engine: ConfiguredEngine) {
+  const { currentConfigDigest, currentScope, priorJournal, boundaryWave } = plan;
+  const { persisted } = engine;
+
+  const parseCurrentState = configuredStateParser(
+    plan,
+    currentConfigDigest,
+    currentScope.digest,
+    'configured continuation current state differs',
+  );
+
+  const currentBoundaryOutput = configuredBoundaryOutput(plan, engine, parseCurrentState);
+  const { suffixRows, presentIndexes, expectedCurrentRequests, executedWaves } = configuredSuffix(plan, engine);
 
   let state = currentBoundaryOutput,
     frontier: { readonly index: number; readonly requests: readonly SessionBridgeRequest[] } | null = null,
@@ -1281,21 +1365,34 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     'configured continuation current graph wave sequence differs',
   );
 
-  if (frontier) {
-    const pathIndex = executedWaves.findIndex((index) => index === frontier!.index),
-      paths = persisted.suspendedPaths;
+  return { state, frontier, executedWaves, processedSuffix, suffixRows, parseCurrentState };
+}
 
-    requireEngine(
-      pathIndex >= 0 &&
-        paths &&
-        isObjectValue(paths) &&
-        !isEntrySequence(paths) &&
-        Object.keys(paths).length === 1 &&
-        Object.keys(paths)[0] === 'wave-' + frontier.index &&
-        isEntrySequence(paths['wave-' + frontier.index]) &&
-        isDeepStrictEqual(paths['wave-' + frontier.index], [pathIndex]),
-      'configured continuation current suspended path differs',
-    );
+function requireConfiguredPath(paths: UntrustedMastraSnapshot['suspendedPaths'], index: number, pathIndex: number) {
+  requireEngine(
+    pathIndex >= 0 &&
+      paths &&
+      isObjectValue(paths) &&
+      !isEntrySequence(paths) &&
+      Object.keys(paths).length === 1 &&
+      Object.keys(paths)[0] === 'wave-' + index &&
+      isEntrySequence(paths['wave-' + index]) &&
+      isDeepStrictEqual(paths['wave-' + index], [pathIndex]),
+    'configured continuation current suspended path differs',
+  );
+}
+
+function configuredResult(plan: ConfiguredPlan, engine: ConfiguredEngine): SessionBridgeSnapshot {
+  const { oldRunId } = plan;
+  const { persisted } = engine;
+
+  const { state, frontier, executedWaves, processedSuffix, suffixRows, parseCurrentState } = replayConfiguredSuffix(
+    plan,
+    engine,
+  );
+
+  if (frontier) {
+    requireConfiguredPath(persisted.suspendedPaths, frontier.index, executedWaves.indexOf(frontier.index));
 
     return {
       run_id: oldRunId,
@@ -1323,9 +1420,348 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   };
 }
 
+/**
+ * Read the configured-graph continuation while retaining the original Mastra
+ * run. The old graph is accepted only as the persisted input and completed
+ * prefix; the replacement prewriter wave and every later wave use the current
+ * configuration and source scope.
+ */
+export function readConfiguredContinuationSessionEngineSnapshot(
+  binding: SessionEngineBinding,
+  receipt: ConfiguredFrontierReceipt,
+  runtimeCodeContinuations?: readonly QualifiedRuntimeCodeContinuationReceipt[],
+): SessionBridgeSnapshot {
+  const plan = configuredPlan(binding, receipt, runtimeCodeContinuations);
+  const { oldRunId, boundaryStep } = plan;
+  const engine = configuredEngine(plan);
+  const { beforeStep, persisted, currentRequests, normalizedBeforeImage } = engine;
+
+  if (beforeStep.status === 'suspended') {
+    requireEngine(persisted.status === 'suspended', 'configured continuation suspended beforewriter graph differs');
+
+    return {
+      run_id: oldRunId,
+      status: 'suspended',
+      step_id: boundaryStep,
+      requests: currentRequests,
+      observations: normalizedBeforeImage.observations,
+    };
+  }
+
+  requireEngine(
+    beforeStep.status === 'success' && persisted.status !== 'failed' && persisted.status !== 'canceled',
+    'configured continuation current prewriter wave is partial or failed',
+  );
+
+  return configuredResult(plan, engine);
+}
+
 interface InitialSourceEngineContinuation {
   readonly receipt: InitialSourceContinuationReceipt;
   readonly journal: MastraSessionLedgerState;
+}
+
+function requireInitialRunBinding(binding: SessionEngineBinding, receipt: InitialSourceContinuationReceipt) {
+  const { request, prior_work: prior, prior_journal: priorJournal } = receipt;
+  requireEngine(
+    request.identity.work_id === binding.context.work_id &&
+      request.attempt === binding.context.attempt &&
+      request.configDigest === runtimeConfigDigest(binding.config) &&
+      request.configDigest === prior.binding.config_digest &&
+      request.priorRuntimeCodeDigest === prior.binding.runtime_code_digest &&
+      request.currentRuntimeCodeDigest === receipt.successor_work.binding.runtime_code_digest &&
+      prior.execution.run_id === priorJournal.run_id &&
+      prior.execution.run_id === binding.runId &&
+      prior.binding.workflow_id === binding.workflowId,
+    'initial-source receipt, current binding or journal differs',
+  );
+}
+
+function requireInitialJournalBinding(
+  binding: SessionEngineBinding,
+  receipt: InitialSourceContinuationReceipt,
+  journal: MastraSessionLedgerState,
+) {
+  const { request, prior_work: prior, prior_journal: priorJournal } = receipt;
+
+  const currentScope = request.currentSourceScope,
+    originalScope = priorJournal.source_scope,
+    journalSource = journal.source_scope;
+
+  requireEngine(
+    binding.context.scope_digest === currentScope.digest &&
+      originalScope?.digest === prior.binding.work_source_revision &&
+      journal.schema === 'MastraSessionLedger/v1' &&
+      journal.workspace_id === priorJournal.workspace_id &&
+      journal.work_id === request.identity.work_id &&
+      journal.attempt === request.attempt &&
+      journal.run_id === prior.execution.run_id &&
+      journalSource !== undefined &&
+      journalSource !== null,
+    'initial-source receipt, current binding or journal differs',
+  );
+
+  return journalSource;
+}
+
+function originalUnissuedRequest(receipt: InitialSourceContinuationReceipt) {
+  const priorJournal = receipt.prior_journal;
+
+  const originalItem = priorJournal.items[0],
+    originalRequest = parseSessionBridgeRequest(originalItem?.request);
+
+  requireEngine(
+    originalItem &&
+      priorJournal.step_id === 'wave-0' &&
+      priorJournal.completed.length === 0 &&
+      priorJournal.items.length === 1 &&
+      originalItem.issue_id === null &&
+      originalItem.observation === null &&
+      originalItem.host_reservation === undefined &&
+      originalItem.research_activation === undefined &&
+      originalItem.research_normalization === undefined &&
+      priorJournal.research_wave_exposure === undefined,
+    'initial-source receipt does not retain the original wave-0 request',
+  );
+
+  return originalRequest;
+}
+
+function matchesInitialWave(
+  candidate: SessionBridgeRequest,
+  binding: SessionEngineBinding,
+  configDigest: string,
+  scopeDigest: string | undefined,
+) {
+  return (
+    candidate.run_id === binding.runId &&
+    candidate.workflow_id === binding.workflowId &&
+    candidate.wave_index === 0 &&
+    candidate.config_digest === configDigest &&
+    candidate.scope_digest === scopeDigest &&
+    candidate.corrective_execution === undefined
+  );
+}
+
+function requireInitialActionPair(
+  binding: SessionEngineBinding,
+  receipt: InitialSourceContinuationReceipt,
+  currentRequest: SessionBridgeRequest,
+) {
+  const { request, prior_work: prior, prior_journal: priorJournal } = receipt;
+  const originalRequest = originalUnissuedRequest(receipt);
+  requireEngine(
+    matchesInitialWave(originalRequest, binding, prior.binding.config_digest, priorJournal.source_scope?.digest) &&
+      matchesInitialWave(currentRequest, binding, request.configDigest, request.currentSourceScope.digest) &&
+      originalRequest.assignment_index === currentRequest.assignment_index &&
+      originalRequest.stage_id === currentRequest.stage_id &&
+      originalRequest.role === currentRequest.role,
+    'initial-source receipt does not retain the original wave-0 request',
+  );
+
+  const currentScope = request.currentSourceScope,
+    initialContext: SessionHandoffContext = {
+      work_id: request.identity.work_id,
+      attempt: request.attempt,
+      scope_digest: currentScope.digest,
+    };
+
+  const actions = sessionActionsForWave(
+      binding.config,
+      binding.selection,
+      initialContext,
+      binding.workflowId,
+      0,
+      [],
+      undefined,
+      prior.lifecycle.risk,
+    ),
+    action = actions[0];
+
+  requireEngine(actions.length === 1 && action, 'current initial wave no longer has one readonly assignment');
+
+  const expectedCurrentRequest = buildSessionBridgeRequest({
+    runId: binding.runId,
+    workflowId: binding.workflowId,
+    configDigest: request.configDigest,
+    context: initialContext,
+    waveIndex: 0,
+    action,
+    configuredContext: configuredContextForStage(
+      binding.repositoryRoot,
+      binding.config,
+      binding.workflowId,
+      action.stage_id,
+      initialContext,
+    ),
+    priorResults: [],
+  });
+
+  requireEngine(
+    isDeepStrictEqual(currentRequest, expectedCurrentRequest) && currentRequest.action_id !== originalRequest.action_id,
+    'receipt current initial request differs from current configured behavior',
+  );
+}
+
+function matchesInitialObservation(
+  item: MastraSessionLedgerState['items'][number],
+  currentRequest: SessionBridgeRequest,
+) {
+  if (item.observation === null) return true;
+
+  return (
+    item.issue_id !== null &&
+    item.observation.issue_id === item.issue_id &&
+    item.observation.action_id === currentRequest.action_id &&
+    (item.observation.status === 'reported_complete' || item.observation.status === 'reported_failed') &&
+    item.observation.output_digest === canonicalJsonDigest(item.observation.summary)
+  );
+}
+
+function requireRetainedInitialItem(journal: MastraSessionLedgerState, currentRequest: SessionBridgeRequest) {
+  const firstCompleted = journal.completed[0],
+    currentInitialItem =
+      firstCompleted?.step_id === 'wave-0'
+        ? firstCompleted.items[0]
+        : journal.step_id === 'wave-0'
+          ? journal.items[0]
+          : undefined;
+
+  requireEngine(currentInitialItem, 'current initial wave-0 journal item is missing');
+  requireEngine(
+    isDeepStrictEqual(parseSessionBridgeRequest(currentInitialItem.request), currentRequest) &&
+      currentInitialItem.request.action_id === currentRequest.action_id &&
+      matchesInitialObservation(currentInitialItem, currentRequest),
+    'current initial request is not the retained wave-0 journal item',
+  );
+
+  if (firstCompleted) {
+    requireEngine(
+      firstCompleted.step_id === 'wave-0' &&
+        firstCompleted.items.length === 1 &&
+        currentInitialItem.issue_id !== null &&
+        currentInitialItem.observation?.status === 'reported_complete',
+      'initial-source completed prefix differs from its receipt',
+    );
+
+    return;
+  }
+
+  requireCurrentInitialFrontier(journal, currentRequest);
+}
+
+function requireCurrentInitialFrontier(journal: MastraSessionLedgerState, currentRequest: SessionBridgeRequest) {
+  requireEngine(
+    journal.completed.length === 0 &&
+      journal.step_id === 'wave-0' &&
+      journal.items.length === 1 &&
+      journal.source_scope?.digest === currentRequest.scope_digest,
+    'initial-source current frontier is not the retained wave-0 request',
+  );
+}
+
+function initialWaveSuccessor(
+  binding: SessionEngineBinding,
+  receipt: InitialSourceContinuationReceipt,
+  stepId: string,
+) {
+  const prior = receipt.prior_work;
+
+  const currentWave = /^wave-(\d+)$/.exec(stepId),
+    plannedWaves = [
+      ...compileDevelopmentWorkflow(
+        binding.config,
+        binding.selection.team,
+        binding.workflowId,
+        binding.selection.risk_flags,
+        binding.lifecycleRisk ?? prior.lifecycle.risk,
+      ).waves.entries(),
+    ].flatMap(([index, wave]) => (wave.every((stage) => stage.assignments.length === 0) ? [] : [index])),
+    currentWaveIndex = currentWave ? Number(currentWave[1]) : -1,
+    currentPosition = plannedWaves.indexOf(currentWaveIndex);
+
+  requireEngine(
+    currentPosition >= 0 && currentWave && 'wave-' + Number(currentWave[1]) === stepId,
+    'initial-source journal step is not in the current workflow',
+  );
+
+  return plannedWaves[currentPosition + 1];
+}
+
+function hasCompletedReport(item: MastraSessionLedgerState['items'][number]) {
+  return (
+    item.issue_id !== null &&
+    item.observation?.status === 'reported_complete' &&
+    item.observation.issue_id === item.issue_id &&
+    item.observation.action_id === item.request.action_id &&
+    item.observation.output_digest === canonicalJsonDigest(item.observation.summary)
+  );
+}
+
+function requireAdvancedInitialSnapshot(
+  journal: MastraSessionLedgerState,
+  snapshot: SessionBridgeSnapshot,
+  completedObservations: SessionBridgeSnapshot['observations'],
+  nextWaveIndex: number | undefined,
+) {
+  const currentObservations = journal.items.map((item) =>
+      item.observation === null ? null : parseSessionBridgeObservation(item.observation),
+    ),
+    currentWaveComplete = journal.items.length > 0 && journal.items.every(hasCompletedReport),
+    expectedStepId = nextWaveIndex === undefined ? null : 'wave-' + nextWaveIndex,
+    expectedStatus = expectedStepId === null ? 'success' : 'suspended';
+
+  requireEngine(
+    currentWaveComplete &&
+      snapshot.step_id === expectedStepId &&
+      snapshot.status === expectedStatus &&
+      isDeepStrictEqual(snapshot.observations, [...completedObservations, ...currentObservations]),
+    'initial-source engine advanced beyond the current Host journal without its complete reported wave',
+  );
+}
+
+function requireInitialEngineProgress(
+  binding: SessionEngineBinding,
+  receipt: InitialSourceContinuationReceipt,
+  journal: MastraSessionLedgerState,
+  currentRequest: SessionBridgeRequest,
+  snapshot: SessionBridgeSnapshot,
+) {
+  const completedObservations = journal.completed.flatMap((wave) =>
+    wave.items.map((item) => parseSessionBridgeObservation(item.observation)),
+  );
+
+  if (journal.step_id === null) {
+    requireEngine(
+      journal.items.length === 0 &&
+        snapshot.step_id === null &&
+        ['success', 'failed', 'canceled'].includes(snapshot.status) &&
+        isDeepStrictEqual(snapshot.observations, completedObservations),
+      'initial-source terminal engine result differs from current Host journal',
+    );
+
+    return;
+  }
+
+  const nextWaveIndex = initialWaveSuccessor(binding, receipt, journal.step_id);
+
+  if (snapshot.step_id === journal.step_id) {
+    requireEngine(
+      snapshot.status === 'suspended' &&
+        isDeepStrictEqual(
+          snapshot.requests,
+          journal.step_id === 'wave-0'
+            ? [currentRequest]
+            : journal.items.map((item) => parseSessionBridgeRequest(item.request)),
+        ) &&
+        isDeepStrictEqual(snapshot.observations, completedObservations),
+      'initial-source engine frontier differs from current Host journal',
+    );
+
+    return;
+  }
+
+  requireAdvancedInitialSnapshot(journal, snapshot, completedObservations, nextWaveIndex);
 }
 
 /**
@@ -1343,44 +1779,17 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
 ): SessionBridgeSnapshot {
   const journal = journalSnapshot.state;
   const work = hostSnapshot.work;
+  const receipt = validateInitialSourceContinuationReceipt(value);
+  const currentRequest = parseSessionBridgeRequest(receipt.request.currentInitialRequest);
+  requireInitialRunBinding(binding, receipt);
+  const journalSource = requireInitialJournalBinding(binding, receipt, journal);
 
-  const receipt = validateInitialSourceContinuationReceipt(value),
-    request = receipt.request,
-    prior = receipt.prior_work,
-    priorJournal = receipt.prior_journal,
-    currentRequest = parseSessionBridgeRequest(request.currentInitialRequest),
-    originalScope = priorJournal.source_scope,
-    currentScope = request.currentSourceScope,
-    journalSource = journal.source_scope,
-    initialContext: SessionHandoffContext = {
-      work_id: request.identity.work_id,
-      attempt: request.attempt,
-      scope_digest: currentScope.digest,
-    };
-
-  requireEngine(
-    request.identity.work_id === binding.context.work_id &&
-      request.attempt === binding.context.attempt &&
-      request.configDigest === runtimeConfigDigest(binding.config) &&
-      request.configDigest === prior.binding.config_digest &&
-      request.priorRuntimeCodeDigest === prior.binding.runtime_code_digest &&
-      request.currentRuntimeCodeDigest === receipt.successor_work.binding.runtime_code_digest &&
-      prior.execution.run_id === priorJournal.run_id &&
-      prior.execution.run_id === binding.runId &&
-      prior.binding.workflow_id === binding.workflowId &&
-      binding.context.scope_digest === currentScope.digest &&
-      originalScope?.digest === prior.binding.work_source_revision &&
-      journal.schema === 'MastraSessionLedger/v1' &&
-      journal.workspace_id === priorJournal.workspace_id &&
-      journal.work_id === request.identity.work_id &&
-      journal.attempt === request.attempt &&
-      journal.run_id === prior.execution.run_id &&
-      journalSource !== undefined &&
-      journalSource !== null,
-    'initial-source receipt, current binding or journal differs',
-  );
-
-  if (work || frontierCodeRebind || completedSourceReportRecovery || journalSource.digest !== currentScope.digest) {
+  if (
+    work ||
+    frontierCodeRebind ||
+    completedSourceReportRecovery ||
+    journalSource.digest !== receipt.request.currentSourceScope.digest
+  ) {
     requireEngine(work, 'evolved initial-source Journal requires trusted current Host Work');
     validateInitialSourceContinuationLineage(
       work,
@@ -1403,186 +1812,11 @@ export function readInitialSourceContinuationSessionEngineSnapshot(
     );
   }
 
-  const originalItem = priorJournal.items[0],
-    originalRequest = parseSessionBridgeRequest(originalItem?.request);
-
-  requireEngine(
-    originalItem &&
-      priorJournal.step_id === 'wave-0' &&
-      priorJournal.completed.length === 0 &&
-      priorJournal.items.length === 1 &&
-      originalItem.issue_id === null &&
-      originalItem.observation === null &&
-      originalItem.host_reservation === undefined &&
-      originalItem.research_activation === undefined &&
-      originalItem.research_normalization === undefined &&
-      priorJournal.research_wave_exposure === undefined &&
-      originalRequest.run_id === prior.execution.run_id &&
-      originalRequest.workflow_id === binding.workflowId &&
-      originalRequest.wave_index === 0 &&
-      originalRequest.config_digest === prior.binding.config_digest &&
-      originalRequest.scope_digest === originalScope?.digest &&
-      originalRequest.corrective_execution === undefined &&
-      currentRequest.run_id === prior.execution.run_id &&
-      currentRequest.workflow_id === binding.workflowId &&
-      currentRequest.wave_index === 0 &&
-      currentRequest.config_digest === request.configDigest &&
-      currentRequest.scope_digest === currentScope.digest &&
-      currentRequest.corrective_execution === undefined,
-    'initial-source receipt does not retain the original wave-0 request',
-  );
-
-  const actions = sessionActionsForWave(
-      binding.config,
-      binding.selection,
-      initialContext,
-      binding.workflowId,
-      0,
-      [],
-      undefined,
-      prior.lifecycle.risk,
-    ),
-    action = actions[0];
-
-  requireEngine(actions.length === 1 && action, 'current initial wave no longer has one readonly assignment');
-
-  const expectedCurrentRequest = buildSessionBridgeRequest({
-    runId: binding.runId,
-    workflowId: binding.workflowId,
-    configDigest: runtimeConfigDigest(binding.config),
-    context: initialContext,
-    waveIndex: 0,
-    action,
-    configuredContext: configuredContextForStage(
-      binding.repositoryRoot,
-      binding.config,
-      binding.workflowId,
-      action.stage_id,
-      initialContext,
-    ),
-    priorResults: [],
-  });
-
-  requireEngine(
-    isDeepStrictEqual(currentRequest, expectedCurrentRequest) && currentRequest.action_id !== originalRequest.action_id,
-    'receipt current initial request differs from current configured behavior',
-  );
-
-  const firstCompleted = journal.completed[0],
-    currentInitialItem =
-      firstCompleted?.step_id === 'wave-0'
-        ? firstCompleted.items[0]
-        : journal.step_id === 'wave-0'
-          ? journal.items[0]
-          : undefined;
-
-  requireEngine(currentInitialItem, 'current initial wave-0 journal item is missing');
-  requireEngine(
-    isDeepStrictEqual(parseSessionBridgeRequest(currentInitialItem.request), currentRequest) &&
-      currentInitialItem.request.action_id === currentRequest.action_id &&
-      (currentInitialItem.issue_id === null
-        ? currentInitialItem.observation === null
-        : currentInitialItem.observation === null ||
-          (currentInitialItem.observation.issue_id === currentInitialItem.issue_id &&
-            currentInitialItem.observation.action_id === currentRequest.action_id &&
-            (currentInitialItem.observation.status === 'reported_complete' ||
-              currentInitialItem.observation.status === 'reported_failed') &&
-            currentInitialItem.observation.output_digest ===
-              canonicalJsonDigest(currentInitialItem.observation.summary))),
-    'current initial request is not the retained wave-0 journal item',
-  );
-
-  if (firstCompleted) {
-    requireEngine(
-      firstCompleted.step_id === 'wave-0' &&
-        currentInitialItem.issue_id !== null &&
-        currentInitialItem.observation?.status === 'reported_complete',
-      'initial-source completed prefix differs from its receipt',
-    );
-  } else {
-    requireEngine(
-      journal.completed.length === 0 &&
-        journal.step_id === 'wave-0' &&
-        journal.items.length === 1 &&
-        journal.items[0] === currentInitialItem &&
-        journal.source_scope?.digest === currentScope.digest,
-      'initial-source current frontier is not the retained wave-0 request',
-    );
-  }
-
+  requireInitialActionPair(binding, receipt, currentRequest);
+  requireRetainedInitialItem(journal, currentRequest);
   const snapshot = readSessionEngineSnapshotInternal(binding, { receipt, journal });
   requireEngine(snapshot, 'initial-source retained engine snapshot is missing');
-
-  const completedObservations = journal.completed.flatMap((wave) =>
-    wave.items.map((item) => parseSessionBridgeObservation(item.observation)),
-  );
-
-  if (journal.step_id === null) {
-    requireEngine(
-      journal.items.length === 0 &&
-        snapshot.step_id === null &&
-        ['success', 'failed', 'canceled'].includes(snapshot.status) &&
-        isDeepStrictEqual(snapshot.observations, completedObservations),
-      'initial-source terminal engine result differs from current Host journal',
-    );
-  } else {
-    const currentWave = /^wave-(\d+)$/.exec(journal.step_id),
-      plannedWaves = [
-        ...compileDevelopmentWorkflow(
-          binding.config,
-          binding.selection.team,
-          binding.workflowId,
-          binding.selection.risk_flags,
-          binding.lifecycleRisk ?? prior.lifecycle.risk,
-        ).waves.entries(),
-      ].flatMap(([index, wave]) => (wave.every((stage) => stage.assignments.length === 0) ? [] : [index])),
-      currentWaveIndex = currentWave ? Number(currentWave[1]) : -1,
-      currentPosition = plannedWaves.indexOf(currentWaveIndex);
-
-    requireEngine(
-      currentPosition >= 0 && currentWave && 'wave-' + Number(currentWave[1]) === journal.step_id,
-      'initial-source journal step is not in the current workflow',
-    );
-
-    if (snapshot.step_id === journal.step_id) {
-      requireEngine(
-        snapshot.status === 'suspended' &&
-          isDeepStrictEqual(
-            snapshot.requests,
-            journal.step_id === 'wave-0'
-              ? [currentRequest]
-              : journal.items.map((item) => parseSessionBridgeRequest(item.request)),
-          ) &&
-          isDeepStrictEqual(snapshot.observations, completedObservations),
-        'initial-source engine frontier differs from current Host journal',
-      );
-    } else {
-      const currentObservations = journal.items.map((item) =>
-          item.observation === null ? null : parseSessionBridgeObservation(item.observation),
-        ),
-        currentWaveComplete =
-          journal.items.length > 0 &&
-          journal.items.every(
-            (item) =>
-              item.issue_id !== null &&
-              item.observation?.status === 'reported_complete' &&
-              item.observation.issue_id === item.issue_id &&
-              item.observation.action_id === item.request.action_id &&
-              item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
-          ),
-        nextWaveIndex = plannedWaves[currentPosition + 1],
-        expectedStepId = nextWaveIndex === undefined ? null : 'wave-' + nextWaveIndex,
-        expectedStatus = expectedStepId === null ? 'success' : 'suspended';
-
-      requireEngine(
-        currentWaveComplete &&
-          snapshot.step_id === expectedStepId &&
-          snapshot.status === expectedStatus &&
-          isDeepStrictEqual(snapshot.observations, [...completedObservations, ...currentObservations]),
-        'initial-source engine advanced beyond the current Host journal without its complete reported wave',
-      );
-    }
-  }
+  requireInitialEngineProgress(binding, receipt, journal, currentRequest, snapshot);
 
   return snapshot;
 }

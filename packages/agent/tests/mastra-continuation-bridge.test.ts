@@ -387,6 +387,13 @@ test('configured continuation rejects original input or successful prefix drift 
   check(/original input or prefix state differs/u, (context) => {
     record(context['input'])['config_digest'] = value.receipt.request.targetConfigDigest;
   });
+  check(/original input or prefix state differs/u, (context) => {
+    record(context['input'])['scope_digest'] = value.binding.context.scope_digest;
+  });
+  check(/current state differs/u, (context) => {
+    const developer = record(context[`wave-${value.developerWave}`]);
+    record(developer['payload'])['config_digest'] = value.receipt.request.priorConfigDigest;
+  });
   check(/original prefix resume reports differ/u, (context) => {
     const output = record(record(context['wave-0'])['output']);
     record(array(output['observations'])[0])['summary'] = 'changed old prefix';
