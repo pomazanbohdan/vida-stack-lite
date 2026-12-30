@@ -39,9 +39,6 @@ registerCases(
   ['profile rebind delta permits architect reasoning and the three profile models and reasoning', profiles.allowDelta],
   ['profile rebind preserves optional architect profile presence', profiles.preserveOptional],
   ['closed Source transition inspection validates the retained operation', profiles.rejectInvalidOperation],
-);
-
-registerCases(
   [
     'closed Source transition verifies retained beforeimages without repeating the snapshot',
     effects.verifyBeforeimages,
@@ -246,11 +243,14 @@ registerCases(
   ],
 );
 
-test.each(['missing receipt', 'tampered receipt', 'denial provenance', 'invalid UTF-8 body', 'predecessor references'])(
-  'known terminal synthesis config rebind denies %s without effects',
-  synthesis.denyInvalidReceipt,
-  30000,
-);
+test.each([
+  'missing receipt',
+  'tampered receipt',
+  'stale journal',
+  'denial provenance',
+  'invalid UTF-8 body',
+  'predecessor references',
+])('known terminal synthesis config rebind denies %s without effects', synthesis.denyInvalidReceipt, 30000);
 
 registerCases(
   [

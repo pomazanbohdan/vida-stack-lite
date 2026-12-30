@@ -240,7 +240,17 @@ const denyInvalidReceipt = async (change: string) => {
 
       if (change === 'tampered receipt')
         altered = { ...receipt, body_base64: Buffer.from('tampered').toString('base64') };
-      else if (change === 'denial provenance') {
+      else if (change === 'stale journal') {
+        const changedRequest = {
+          ...receipt.request,
+          expected_journal: {
+            ...receipt.request.expected_journal,
+            revision: receipt.request.expected_journal.revision + 1,
+          },
+        };
+
+        altered = { ...receipt, request: changedRequest, request_digest: canonicalJsonDigest(changedRequest) };
+      } else if (change === 'denial provenance') {
         const provenance = { ...receipt.provenance, denial_message: 'foreign denial' },
           changedRequest = { ...receipt.request, provenance };
 
@@ -297,7 +307,10 @@ const denyInvalidReceipt = async (change: string) => {
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
   const beforeInspect = databaseState(f);
-  await expectProfilePlanRefusal(f.root, /pending\/unknown|custody|denial|UTF-8|digest/i);
+  await expectProfilePlanRefusal(
+    f.root,
+    change === 'stale journal' ? /Host versions/i : /pending\/unknown|custody|denial|UTF-8|digest/i,
+  );
   expect(databaseState(f)).toEqual(beforeInspect);
 };
 

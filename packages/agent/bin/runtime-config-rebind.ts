@@ -2323,36 +2323,13 @@ function isReadonlyBookkeepingClaim(
 
 /** Read an immutable terminal synthesis custody receipt without accepting its result. */
 
-function readonlyKnownTerminal(
-  db: RebindDatabase,
-  root: string,
-  config: RebindAgentRuntimeConfig,
-  row: CheckedMastraLedgerRow,
-  item: RebindMastraSessionLedgerState['items'][number],
-  host: readonly CheckedHostStateRow[],
-  store: RebindHostStateStore,
-  maintenanceReceipt: RebindInspectionReceipt,
-) {
-  const state = row.value;
+type TerminalReceipt = NonNullable<ReturnType<RebindHostStateStore['readHistoricalTerminalSynthesisCapture']>>;
 
-  const ownerState = host
-    .filter(isCheckedWorkRow)
-    .find((entry) => entry.value.binding?.lifecycle_work_id === state.work_id)?.value;
+type TerminalItem = RebindMastraSessionLedgerState['items'][number];
 
-  const ownerIdentity = ownerState?.binding
-    ? {
-        repository_id: ownerState.binding.repository_id,
-        project_ids: ownerState.binding.project_ids,
-        integrations_digest: ownerState.binding.integrations_digest,
-        work_id: ownerState.binding.lifecycle_work_id,
-      }
-    : undefined;
+type TerminalProvenance = TerminalReceipt['provenance'];
 
-  if (!ownerIdentity) return null;
-  const receipt = store.readHistoricalTerminalSynthesisCapture(ownerIdentity, state.attempt, item.request.action_id);
-
-  if (!receipt) return null;
-
+function validTerminalReceiptContract(receipt: TerminalReceipt) {
   const provenanceKeys = [
       'schema',
       'body_ref',
@@ -2406,43 +2383,107 @@ function readonlyKnownTerminal(
       'runtime_acceptance',
     ];
 
-  requireRebind(
+  return (
     hasExactKeys(receipt, receiptKeys) &&
-      hasExactKeys(receipt.request, requestKeys) &&
-      isHistoricalTerminalCaptureRequest(receipt.request) &&
-      hasExactKeys(receipt.provenance, provenanceKeys) &&
-      receipt.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
-      receipt.terminal_status === 'known_terminal_unaccepted' &&
-      receipt.task_status === 'unfinished' &&
-      receipt.rights_granted === false &&
-      receipt.accepted_result === false &&
-      receipt.runtime_acceptance === false &&
-      receipt.request_digest === canonicalJsonDigest(receipt.request) &&
-      receipt.request.schema === 'HistoricalTerminalSynthesisCapture/v1' &&
-      canonicalJsonDigest(receipt.request.provenance) === canonicalJsonDigest(receipt.provenance) &&
-      receipt.request.body_base64 === receipt.body_base64 &&
-      receipt.identity.work_id === state.work_id &&
-      canonicalJsonDigest(receipt.identity) === canonicalJsonDigest(receipt.request.identity) &&
-      receipt.attempt === state.attempt &&
-      receipt.action_id === item.request.action_id &&
-      receipt.issue_id === item.issue_id &&
-      item.issue_id !== null &&
-      item.observation === null &&
-      item.research_activation &&
-      !item.research_normalization &&
-      !item.host_reservation,
-    'known terminal synthesis custody identity or status differs',
+    hasExactKeys(receipt.request, requestKeys) &&
+    isHistoricalTerminalCaptureRequest(receipt.request) &&
+    hasExactKeys(receipt.provenance, provenanceKeys) &&
+    receipt.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1'
   );
+}
 
-  const ownerRows = host
-      .filter(isCheckedWorkRow)
-      .filter((entry) => entry.kind === 'work' && entry.value.binding?.lifecycle_work_id === state.work_id),
-    ledgerRows = host.filter(isCheckedLedgerRow);
+function validTerminalCustody(receipt: TerminalReceipt) {
+  return (
+    receipt.terminal_status === 'known_terminal_unaccepted' &&
+    receipt.task_status === 'unfinished' &&
+    receipt.rights_granted === false &&
+    receipt.accepted_result === false &&
+    receipt.runtime_acceptance === false &&
+    receipt.request_digest === canonicalJsonDigest(receipt.request) &&
+    receipt.request.schema === 'HistoricalTerminalSynthesisCapture/v1' &&
+    canonicalJsonDigest(receipt.request.provenance) === canonicalJsonDigest(receipt.provenance) &&
+    receipt.request.body_base64 === receipt.body_base64
+  );
+}
+
+function matchesTerminalIssue(receipt: TerminalReceipt, state: RebindMastraSessionLedgerState, item: TerminalItem) {
+  return (
+    receipt.identity.work_id === state.work_id &&
+    canonicalJsonDigest(receipt.identity) === canonicalJsonDigest(receipt.request.identity) &&
+    receipt.attempt === state.attempt &&
+    receipt.action_id === item.request.action_id &&
+    receipt.issue_id === item.issue_id &&
+    item.issue_id !== null &&
+    item.observation === null &&
+    item.research_activation &&
+    !item.research_normalization &&
+    !item.host_reservation
+  );
+}
+
+function matchesTerminalOwner(
+  ownerRow: CheckedWorkStateRow,
+  receipt: TerminalReceipt,
+  state: RebindMastraSessionLedgerState,
+) {
+  return (
+    validateReadonlyOwner(ownerRow.value) &&
+    ownerRow.workspace_id === state.workspace_id &&
+    ownerRow.value.binding.repository_id === receipt.identity.repository_id &&
+    canonicalJsonDigest(ownerRow.value.binding.project_ids) === canonicalJsonDigest(receipt.identity.project_ids) &&
+    ownerRow.value.binding.integrations_digest === receipt.identity.integrations_digest &&
+    ownerRow.value.lease === null &&
+    ownerRow.value.execution.status === 'suspended' &&
+    ownerRow.value.lifecycle.next_action ===
+      'The synthesis body is known terminal but unaccepted; the task remains unfinished and continuation needs normal admission.' &&
+    !ownerRow.value.artifacts.some((artifact) => artifact.schema === 'ResearchSynthesis/v1')
+  );
+}
+
+function matchesTerminalVersions(
+  ownerRow: CheckedWorkStateRow,
+  ledgerRow: CheckedCoordinationLedgerRow,
+  receipt: TerminalReceipt,
+) {
+  return (
+    receipt.request.expected_work.revision + 1 === ownerRow.revision &&
+    receipt.request.expected_ledger.revision + 1 === receipt.ledger_version.revision &&
+    receipt.work_version.revision === ownerRow.revision &&
+    receipt.work_version.digest === ownerRow.digest &&
+    receipt.ledger_version.revision <= ledgerRow.revision &&
+    (receipt.ledger_version.revision < ledgerRow.revision || receipt.ledger_version.digest === ledgerRow.digest)
+  );
+}
+
+function matchesTerminalJournal(row: CheckedMastraLedgerRow, receipt: TerminalReceipt) {
+  return (
+    receipt.journal_version.revision === row.revision &&
+    receipt.journal_version.digest === row.digest &&
+    receipt.request.expected_journal.revision === row.revision &&
+    receipt.request.expected_journal.digest === row.digest
+  );
+}
+
+function requireTerminalHost(
+  db: RebindDatabase,
+  host: readonly CheckedHostStateRow[],
+  store: RebindHostStateStore,
+  maintenanceReceipt: RebindInspectionReceipt,
+  receipt: TerminalReceipt,
+  row: CheckedMastraLedgerRow,
+) {
+  const state = row.value;
 
   const expectedMaintenanceGeneration = receipt.request.expected_maintenance_generation,
     currentMaintenanceGeneration = store.readHostStateSnapshot(receipt.identity).maintenanceGeneration,
     heldMaintenanceFence = maintenanceReceipt?.fence,
     verifiedUnfencedStatus = verifiedMaintenanceStatus(db, store, maintenanceReceipt);
+
+  const ownerRows = host
+    .filter(isCheckedWorkRow)
+    .filter((entry) => entry.kind === 'work' && entry.value.binding?.lifecycle_work_id === state.work_id);
+
+  const ledgerRows = host.filter(isCheckedLedgerRow);
 
   const ownerRow = ownerRows[0],
     ledgerRow = ledgerRows[0];
@@ -2457,33 +2498,19 @@ function readonlyKnownTerminal(
     ) &&
       ownerRows.length === 1 &&
       ledgerRows.length === 1 &&
-      validateReadonlyOwner(ownerRow.value) &&
-      ownerRow.workspace_id === state.workspace_id &&
-      ownerRow.value.binding.repository_id === receipt.identity.repository_id &&
-      canonicalJsonDigest(ownerRow.value.binding.project_ids) === canonicalJsonDigest(receipt.identity.project_ids) &&
-      ownerRow.value.binding.integrations_digest === receipt.identity.integrations_digest &&
-      ownerRow.value.lease === null &&
-      ownerRow.value.execution.status === 'suspended' &&
-      ownerRow.value.lifecycle.next_action ===
-        'The synthesis body is known terminal but unaccepted; the task remains unfinished and continuation needs normal admission.' &&
-      !ownerRow.value.artifacts.some((artifact) => artifact.schema === 'ResearchSynthesis/v1') &&
-      receipt.request.expected_work.revision + 1 === ownerRow.revision &&
-      receipt.request.expected_ledger.revision + 1 === receipt.ledger_version.revision &&
-      receipt.work_version.revision === ownerRow.revision &&
-      receipt.work_version.digest === ownerRow.digest &&
-      receipt.ledger_version.revision <= ledgerRow.revision &&
-      (receipt.ledger_version.revision < ledgerRow.revision || receipt.ledger_version.digest === ledgerRow.digest) &&
-      receipt.journal_version.revision === row.revision &&
-      receipt.journal_version.digest === row.digest &&
-      receipt.request.expected_journal.revision === row.revision &&
-      receipt.request.expected_journal.digest === row.digest,
+      matchesTerminalOwner(ownerRow, receipt, state) &&
+      matchesTerminalVersions(ownerRow, ledgerRow, receipt) &&
+      matchesTerminalJournal(row, receipt),
     'known terminal synthesis Host versions, owner or maintenance binding differs',
   );
 
-  const owner = ownerRow.value,
-    synthesisStage = config.workflows[item.request.workflow_id]?.stages.find(
-      (stage) => stage.id === item.request.stage_id,
-    );
+  return { ownerRow, ledgerRow };
+}
+
+function requireTerminalStage(config: RebindAgentRuntimeConfig, item: TerminalItem, owner: RebindWorkState) {
+  const synthesisStage = config.workflows[item.request.workflow_id]?.stages.find(
+    (stage) => stage.id === item.request.stage_id,
+  );
 
   requireRebind(
     item.request.workflow_id === owner.binding.workflow_id &&
@@ -2494,7 +2521,32 @@ function readonlyKnownTerminal(
       cooperativeReadonlyAssignments(config, item.request),
     'known terminal synthesis original stage or configured readonly role differs',
   );
+}
 
+function releasedTerminalTicket(
+  ticket: RebindCoordinationLedger['tickets'][number],
+  state: RebindMastraSessionLedgerState,
+  request: TerminalReceipt['request'],
+  ownerRow: CheckedWorkStateRow,
+) {
+  return (
+    ticket.status === 'released' &&
+    ticket.work_id === state.work_id &&
+    ticket.thread_id === request.native_session_handle &&
+    ticket.source_revision === ownerRow.value.binding.work_source_revision &&
+    ticket.generation > 0 &&
+    ticket.expires_at === null &&
+    ticket.active_resources.length === 0 &&
+    ticket.blocked_resources.length === 0
+  );
+}
+
+function requireTerminalRelease(
+  ledgerRow: CheckedCoordinationLedgerRow,
+  ownerRow: CheckedWorkStateRow,
+  state: RebindMastraSessionLedgerState,
+  receipt: TerminalReceipt,
+) {
   const ledger = ledgerRow.value,
     request = receipt.request,
     releaseOperations = ledger.operations.filter(
@@ -2522,14 +2574,7 @@ function readonlyKnownTerminal(
   );
   requireRebind(
     tickets.length === 1 &&
-      ticket.status === 'released' &&
-      ticket.work_id === state.work_id &&
-      ticket.thread_id === request.native_session_handle &&
-      ticket.source_revision === ownerRow.value.binding.work_source_revision &&
-      ticket.generation > 0 &&
-      ticket.expires_at === null &&
-      ticket.active_resources.length === 0 &&
-      ticket.blocked_resources.length === 0 &&
+      releasedTerminalTicket(ticket, state, request, ownerRow) &&
       claims.length > 0 &&
       claims.every(
         (claim) =>
@@ -2542,7 +2587,60 @@ function readonlyKnownTerminal(
         canonicalJsonDigest([...ticket.exclusive_resources].sort()),
     'known terminal synthesis original owner claim is not released exactly',
   );
+}
 
+function validTerminalReferences(provenance: TerminalProvenance) {
+  return (
+    provenance.schema === 'HistoricalTerminalSynthesisProvenance/v1' &&
+    [provenance.body_ref, provenance.input_ref, provenance.report_ref].every(
+      isCanonicalHistoricalProvenanceReference,
+    ) &&
+    isStringValue(provenance.followup_ref) &&
+    provenance.followup_ref.length > 0 &&
+    provenance.followup_ref.length <= 2048 &&
+    !/\p{Cc}/u.test(provenance.followup_ref)
+  );
+}
+
+function validTerminalDenial(provenance: TerminalProvenance) {
+  return (
+    provenance.denial_status === 'blocked' &&
+    provenance.denial_code === 'GAP-VIDA-RUN-EXECUTION-001' &&
+    provenance.denial_reason_gap === 'GAP-VIDA-RUN-EXECUTION-001' &&
+    isStringValue(provenance.denial_message) &&
+    provenance.denial_message.length > 0 &&
+    provenance.denial_message.length <= 2048
+  );
+}
+
+function matchesTerminalBody(
+  provenance: TerminalProvenance,
+  body: ReturnType<typeof parseTerminalSynthesisBodyCustody>,
+  item: TerminalItem,
+) {
+  return (
+    isStringValue(provenance.original_actor_id) &&
+    provenance.original_actor_id === body.agent_id &&
+    body.schema === 'VidaSessionObservation/v1' &&
+    body.status === 'reported_complete' &&
+    body.action_id === item.request.action_id &&
+    body.issue_id === item.issue_id &&
+    body.tool_call_ref === provenance.followup_ref &&
+    body.output_digest === canonicalJsonDigest(body.summary)
+  );
+}
+
+function blockedTerminalSummary({ value: summary }: ReturnType<typeof parseTerminalSynthesisSummary>) {
+  return (
+    isSynthesisOutputSummary(summary) &&
+    summary.schema === 'VidaSynthesisObservationOutput/v1' &&
+    summary.readiness === 'blocked' &&
+    summary.completeness?.status === 'blocked' &&
+    (Array.isArray(summary.material_gaps) || Array.isArray(summary.completeness?.material_gaps))
+  );
+}
+
+function readTerminalBody(receipt: TerminalReceipt) {
   const bodyBytes = Buffer.from(receipt.body_base64, 'base64');
   requireRebind(
     receipt.body_base64.length > 0 &&
@@ -2552,53 +2650,49 @@ function readonlyKnownTerminal(
     'known terminal synthesis body custody digest differs',
   );
 
-  const body = parseTerminalSynthesisBodyCustody(bodyBytes),
+  return parseTerminalSynthesisBodyCustody(bodyBytes);
+}
+
+function readTerminalEvidence(receipt: TerminalReceipt, item: TerminalItem, root: string) {
+  const body = readTerminalBody(receipt),
     provenance = receipt.provenance,
     input = parseStoredBase64(provenance.input_bytes_base64, 'synthesis input', 65536).value,
     report = parseStoredBase64(provenance.report_bytes_base64, 'synthesis report', 262144).value,
-    summary = parseTerminalSynthesisSummary(body).value;
+    summary = parseTerminalSynthesisSummary(body);
 
   requireRebind(isSynthesisInputEvidence(input), 'known terminal synthesis input evidence is invalid');
   requireRebind(isSynthesisReportEvidence(report), 'known terminal synthesis report evidence is invalid');
-  const predecessorResultIds = synthesisPredecessorResultIds(provenance.predecessor_refs);
   requireRebind(
-    provenance.schema === 'HistoricalTerminalSynthesisProvenance/v1' &&
-      [provenance.body_ref, provenance.input_ref, provenance.report_ref].every(
-        isCanonicalHistoricalProvenanceReference,
-      ) &&
-      isStringValue(provenance.followup_ref) &&
-      provenance.followup_ref.length > 0 &&
-      provenance.followup_ref.length <= 2048 &&
-      !/\p{Cc}/u.test(provenance.followup_ref) &&
-      provenance.denial_status === 'blocked' &&
-      provenance.denial_code === 'GAP-VIDA-RUN-EXECUTION-001' &&
-      provenance.denial_reason_gap === 'GAP-VIDA-RUN-EXECUTION-001' &&
-      isStringValue(provenance.denial_message) &&
-      provenance.denial_message.length > 0 &&
-      provenance.denial_message.length <= 2048 &&
-      isStringValue(provenance.original_actor_id) &&
-      provenance.original_actor_id === body.agent_id &&
-      body.schema === 'VidaSessionObservation/v1' &&
-      body.status === 'reported_complete' &&
-      body.action_id === item.request.action_id &&
-      body.issue_id === item.issue_id &&
-      body.tool_call_ref === provenance.followup_ref &&
-      body.output_digest === canonicalJsonDigest(body.summary) &&
+    validTerminalReferences(provenance) &&
+      validTerminalDenial(provenance) &&
+      matchesTerminalBody(provenance, body, item) &&
       input.status === body.status &&
       input.agent_id === body.agent_id &&
-      input.tool_call_ref === body.tool_call_ref &&
-      report.exit_code === 1 &&
-      isStringValue(report.input_path) &&
+      input.tool_call_ref === body.tool_call_ref,
+    'known terminal synthesis denial or provenance differs',
+  );
+  requireRebind(
+    report.exit_code === 1 &&
       path.resolve(root, provenance.input_ref) === report.input_path &&
-      Array.isArray(report.command) &&
-      isStringValue(report.stderr) &&
-      isSynthesisOutputSummary(summary) &&
-      summary.schema === 'VidaSynthesisObservationOutput/v1' &&
-      summary.readiness === 'blocked' &&
-      summary.completeness?.status === 'blocked' &&
-      (Array.isArray(summary.material_gaps) || Array.isArray(summary.completeness?.material_gaps)) &&
-      predecessorResultIds.length === 2 &&
-      new Set(predecessorResultIds).size === 2,
+      blockedTerminalSummary(summary),
+    'known terminal synthesis denial or provenance differs',
+  );
+
+  return { report, provenance };
+}
+
+function requireTerminalPredecessors(
+  root: string,
+  config: RebindAgentRuntimeConfig,
+  row: CheckedMastraLedgerRow,
+  item: TerminalItem,
+  owner: RebindWorkState,
+  provenance: TerminalProvenance,
+) {
+  const state = row.value;
+  const predecessorResultIds = synthesisPredecessorResultIds(provenance.predecessor_refs);
+  requireRebind(
+    predecessorResultIds.length === 2 && new Set(predecessorResultIds).size === 2,
     'known terminal synthesis denial or provenance differs',
   );
 
@@ -2622,6 +2716,48 @@ function readonlyKnownTerminal(
       canonicalJsonDigest(provenance.predecessor_refs) === canonicalJsonDigest(predecessorRefs),
     'known terminal synthesis predecessor references differ from admitted Journal results',
   );
+}
+
+function readonlyKnownTerminal(
+  db: RebindDatabase,
+  root: string,
+  config: RebindAgentRuntimeConfig,
+  row: CheckedMastraLedgerRow,
+  item: RebindMastraSessionLedgerState['items'][number],
+  host: readonly CheckedHostStateRow[],
+  store: RebindHostStateStore,
+  maintenanceReceipt: RebindInspectionReceipt,
+) {
+  const state = row.value;
+
+  const ownerState = host
+    .filter(isCheckedWorkRow)
+    .find((entry) => entry.value.binding?.lifecycle_work_id === state.work_id)?.value;
+
+  const ownerIdentity = ownerState?.binding
+    ? {
+        repository_id: ownerState.binding.repository_id,
+        project_ids: ownerState.binding.project_ids,
+        integrations_digest: ownerState.binding.integrations_digest,
+        work_id: ownerState.binding.lifecycle_work_id,
+      }
+    : undefined;
+
+  if (!ownerIdentity) return null;
+  const receipt = store.readHistoricalTerminalSynthesisCapture(ownerIdentity, state.attempt, item.request.action_id);
+
+  if (!receipt) return null;
+  requireRebind(
+    validTerminalReceiptContract(receipt) &&
+      validTerminalCustody(receipt) &&
+      matchesTerminalIssue(receipt, state, item),
+    'known terminal synthesis custody identity or status differs',
+  );
+  const { ownerRow, ledgerRow } = requireTerminalHost(db, host, store, maintenanceReceipt, receipt, row);
+  requireTerminalStage(config, item, ownerRow.value);
+  requireTerminalRelease(ledgerRow, ownerRow, state, receipt);
+  const { report, provenance } = readTerminalEvidence(receipt, item, root);
+  requireTerminalPredecessors(root, config, row, item, ownerRow.value, provenance);
   parseTerminalSynthesisDenial(report.stderr, provenance);
 
   // Reuse the existing readonly frozen-engine verifier with only the pre-capture
@@ -3559,74 +3695,88 @@ function streamedNativeAssetDigest(
   }
 }
 
-function validateSourceCorrectionReport(
-  report: SourceCorrectionExternalReportView,
-  request: SourceCorrectionRequestView,
-  access: RebindSafeRepositoryAccess,
-  selfAttestation: NonNullable<ReturnType<typeof currentNativeSelfAttestation>>,
-) {
-  assertExternalSourceCorrectionReport(report);
-  const completeReport = { ...report, native_self_attestation: selfAttestation };
+type CorrectionAttestation = NonNullable<ReturnType<typeof currentNativeSelfAttestation>>;
 
-  const body = {
-    schema: 'RuntimeConfigSourceCorrectionRepair/v1',
-    status: 'applied',
-    revision: 2,
-    operation_id: request.operation_id,
-    request,
-    report: completeReport,
-  };
+type AttestedReport = SourceCorrectionReportView & { native_self_attestation: CorrectionAttestation };
 
-  const artifact = { ...body, digest: canonicalJsonDigest(body) };
-  requireRebind(validateSourceCorrection(artifact), 'source correction report or request schema invalid');
+function matchesCorrectionRequest(completeReport: AttestedReport, request: SourceCorrectionRequestView) {
+  const manifest = completeReport.build_manifest;
 
-  const manifest = completeReport.build_manifest,
-    ci = completeReport.ci_delivery,
-    result = ci.result,
-    expectedChecks = [{ id: 'native-build', status: 'passed' }],
-    target = `bun-${process.platform.replace('win32', 'windows')}-${process.arch}`;
-
-  requireRebind(
-    selfAttestation &&
-      manifest.version === request.new_source_manifest.version &&
-      completeReport.request_id === request.request_id &&
-      completeReport.operation_id === request.operation_id &&
-      completeReport.publish_operation_id === request.publish_operation_id &&
-      completeReport.original_operation_sha256 === request.original_operation.sha256 &&
-      completeReport.original_plan_digest === request.original_operation.plan_digest &&
-      completeReport.source_snapshot_digest === request.new_source.digest &&
-      manifest.version === selfAttestation.package_version &&
-      manifest.pin === selfAttestation.bun_version &&
-      manifest.target === target &&
-      manifest.payloadId === selfAttestation.resource_payload_id &&
-      manifest.asset.file === `vida-agent-${target}${process.platform === 'win32' ? '.exe' : ''}` &&
-      manifest.asset.bytes === selfAttestation.executable_bytes &&
-      manifest.asset.sha256 === selfAttestation.executable_sha256 &&
-      completeReport.build_manifest_sha256 === sha(Buffer.from(json(manifest))) &&
-      ci.profile === 'native-build' &&
-      ci.conclusion === 'success' &&
-      ci.operation_id === request.publish_operation_id &&
-      canonicalJsonDigest(ci.checks) === canonicalJsonDigest(expectedChecks) &&
-      canonicalJsonDigest(result.checks) === canonicalJsonDigest(expectedChecks) &&
-      ci.request_id === result.request_id &&
-      ci.operation_id === result.operation_id &&
-      ci.source_binding === result.source_binding &&
-      ci.run_id === result.run_id &&
-      ci.run_attempt === result.run_attempt &&
-      result.run_id !== request.prior_system_update.run_id &&
-      ci.artifact_id !== request.prior_system_update.artifact_id &&
-      ci.result_sha256 === sha(Buffer.from(json(result))) &&
-      result.repository_id === request.repository_id &&
-      canonicalJsonDigest(result.project_ids) === canonicalJsonDigest(request.source_project_ids) &&
-      result.version === manifest.version &&
-      result.operation_id === request.publish_operation_id &&
-      result.target === manifest.target &&
-      result.manifest_sha256 === completeReport.build_manifest_sha256 &&
-      result.payload_id === manifest.payloadId &&
-      canonicalJsonDigest(result.asset) === canonicalJsonDigest(manifest.asset),
-    'source correction report does not bind the current package-native build and CI result',
+  return (
+    manifest.version === request.new_source_manifest.version &&
+    completeReport.request_id === request.request_id &&
+    completeReport.operation_id === request.operation_id &&
+    completeReport.publish_operation_id === request.publish_operation_id &&
+    completeReport.original_operation_sha256 === request.original_operation.sha256 &&
+    completeReport.original_plan_digest === request.original_operation.plan_digest &&
+    completeReport.source_snapshot_digest === request.new_source.digest
   );
-  /** @type {Map<string, SourceCorrectionManifestInput>} */
+}
+
+function matchesNativeBuild(completeReport: AttestedReport, target: string) {
+  const { build_manifest: manifest, native_self_attestation: selfAttestation } = completeReport;
+
+  return (
+    manifest.version === selfAttestation.package_version &&
+    manifest.pin === selfAttestation.bun_version &&
+    manifest.target === target &&
+    manifest.payloadId === selfAttestation.resource_payload_id &&
+    manifest.asset.file === `vida-agent-${target}${process.platform === 'win32' ? '.exe' : ''}` &&
+    manifest.asset.bytes === selfAttestation.executable_bytes &&
+    manifest.asset.sha256 === selfAttestation.executable_sha256 &&
+    completeReport.build_manifest_sha256 === sha(Buffer.from(json(manifest)))
+  );
+}
+
+function matchesCorrectionChecks(ci: SourceCorrectionCiDelivery, request: SourceCorrectionRequestView) {
+  const result = ci.result,
+    expectedChecks = [{ id: 'native-build', status: 'passed' }];
+
+  return (
+    ci.profile === 'native-build' &&
+    ci.conclusion === 'success' &&
+    ci.operation_id === request.publish_operation_id &&
+    canonicalJsonDigest(ci.checks) === canonicalJsonDigest(expectedChecks) &&
+    canonicalJsonDigest(result.checks) === canonicalJsonDigest(expectedChecks)
+  );
+}
+
+function matchesCorrectionRun(ci: SourceCorrectionCiDelivery, request: SourceCorrectionRequestView) {
+  const result = ci.result;
+
+  return (
+    ci.request_id === result.request_id &&
+    ci.operation_id === result.operation_id &&
+    ci.source_binding === result.source_binding &&
+    ci.run_id === result.run_id &&
+    ci.run_attempt === result.run_attempt &&
+    result.run_id !== request.prior_system_update.run_id &&
+    ci.artifact_id !== request.prior_system_update.artifact_id &&
+    ci.result_sha256 === sha(Buffer.from(json(result)))
+  );
+}
+
+function matchesCorrectionResult(completeReport: AttestedReport, request: SourceCorrectionRequestView) {
+  const manifest = completeReport.build_manifest,
+    result = completeReport.ci_delivery.result;
+
+  return (
+    result.repository_id === request.repository_id &&
+    canonicalJsonDigest(result.project_ids) === canonicalJsonDigest(request.source_project_ids) &&
+    result.version === manifest.version &&
+    result.operation_id === request.publish_operation_id &&
+    result.target === manifest.target &&
+    result.manifest_sha256 === completeReport.build_manifest_sha256 &&
+    result.payload_id === manifest.payloadId &&
+    canonicalJsonDigest(result.asset) === canonicalJsonDigest(manifest.asset)
+  );
+}
+
+function requireCorrectionInputs(
+  manifest: SourceCorrectionBuildManifest,
+  access: RebindSafeRepositoryAccess,
+  request: SourceCorrectionRequestView,
+) {
   const inputByPath = new Map<string, SourceCorrectionManifestInput>();
 
   let totalInputBytes = 0,
@@ -3667,7 +3817,77 @@ function validateSourceCorrectionReport(
       'native manifest omits or changes a current runtime Source input',
     );
   }
+}
 
+function matchesCorrectionInstallation(
+  installation: SourceCorrectionInstallationReceipt,
+  manifest: SourceCorrectionBuildManifest,
+  request: SourceCorrectionRequestView,
+  selfAttestation: CorrectionAttestation,
+) {
+  return (
+    installation.source_sha256 === manifest.asset.sha256 &&
+    installation.prior_bytes === request.prior_system_update.installed_bytes &&
+    installation.selected_bytes === selfAttestation.executable_bytes &&
+    installation.action === 'update' &&
+    installation.exit_code === 0 &&
+    installation.signal === null &&
+    installation.tests_invoked === false &&
+    installation.reinstallation === false
+  );
+}
+
+function matchesCorrectionExecutable(completeReport: AttestedReport, target: string) {
+  const { installation_receipt: installation, native_self_attestation: selfAttestation } = completeReport;
+  const currentPath = selfAttestation.executable_path;
+
+  return (
+    samePath(installation.path, currentPath) &&
+    installation.sha256 === selfAttestation.executable_sha256 &&
+    samePath(completeReport.effective_path.command_path, currentPath) &&
+    completeReport.effective_path.bytes === selfAttestation.executable_bytes &&
+    completeReport.effective_path.sha256 === selfAttestation.executable_sha256 &&
+    completeReport.effective_path.package_name === selfAttestation.package_name &&
+    completeReport.effective_path.version === selfAttestation.package_version &&
+    completeReport.effective_path.target === target
+  );
+}
+
+function validateSourceCorrectionReport(
+  report: SourceCorrectionExternalReportView,
+  request: SourceCorrectionRequestView,
+  access: RebindSafeRepositoryAccess,
+  selfAttestation: NonNullable<ReturnType<typeof currentNativeSelfAttestation>>,
+) {
+  assertExternalSourceCorrectionReport(report);
+  const completeReport = { ...report, native_self_attestation: selfAttestation };
+
+  const body = {
+    schema: 'RuntimeConfigSourceCorrectionRepair/v1',
+    status: 'applied',
+    revision: 2,
+    operation_id: request.operation_id,
+    request,
+    report: completeReport,
+  };
+
+  const artifact = { ...body, digest: canonicalJsonDigest(body) };
+  requireRebind(validateSourceCorrection(artifact), 'source correction report or request schema invalid');
+
+  const manifest = completeReport.build_manifest,
+    ci = completeReport.ci_delivery,
+    target = `bun-${process.platform.replace('win32', 'windows')}-${process.arch}`;
+
+  requireRebind(
+    selfAttestation &&
+      matchesCorrectionRequest(completeReport, request) &&
+      matchesNativeBuild(completeReport, target) &&
+      matchesCorrectionChecks(ci, request) &&
+      matchesCorrectionRun(ci, request) &&
+      matchesCorrectionResult(completeReport, request),
+    'source correction report does not bind the current package-native build and CI result',
+  );
+  requireCorrectionInputs(manifest, access, request);
   const currentPath = selfAttestation.executable_path;
   requireEffectivePath(currentPath);
 
@@ -3681,22 +3901,8 @@ function validateSourceCorrectionReport(
   const sourceAssetSha256 = streamedNativeAssetDigest(access, sourcePath, manifest.asset.bytes);
   requireRebind(
     sourceAssetSha256 === manifest.asset.sha256 &&
-      installation.source_sha256 === manifest.asset.sha256 &&
-      installation.prior_bytes === request.prior_system_update.installed_bytes &&
-      installation.selected_bytes === selfAttestation.executable_bytes &&
-      installation.action === 'update' &&
-      installation.exit_code === 0 &&
-      installation.signal === null &&
-      installation.tests_invoked === false &&
-      installation.reinstallation === false &&
-      samePath(installation.path, currentPath) &&
-      installation.sha256 === selfAttestation.executable_sha256 &&
-      samePath(completeReport.effective_path.command_path, currentPath) &&
-      completeReport.effective_path.bytes === selfAttestation.executable_bytes &&
-      completeReport.effective_path.sha256 === selfAttestation.executable_sha256 &&
-      completeReport.effective_path.package_name === selfAttestation.package_name &&
-      completeReport.effective_path.version === selfAttestation.package_version &&
-      completeReport.effective_path.target === target,
+      matchesCorrectionInstallation(installation, manifest, request, selfAttestation) &&
+      matchesCorrectionExecutable(completeReport, target),
     'installed receipt, command PATH or native executable differs',
   );
 
