@@ -241,6 +241,11 @@ for (const [label, field, value] of [
 
       replaceReviewRecord(root, item, false, { [field]: value });
       deniedReview(root, items, 'forward review provenance or reverse binding invalid');
+
+      if (label.startsWith('duplicate')) {
+        replaceReviewRecord(root, item, false, { [field]: ` ${value} ` });
+        deniedReview(root, items, 'forward review provenance or reverse binding invalid');
+      }
     });
   });
 

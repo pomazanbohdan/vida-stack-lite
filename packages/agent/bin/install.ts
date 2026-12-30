@@ -329,9 +329,35 @@ function bunInstallOptions(
   return bunOptions;
 }
 
+function initializeProject(
+  root: string,
+  init: string[],
+  unchanged: () => void,
+  run: typeof runPinnedBun,
+  options: Parameters<typeof runPinnedBun>[1],
+) {
+  if (!init.length) return 'not_requested';
+  let status: number;
+
+  try {
+    status = run([path.join(root, 'bin/init.ts'), ...init], options);
+  } finally {
+    unchanged();
+  }
+
+  requireSuccess({ status }, 'Project initialization');
+
+  return 'delegated_successfully';
+}
+
+function requireAbsoluteBun(executable: string | undefined): void {
+  if (executable !== undefined && !path.isAbsolute(executable))
+    throw new Error('Bun executable must be an absolute path.');
+}
+
 function installBunProtocol(
   root: string,
-  before: string,
+  unchanged: () => void,
   manifest: InstallManifest,
   check: boolean,
   init: string[],
@@ -346,13 +372,7 @@ function installBunProtocol(
   }
 
   const executable = options.bunExecutable ?? process.execPath;
-
-  if (!path.isAbsolute(executable)) throw new Error('Bun executable must be an absolute path.');
-
-  const unchanged = () => {
-    if (snapshot(root).fingerprint !== before)
-      throw new Error('Installer inputs changed; stop and reconcile before retrying.');
-  };
+  requireAbsoluteBun(executable);
 
   unchanged();
 
@@ -385,22 +405,12 @@ function installBunProtocol(
   requireSuccess({ status: dependencyCheck }, 'Bun dependency entrypoint check');
   unchanged();
 
-  if (init.length) {
-    let status: number;
-
-    try {
-      status = run([path.join(root, 'bin/init.ts'), ...init], bunOptions);
-    } finally {
-      unchanged();
-    }
-
-    requireSuccess({ status }, 'Project initialization');
-  }
+  const initialization = initializeProject(root, init, unchanged, run, bunOptions);
 
   return {
     status: 'bun_dependencies_valid',
     bun_pin: pin,
-    initialization: init.length ? 'delegated_successfully' : 'not_requested',
+    initialization,
     runtime_activation: 'not_performed',
   };
 }
@@ -422,60 +432,27 @@ function checkNodeDependencyEntries(root: string, node: string, manifest: Instal
     );
 }
 
-/** @param {readonly string[]} args @param {InstallOptions} [options] */
-export function install(args: readonly string[], options: InstallOptions = {}) {
-  const embedded = standaloneRuntime();
-  const root = path.resolve(options.root ?? embedded?.root ?? bundleRoot);
+function installEmbedded(root: string, executable: string, unchanged: () => void, { check, init }: InstallArguments) {
+  unchanged();
 
-  if (embedded && root !== embedded.root) throw new Error('Embedded installer package root differs.');
-  const { check, init } = argumentsFor(args);
-  const { fingerprint: before, manifest: manifestBytes } = snapshot(root);
-  const manifest = readInstallManifest(manifestBytes);
-
-  if (embedded) {
-    const unchanged = () => {
-      if (snapshot(root).fingerprint !== before)
-        throw new Error('Installer inputs changed; stop and reconcile before retrying.');
-    };
-
-    unchanged();
-
-    if (check)
-      return {
-        status: 'prerequisites_valid',
-        bun_pin: readPin(root),
-        runtime: 'embedded',
-        initialization: 'not_requested',
-      };
-
-    if (init.length) {
-      let status: number;
-
-      try {
-        status = runPinnedBun([path.join(root, 'bin/init.ts'), ...init], {
-          root,
-          cwd: root,
-          executable: embedded.executable,
-        });
-      } finally {
-        unchanged();
-      }
-
-      requireSuccess({ status }, 'Project initialization');
-    }
-
+  if (check)
     return {
-      status: 'embedded_runtime_valid',
+      status: 'prerequisites_valid',
       bun_pin: readPin(root),
-      initialization: init.length ? 'delegated_successfully' : 'not_requested',
-      runtime_activation: 'not_performed',
+      runtime: 'embedded',
+      initialization: 'not_requested',
     };
-  }
+  const initialization = initializeProject(root, init, unchanged, runPinnedBun, { root, cwd: root, executable });
 
-  if (options.node === undefined && options.nodeVersion === undefined) {
-    return installBunProtocol(root, before, manifest, check, init, options);
-  }
+  return {
+    status: 'embedded_runtime_valid',
+    bun_pin: readPin(root),
+    initialization,
+    runtime_activation: 'not_performed',
+  };
+}
 
+function nodePrerequisites(root: string, manifest: InstallManifest, options: InstallOptions) {
   const nodeVersion = options.nodeVersion ?? process.versions.node;
   const requiredNode = manifest.engines?.node;
   const requiredNpm = manifest.engines?.npm;
@@ -504,10 +481,19 @@ export function install(args: readonly string[], options: InstallOptions = {}) {
     throw new Error('npm version must satisfy package.json engines.npm: ' + requiredNpm);
   }
 
-  const unchanged = () => {
-    if (snapshot(root).fingerprint !== before)
-      throw new Error('Installer inputs changed; stop and reconcile before retrying.');
-  };
+  return { nodeVersion, npmVersion, pin, node, npmCli };
+}
+
+function installNodeProtocol(
+  root: string,
+  unchanged: () => void,
+  manifest: InstallManifest,
+  { check, init }: InstallArguments,
+  options: InstallOptions,
+) {
+  const executable = options.bunExecutable;
+  requireAbsoluteBun(executable);
+  const { nodeVersion, npmVersion, pin, node, npmCli } = nodePrerequisites(root, manifest, options);
 
   unchanged();
 
@@ -523,26 +509,39 @@ export function install(args: readonly string[], options: InstallOptions = {}) {
     };
   checkNodeDependencyEntries(root, node, manifest);
   const run = options.runBun ?? runPinnedBun;
-  const bunOptions = installBunOptions(root, npmCli, node, options.bunExecutable, options.bunTimeoutMs ?? 300_000);
-  let status: number;
+  const bunOptions = installBunOptions(root, npmCli, node, executable, options.bunTimeoutMs ?? 300_000);
   unchanged();
-
-  if (init.length) {
-    try {
-      status = run([path.join(root, 'bin/init.ts'), ...init], bunOptions);
-    } finally {
-      unchanged();
-    }
-
-    requireSuccess({ status }, 'Project initialization');
-  }
+  const initialization = initializeProject(root, init, unchanged, run, bunOptions);
 
   return {
     status: 'npm_dependencies_valid',
     bun_pin: pin,
-    initialization: init.length ? 'delegated_successfully' : 'not_requested',
+    initialization,
     runtime_activation: 'not_performed',
   };
+}
+
+/** @param {readonly string[]} args @param {InstallOptions} [options] */
+export function install(args: readonly string[], options: InstallOptions = {}) {
+  const embedded = standaloneRuntime();
+  const root = path.resolve(options.root ?? embedded?.root ?? bundleRoot);
+
+  if (embedded && root !== embedded.root) throw new Error('Embedded installer package root differs.');
+  const input = argumentsFor(args);
+  const { fingerprint: before, manifest: manifestBytes } = snapshot(root);
+  const manifest = readInstallManifest(manifestBytes);
+
+  const unchanged = () => {
+    if (snapshot(root).fingerprint !== before)
+      throw new Error('Installer inputs changed; stop and reconcile before retrying.');
+  };
+
+  if (embedded) return installEmbedded(root, embedded.executable, unchanged, input);
+
+  if (options.node === undefined && options.nodeVersion === undefined)
+    return installBunProtocol(root, unchanged, manifest, input.check, input.init, options);
+
+  return installNodeProtocol(root, unchanged, manifest, input, options);
 }
 
 export async function main({

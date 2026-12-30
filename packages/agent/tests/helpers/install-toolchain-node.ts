@@ -102,6 +102,11 @@ console.log('10.9.2');
   };
 
   try {
+    for (const args of [['--check'], argv])
+      assert.throws(
+        () => install(args, { ...options, bunExecutable: 'bun' }),
+        /Bun executable must be an absolute path/,
+      );
     assert.equal(installed(['--check'], options).status, 'prerequisites_valid');
     assert.equal(installed([], options).initialization, 'not_requested');
 

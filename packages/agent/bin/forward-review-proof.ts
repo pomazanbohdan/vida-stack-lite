@@ -95,14 +95,15 @@ function validReviewBinding(
   );
 }
 
+function validAttributionId(value: unknown): value is string {
+  return isStringValue(value) && value.length > 0 && value.trim() === value;
+}
+
 function validReviewAttribution(review: Record<string, unknown>): boolean {
   return (
-    isStringValue(review.actor) &&
-    !!review.actor.trim() &&
-    isStringValue(review.history_id) &&
-    !!review.history_id.trim() &&
-    isStringValue(review.native_tool_ref) &&
-    !!review.native_tool_ref.trim()
+    validAttributionId(review.actor) &&
+    validAttributionId(review.history_id) &&
+    validAttributionId(review.native_tool_ref)
   );
 }
 
@@ -163,6 +164,34 @@ export {
   validReverse as validForwardReverse,
 };
 
+function readReviewPair(root: string, operationId: string, receiptRoot: string, item: ReviewItem) {
+  const receipt = read(root, item.path, operationId, receiptRoot);
+  const reverse = read(root, item.reverse_path, operationId, receiptRoot);
+
+  if (sha(receipt.bytes) !== item.sha256 || sha(reverse.bytes) !== item.reverse_sha256)
+    throw new Error('forward review bytes differ');
+  const review = receipt.parsed;
+  const reversed = reverse.parsed;
+
+  return { review, reversed };
+}
+
+function isReviewSet(planSha: string, evidence: unknown): evidence is readonly unknown[] {
+  return (
+    SHA256_HEX.test(planSha) &&
+    Array.isArray(evidence) &&
+    evidence.length === 3 &&
+    evidence.map(reviewKind).sort().join(',') === 'assurance,correctness,security'
+  );
+}
+
+function registerReviewPaths(files: Set<string>, item: ReviewItem) {
+  if (item.path === item.reverse_path || files.has(item.path) || files.has(item.reverse_path))
+    throw new Error('forward review binding invalid');
+  files.add(item.path);
+  files.add(item.reverse_path);
+}
+
 /** Consistency gate for three real, separately attributable review and reverse records.
  * File content remains an assertion; the operator must verify native provenance separately. */
 export function verifyForwardReviewSet(
@@ -175,30 +204,17 @@ export function verifyForwardReviewSet(
   if (!['.agent/cutover', '.agent/release-assurance'].includes(receiptRoot))
     throw new Error('forward review receipt root invalid');
 
-  if (!SHA256_HEX.test(planSha) || !Array.isArray(evidence) || evidence.length !== 3)
-    throw new Error('forward review set invalid');
-  const items: readonly unknown[] = evidence;
-
-  if (items.map(reviewKind).sort().join(',') !== 'assurance,correctness,security')
-    throw new Error('forward review set invalid');
+  if (!isReviewSet(planSha, evidence)) throw new Error('forward review set invalid');
 
   const actors = new Set<string>();
   const histories = new Set<string>();
   const calls = new Set<string>();
   const files = new Set<string>();
 
-  for (const item of items) {
-    if (!isReviewItem(item) || files.has(item.path) || files.has(item.reverse_path))
-      throw new Error('forward review binding invalid');
-    files.add(item.path);
-    files.add(item.reverse_path);
-    const receipt = read(root, item.path, operationId, receiptRoot);
-    const reverse = read(root, item.reverse_path, operationId, receiptRoot);
-
-    if (sha(receipt.bytes) !== item.sha256 || sha(reverse.bytes) !== item.reverse_sha256)
-      throw new Error('forward review bytes differ');
-    const review = receipt.parsed;
-    const reversed = reverse.parsed;
+  for (const item of evidence) {
+    if (!isReviewItem(item)) throw new Error('forward review binding invalid');
+    registerReviewPaths(files, item);
+    const { review, reversed } = readReviewPair(root, operationId, receiptRoot, item);
 
     if (
       !validReview(review, operationId, planSha, item.kind) ||
