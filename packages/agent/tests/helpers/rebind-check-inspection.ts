@@ -105,6 +105,9 @@ const preserveDefault = () =>
     expect(() => inspectHistoricalOwnerContext(f.root, 'baseline.yaml', request.identity, request.attempt, [])).toThrow(
       /original context collection must be a nonempty array/,
     );
+    expect(() => inspectHistoricalOwnerContext(f.root, 'baseline.yaml', request.identity, request.attempt + 1)).toThrow(
+      /historical work\/journal missing or ambiguous/,
+    );
     expect(databaseState(f)).toEqual(before);
     expect(readFileSync(path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite'))).toEqual(engineBefore);
   });

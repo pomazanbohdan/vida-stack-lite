@@ -22,6 +22,7 @@ import {
   registerRuntimeConfigFixtureCleanup,
   requiredCliString,
   withoutPrewriterTemplateDelta,
+  withAgentProfileChange,
 } from './helpers/runtime-config-rebind-fixture.ts';
 
 registerRuntimeConfigFixtureCleanup();
@@ -68,6 +69,9 @@ test.each(['source', 'consumer'])(
       /prewriter-config-/,
     );
     f.put('next.yaml', f.target);
+    await expectRejection(configureProfile(plan), /exact maintained prewriter/);
+    const reasoning = target.agents.profiles.architect?.reasoning === 'high' ? 'low' : 'high';
+    f.put('next.yaml', json(withAgentProfileChange(target, 'architect', { reasoning })));
     await expectRejection(configureProfile(plan), /exact maintained prewriter/);
     f.put('next.yaml', f.oldYaml);
     const result = checkedCliObject(await configureProfile(plan), 'prewriter plan');

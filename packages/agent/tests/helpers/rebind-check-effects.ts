@@ -54,6 +54,21 @@ const verifyBeforeimages = async () => {
     readSnapshot.mockRestore();
   }
 
+  const original = { ...fixture.request.config };
+
+  for (const changed of [
+    { baseline_config_digest: original.target_config_digest },
+    { current_yaml_sha256: '0'.repeat(64) },
+    { receipt_sha256: '0'.repeat(64) },
+    { initialization_schema_digest: '0'.repeat(64) },
+  ]) {
+    Object.assign(fixture.request.config, original, changed);
+    fixture.writeSidecar();
+    await expectRejection(fixture.read(), /closed source delivery configuration/);
+  }
+
+  Object.assign(fixture.request.config, original);
+  fixture.writeSidecar();
   expect(databaseState(fixture.f)).toEqual(before);
 };
 
