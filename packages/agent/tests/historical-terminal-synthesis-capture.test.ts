@@ -30,13 +30,7 @@ import {
 
 afterEach(closeFixtures);
 
-type PublicCaptureMode =
-  | 'invalid_utf8'
-  | 'unsafe_reference'
-  | 'oversize'
-  | 'not_blocked'
-  | 'denial'
-  | 'report_body_mismatch';
+type PublicCaptureMode = (typeof publicCaptureCases)[number][0];
 
 function publicCaptureFixture(mode: PublicCaptureMode) {
   const root = terminalRoot('historical-terminal-cli-');
@@ -84,7 +78,12 @@ function publicCaptureFixture(mode: PublicCaptureMode) {
     reportData = {
       exit_code: 1,
       input_path: path.resolve(root, base.input_ref),
-      command: ['vida-agent', '--report', path.resolve(root, '.tmp/report-body.json')],
+      command: [
+        'vida-agent',
+        '--report',
+        path.resolve(root, '.tmp/report-body.json'),
+        ...(mode === 'duplicate_report' ? ['--report', path.resolve(root, '.tmp/other.json')] : []),
+      ],
       stderr: JSON.stringify(denialData),
     };
 
@@ -99,7 +98,7 @@ function publicCaptureFixture(mode: PublicCaptureMode) {
     [base.body_ref, body],
     [base.input_ref, json(inputData)],
     [base.report_ref, json(reportData)],
-    ['.tmp/report-body.json', json(reportBody)],
+    ['.tmp/report-body.json', mode === 'oversize_report_body' ? json(reportBody).padEnd(65537) : json(reportBody)],
   ] as const;
 
   for (const [relative, bytes] of files) writeFileSync(path.join(root, relative), bytes);
@@ -107,14 +106,16 @@ function publicCaptureFixture(mode: PublicCaptureMode) {
   return { root, readFiles: () => files.map(([relative]) => readFileSync(path.join(root, relative))) };
 }
 
-const publicCaptureCases: readonly (readonly [PublicCaptureMode, RegExp])[] = [
+const publicCaptureCases = [
   ['invalid_utf8', /not valid UTF-8/],
   ['unsafe_reference', /references/],
   ['oversize', /exceeds bound/],
+  ['oversize_report_body', /original report body exceeds bound/],
+  ['duplicate_report', /exactly one --report/],
   ['not_blocked', /not a blocked unaccepted candidate/],
   ['denial', /original report denial differs/],
   ['report_body_mismatch', /retained synthesis body, follow-up or report body differs/],
-];
+] as const;
 
 test.each(publicCaptureCases)(
   'public capture CLI denies %s before Host effects',

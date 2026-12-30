@@ -353,7 +353,7 @@ function isHistoricalTerminalEvidence(value: Record<string, unknown>): value is 
   );
 }
 
-function parseArgs(args: readonly string[]): CliArguments {
+function checkedCaptureOptions(args: readonly string[]) {
   const values = collectCliOptions(args);
   const keys = [...values.keys()].sort().join('|');
   const required = ['--baseline-config', '--mode', '--native-session-handle', '--project-root', '--request'];
@@ -361,6 +361,12 @@ function parseArgs(args: readonly string[]): CliArguments {
   const optionalKeys = [...required, '--context-history'].sort().join('|');
 
   if (keys !== requiredKeys && keys !== optionalKeys) fail('mode or argument set invalid');
+
+  return values;
+}
+
+function parseArgs(args: readonly string[]): CliArguments {
+  const values = checkedCaptureOptions(args);
   const projectRoot = requiredCliOption(values, '--project-root');
   const nativeSessionHandle = requiredCliOption(values, '--native-session-handle');
   const baselineConfig = requiredCliOption(values, '--baseline-config');
@@ -652,35 +658,20 @@ function validateTerminalBody<BodyValue>(
   };
 
   if (!isHistoricalTerminalEvidence(evidence)) fail('retained synthesis evidence fields are invalid');
-  const { body, input, report, reportBody } = evidence;
+  const { body, input, reportBody } = evidence;
 
   if (
     canonicalJsonDigest(body) !== canonicalJsonDigest(reportBody) ||
-    body.schema !== 'VidaSessionObservation/v1' ||
-    body.status !== 'reported_complete' ||
     body.action_id !== base.action_id ||
     body.issue_id !== base.issue_id ||
     input.status !== body.status ||
     input.agent_id !== body.agent_id ||
     input.tool_call_ref !== body.tool_call_ref ||
-    body.tool_call_ref !== followupRef ||
-    reportBody.schema !== body.schema ||
-    reportBody.action_id !== body.action_id ||
-    reportBody.issue_id !== body.issue_id ||
-    reportBody.output_digest !== body.output_digest ||
-    reportBody.summary !== body.summary
+    body.tool_call_ref !== followupRef
   )
     fail('retained synthesis body, follow-up or report body differs');
 
   if (!isBlockedSynthesisSummary(body.summary)) fail('retained synthesis is not a blocked unaccepted candidate');
-
-  if (
-    report.exit_code !== 1 ||
-    !isStringValue(report.stderr) ||
-    !isStringValue(report.input_path) ||
-    !Array.isArray(report.command)
-  )
-    fail('original report denial is missing');
 }
 
 function inspectionFor(
@@ -760,11 +751,7 @@ function existingReceiptResponse(
   };
 }
 
-export async function captureHistoricalTerminalSynthesis(args: readonly string[]): Promise<Record<string, unknown>> {
-  const values = parseArgs(args),
-    mode = values.mode,
-    root = realpathSync(values.projectRoot);
-
+async function captureRuntime() {
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   const rebind = await import('./runtime-config-rebind.ts');
@@ -788,8 +775,27 @@ export async function captureHistoricalTerminalSynthesis(args: readonly string[]
   const { captureHistoricalTerminalSynthesisOwnerWork, inspectHistoricalOwnerWork } =
     await import('../src/orchestration/suspend-local-work.ts');
 
-  const access = requireSafeRepositoryAccess(root),
-    requestBytes = access.readBytes(values.request, 'terminal synthesis capture request');
+  return {
+    requireSafeRepositoryAccess,
+    canonicalJsonDigest,
+    inspectHistoricalOwnerContext,
+    loadRuntimeConfig,
+    runtimeConfigDigest,
+    deriveWorkspaceId,
+    sessionHandoffDatabasePath,
+    readAdmittedSessionIntake,
+    admittedResearchResultsForSynthesis,
+    buildObservedSynthesisResult,
+    captureHistoricalTerminalSynthesisOwnerWork,
+    inspectHistoricalOwnerWork,
+  };
+}
+
+type CaptureRuntime = Awaited<ReturnType<typeof captureRuntime>>;
+
+function readCaptureRequest(values: CliArguments, access: SafeRepositoryAccess) {
+  const { mode } = values;
+  const requestBytes = access.readBytes(values.request, 'terminal synthesis capture request');
 
   if (requestBytes.length > 65536) fail('request exceeds bound');
   const requestValue: unknown = parseJson(requestBytes, 'terminal synthesis capture request');
@@ -803,19 +809,11 @@ export async function captureHistoricalTerminalSynthesis(args: readonly string[]
 
   if (suppliedInspection !== undefined) validateInspection(suppliedInspection);
 
-  const bodyBytes = access.readBytes(base.body_ref, 'exact terminal synthesis body'),
-    inputBytes = access.readBytes(base.input_ref, 'original synthesis follow-up context'),
-    reportBytes = access.readBytes(base.report_ref, 'original denied report output');
+  return { requestBytes, base, suppliedInspection };
+}
 
-  if (bodyBytes.length > 65536 || inputBytes.length > 65536 || reportBytes.length > 262144)
-    fail('retained body or provenance exceeds bound');
-
-  const body = parseJson(bodyBytes, 'exact terminal synthesis body'),
-    observedInput = parseJson(inputBytes, 'original synthesis follow-up context'),
-    report: unknown = parseJson(reportBytes, 'original denied report output');
-
-  if (!isHistoricalReport(report)) fail('original report output shape is invalid');
-  validateTerminalBody(body, observedInput, report, base, base.followup_ref, body, canonicalJsonDigest);
+function reportDenial(report: HistoricalReport) {
+  if (report.exit_code !== 1) fail('original report denial is missing');
   const denial = parseJson(Buffer.from(report.stderr, 'utf8'), 'original report denial');
 
   if (!isRecord(denial)) fail('original report denial must be an object');
@@ -828,312 +826,520 @@ export async function captureHistoricalTerminalSynthesis(args: readonly string[]
   )
     fail('original report denial differs from retained GAP');
 
+  return { code: denial.code, message: denial.message };
+}
+
+function readReportedBody(
+  root: string,
+  access: SafeRepositoryAccess,
+  base: HistoricalTerminalSynthesisCliRequestBase,
+  report: HistoricalReport,
+) {
   const reportInputPath = path.resolve(root, base.input_ref),
     reportIndex = report.command.indexOf('--report'),
     reportBodyAbsolute = reportIndex >= 0 ? report.command[reportIndex + 1] : null;
+
+  if (reportIndex < 0 || reportIndex !== report.command.lastIndexOf('--report'))
+    fail('original report requires exactly one --report');
 
   if (report.input_path !== reportInputPath || !isStringValue(reportBodyAbsolute))
     fail('original report output does not bind the retained input and body');
 
   const reportBodyRef = asAbsoluteInsideRoot(root, reportBodyAbsolute, 'original report body reference'),
-    reportBodyBytes = access.readBytes(reportBodyRef, 'original report body'),
-    reportBody = parseJson(reportBodyBytes, 'original report body');
+    reportBodyBytes = access.readBytes(reportBodyRef, 'original report body');
 
+  if (reportBodyBytes.length > 65536) fail('original report body exceeds bound');
+
+  return { reportBodyBytes, reportBodyRef, reportBody: parseJson(reportBodyBytes, 'original report body') };
+}
+
+function readCaptureEvidence(
+  root: string,
+  access: SafeRepositoryAccess,
+  base: HistoricalTerminalSynthesisCliRequestBase,
+  runtime: CaptureRuntime,
+) {
+  const { canonicalJsonDigest } = runtime;
+
+  const bodyBytes = access.readBytes(base.body_ref, 'exact terminal synthesis body'),
+    inputBytes = access.readBytes(base.input_ref, 'original synthesis follow-up context'),
+    reportBytes = access.readBytes(base.report_ref, 'original denied report output');
+
+  if (bodyBytes.length > 65536 || inputBytes.length > 65536 || reportBytes.length > 262144)
+    fail('retained body or provenance exceeds bound');
+
+  const body = parseJson(bodyBytes, 'exact terminal synthesis body'),
+    observedInput = parseJson(inputBytes, 'original synthesis follow-up context'),
+    report: unknown = parseJson(reportBytes, 'original denied report output');
+
+  if (!isHistoricalReport(report)) fail('original report output shape is invalid');
+  const denial = reportDenial(report);
+  const { reportBodyBytes, reportBodyRef, reportBody } = readReportedBody(root, access, base, report);
   validateTerminalBody(body, observedInput, report, base, base.followup_ref, reportBody, canonicalJsonDigest);
+
+  return { body, bodyBytes, inputBytes, reportBytes, denial, reportBodyBytes, reportBodyRef };
+}
+
+type CaptureEvidence = ReturnType<typeof readCaptureEvidence>;
+
+function captureContext(values: CliArguments, root: string, runtime: CaptureRuntime) {
+  const { requireSafeRepositoryAccess, loadRuntimeConfig, deriveWorkspaceId, sessionHandoffDatabasePath } = runtime;
+  const access = requireSafeRepositoryAccess(root);
+  const request = readCaptureRequest(values, access);
+  const evidence = readCaptureEvidence(root, access, request.base, runtime);
 
   const config = loadRuntimeConfig(root),
     workspaceId = deriveWorkspaceId(config.repository.repository_id, root),
-    databasePath = sessionHandoffDatabasePath(root, config),
-    db = openCliWorkspaceDatabase(root, databasePath, workspaceId, mode !== 'apply');
+    databasePath = sessionHandoffDatabasePath(root, config);
 
-  try {
-    const store = createCliHostStateStore(db, workspaceId, undefined, undefined, undefined, undefined, root),
-      originalContexts = buildOriginalContexts(
-        values.contextHistory,
-        base.identity,
-        base.attempt,
-        access,
-        databasePath,
-        workspaceId,
-        (file, workspaceId) => inspectCliHostWorkspaceDatabase(root, file, workspaceId),
-      ),
-      original = inspectHistoricalOwnerContext(
-        root,
-        values.baselineConfig,
-        base.identity,
-        base.attempt,
-        originalContexts,
-      ),
-      intake = readAdmittedSessionIntake(root, store, base.identity);
+  return { root, values, mode: values.mode, access, runtime, evidence, ...request, workspaceId, databasePath };
+}
 
-    if (intake.native_session_handle !== values.nativeSessionHandle) fail('original owner handle differs');
-    const state = original.journal.state;
+type CaptureContext = ReturnType<typeof captureContext>;
 
-    const journal: MastraSessionLedgerSnapshot = {
-      state,
-      version: original.journal.version,
-      resume_status: 'issued_outcome_uncertain',
-    };
+type CaptureStore = ReturnType<typeof createCliHostStateStore>;
 
-    const expectedWork = original.owner.version;
-    const expectedLedger = original.workspace.ledger_version;
+function originalAction(original: HistoricalOwnerContext, base: HistoricalTerminalSynthesisCliRequestBase) {
+  const { state } = original.journal;
 
-    if (!expectedWork || !expectedLedger) fail('original Host owner or Ledger version is unavailable');
+  const items = [
+      ...state.items,
+      ...state.completed.flatMap((wave: MastraSessionLedgerSnapshot['state']['completed'][number]) => wave.items),
+    ],
+    matches = items.filter((item) => item.request.action_id === base.action_id);
 
-    const items = [
-        ...state.items,
-        ...state.completed.flatMap((wave: MastraSessionLedgerSnapshot['state']['completed'][number]) => wave.items),
-      ],
-      matches = items.filter((item) => item.request.action_id === base.action_id);
+  if (matches.length !== 1) fail('original synthesis action is missing or ambiguous');
+  const item = matches[0];
 
-    if (matches.length !== 1) fail('original synthesis action is missing or ambiguous');
-    const item = matches[0];
+  if (!item) fail('original synthesis action is unavailable');
 
-    if (!item) fail('original synthesis action is unavailable');
+  if (item.issue_id !== base.issue_id || item.observation !== null)
+    fail('original Journal action is not the exact unaccepted synthesis issue');
 
-    if (
-      item.issue_id !== base.issue_id ||
-      item.observation !== null ||
-      item.request.stage_id !== 'synthesize_task' ||
-      item.request.workflow_id !== original.owner.state.binding.workflow_id ||
-      item.request.run_id !== state.run_id ||
-      item.request.config_digest !== original.owner.state.binding.config_digest ||
-      item.request.scope_digest !== state.source_scope?.digest
-    )
-      fail('original Journal action is not the exact unaccepted synthesis issue');
+  if (
+    item.request.stage_id !== 'synthesize_task' ||
+    item.request.workflow_id !== original.owner.state.binding.workflow_id ||
+    item.request.run_id !== state.run_id ||
+    item.request.config_digest !== original.owner.state.binding.config_digest ||
+    item.request.scope_digest !== state.source_scope?.digest
+  )
+    fail('original Journal action is not the exact unaccepted synthesis issue');
 
-    const predecessors = admittedResearchResultsForSynthesis({
-      repositoryRoot: root,
-      config: original.config,
-      journal,
-      work: original.owner.state,
-      workflowId: item.request.workflow_id,
-    });
+  return { ...item, issue_id: item.issue_id };
+}
 
-    if (predecessors.length !== 2) fail('original synthesis does not have exactly two admitted predecessors');
-    const activationUse = item.research_activation?.use;
+function captureOwner(context: CaptureContext, store: CaptureStore) {
+  const {
+    root,
+    values,
+    base,
+    access,
+    databasePath,
+    workspaceId,
+    runtime: { inspectHistoricalOwnerContext, readAdmittedSessionIntake, admittedResearchResultsForSynthesis },
+  } = context;
 
-    if (!activationUse) fail('original synthesis activation use is unavailable');
-
-    if (!isAdmittedWorkItem(intake.work_item)) fail('admitted original work item is invalid');
-
-    const refs = predecessors
-        .map((result) => ({ result_id: result.result_id, digest: result.digest }))
-        .sort((left, right) => left.result_id.localeCompare(right.result_id)),
-      provenance: HistoricalTerminalSynthesisProvenance = {
-        schema: 'HistoricalTerminalSynthesisProvenance/v1',
-        body_ref: base.body_ref,
-        input_ref: base.input_ref,
-        report_ref: base.report_ref,
-        followup_ref: base.followup_ref,
-        original_actor_id: body.agent_id,
-        denial_status: 'blocked',
-        denial_code: denial.code,
-        denial_message: denial.message,
-        denial_reason_gap: 'GAP-VIDA-RUN-EXECUTION-001',
-        input_bytes_base64: inputBytes.toString('base64'),
-        report_bytes_base64: reportBytes.toString('base64'),
-        predecessor_refs: refs,
-      };
-
-    if (body.action_id !== item.request.action_id || body.issue_id !== item.issue_id)
-      fail('native body action or issue does not match the original journal');
-
-    const scopeBytes = access.readBytes(original.owner.state.contracts.scope.path, 'accepted original scope'),
-      acceptanceBytes = access.readBytes(
-        original.owner.state.contracts.acceptance.path,
-        'accepted original acceptance',
-      );
-
-    if (new Bun.CryptoHasher('sha256').update(scopeBytes).digest('hex') !== original.owner.state.contracts.scope.sha256)
-      fail('accepted original scope differs from its owner contract');
-    const projectId = base.identity.project_ids[0];
-
-    if (!projectId) fail('original project identity is unavailable');
-
-    const capture = {
-      actionId: item.request.action_id,
-      issueId: item.issue_id,
-      bodyBytes,
-      provenance,
-    };
-
-    const predicate: Parameters<typeof captureHistoricalTerminalSynthesisOwnerWork>[0]['predicate'] =
-      'terminal_synthesis_unaccepted';
-
-    const suspension: Parameters<typeof captureHistoricalTerminalSynthesisOwnerWork>[0] = {
-      store,
-      identity: base.identity,
-      journal,
-      expectedWork,
-      expectedLedger,
-      expectedMaintenanceGeneration: original.maintenanceGeneration,
-      nativeSessionHandle: values.nativeSessionHandle,
-      userRequestPointer: base.userRequestPointer,
-      requestIntent: base.requestIntent,
-      config: original.config,
-      predicate,
-      capture,
-      documentationContext: {
-        repository_root: root,
-        repository_id: base.identity.repository_id,
-        project_id: projectId,
-        work_id: base.identity.work_id,
-      },
-    };
-
-    const inspection = inspectionFor(
-        original,
-        base,
-        expectedWork,
-        expectedLedger,
-        bodyBytes,
-        provenance,
-        scopeBytes,
-        values.nativeSessionHandle,
-        canonicalJsonDigest,
-        runtimeConfigDigest,
-      ),
-      receiptBefore = store.readHistoricalTerminalSynthesisCapture(base.identity, base.attempt, base.action_id);
-
-    if (receiptBefore) {
-      const savedInspection = suppliedInspection ?? receiptInspectionVersions(receiptBefore);
-
-      if (
-        suppliedInspection &&
-        (suppliedInspection.original_operation_reference !== inspection.original_operation_reference ||
-          suppliedInspection.accepted_scope_binding !== inspection.accepted_scope_binding)
-      )
-        fail('accepted original scope changed after terminal capture inspection');
-
-      const verified = store.readHistoricalTerminalSynthesisCaptureForRequest({
-        schema: 'HistoricalTerminalSynthesisCapture/v1',
-        identity: base.identity,
-        attempt: base.attempt,
-        actionId: base.action_id,
-        issueId: base.issue_id,
-        nativeSessionHandle: values.nativeSessionHandle,
-        userRequestPointer: base.userRequestPointer,
-        requestIntent: base.requestIntent,
-        expectedWork: savedInspection.expectedWork,
-        expectedLedger: savedInspection.expectedLedger,
-        expectedJournal: savedInspection.expectedJournal,
-        expectedMaintenanceGeneration: savedInspection.expectedMaintenanceGeneration,
-        bodyBytes,
-        provenance,
-      });
-
-      if (!verified)
-        throw new Error(`${OPERATION}: current Host state does not retain the exact terminal custody receipt`);
-
-      if (canonicalJsonDigest(verified.receipt) !== canonicalJsonDigest(receiptBefore))
-        fail('current Host state does not retain the exact terminal custody receipt');
-
-      return existingReceiptResponse(
-        mode,
-        base,
-        { ...inspection, ...receiptInspectionVersions(verified.receipt) },
-        verified,
-      );
-    }
-
-    if (mode === 'resume') fail('no exact prior custody receipt exists to resume');
-
-    if (mode === 'apply' && canonicalJsonDigest(suppliedInspection) !== canonicalJsonDigest(inspection))
-      fail('frozen original owner, evidence or Work/Ledger/Journal/maintenance CAS changed');
-    const dbSnapshot = store.readHostStateSnapshot(base.identity);
-
-    if (
-      !dbSnapshot.work ||
-      !dbSnapshot.ledger ||
-      canonicalJsonDigest(dbSnapshot.workVersion) !== canonicalJsonDigest(original.owner.version) ||
-      canonicalJsonDigest(dbSnapshot.ledgerVersion) !== canonicalJsonDigest(original.workspace.ledger_version) ||
-      dbSnapshot.maintenanceGeneration !== original.maintenanceGeneration
-    )
-      fail('current Host ownership or CAS differs from original inspection');
-    inspectHistoricalOwnerWork(suspension);
-
-    const synthesis = buildObservedSynthesisResult({
-      config: original.config,
-      request: item.request,
-      issueId: item.issue_id,
-      observation: body,
-      activationUse,
-      work: original.owner.state,
-      workItem: intake.work_item,
-      scopeBytes,
-      acceptanceBytes,
-      researchResults: predecessors,
-    });
-
-    if (synthesis.schema !== 'ResearchSynthesis/v1') fail('native body does not reconstruct as a synthesis candidate');
-
-    if (mode === 'inspect') {
-      return {
-        schema: 'HistoricalTerminalSynthesisCapture/v1',
-        status: 'historical_terminal_synthesis_capture_inspected',
-        request: { ...base, inspection },
-        original_operation_reference: inspection.original_operation_reference,
-        current_user_request_pointer: base.userRequestPointer,
-        terminal_status: 'known_terminal_unaccepted',
-        task_status: 'unfinished',
-        rights_granted: false,
-        accepted_result: false,
-        runtime_acceptance: false,
-        caller_identity_authenticated: false,
-        caller_authorization_required: true,
-      };
-    }
-
-    if (
-      !access.readBytes(values.request, 'terminal synthesis request stability').equals(requestBytes) ||
-      !access.readBytes(base.body_ref, 'terminal synthesis body stability').equals(bodyBytes) ||
-      !access.readBytes(base.input_ref, 'synthesis input stability').equals(inputBytes) ||
-      !access.readBytes(base.report_ref, 'report denial stability').equals(reportBytes) ||
-      !access.readBytes(reportBodyRef, 'original report body stability').equals(reportBodyBytes) ||
-      !access
-        .readBytes(original.owner.state.contracts.scope.path, 'accepted original scope stability')
-        .equals(scopeBytes)
-    )
-      fail('request or retained terminal evidence changed before owner release');
-
-    const latest = inspectHistoricalOwnerContext(
+  const originalContexts = buildOriginalContexts(
+      values.contextHistory,
+      base.identity,
+      base.attempt,
+      access,
+      databasePath,
+      workspaceId,
+      (file, workspaceId) => inspectCliHostWorkspaceDatabase(root, file, workspaceId),
+    ),
+    original = inspectHistoricalOwnerContext(
       root,
       values.baselineConfig,
       base.identity,
       base.attempt,
       originalContexts,
-    );
+    ),
+    intake = readAdmittedSessionIntake(root, store, base.identity);
 
-    if (
-      latest.baseline_binding !== original.baseline_binding ||
-      latest.receipt_binding !== original.receipt_binding ||
-      latest.engine_binding !== original.engine_binding ||
-      latest.maintenanceGeneration !== original.maintenanceGeneration ||
-      canonicalJsonDigest(latest.current) !== canonicalJsonDigest(original.current)
-    )
-      fail('original authority or suspended engine changed before owner release');
-    captureHistoricalTerminalSynthesisOwnerWork(suspension);
-    const receipt = store.readHistoricalTerminalSynthesisCapture(base.identity, base.attempt, base.action_id);
+  if (intake.native_session_handle !== values.nativeSessionHandle) fail('original owner handle differs');
+  const state = original.journal.state;
 
-    if (!receipt) fail('Host transaction returned without its custody receipt');
+  const journal: MastraSessionLedgerSnapshot = {
+    state,
+    version: original.journal.version,
+    resume_status: 'issued_outcome_uncertain',
+  };
 
+  const expectedWork = original.owner.version;
+  const expectedLedger = original.workspace.ledger_version;
+
+  if (!expectedWork || !expectedLedger) fail('original Host owner or Ledger version is unavailable');
+  const item = originalAction(original, base);
+
+  const predecessors = admittedResearchResultsForSynthesis({
+    repositoryRoot: root,
+    config: original.config,
+    journal,
+    work: original.owner.state,
+    workflowId: item.request.workflow_id,
+  });
+
+  if (predecessors.length !== 2) fail('original synthesis does not have exactly two admitted predecessors');
+  const activationUse = item.research_activation?.use;
+
+  if (!activationUse) fail('original synthesis activation use is unavailable');
+
+  if (!isAdmittedWorkItem(intake.work_item)) fail('admitted original work item is invalid');
+
+  return {
+    originalContexts,
+    original,
+    journal,
+    expectedWork,
+    expectedLedger,
+    item,
+    predecessors,
+    activationUse,
+    workItem: intake.work_item,
+  };
+}
+
+type CaptureOwner = ReturnType<typeof captureOwner>;
+
+function captureProvenance(
+  base: HistoricalTerminalSynthesisCliRequestBase,
+  evidence: CaptureEvidence,
+  owner: CaptureOwner,
+) {
+  const { predecessors } = owner;
+  const { body, denial, inputBytes, reportBytes } = evidence;
+
+  const refs = predecessors
+      .map((result) => ({ result_id: result.result_id, digest: result.digest }))
+      .sort((left, right) => left.result_id.localeCompare(right.result_id)),
+    provenance: HistoricalTerminalSynthesisProvenance = {
+      schema: 'HistoricalTerminalSynthesisProvenance/v1',
+      body_ref: base.body_ref,
+      input_ref: base.input_ref,
+      report_ref: base.report_ref,
+      followup_ref: base.followup_ref,
+      original_actor_id: body.agent_id,
+      denial_status: 'blocked',
+      denial_code: denial.code,
+      denial_message: denial.message,
+      denial_reason_gap: 'GAP-VIDA-RUN-EXECUTION-001',
+      input_bytes_base64: inputBytes.toString('base64'),
+      report_bytes_base64: reportBytes.toString('base64'),
+      predecessor_refs: refs,
+    };
+
+  return provenance;
+}
+
+function capturePlan(context: CaptureContext, owner: CaptureOwner, store: CaptureStore) {
+  const {
+    base,
+    values,
+    access,
+    root,
+    evidence,
+    runtime: { captureHistoricalTerminalSynthesisOwnerWork, canonicalJsonDigest, runtimeConfigDigest },
+  } = context;
+
+  const { body, bodyBytes } = evidence;
+  const { item, original, journal, expectedWork, expectedLedger } = owner;
+  const provenance = captureProvenance(base, evidence, owner);
+
+  if (body.action_id !== item.request.action_id || body.issue_id !== item.issue_id)
+    fail('native body action or issue does not match the original journal');
+
+  const scopeBytes = access.readBytes(original.owner.state.contracts.scope.path, 'accepted original scope'),
+    acceptanceBytes = access.readBytes(original.owner.state.contracts.acceptance.path, 'accepted original acceptance');
+
+  if (new Bun.CryptoHasher('sha256').update(scopeBytes).digest('hex') !== original.owner.state.contracts.scope.sha256)
+    fail('accepted original scope differs from its owner contract');
+  const projectId = base.identity.project_ids[0];
+
+  if (!projectId) fail('original project identity is unavailable');
+
+  const capture = {
+    actionId: item.request.action_id,
+    issueId: item.issue_id,
+    bodyBytes,
+    provenance,
+  };
+
+  const predicate: Parameters<typeof captureHistoricalTerminalSynthesisOwnerWork>[0]['predicate'] =
+    'terminal_synthesis_unaccepted';
+
+  const suspension: Parameters<typeof captureHistoricalTerminalSynthesisOwnerWork>[0] = {
+    store,
+    identity: base.identity,
+    journal,
+    expectedWork,
+    expectedLedger,
+    expectedMaintenanceGeneration: original.maintenanceGeneration,
+    nativeSessionHandle: values.nativeSessionHandle,
+    userRequestPointer: base.userRequestPointer,
+    requestIntent: base.requestIntent,
+    config: original.config,
+    predicate,
+    capture,
+    documentationContext: {
+      repository_root: root,
+      repository_id: base.identity.repository_id,
+      project_id: projectId,
+      work_id: base.identity.work_id,
+    },
+  };
+
+  const inspection = inspectionFor(
+    original,
+    base,
+    expectedWork,
+    expectedLedger,
+    bodyBytes,
+    provenance,
+    scopeBytes,
+    values.nativeSessionHandle,
+    canonicalJsonDigest,
+    runtimeConfigDigest,
+  );
+
+  return { scopeBytes, acceptanceBytes, suspension, inspection, provenance };
+}
+
+type CapturePlan = ReturnType<typeof capturePlan>;
+
+function replayCapture(context: CaptureContext, plan: CapturePlan, store: CaptureStore) {
+  const {
+    base,
+    values,
+    mode,
+    suppliedInspection,
+    evidence: { bodyBytes },
+    runtime: { canonicalJsonDigest },
+  } = context;
+
+  const { inspection, provenance } = plan;
+  const receiptBefore = store.readHistoricalTerminalSynthesisCapture(base.identity, base.attempt, base.action_id);
+
+  if (!receiptBefore) return null;
+  const savedInspection = suppliedInspection ?? receiptInspectionVersions(receiptBefore);
+
+  if (
+    suppliedInspection &&
+    (suppliedInspection.original_operation_reference !== inspection.original_operation_reference ||
+      suppliedInspection.accepted_scope_binding !== inspection.accepted_scope_binding)
+  )
+    fail('accepted original scope changed after terminal capture inspection');
+
+  const verified = store.readHistoricalTerminalSynthesisCaptureForRequest({
+    schema: 'HistoricalTerminalSynthesisCapture/v1',
+    identity: base.identity,
+    attempt: base.attempt,
+    actionId: base.action_id,
+    issueId: base.issue_id,
+    nativeSessionHandle: values.nativeSessionHandle,
+    userRequestPointer: base.userRequestPointer,
+    requestIntent: base.requestIntent,
+    expectedWork: savedInspection.expectedWork,
+    expectedLedger: savedInspection.expectedLedger,
+    expectedJournal: savedInspection.expectedJournal,
+    expectedMaintenanceGeneration: savedInspection.expectedMaintenanceGeneration,
+    bodyBytes,
+    provenance,
+  });
+
+  if (!verified) throw new Error(`${OPERATION}: current Host state does not retain the exact terminal custody receipt`);
+
+  if (canonicalJsonDigest(verified.receipt) !== canonicalJsonDigest(receiptBefore))
+    fail('current Host state does not retain the exact terminal custody receipt');
+
+  return existingReceiptResponse(
+    mode,
+    base,
+    { ...inspection, ...receiptInspectionVersions(verified.receipt) },
+    verified,
+  );
+}
+
+function requireCurrentOwner(context: CaptureContext, owner: CaptureOwner, plan: CapturePlan, store: CaptureStore) {
+  const {
+    mode,
+    suppliedInspection,
+    base,
+    runtime: { canonicalJsonDigest, inspectHistoricalOwnerWork },
+  } = context;
+
+  const { original } = owner;
+  const { inspection, suspension } = plan;
+
+  if (mode === 'resume') fail('no exact prior custody receipt exists to resume');
+
+  if (mode === 'apply' && canonicalJsonDigest(suppliedInspection) !== canonicalJsonDigest(inspection))
+    fail('frozen original owner, evidence or Work/Ledger/Journal/maintenance CAS changed');
+  const dbSnapshot = store.readHostStateSnapshot(base.identity);
+
+  if (
+    !dbSnapshot.work ||
+    !dbSnapshot.ledger ||
+    canonicalJsonDigest(dbSnapshot.workVersion) !== canonicalJsonDigest(original.owner.version) ||
+    canonicalJsonDigest(dbSnapshot.ledgerVersion) !== canonicalJsonDigest(original.workspace.ledger_version) ||
+    dbSnapshot.maintenanceGeneration !== original.maintenanceGeneration
+  )
+    fail('current Host ownership or CAS differs from original inspection');
+  inspectHistoricalOwnerWork(suspension);
+}
+
+function verifyCandidate(context: CaptureContext, owner: CaptureOwner, plan: CapturePlan) {
+  const {
+    runtime: { buildObservedSynthesisResult },
+    evidence: { body },
+  } = context;
+
+  const { original, item, activationUse, workItem, predecessors } = owner;
+  const { scopeBytes, acceptanceBytes } = plan;
+
+  const synthesis = buildObservedSynthesisResult({
+    config: original.config,
+    request: item.request,
+    issueId: item.issue_id,
+    observation: body,
+    activationUse,
+    work: original.owner.state,
+    workItem,
+    scopeBytes,
+    acceptanceBytes,
+    researchResults: predecessors,
+  });
+
+  if (synthesis.schema !== 'ResearchSynthesis/v1') fail('native body does not reconstruct as a synthesis candidate');
+}
+
+function requireStableEvidence(context: CaptureContext, owner: CaptureOwner, plan: CapturePlan) {
+  const {
+    access,
+    values,
+    requestBytes,
+    base,
+    evidence: { bodyBytes, inputBytes, reportBytes, reportBodyRef, reportBodyBytes },
+  } = context;
+
+  const { original } = owner;
+  const { scopeBytes, acceptanceBytes } = plan;
+
+  if (
+    !access.readBytes(values.request, 'terminal synthesis request stability').equals(requestBytes) ||
+    !access.readBytes(base.body_ref, 'terminal synthesis body stability').equals(bodyBytes) ||
+    !access.readBytes(base.input_ref, 'synthesis input stability').equals(inputBytes) ||
+    !access.readBytes(base.report_ref, 'report denial stability').equals(reportBytes) ||
+    !access.readBytes(reportBodyRef, 'original report body stability').equals(reportBodyBytes) ||
+    !access
+      .readBytes(original.owner.state.contracts.scope.path, 'accepted original scope stability')
+      .equals(scopeBytes) ||
+    !access
+      .readBytes(original.owner.state.contracts.acceptance.path, 'accepted original acceptance stability')
+      .equals(acceptanceBytes)
+  )
+    fail('request or retained terminal evidence changed before owner release');
+}
+
+function requireStableOwner(context: CaptureContext, owner: CaptureOwner) {
+  const {
+    root,
+    values,
+    base,
+    runtime: { inspectHistoricalOwnerContext, canonicalJsonDigest },
+  } = context;
+
+  const { original, originalContexts } = owner;
+
+  const latest = inspectHistoricalOwnerContext(
+    root,
+    values.baselineConfig,
+    base.identity,
+    base.attempt,
+    originalContexts,
+  );
+
+  if (
+    latest.baseline_binding !== original.baseline_binding ||
+    latest.receipt_binding !== original.receipt_binding ||
+    latest.engine_binding !== original.engine_binding ||
+    latest.maintenanceGeneration !== original.maintenanceGeneration ||
+    canonicalJsonDigest(latest.current) !== canonicalJsonDigest(original.current)
+  )
+    fail('original authority or suspended engine changed before owner release');
+}
+
+function completeCapture(context: CaptureContext, store: CaptureStore) {
+  const {
+    base,
+    mode,
+    runtime: { captureHistoricalTerminalSynthesisOwnerWork },
+  } = context;
+
+  const owner = captureOwner(context, store);
+  const plan = capturePlan(context, owner, store);
+  const { inspection, suspension } = plan;
+  const replay = replayCapture(context, plan, store);
+
+  if (replay) return replay;
+  requireCurrentOwner(context, owner, plan, store);
+  verifyCandidate(context, owner, plan);
+
+  if (mode === 'inspect') {
     return {
       schema: 'HistoricalTerminalSynthesisCapture/v1',
-      status: 'historical_terminal_synthesis_captured',
+      status: 'historical_terminal_synthesis_capture_inspected',
+      request: { ...base, inspection },
       original_operation_reference: inspection.original_operation_reference,
       current_user_request_pointer: base.userRequestPointer,
-      request_digest: receipt.request_digest,
-      receipt,
-      work_version: receipt.work_version,
-      ledger_version: receipt.ledger_version,
-      journal_version: receipt.journal_version,
+      terminal_status: 'known_terminal_unaccepted',
+      task_status: 'unfinished',
       rights_granted: false,
       accepted_result: false,
       runtime_acceptance: false,
       caller_identity_authenticated: false,
       caller_authorization_required: true,
     };
+  }
+
+  requireStableEvidence(context, owner, plan);
+  requireStableOwner(context, owner);
+  captureHistoricalTerminalSynthesisOwnerWork(suspension);
+  const receipt = store.readHistoricalTerminalSynthesisCapture(base.identity, base.attempt, base.action_id);
+
+  if (!receipt) fail('Host transaction returned without its custody receipt');
+
+  return {
+    schema: 'HistoricalTerminalSynthesisCapture/v1',
+    status: 'historical_terminal_synthesis_captured',
+    original_operation_reference: inspection.original_operation_reference,
+    current_user_request_pointer: base.userRequestPointer,
+    request_digest: receipt.request_digest,
+    receipt,
+    work_version: receipt.work_version,
+    ledger_version: receipt.ledger_version,
+    journal_version: receipt.journal_version,
+    rights_granted: false,
+    accepted_result: false,
+    runtime_acceptance: false,
+    caller_identity_authenticated: false,
+    caller_authorization_required: true,
+  };
+}
+
+export async function captureHistoricalTerminalSynthesis(args: readonly string[]): Promise<Record<string, unknown>> {
+  const values = parseArgs(args),
+    mode = values.mode,
+    root = realpathSync(values.projectRoot);
+
+  const context = captureContext(values, root, await captureRuntime());
+  const { workspaceId, databasePath } = context;
+  const db = openCliWorkspaceDatabase(root, databasePath, workspaceId, mode !== 'apply');
+
+  try {
+    const store = createCliHostStateStore(db, workspaceId, undefined, undefined, undefined, undefined, root);
+
+    return completeCapture(context, store);
   } finally {
     closeWorkspaceDatabaseWithAdmission(db);
   }
