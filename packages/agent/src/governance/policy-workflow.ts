@@ -175,6 +175,18 @@ function workflowSnapshot(definition: WorkflowDefinition, state: PolicyState): R
   return canonical as Record<string, CanonicalJsonValue>;
 }
 
+function markRecorded(state: PolicyState, stageId: string): void {
+  if (!state.recordedStages.includes(stageId)) state.recordedStages.push(stageId);
+}
+
+function hasBoundary(stage: WorkflowStage): boolean {
+  return stage.exit.length > 0 || stage.approval !== null;
+}
+
+function pendingApproval(stage: WorkflowStage, state: PolicyState): WorkflowStage['approval'] {
+  return state.approvals[stage.id] === 'approved' ? null : stage.approval;
+}
+
 function acceptedResult(stage: WorkflowStage, state: WorkflowState): boolean {
   return (
     stage.exit.length === 0 ||
@@ -320,7 +332,7 @@ export class PolicyWorkflowRuntime {
     if (command.kind === 'approval') {
       state.approvals[command.stageId] = 'approved';
 
-      if (!state.recordedStages.includes(command.stageId)) state.recordedStages.push(command.stageId);
+      markRecorded(state, command.stageId);
       state.blockedReason = null;
       state.pendingApproval = { required: false };
       state.lastBlockedAction = null;
@@ -328,48 +340,72 @@ export class PolicyWorkflowRuntime {
       return false;
     }
 
-    if (command.kind === 'result') {
-      if (!state.recordedStages.includes(command.stageId)) state.recordedStages.push(command.stageId);
+    if (command.kind === 'result') return this.#applyResult(stage, index, state, command);
 
-      if (command.result !== undefined) {
-        const results = state.evidence.mcpResults[command.call.toolName] ?? [];
+    return this.#evaluateStage(stage, index, state, command.call);
+  }
 
-        if (results.length >= 1000) throw new Error('workflow result evidence capacity reached');
-        state.evidence.mcpResults[command.call.toolName] = [...results, copyRecord(command.result)];
-      }
+  #requireResultStage(stageId: string): void {
+    const { activeStage, approvals } = this.#snapshot;
 
-      if (
-        stage?.id !== command.stageId ||
-        index !== this.definition.stages.length - 1 ||
-        !acceptedResult(stage, state) ||
-        (stage.approval && state.approvals[stage.id] !== 'approved')
-      )
-        return false;
+    if (activeStage === stageId) return;
+    const stages = this.definition.stages;
+    const index = stages.findIndex((item) => item.id === activeStage);
+    const boundary = stages[index];
 
-      if (stage.exit.length === 0 && !stage.approval) return false;
-      this.#completeStage(stage, index, state);
-      // Result evidence has already been recorded; the last step only retains its state.
+    // A consumed approval can be followed directly by its tool result without a second evaluation.
+    if (
+      boundary?.approval &&
+      boundary.tools.length === 0 &&
+      boundary.exit.length === 0 &&
+      approvals[activeStage] === 'approved' &&
+      stages[index + 1]?.id === stageId
+    )
+      return;
+    throw new Error('workflow result stage is not active');
+  }
 
-      return true;
+  #applyResult(
+    stage: WorkflowStage | null,
+    index: number,
+    state: PolicyState,
+    command: Extract<Command, { kind: 'result' }>,
+  ): boolean {
+    if (state.activeStage !== this.#snapshot.activeStage)
+      throw new Error('workflow result stage changed during dispatch');
+    markRecorded(state, command.stageId);
+
+    if (command.result !== undefined) {
+      const results = state.evidence.mcpResults[command.call.toolName] ?? [];
+
+      if (results.length >= 1000) throw new Error('workflow result evidence capacity reached');
+      state.evidence.mcpResults[command.call.toolName] = [...results, copyRecord(command.result)];
     }
 
+    if (!stage || index !== this.definition.stages.length - 1) return false;
+
+    if (!hasBoundary(stage) || !acceptedResult(stage, state) || pendingApproval(stage, state)) return false;
+    this.#completeStage(stage, index, state);
+
+    return true;
+  }
+
+  #evaluateStage(stage: WorkflowStage | null, index: number, state: PolicyState, call: ToolCall): boolean {
     if (!stage) {
-      this.#setEvaluation(state, command.call, 'allow', '', '', []);
+      this.#setEvaluation(state, call, 'allow', '', '', []);
 
       return false;
     }
 
-    const boundaryOnly = stage.tools.length === 0 && (stage.approval !== null || stage.exit.length > 0);
-
-    if (!boundaryOnly && (stage.tools.length === 0 || stage.tools.includes(command.call.toolName))) {
-      this.#setEvaluation(state, command.call, 'allow', '', stage.id, [
+    if (stage.tools.length === 0 ? !hasBoundary(stage) : stage.tools.includes(call.toolName)) {
+      this.#setEvaluation(state, call, 'allow', '', stage.id, [
         gateRecord(
           this.definition,
           stage,
           'tools',
           true,
           stage.tools.join(',') || 'tools',
-          command.call.toolName,
+          call.toolName,
           'tool allowed in active stage',
         ),
       ]);
@@ -377,19 +413,23 @@ export class PolicyWorkflowRuntime {
       return false;
     }
 
+    return this.#crossBoundary(stage, index, state, call);
+  }
+
+  #crossBoundary(stage: WorkflowStage, index: number, state: PolicyState, call: ToolCall): boolean {
     const gates = this.#gates(stage, state);
 
     if (gates.blocked) {
-      this.#setEvaluation(state, command.call, 'block', gates.evaluation.reason, stage.id, [
-        ...gates.evaluation.records,
-      ]);
+      this.#setEvaluation(state, call, 'block', gates.evaluation.reason, stage.id, [...gates.evaluation.records]);
 
       return false;
     }
 
-    if (stage.approval && state.approvals[stage.id] !== 'approved') {
-      this.#setEvaluation(state, command.call, 'pending_approval', stage.approval.message, stage.id, [
-        gateRecord(this.definition, stage, 'approval', false, 'stage boundary', '', stage.approval.message),
+    const approval = pendingApproval(stage, state);
+
+    if (approval) {
+      this.#setEvaluation(state, call, 'pending_approval', approval.message, stage.id, [
+        gateRecord(this.definition, stage, 'approval', false, 'stage boundary', '', approval.message),
       ]);
 
       return false;
@@ -397,15 +437,15 @@ export class PolicyWorkflowRuntime {
 
     const next = this.definition.stages[index + 1];
 
-    if (!next || (stage.exit.length === 0 && !stage.approval && next.exit.length === 0 && !next.approval)) {
-      this.#setEvaluation(state, command.call, 'block', 'Tool is not allowed in this workflow stage', stage.id, [
+    if (!next || (!hasBoundary(stage) && !hasBoundary(next))) {
+      this.#setEvaluation(state, call, 'block', 'Tool is not allowed in this workflow stage', stage.id, [
         gateRecord(
           this.definition,
           stage,
           'tools',
           false,
           stage.tools.join(','),
-          command.call.toolName,
+          call.toolName,
           'Tool is not allowed in this workflow stage',
         ),
       ]);
@@ -540,6 +580,7 @@ export class PolicyWorkflowRuntime {
     const input = copyCommand(inputDraft);
 
     return this.#serialized(session, async () => {
+      this.#requireResultStage(stageId);
       await this.#dispatch(input);
 
       return this.#resultEvents();

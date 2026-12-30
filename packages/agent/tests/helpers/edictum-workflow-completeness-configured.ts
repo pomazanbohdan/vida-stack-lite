@@ -375,6 +375,8 @@ export async function optional() {
       callWithUntrustedArguments(candidate.recordResult.bind(candidate), ['read-evidence', 'runtime.read', {}, null]),
     ),
   ).toEqual([]);
+  await candidate.evaluate('runtime.write', operation);
+  await candidate.approve(receipt('governed-write-approval', { approval_id: 'optional-write' }));
   expect(
     await expectAsyncReturned(() => candidate.recordResult('governed-write', 'runtime.write', operation, {})),
   ).toEqual([]);
@@ -385,6 +387,12 @@ export async function optional() {
 
 export async function evidence() {
   const candidate = workflow();
+  await Promise.resolve(
+    expect(candidate.recordResult('governed-write', 'runtime.write', operation, { accepted: true })).rejects.toThrow(
+      /result stage is not active/,
+    ),
+  );
+  expect(await candidate.runtime.recordedStages(candidate.session)).toEqual([]);
   expect(() => candidate.recordResult('unknown-stage', 'runtime.read')).toThrow(/stage is not configured/);
   expect(() => candidate.recordResult('read-evidence', 'runtime.write', operation)).toThrow(
     /tool is not configured for the stage/,
