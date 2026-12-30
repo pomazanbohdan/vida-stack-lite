@@ -3153,7 +3153,9 @@ function captureSourceRuntimeBinding(access: RebindSafeRepositoryAccess, config:
   const manifest = access.readBytes(manifestPath, 'Source package');
   parseSourcePackageIdentity(workspace.toString('utf8'), manifest.toString('utf8'), bundle);
   const packageRoot = path.join(access.repository_root, bundle);
-  const inventory = runtimeExecutableInventory(packageRoot, 'source', requireSafeRepositoryAccess(packageRoot));
+  // Discovery rejects active writers without creating per-entry locks. Capture still uses the workspace provider.
+  const view = repositoryReadOnlyObservation(requireSafeRepositoryAccess(packageRoot));
+  const inventory = runtimeExecutableInventory(packageRoot, 'source', view);
   assertSourceRuntimeInventory(inventory);
 
   const paths = inventory.map((file) => bundle + '/' + file);
