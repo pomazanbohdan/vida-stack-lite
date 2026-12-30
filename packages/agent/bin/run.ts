@@ -9299,6 +9299,120 @@ async function activateResearchWave(
   return journal;
 }
 
+type WaveActions = ReturnType<DeliveredReviewRun['sessionActionsForWave']>;
+
+async function reserveSourceWriter(
+  { values, config, ledger, context, projectId, configDigest }: WaveRun,
+  journal: SourceJournal,
+  writers: WaveActions,
+  sourceSnapshot: RunSourceSnapshot | null,
+): Promise<RunWorkflowSessionReservations> {
+  if (writers.length !== 1 || !sourceSnapshot)
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Source-writing wave needs one admitted exact-path scope.');
+  const writerAction = requireRunData(writers[0], 'Mastra source writer action is missing.');
+
+  const writerRequest = journal.state.items.find((item) => item.request.action_id === writerAction.action_id)?.request;
+
+  if (!writerRequest) fail('GAP-VIDA-RUN-EXECUTION-001', 'Mastra source action is missing.');
+  const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
+  const projectContext = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
+    projectId,
+  ]);
+
+  const writerIdentity = {
+    repository_id: projectContext.repository_id,
+    project_ids: projectContext.project_ids,
+    integrations_digest: projectContext.integrations_digest,
+    work_id: context.work_id,
+  };
+
+  const beforeWriter = ledger.hostState.readHostStateSnapshot(writerIdentity);
+  const writerWork = requireRunData(beforeWriter.work, 'Mastra source writer Work is missing.');
+  const writerLease = requireRunData(writerWork.lease, 'Mastra source writer lease is unavailable.');
+
+  const writerWorkVersion = requireRunData(beforeWriter.workVersion, 'Mastra source writer Work version is missing.');
+
+  const writerLedgerVersion = requireRunData(
+    beforeWriter.ledgerVersion,
+    'Mastra source writer Ledger version is missing.',
+  );
+
+  const { acquireLocalSourceWriterLease } = await import('../src/orchestration/local-work-admission.ts');
+  acquireLocalSourceWriterLease({
+    repositoryRoot: values.project_root,
+    config,
+    store: ledger.hostState,
+    identity: writerIdentity,
+    nativeSessionHandle: writerLease.thread_id,
+    stageId: writerRequest.stage_id,
+    assignmentIndex: writerRequest.assignment_index,
+    expectedWork: writerWorkVersion,
+    expectedLedger: writerLedgerVersion,
+    expectedSessionJournal: { attempt: context.attempt, version: journal.version },
+  });
+
+  const { openAdmittedSessionExecution } = await import('../src/orchestration/admitted-session-execution.ts');
+
+  const { prepareWorkflowExecution, reserveWorkflowAssignmentForSession } = await import('../src/runtime-kernel.ts');
+
+  const execution = await openAdmittedSessionExecution(
+    values.project_root,
+    ledger.hostState,
+    projectId,
+    context.work_id,
+  );
+
+  const capability = requireRunData(
+    execution.composition.workflowExecutionCapability,
+    'Workflow execution capability is missing.',
+  );
+
+  const prepared = await prepareWorkflowExecution(capability, {
+    repositoryRoot: values.project_root,
+    configDigest,
+    teamId: values.team,
+    workItemId: context.work_id,
+  });
+
+  const reserved = await reserveWorkflowAssignmentForSession(capability, {
+    repositoryRoot: values.project_root,
+    configDigest,
+    teamId: values.team,
+    workflowId: values.workflow,
+    stageId: writerRequest.stage_id,
+    assignmentIndex: writerRequest.assignment_index,
+    workItemId: context.work_id,
+    workItemDigest: prepared.workItemDigest,
+    workContextDigest: prepared.workContextDigest,
+    input: { bindings_manifest_ref: writerRequest.bindings_manifest_ref },
+  });
+
+  return { [writerAction.action_id]: reserved };
+}
+
+function waveProgress(journal: SourceJournal, requiresReconciliation: boolean, terminal: boolean) {
+  const exposure = journal.state.research_wave_exposure;
+
+  return {
+    resumeStatus: requiresReconciliation ? 'reconciliation_required' : terminal ? 'complete' : journal.resume_status,
+    preparationStatus:
+      exposure === 'preparing' ? 'preparation_incomplete' : exposure === 'possible' ? 'exposure_possible' : null,
+    canOfferActions: journal.resume_status === 'ready' && !requiresReconciliation,
+    actionStatuses: journal.state.items.map((item) => ({
+      action_id: item.request.action_id,
+      status:
+        item.issue_id === null
+          ? 'unissued'
+          : item.observation !== null
+            ? 'reported'
+            : exposure === 'preparing'
+              ? 'research_preparation_incomplete'
+              : 'issued_outcome_uncertain',
+    })),
+  };
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -10825,6 +10939,23 @@ export async function run(args: string[] = process.argv.slice(2)) {
       let testEvidence = null;
       let deliveryInstruction = null;
 
+      const actionsForSnapshot = (snapshot: RunSessionSnapshot, current: SourceJournal): WaveActions => {
+        const actionWave = snapshot.requests[0]?.wave_index;
+
+        return actionWave === undefined
+          ? []
+          : sessionActionsForWave(
+              config,
+              selection,
+              context,
+              values.workflow,
+              actionWave,
+              [],
+              current.state.corrective_execution ?? undefined,
+              lifecycleRisk,
+            );
+      };
+
       if (requiresPrepared) {
         const waveRun = { values, config, ledger, context, projectId: pathProject.project_id, configDigest };
         assertRunJournalVersion(journal, values, 'The Mastra session ledger version is stale.');
@@ -10914,127 +11045,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
             });
             status = 'wave_recovered';
           } else {
-            const waveIndex = workflowSnapshot.requests[0]?.wave_index;
+            const writers = actionsForSnapshot(workflowSnapshot, journal).filter(
+              (action) => action.mutation_scope === 'repository_source',
+            );
 
-            const waveActions =
-              waveIndex === undefined
-                ? []
-                : sessionActionsForWave(
-                    config,
-                    selection,
-                    context,
-                    values.workflow,
-                    waveIndex,
-                    [],
-                    journal.state.corrective_execution ?? undefined,
-                    lifecycleRisk,
-                  );
-
-            const writers = waveActions.filter((action) => action.mutation_scope === 'repository_source');
-            /** @type {RunWorkflowSessionReservations} */
-            let reservations: RunWorkflowSessionReservations = {};
-
-            if (writers.length > 0) {
-              if (writers.length !== 1 || !sourceSnapshot)
-                fail('GAP-VIDA-RUN-EXECUTION-001', 'Source-writing wave needs one admitted exact-path scope.');
-              const writerAction = requireRunData(writers[0], 'Mastra source writer action is missing.');
-
-              const writerRequest = journal.state.items.find(
-                (item) => item.request.action_id === writerAction.action_id,
-              )?.request;
-
-              if (!writerRequest) fail('GAP-VIDA-RUN-EXECUTION-001', 'Mastra source action is missing.');
-              const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-
-              const projectContext = loadProjectSetContext(
-                values.project_root,
-                config,
-                config.repository.repository_id,
-                [pathProject.project_id],
-              );
-
-              const writerIdentity = {
-                repository_id: projectContext.repository_id,
-                project_ids: projectContext.project_ids,
-                integrations_digest: projectContext.integrations_digest,
-                work_id: context.work_id,
-              };
-
-              const beforeWriter = ledger.hostState.readHostStateSnapshot(writerIdentity);
-              const writerWork = requireRunData(beforeWriter.work, 'Mastra source writer Work is missing.');
-              const writerLease = requireRunData(writerWork.lease, 'Mastra source writer lease is unavailable.');
-
-              const writerWorkVersion = requireRunData(
-                beforeWriter.workVersion,
-                'Mastra source writer Work version is missing.',
-              );
-
-              const writerLedgerVersion = requireRunData(
-                beforeWriter.ledgerVersion,
-                'Mastra source writer Ledger version is missing.',
-              );
-
-              const { acquireLocalSourceWriterLease } = await import('../src/orchestration/local-work-admission.ts');
-              acquireLocalSourceWriterLease({
-                repositoryRoot: values.project_root,
-                config,
-                store: ledger.hostState,
-                identity: writerIdentity,
-                nativeSessionHandle: writerLease.thread_id,
-                stageId: writerRequest.stage_id,
-                assignmentIndex: writerRequest.assignment_index,
-                expectedWork: writerWorkVersion,
-                expectedLedger: writerLedgerVersion,
-                expectedSessionJournal: { attempt: context.attempt, version: journal.version },
-              });
-
-              const { openAdmittedSessionExecution } =
-                await import('../src/orchestration/admitted-session-execution.ts');
-
-              const { prepareWorkflowExecution, reserveWorkflowAssignmentForSession } =
-                await import('../src/runtime-kernel.ts');
-
-              const execution = await openAdmittedSessionExecution(
-                values.project_root,
-                ledger.hostState,
-                pathProject.project_id,
-                context.work_id,
-              );
-
-              const capability = requireRunData(
-                execution.composition.workflowExecutionCapability,
-                'Workflow execution capability is missing.',
-              );
-
-              const prepared = await prepareWorkflowExecution(capability, {
-                repositoryRoot: values.project_root,
-                configDigest,
-                teamId: values.team,
-                workItemId: context.work_id,
-              });
-
-              const action = requireRunData(writers[0], 'Mastra source writer action is missing.');
-
-              const request = requireRunData(
-                journal.state.items.find((item) => item.request.action_id === action.action_id)?.request,
-                'Mastra source action is missing.',
-              );
-
-              const reserved = await reserveWorkflowAssignmentForSession(capability, {
-                repositoryRoot: values.project_root,
-                configDigest,
-                teamId: values.team,
-                workflowId: values.workflow,
-                stageId: request.stage_id,
-                assignmentIndex: request.assignment_index,
-                workItemId: context.work_id,
-                workItemDigest: prepared.workItemDigest,
-                workContextDigest: prepared.workContextDigest,
-                input: { bindings_manifest_ref: request.bindings_manifest_ref },
-              });
-
-              reservations = { [action.action_id]: reserved };
-            }
+            const reservations = writers.length
+              ? await reserveSourceWriter(waveRun, journal, writers, sourceSnapshot)
+              : {};
 
             journal = ledger.issueWave(context.work_id, context.attempt, journal.version, reservations);
 
@@ -11196,21 +11213,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       reconciliationRequired = await unresolvedHostEffect(journal);
 
       const finalSnapshot = requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.');
-      const actionWave = finalSnapshot.requests[0]?.wave_index;
-
-      const actions =
-        actionWave === undefined
-          ? []
-          : sessionActionsForWave(
-              config,
-              selection,
-              context,
-              values.workflow,
-              actionWave,
-              [],
-              journal.state.corrective_execution ?? undefined,
-              lifecycleRisk,
-            );
+      const actions = actionsForSnapshot(finalSnapshot, journal);
 
       const actionById = new Map(actions.map((action) => [action.action_id, action]));
       const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
@@ -11278,6 +11281,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
         return details;
       };
 
+      const progress = waveProgress(
+        journal,
+        Boolean(reconciliationRequired),
+        terminalSynthesisComplete || terminalDeliveryComplete,
+      );
+
       const result = {
         schema: 'VidaAgentRunResult/v1',
         status,
@@ -11285,24 +11294,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
         mastra_run_id: finalSnapshot.run_id,
         mastra_step_id: finalSnapshot.step_id,
         execution_status: finalSnapshot.status,
-        resume_status: reconciliationRequired
-          ? 'reconciliation_required'
-          : terminalSynthesisComplete || terminalDeliveryComplete
-            ? 'complete'
-            : journal.resume_status,
+        resume_status: progress.resumeStatus,
         reconciliation_required: reconciliationRequired,
-        research_preparation_status:
-          journal.state.research_wave_exposure === 'preparing'
-            ? 'preparation_incomplete'
-            : journal.state.research_wave_exposure === 'possible'
-              ? 'exposure_possible'
-              : null,
+        research_preparation_status: progress.preparationStatus,
         source_snapshot_digest: sourceSnapshot?.digest ?? null,
         state_version: journal.version,
-        next_actions:
-          journal.resume_status === 'ready' && !reconciliationRequired
-            ? journal.state.items.map(({ request }) => ({ request, ...describeAction(request) }))
-            : [],
+        next_actions: progress.canOfferActions
+          ? journal.state.items.map(({ request }) => ({ request, ...describeAction(request) }))
+          : [],
         issued_actions: issuedActions.map((item) => {
           const issuedAction = { ...item, ...describeAction(item.request) };
 
@@ -11338,17 +11337,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         delivery_instruction: deliveryInstruction,
         delivery_evidence: deliveryInstruction ? testEvidence : null,
         research_synthesis: researchSynthesis,
-        action_statuses: journal.state.items.map((item) => ({
-          action_id: item.request.action_id,
-          status:
-            item.issue_id === null
-              ? 'unissued'
-              : item.observation === null
-                ? journal.state.research_wave_exposure === 'preparing'
-                  ? 'research_preparation_incomplete'
-                  : 'issued_outcome_uncertain'
-                : 'reported',
-        })),
+        action_statuses: progress.actionStatuses,
         completed_observations: journal.state.completed.flatMap((entry) => entry.items.map((item) => item.observation)),
         initialization_status: initialization.workspace_binding_status,
       };

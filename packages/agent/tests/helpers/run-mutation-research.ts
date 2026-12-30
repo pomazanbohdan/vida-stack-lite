@@ -430,6 +430,9 @@ const checkDeveloperFrontier = async () => {
     expect(hostReservation.request.workflowId).toBe('task_execution');
     expect(hostReservation.request.stageId).toBe('develop_task');
     expect(hostReservation.request.assignmentIndex).toBe(0);
+    expect(hostReservation.request.input).toEqual({
+      bindings_manifest_ref: developerItem.request.bindings_manifest_ref,
+    });
     expect(hostReservation.receipt.identity).toEqual(sourceFixture.identity);
     expect(pendingDeveloper.issue_id).toBe(developerIssueId);
     expect(hostReservation.receipt.attempt.attempt_id).toBe(developerHostAttemptId);
@@ -1208,6 +1211,12 @@ const recoverWave = async () => {
     const recoveredActions = requireIssuedActions(recovered);
     expect(recoveredActions).toHaveLength(2);
     expect(recoveredActions.map((action) => action.issue_id)).toEqual(originalIssueIds);
+    expect(recoveredRaw.action_statuses).toEqual(
+      beforeJournal.state.items.map(({ request }) => ({
+        action_id: request.action_id,
+        status: 'issued_outcome_uncertain',
+      })),
+    );
     const afterRecovery = readSnapshot();
 
     const recoveredJournal = afterRecovery.journals.find(
@@ -1394,6 +1403,11 @@ const refusePartialWave = async () => {
     expect(journal.state.research_wave_exposure).toBe('preparing');
     expect(journal.state.items.map((item) => item.issue_id)).toEqual([issuedAction.issue_id, null]);
     expect(journal.state.items[0]?.issue_id).toBe(issuedAction.issue_id);
+    const activation = journal.state.items[0]?.research_activation;
+    assert.ok(activation);
+    const historyFile = path.join(sourceFixture.root, activation.plan.history_path);
+    const historyBytes = readFileSync(historyFile);
+    expect(historyBytes.length).toBeGreaterThan(0);
     assert.ok(journalVersion);
     const validatingLedger = openConfiguredMastraSessionLedger(sourceFixture.root);
 
@@ -1414,6 +1428,7 @@ const refusePartialWave = async () => {
     expect(afterRecovery.ledger).toEqual(beforeRecovery.ledger);
     expect(afterRecovery.journals).toEqual(beforeRecovery.journals);
     expect(afterRecovery.admission_attempts).toEqual(beforeRecovery.admission_attempts);
+    expect(readFileSync(historyFile)).toEqual(historyBytes);
     completed = true;
   } finally {
     try {
