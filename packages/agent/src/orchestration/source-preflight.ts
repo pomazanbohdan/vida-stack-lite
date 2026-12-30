@@ -118,6 +118,30 @@ function workIdentity(work: NonNullable<HostStateSnapshot['work']>): WorkIdentit
   };
 }
 
+function validWorkVersion(
+  work: NonNullable<HostStateSnapshot['work']>,
+  workVersion: NonNullable<HostStateSnapshot['workVersion']>,
+) {
+  return !(
+    !Number.isSafeInteger(workVersion.revision) ||
+    workVersion.revision !== work.revision ||
+    !SHA256_HEX.test(workVersion.digest) ||
+    workVersion.digest !== canonicalJsonDigest(work)
+  );
+}
+
+function validLedgerVersion(
+  ledger: NonNullable<HostStateSnapshot['ledger']>,
+  ledgerVersion: NonNullable<HostStateSnapshot['ledgerVersion']>,
+) {
+  return !(
+    !Number.isSafeInteger(ledgerVersion.revision) ||
+    ledgerVersion.revision !== ledger.revision ||
+    !SHA256_HEX.test(ledgerVersion.digest) ||
+    ledgerVersion.digest !== coordinationLedgerDigest(ledger)
+  );
+}
+
 function currentHostWork(snapshot: HostStateSnapshot): NonNullable<HostStateSnapshot['work']> {
   const { work, ledger, workVersion, ledgerVersion, maintenanceGeneration } = snapshot;
 
@@ -125,14 +149,8 @@ function currentHostWork(snapshot: HostStateSnapshot): NonNullable<HostStateSnap
     return fail('fresh Host work and coordination state are required');
 
   if (
-    !Number.isSafeInteger(workVersion.revision) ||
-    workVersion.revision !== work.revision ||
-    !SHA256_HEX.test(workVersion.digest) ||
-    workVersion.digest !== canonicalJsonDigest(work) ||
-    !Number.isSafeInteger(ledgerVersion.revision) ||
-    ledgerVersion.revision !== ledger.revision ||
-    !SHA256_HEX.test(ledgerVersion.digest) ||
-    ledgerVersion.digest !== coordinationLedgerDigest(ledger) ||
+    !validWorkVersion(work, workVersion) ||
+    !validLedgerVersion(ledger, ledgerVersion) ||
     ledger.workspace_id !== work.workspace_id ||
     !Number.isSafeInteger(maintenanceGeneration) ||
     maintenanceGeneration < 0
@@ -142,12 +160,18 @@ function currentHostWork(snapshot: HostStateSnapshot): NonNullable<HostStateSnap
   return work;
 }
 
-function currentWorkflowAssignment(config: AgentRuntimeConfig, request: WorkflowAttemptApprovalRequest): void {
+function assignmentProfile(config: AgentRuntimeConfig, request: WorkflowAttemptApprovalRequest) {
   const workflow = config.workflows[request.workflow_id];
   const stage = workflow?.stages.find((candidate) => candidate.id === request.stage_id);
   const assignment = stage?.assignments[request.assignment_index];
   const profile = assignment && config.agents.profiles[assignment.profile];
   const policy = profile && config.agents.tool_policies[profile.tools_policy];
+
+  return { assignment, profile, policy };
+}
+
+function currentWorkflowAssignment(config: AgentRuntimeConfig, request: WorkflowAttemptApprovalRequest): void {
+  const { assignment, profile, policy } = assignmentProfile(config, request);
 
   if (
     !assignment ||
@@ -160,6 +184,15 @@ function currentWorkflowAssignment(config: AgentRuntimeConfig, request: Workflow
     policy.source_write !== true
   )
     fail('pending Host request is not a configured Source-writing assignment');
+}
+
+function pendingApproval(evaluation: WorkflowEvaluation) {
+  return (
+    evaluation.action === 'pending_approval' &&
+    isStringValue(evaluation.reason) &&
+    Array.isArray(evaluation.records) &&
+    Array.isArray(evaluation.events)
+  );
 }
 
 function verifyEdictumWriteGate(
@@ -178,10 +211,7 @@ function verifyEdictumWriteGate(
     operation.operation_hash !== request.operation_hash ||
     operation.tenant !== trustedIdentity.tenant ||
     operation.project !== trustedIdentity.project ||
-    evaluation.action !== 'pending_approval' ||
-    !isStringValue(evaluation.reason) ||
-    !Array.isArray(evaluation.records) ||
-    !Array.isArray(evaluation.events) ||
+    !pendingApproval(evaluation) ||
     !gate ||
     gate.approval_required !== true ||
     !writeStage?.tools.includes('runtime.write')
@@ -189,13 +219,8 @@ function verifyEdictumWriteGate(
     fail('configured Edictum runtime.write evaluation is absent, denied, or bound to another gate');
 }
 
-function verifyPendingRequestPreview(
-  work: NonNullable<HostStateSnapshot['work']>,
-  request: WorkflowAttemptApprovalRequest,
-): void {
-  const identity = workIdentity(work);
-
-  if (
+function validPreviewFields(request: WorkflowAttemptApprovalRequest) {
+  return !(
     request.schema !== 'WorkflowAttemptApprovalRequest/v1' ||
     request.action !== 'source.write' ||
     !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(request.store_id) ||
@@ -204,7 +229,17 @@ function verifyPendingRequestPreview(
     !SHA256_HEX.test(request.attempt_id) ||
     !SHA256_HEX.test(request.operation_hash) ||
     !Number.isSafeInteger(request.assignment_index) ||
-    request.assignment_index < 0 ||
+    request.assignment_index < 0
+  );
+}
+
+function validatePreviewBinding(
+  work: NonNullable<HostStateSnapshot['work']>,
+  request: WorkflowAttemptApprovalRequest,
+  identity: WorkIdentity,
+) {
+  if (
+    !validPreviewFields(request) ||
     !same(request.identity, identity) ||
     request.config_digest !== work.binding.config_digest ||
     request.workflow_id !== work.binding.workflow_id ||
@@ -213,10 +248,51 @@ function verifyPendingRequestPreview(
     request.lease.thread_id !== work.lease.thread_id
   )
     fail('pending Host request differs from current work or lease');
+}
 
-  const prior = work.execution.assignment_attempts
-    .filter((item) => item.stage_id === request.stage_id && item.assignment_index === request.assignment_index)
-    .at(-1);
+function verifyPreviewAssignment(
+  work: NonNullable<HostStateSnapshot['work']>,
+  request: WorkflowAttemptApprovalRequest,
+) {
+  if (work.lifecycle.assurance.correction_count === 0) {
+    const expectedAssignmentId = canonicalJsonDigest({
+      binding: work.binding,
+      run_id: work.execution.run_id,
+      input_digest: work.execution.input_digest,
+      stage_id: request.stage_id,
+      assignment_index: request.assignment_index,
+    });
+
+    if (request.assignment_id !== expectedAssignmentId)
+      fail('Host request assignment differs from current work preview');
+  }
+}
+
+function previewPredecessor(work: NonNullable<HostStateSnapshot['work']>, request: WorkflowAttemptApprovalRequest) {
+  const prior = work.execution.assignment_attempts.findLast(
+    (item) => item.stage_id === request.stage_id && item.assignment_index === request.assignment_index,
+  );
+
+  if (
+    prior?.correction_generation === work.lifecycle.assurance.correction_count &&
+    (prior.status !== 'no_effect' ||
+      prior.request_digest !== request.request_digest ||
+      !prior.reconciliation?.retry_lease ||
+      !same(prior.reconciliation.retry_lease, request.lease))
+  )
+    fail('Host request does not match a replay-safe no-effect predecessor');
+
+  return prior;
+}
+
+function verifyPendingRequestPreview(
+  work: NonNullable<HostStateSnapshot['work']>,
+  request: WorkflowAttemptApprovalRequest,
+  identity: WorkIdentity,
+): void {
+  validatePreviewBinding(work, request, identity);
+  verifyPreviewAssignment(work, request);
+  const prior = previewPredecessor(work, request);
 
   const fields = {
     store_id: request.store_id,
@@ -239,28 +315,6 @@ function verifyPendingRequestPreview(
     previous_attempt_id: prior?.attempt_id ?? null,
   });
 
-  if (work.lifecycle.assurance.correction_count === 0) {
-    const expectedAssignmentId = canonicalJsonDigest({
-      binding: work.binding,
-      run_id: work.execution.run_id,
-      input_digest: work.execution.input_digest,
-      stage_id: request.stage_id,
-      assignment_index: request.assignment_index,
-    });
-
-    if (request.assignment_id !== expectedAssignmentId)
-      fail('Host request assignment differs from current work preview');
-  }
-
-  if (
-    prior?.correction_generation === work.lifecycle.assurance.correction_count &&
-    (prior.status !== 'no_effect' ||
-      prior.request_digest !== request.request_digest ||
-      !prior.reconciliation?.retry_lease ||
-      !same(prior.reconciliation.retry_lease, request.lease))
-  )
-    fail('Host request does not match a replay-safe no-effect predecessor');
-
   if (
     request.attempt_id !== expectedAttemptId ||
     request.operation_hash !== canonicalJsonDigest(fields) ||
@@ -273,16 +327,17 @@ function allJournalItems(journal: MastraSessionLedgerSnapshot): readonly MastraL
   return [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items];
 }
 
-function configuredSecurityReviewer(
-  config: AgentRuntimeConfig,
-  teamId: string,
-  workflowId: string,
-): readonly { readonly stageId: string; readonly assignmentIndex: number; readonly role: string }[] {
-  const workflow = config.workflows[workflowId];
-  const team = config.teams[teamId];
-  const matches = workflow?.stages.filter((stage) => stage.id === 'review_source_prewrite') ?? [];
-  const stage = matches.length === 1 ? matches[0] : undefined;
+interface ConfiguredSourcePrewriter {
+  readonly stageId: 'review_source_prewrite';
+  readonly plannerAssignmentIndex: number;
+  readonly securityAssignmentIndex: number;
+  readonly developerStageId: string;
+}
 
+function configuredReviewers(
+  config: AgentRuntimeConfig,
+  stage: AgentRuntimeConfig['workflows'][string]['stages'][number] | undefined,
+) {
   const plannerAssignments =
     stage?.assignments.flatMap((assignment, assignmentIndex) =>
       assignment.role === 'source-planner' && assignment.profile === 'architect'
@@ -303,6 +358,15 @@ function configuredSecurityReviewer(
   const plannerPolicy = plannerProfile && config.agents.tool_policies[plannerProfile.tools_policy];
   const securityProfile = security && config.agents.profiles[security.assignment.profile];
   const securityPolicy = securityProfile && config.agents.tool_policies[securityProfile.tools_policy];
+
+  return { planner, security, plannerProfile, plannerPolicy, securityProfile, securityPolicy };
+}
+
+function prewriterRoute(config: AgentRuntimeConfig, teamId: string, workflowId: string) {
+  const workflow = config.workflows[workflowId];
+  const team = config.teams[teamId];
+  const matches = workflow?.stages.filter((stage) => stage.id === 'review_source_prewrite') ?? [];
+  const stage = matches.length === 1 ? matches[0] : undefined;
   const developers = workflow?.stages.filter((candidate) => candidate.kind === 'develop') ?? [];
 
   const sourceWriters = developers.flatMap((developer) =>
@@ -314,35 +378,80 @@ function configuredSecurityReviewer(
     }),
   );
 
-  if (
-    !stage ||
-    !team ||
-    team.enabled !== true ||
-    matches.length !== 1 ||
-    stage.kind !== 'validate' ||
-    stage.mode !== 'parallel' ||
-    !same(stage.required_after, ['synthesize_task']) ||
-    stage.assignments.length !== 2 ||
-    plannerAssignments.length !== 1 ||
-    securityAssignments.length !== 1 ||
-    (stage.risk_flags ?? []).length !== 0 ||
-    planner!.assignment.risk_flags?.length ||
-    !same([...(security!.assignment.risk_flags ?? [])].sort(), [...SECURITY_RISK_FLAGS].sort()) ||
-    !same(stage.consumes, ['DevelopmentTaskPacket/v1']) ||
-    !same(stage.produces, ['LifecyclePreparationObservation/v1']) ||
-    (team.stage_overrides[stage.id] ?? team.roles['source-planner']) !== planner!.assignment.profile ||
-    (team.stage_overrides[stage.id] ?? team.roles['security-prewriter']) !== security!.assignment.profile ||
+  return { team, stage, ...configuredReviewers(config, stage), developers, sourceWriters };
+}
+
+type PrewriterRoute = ReturnType<typeof prewriterRoute>;
+
+function validReviewStage({ stage }: PrewriterRoute) {
+  return (
+    !!stage &&
+    !(
+      stage.kind !== 'validate' ||
+      stage.mode !== 'parallel' ||
+      !same(stage.required_after, ['synthesize_task']) ||
+      stage.assignments.length !== 2 ||
+      (stage.risk_flags ?? []).length !== 0 ||
+      !same(stage.consumes, ['DevelopmentTaskPacket/v1']) ||
+      !same(stage.produces, ['LifecyclePreparationObservation/v1'])
+    )
+  );
+}
+
+function validReviewers({ stage, team, planner, security }: PrewriterRoute) {
+  if (!stage || team?.enabled !== true || !planner || !security) return false;
+
+  return (
+    !planner.assignment.risk_flags?.length &&
+    validSecurityRiskFlags(security.assignment.risk_flags) &&
+    (team.stage_overrides[stage.id] ?? team.roles['source-planner']) === planner.assignment.profile &&
+    (team.stage_overrides[stage.id] ?? team.roles['security-prewriter']) === security.assignment.profile
+  );
+}
+
+function validSecurityRiskFlags(flags: readonly string[] | undefined) {
+  return same([...(flags ?? [])].sort(), [...SECURITY_RISK_FLAGS].sort());
+}
+
+function readOnlyReviewers({ plannerProfile, plannerPolicy, securityProfile, securityPolicy }: PrewriterRoute) {
+  return !(
     plannerProfile?.mutation_scope !== 'none' ||
     plannerPolicy?.source_write !== false ||
     securityProfile?.mutation_scope !== 'none' ||
-    securityPolicy?.source_write !== false ||
-    developers.length !== 1 ||
-    sourceWriters.length === 0 ||
-    !same(developers[0]!.required_after, [stage.id])
-  )
-    return [];
+    securityPolicy?.source_write !== false
+  );
+}
 
-  return [{ stageId: stage.id, assignmentIndex: security!.assignmentIndex, role: security!.assignment.role }];
+function validDeveloper({ developers, sourceWriters, stage, team }: PrewriterRoute) {
+  const developer = developers[0];
+
+  return (
+    !!team &&
+    !!stage &&
+    developers.length === 1 &&
+    !!developer &&
+    sourceWriters.length > 0 &&
+    same(developer.required_after, [stage.id]) &&
+    developer.assignments.every((a) => (team.stage_overrides[developer.id] ?? team.roles[a.role]) === a.profile)
+  );
+}
+
+export function configuredSourcePrewriter(
+  config: AgentRuntimeConfig,
+  teamId: string,
+  workflowId: string,
+): ConfiguredSourcePrewriter | null {
+  const route = prewriterRoute(config, teamId, workflowId);
+
+  if (!validReviewStage(route) || !validReviewers(route) || !readOnlyReviewers(route) || !validDeveloper(route))
+    return null;
+
+  return {
+    stageId: 'review_source_prewrite',
+    plannerAssignmentIndex: route.planner!.assignmentIndex,
+    securityAssignmentIndex: route.security!.assignmentIndex,
+    developerStageId: route.developers[0]!.id,
+  };
 }
 
 /** Error texts of one preflight gate; `missingMechanics: null` folds that rejection into `stale`. */
@@ -522,29 +631,21 @@ function validateSecurityObservation(
   if (security.length !== 1 || !security[0]!.actual.trim())
     fail('high-risk Source write requires one configured prewriter security observation');
   const item = evidence.get(security[0]!.evidence_ref);
-  const reviewers = configuredSecurityReviewer(config, teamId, workflowId);
+  const route = configuredSourcePrewriter(config, teamId, workflowId);
 
   if (
     !item ||
-    !reviewers.some(
-      (reviewer) =>
-        item.request.workflow_id === workflowId &&
-        item.request.stage_id === reviewer.stageId &&
-        item.request.assignment_index === reviewer.assignmentIndex &&
-        item.request.role === reviewer.role,
-    )
+    !route ||
+    item.request.workflow_id !== workflowId ||
+    item.request.stage_id !== route.stageId ||
+    item.request.assignment_index !== route.securityAssignmentIndex ||
+    item.request.role !== 'security-prewriter'
   )
     fail('prewriter security evidence is not from an issued configured reviewer observation');
 }
 
-/**
- * Validates current authority, work bindings and applicable preparation evidence before
- * a Source writer can be reserved or issued. This function is pure: the trusted Host
- * integration supplies current snapshots and real decision objects; this function
- * creates no identity, approval, attempt, rights or effects.
- */
-export function validateSourceWritePreflight(input: SourceWritePreflightInput): readonly LifecycleArtifactReference[] {
-  const { journal, request, config, projectContext, trustedIdentity, authorization, taskPacket } = input;
+function currentPreflight(input: SourceWritePreflightInput) {
+  const { config, request } = input;
   const work = currentHostWork(input.hostSnapshot);
   const binding = work.binding;
   const identity = workIdentity(work);
@@ -557,9 +658,15 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     !lease
   )
     return fail('current active Host work state is required');
-  verifyPendingRequestPreview(work, request);
+  verifyPendingRequestPreview(work, request, identity);
   currentWorkflowAssignment(config, request);
 
+  return { input, work, binding, identity, lease };
+}
+
+type PreflightContext = ReturnType<typeof currentPreflight>;
+
+function validateProject({ input: { config, projectContext }, binding }: PreflightContext) {
   if (
     config.schema !== 'AgentRuntimeConfig/v1' ||
     config.repository.repository_id !== binding.repository_id ||
@@ -571,7 +678,13 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     projectContext.config_digest !== binding.config_digest ||
     !projectContext.project_ids.every((projectId) =>
       config.projects.some((project) => project.project_id === projectId),
-    ) ||
+    )
+  )
+    return fail('current trusted configuration, project context or identity differs from Host work');
+}
+
+function validateTrustedIdentity({ input: { projectContext, trustedIdentity }, binding }: PreflightContext) {
+  if (
     trustedIdentity.schema !== 'TrustedProjectIdentity/v1' ||
     trustedIdentity.source !== 'authenticated-context' ||
     trustedIdentity.tenant !== binding.repository_id ||
@@ -579,7 +692,24 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     !projectContext.project_ids.includes(trustedIdentity.project)
   )
     return fail('current trusted configuration, project context or identity differs from Host work');
+}
 
+function foreignCedarReceipt(
+  receipt: NonNullable<ProjectAuthorizationResult['receipt']>,
+  trustedIdentity: TrustedProjectIdentity,
+) {
+  return (
+    receipt.principal !== trustedIdentity.principal ||
+    receipt.role !== trustedIdentity.role ||
+    receipt.tenant !== trustedIdentity.tenant ||
+    receipt.project !== trustedIdentity.project ||
+    receipt.registry_hash !== trustedIdentity.registry_hash ||
+    receipt.resourceTenant !== trustedIdentity.tenant ||
+    receipt.resourceProject !== trustedIdentity.project
+  );
+}
+
+function validateCedar({ authorization, request, trustedIdentity }: SourceWritePreflightInput) {
   const receipt = authorization.receipt;
 
   if (
@@ -590,20 +720,29 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     receipt.decision !== 'allow' ||
     receipt.action !== 'write' ||
     receipt.operation_hash !== request.operation_hash ||
-    receipt.principal !== trustedIdentity.principal ||
-    receipt.role !== trustedIdentity.role ||
-    receipt.tenant !== trustedIdentity.tenant ||
-    receipt.project !== trustedIdentity.project ||
-    receipt.registry_hash !== trustedIdentity.registry_hash ||
-    receipt.resourceTenant !== trustedIdentity.tenant ||
-    receipt.resourceProject !== trustedIdentity.project
+    foreignCedarReceipt(receipt, trustedIdentity)
   )
     fail('Cedar authorization is missing, denied, or bound to another operation');
+}
 
-  const now = Date.now();
-  verifyEdictumWriteGate(config, input.edictumOperation, input.edictumEvaluation, request, trustedIdentity);
-  const hostApproval = input.hostApproval;
+function foreignHostApproval(hostApproval: CanonicalHostSourceWriteApproval, input: SourceWritePreflightInput) {
+  const { request } = input;
   const hostApprovalKeys = ['schema', 'principal', 'request', 'receipt'];
+
+  return (
+    !isRecord(hostApproval) ||
+    Object.keys(hostApproval).length !== hostApprovalKeys.length ||
+    !hostApprovalKeys.every((key) => Object.hasOwn(hostApproval, key)) ||
+    hostApproval.schema !== 'CanonicalHostSourceWriteApproval/v1' ||
+    !isStringValue(input.hostApprovalPrincipal) ||
+    input.hostApprovalPrincipal.length === 0 ||
+    hostApproval.principal !== input.hostApprovalPrincipal ||
+    !same(hostApproval.request, request)
+  );
+}
+
+function foreignHostReceipt(hostApproval: CanonicalHostSourceWriteApproval, input: SourceWritePreflightInput) {
+  const { request, trustedIdentity, projectContext } = input;
 
   const hostReceiptKeys = [
     'schema',
@@ -618,16 +757,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     'evidence_digest',
   ];
 
-  if (
-    !hostApproval ||
-    !isRecord(hostApproval) ||
-    Object.keys(hostApproval).length !== hostApprovalKeys.length ||
-    !hostApprovalKeys.every((key) => Object.hasOwn(hostApproval, key)) ||
-    hostApproval.schema !== 'CanonicalHostSourceWriteApproval/v1' ||
-    !isStringValue(input.hostApprovalPrincipal) ||
-    input.hostApprovalPrincipal.length === 0 ||
-    hostApproval.principal !== input.hostApprovalPrincipal ||
-    !same(hostApproval.request, request) ||
+  return (
     !isRecord(hostApproval.receipt) ||
     Object.keys(hostApproval.receipt).length !== hostReceiptKeys.length ||
     !hostReceiptKeys.every((key) => Object.hasOwn(hostApproval.receipt, key)) ||
@@ -636,8 +766,12 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     hostApproval.receipt.operation_hash !== request.operation_hash ||
     hostApproval.receipt.tenant !== trustedIdentity.tenant ||
     !projectContext.project_ids.includes(hostApproval.receipt.project) ||
-    hostApproval.receipt.approver !== hostApproval.principal ||
-    hostApproval.receipt.approver !== input.hostApprovalPrincipal ||
+    hostApproval.receipt.approver !== hostApproval.principal
+  );
+}
+
+function invalidHostEvidence(hostApproval: CanonicalHostSourceWriteApproval) {
+  return (
     !isStringValue(hostApproval.receipt.approval_id) ||
     hostApproval.receipt.approval_id.length === 0 ||
     !SHA256_HEX.test(hostApproval.receipt.evidence_digest) ||
@@ -652,24 +786,45 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
         project: hostApproval.receipt.project,
         approved_at: hostApproval.receipt.approved_at,
         expires_at: hostApproval.receipt.expires_at,
-      }) ||
-    !Number.isFinite(Date.parse(hostApproval.receipt.approved_at)) ||
-    !Number.isFinite(Date.parse(hostApproval.receipt.expires_at)) ||
-    Date.parse(hostApproval.receipt.approved_at) > now ||
-    Date.parse(hostApproval.receipt.expires_at) <= now
+      })
+  );
+}
+
+function verifyHostApproval(input: SourceWritePreflightInput, now: number) {
+  const hostApproval = input.hostApproval;
+
+  if (
+    !hostApproval ||
+    foreignHostApproval(hostApproval, input) ||
+    foreignHostReceipt(hostApproval, input) ||
+    invalidHostEvidence(hostApproval)
   )
     fail('Host-local permission receipt is missing, expired, or bound to another operation');
 
+  const approved = Date.parse(hostApproval.receipt.approved_at),
+    expires = Date.parse(hostApproval.receipt.expires_at);
+
+  if (!(approved <= now && expires > now))
+    fail('Host-local permission receipt is missing, expired, or bound to another operation');
+}
+
+function invalidJournalVersion(journal: MastraSessionLedgerSnapshot) {
+  return (
+    !Number.isSafeInteger(journal.version.revision) ||
+    journal.version.revision < 1 ||
+    !SHA256_HEX.test(journal.version.digest) ||
+    journal.version.digest !== canonicalJsonDigest(journal.state)
+  );
+}
+
+function validatePreflightJournal({ input: { journal }, work, identity }: PreflightContext) {
   if (
     journal.state.schema !== 'MastraSessionLedger/v1' ||
     journal.state.workspace_id !== work.workspace_id ||
     journal.state.work_id !== identity.work_id ||
     !Number.isSafeInteger(journal.state.attempt) ||
     journal.state.attempt < 1 ||
-    !Number.isSafeInteger(journal.version.revision) ||
-    journal.version.revision < 1 ||
-    !SHA256_HEX.test(journal.version.digest) ||
-    journal.version.digest !== canonicalJsonDigest(journal.state) ||
+    invalidJournalVersion(journal) ||
     !['ready', 'ready_to_resume'].includes(journal.resume_status) ||
     allJournalItems(journal).some((item) => item.issue_id !== null && item.observation === null)
   )
@@ -680,7 +835,9 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
   } catch {
     fail('same-thread journal is stale, foreign, uncertain, or not ready');
   }
+}
 
+function readAdmittedContracts({ input, work, binding }: PreflightContext) {
   const scopeHash = sha256(input.scopeBytes),
     acceptanceHash = sha256(input.acceptanceBytes);
 
@@ -703,9 +860,12 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
 
   const scopeRecord = isRecord(scope) ? scope : fail('scope contract is not an object');
   const acceptanceRecord = isRecord(acceptance) ? acceptance : fail('acceptance contract is not an object');
-  const acceptedRevision = acceptedContractSourceRevision(work, journal, input.continuation);
-  const attribution: unknown = scopeRecord.attribution;
-  const attributionThreadId: unknown = isRecord(attribution) ? attribution.thread_id : undefined;
+
+  return { scopeRecord, acceptanceRecord };
+}
+
+function validateCurrentPermission({ input, work }: PreflightContext) {
+  const { journal } = input;
 
   if (
     isInitialSourceContinuationReceipt(input.continuation) ||
@@ -722,6 +882,15 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     if (currentSourcePermissions.length !== 1) fail('current scoped local Source permission is missing or ambiguous');
     acceptedSourceAuthorizationRevision(work, journal.state, currentSourcePermissions[0]!, input.continuation);
   }
+}
+
+function validateAdmittedScope(
+  { binding, identity, lease, work }: PreflightContext,
+  scopeRecord: ReturnType<typeof readAdmittedContracts>['scopeRecord'],
+  acceptedRevision: string,
+) {
+  const attribution: unknown = scopeRecord.attribution;
+  const attributionThreadId: unknown = isRecord(attribution) ? attribution.thread_id : undefined;
 
   if (
     scopeRecord.schema !== 'ImplementationScope/v1' ||
@@ -731,7 +900,20 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     !same(scopeRecord.ac_ids, binding.ac_ids) ||
     !same(scopeRecord.allowed_paths, work.lifecycle.scope.allowed_paths) ||
     !same(scopeRecord.implementation_paths, binding.implementation_paths) ||
-    attributionThreadId !== lease.thread_id ||
+    attributionThreadId !== lease.thread_id
+  )
+    fail('scope or acceptance contract binding differs from Host state');
+}
+
+function readPacketContracts(ctx: PreflightContext) {
+  const { input, work, binding } = ctx;
+  const { journal } = input;
+  const { scopeRecord, acceptanceRecord } = readAdmittedContracts(ctx);
+  const acceptedRevision = acceptedContractSourceRevision(work, journal, input.continuation);
+  validateCurrentPermission(ctx);
+  validateAdmittedScope(ctx, scopeRecord, acceptedRevision);
+
+  if (
     acceptanceRecord.schema !== 'AcceptanceManifest/v1' ||
     acceptanceRecord.scope !== binding.scope_id ||
     acceptanceRecord.source_revision !== acceptedRevision ||
@@ -739,6 +921,11 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
   )
     fail('scope or acceptance contract binding differs from Host state');
 
+  return acceptanceRecord.contracts;
+}
+
+function currentPacketPaths({ input, work, binding, lease }: PreflightContext) {
+  const { journal } = input;
   const ticket = input.hostSnapshot.ledger?.tickets.find(({ ticket_id }) => ticket_id === lease.ticket_id);
   const files = ticket?.active_resources.filter((resource) => resource.startsWith('file:')) ?? [];
 
@@ -748,10 +935,11 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
       : binding.implementation_paths
     : undefined;
 
-  const packetPaths = developmentPacketPaths(work, implementationPaths);
-  const { digest: _packetDigest, ...unsignedPacket } = taskPacket;
+  return developmentPacketPaths(work, implementationPaths);
+}
 
-  const contractsValue: unknown = acceptanceRecord.contracts;
+function packetAcceptance(ctx: PreflightContext) {
+  const contractsValue = readPacketContracts(ctx);
   const acceptanceContracts: { id: string; definition: string }[] = [];
   let acceptanceContractsValid = true;
 
@@ -766,24 +954,50 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     }
   }
 
+  if (!acceptanceContractsValid) fail('development task packet is stale or differs from admitted scope');
+
+  return acceptanceContracts.map((contract) => contract.id + ': ' + contract.definition);
+}
+
+function validatePacketIdentity(ctx: PreflightContext) {
+  const {
+    input: { taskPacket, journal },
+    identity,
+    binding,
+  } = ctx;
+
+  const { digest: _packetDigest, ...unsignedPacket } = taskPacket;
+
   if (
     taskPacket.schema !== 'DevelopmentTaskPacket/v1' ||
     taskPacket.work_item_id !== identity.work_id ||
     taskPacket.attempt !== journal.state.attempt ||
     taskPacket.workflow_id !== binding.workflow_id ||
     taskPacket.source_revision !== binding.work_source_revision ||
-    taskPacket.digest !== canonicalJsonDigest(unsignedPacket) ||
-    !acceptanceContractsValid ||
-    !same(taskPacket.in_scope, packetPaths.in_scope) ||
-    !same(taskPacket.owned_paths, packetPaths.owned_paths) ||
-    !same(
-      taskPacket.acceptance,
-      acceptanceContracts.map((contract) => `${contract.id}: ${contract.definition}`),
-    ) ||
-    !Number.isFinite(Date.parse(taskPacket.lease_expires_at)) ||
-    Date.parse(taskPacket.lease_expires_at) <= now
+    taskPacket.digest !== canonicalJsonDigest(unsignedPacket)
   )
     fail('development task packet is stale or differs from admitted scope');
+}
+
+function validatePacket(ctx: PreflightContext, now: number) {
+  const { taskPacket } = ctx.input;
+  const acceptance = packetAcceptance(ctx);
+  const packetPaths = currentPacketPaths(ctx);
+  validatePacketIdentity(ctx);
+
+  if (
+    !same(taskPacket.in_scope, packetPaths.in_scope) ||
+    !same(taskPacket.owned_paths, packetPaths.owned_paths) ||
+    !same(taskPacket.acceptance, acceptance)
+  )
+    fail('development task packet is stale or differs from admitted scope');
+
+  if (!(Date.parse(taskPacket.lease_expires_at) > now))
+    fail('development task packet is stale or differs from admitted scope');
+}
+
+function currentPreparations({ input, work, binding }: PreflightContext) {
+  const { taskPacket, config, request } = input;
 
   const { records, references, journalEvidence } = verifyPreparationSet(
     { ...input, work },
@@ -811,4 +1025,30 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     );
 
   return references;
+}
+
+/**
+ * Validates current authority, work bindings and applicable preparation evidence before
+ * a Source writer can be reserved or issued. This function is pure: the trusted Host
+ * integration supplies current snapshots and real decision objects; this function
+ * creates no identity, approval, attempt, rights or effects.
+ */
+export function validateSourceWritePreflight(input: SourceWritePreflightInput): readonly LifecycleArtifactReference[] {
+  const ctx = currentPreflight(input);
+  validateProject(ctx);
+  validateTrustedIdentity(ctx);
+  validateCedar(input);
+  const now = Date.now();
+  verifyEdictumWriteGate(
+    input.config,
+    input.edictumOperation,
+    input.edictumEvaluation,
+    input.request,
+    input.trustedIdentity,
+  );
+  verifyHostApproval(input, now);
+  validatePreflightJournal(ctx);
+  validatePacket(ctx, now);
+
+  return currentPreparations(ctx);
 }

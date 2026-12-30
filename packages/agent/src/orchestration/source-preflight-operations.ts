@@ -33,6 +33,7 @@ import { workflowWorkItemSchema } from './workflow-session-reservation-contract.
 import {
   requiresSourcePrewriterSecurityReview,
   validateSourceWritePreflight,
+  configuredSourcePrewriter,
   verifyPreparationSet,
   type SourceWritePreflightInput,
 } from './source-preflight.js';
@@ -56,7 +57,7 @@ import {
 } from './historical-corrective-rebind.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { sha256Hex as sha256, SHA256_HEX, SECURITY_RISK_FLAGS } from '../contracts/check-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 type PolicyDerivedInput =
   | 'authorization'
@@ -150,107 +151,16 @@ function requireCurrent(condition: boolean, message: string): asserts condition 
   if (!condition) throw new Error('source write preflight: ' + message);
 }
 
-interface ConfiguredSourcePrewriter {
-  readonly stageId: 'review_source_prewrite';
-  readonly plannerAssignmentIndex: number;
-  readonly securityAssignmentIndex: number;
-}
-
-function configuredSourcePrewriter(
-  config: ReturnType<typeof loadRuntimeConfig>,
-  teamId: string,
-  workflowId: string,
-): ConfiguredSourcePrewriter | null {
-  const workflow = config.workflows[workflowId];
-  const team = config.teams[teamId];
-  const matches = workflow?.stages.filter((stage) => stage.id === 'review_source_prewrite') ?? [];
-  const stage = matches.length === 1 ? matches[0] : undefined;
-
-  const planners =
-    stage?.assignments.flatMap((assignment, assignmentIndex) =>
-      assignment.role === 'source-planner' && assignment.profile === 'architect'
-        ? [{ assignment, assignmentIndex }]
-        : [],
-    ) ?? [];
-
-  const reviewers =
-    stage?.assignments.flatMap((assignment, assignmentIndex) =>
-      assignment.role === 'security-prewriter' && assignment.profile === 'reviewer-security'
-        ? [{ assignment, assignmentIndex }]
-        : [],
-    ) ?? [];
-
-  const planner = planners.length === 1 ? planners[0] : undefined;
-  const reviewer = reviewers.length === 1 ? reviewers[0] : undefined;
-  const plannerProfile = planner && config.agents.profiles[planner.assignment.profile];
-  const plannerPolicy = plannerProfile && config.agents.tool_policies[plannerProfile.tools_policy];
-  const reviewerProfile = reviewer && config.agents.profiles[reviewer.assignment.profile];
-  const reviewerPolicy = reviewerProfile && config.agents.tool_policies[reviewerProfile.tools_policy];
-  const developers = workflow?.stages.filter((candidate) => candidate.kind === 'develop') ?? [];
-
-  const writerAssignments = developers.flatMap((developer) =>
-    developer.assignments.filter((assignment) => {
-      const profile = config.agents.profiles[assignment.profile];
-      const policy = profile && config.agents.tool_policies[profile.tools_policy];
-
-      return profile?.mutation_scope === 'repository_source' && policy?.source_write === true;
-    }),
-  );
-
-  if (
-    !stage ||
-    matches.length !== 1 ||
-    !team ||
-    team.enabled !== true ||
-    stage.kind !== 'validate' ||
-    stage.mode !== 'parallel' ||
-    canonicalJsonDigest(stage.required_after) !== canonicalJsonDigest(['synthesize_task']) ||
-    stage.assignments.length !== 2 ||
-    planners.length !== 1 ||
-    reviewers.length !== 1 ||
-    (stage.risk_flags ?? []).length !== 0 ||
-    planner!.assignment.risk_flags?.length ||
-    canonicalJsonDigest([...(reviewer!.assignment.risk_flags ?? [])].sort()) !==
-      canonicalJsonDigest([...SECURITY_RISK_FLAGS].sort()) ||
-    canonicalJsonDigest(stage.consumes) !== canonicalJsonDigest(['DevelopmentTaskPacket/v1']) ||
-    canonicalJsonDigest(stage.produces) !== canonicalJsonDigest(['LifecyclePreparationObservation/v1']) ||
-    (team.stage_overrides[stage.id] ?? team.roles['source-planner']) !== planner!.assignment.profile ||
-    (team.stage_overrides[stage.id] ?? team.roles['security-prewriter']) !== reviewer!.assignment.profile ||
-    plannerProfile?.mutation_scope !== 'none' ||
-    plannerPolicy?.source_write !== false ||
-    reviewerProfile?.mutation_scope !== 'none' ||
-    reviewerPolicy?.source_write !== false ||
-    developers.length !== 1 ||
-    writerAssignments.length === 0 ||
-    !developers[0]!.assignments.every(
-      (assignment) => (team.stage_overrides[developers[0]!.id] ?? team.roles[assignment.role]) === assignment.profile,
-    ) ||
-    canonicalJsonDigest(developers[0]!.required_after) !== canonicalJsonDigest([stage.id])
-  )
-    return null;
-
-  return {
-    stageId: 'review_source_prewrite',
-    plannerAssignmentIndex: planner!.assignmentIndex,
-    securityAssignmentIndex: reviewer!.assignmentIndex,
-  };
-}
-
-/**
- * Attach the configured read-only prewriter's accepted report as the current
- * Host implementation-policy prerequisite. The journal record is authoritative
- * for the observed report; this derived lifecycle artifact adds a receipt URI
- * only after that report has a persisted digest, avoiding a self-referential
- * report hash.
- */
-function attachObservedImplementationPolicyPreparation(input: {
+interface AttachmentInput {
   readonly repositoryRoot: string;
   readonly hostState: HostStateStore;
   readonly workId: string;
   readonly attempt: number;
   readonly journal: MastraSessionLedgerSnapshot;
   readonly observation: SessionBridgeObservation;
-}): HostStateSnapshot {
+}
+
+function validateAttachmentInput(input: AttachmentInput) {
   requireCurrent(
     isPlainRecord(input) &&
       exactOwnKeys(Object.keys(input), [
@@ -269,6 +179,9 @@ function attachObservedImplementationPolicyPreparation(input: {
       isRegisteredHostStateStore(input.hostState),
     'prewriter attachment input is invalid',
   );
+}
+
+function validateAttachmentJournal(input: AttachmentInput) {
   const journal = input.journal;
   requireCurrent(
     isPlainRecord(journal) &&
@@ -281,13 +194,9 @@ function attachObservedImplementationPolicyPreparation(input: {
       canonicalJsonDigest(journal.state) === journal.version.digest,
     'prewriter attachment journal is stale or invalid',
   );
-  const observation = parseSessionBridgeObservation(input.observation);
-  requireCurrent(
-    observation.status === 'reported_complete' &&
-      observation.output_digest === canonicalJsonDigest(observation.summary),
-    'prewriter attachment requires an accepted complete observation',
-  );
+}
 
+function attachmentOwner(input: AttachmentInput) {
   const workspace = input.hostState.readWorkspaceSnapshot();
   const ownerRows = workspace.work.filter((entry) => entry.work?.binding.lifecycle_work_id === input.workId);
   requireCurrent(ownerRows.length === 1, 'prewriter attachment requires one current Host Work');
@@ -300,17 +209,34 @@ function attachObservedImplementationPolicyPreparation(input: {
     work_id: owner.binding.lifecycle_work_id,
   };
 
+  return { identity, owner };
+}
+
+function readAttachmentWork(input: AttachmentInput) {
+  const { owner, identity } = attachmentOwner(input);
   const host = input.hostState.readHostStateSnapshot(identity);
   const work = host.work;
   const hostMismatch = 'prewriter attachment Host owner, phase, risk or configuration differs';
+
   requireCurrent(
     work !== null &&
       host.ledger !== null &&
       host.workVersion !== null &&
       host.ledgerVersion !== null &&
       canonicalJsonDigest(work) === canonicalJsonDigest(owner) &&
-      work.binding.lifecycle_work_id === input.workId &&
-      work.execution.status === 'active' &&
+      work.binding.lifecycle_work_id === input.workId,
+    hostMismatch,
+  );
+
+  return { host, identity, work };
+}
+
+function attachmentHost(input: AttachmentInput) {
+  const { journal } = input;
+  const { host, work, identity } = readAttachmentWork(input);
+  const hostMismatch = 'prewriter attachment Host owner, phase, risk or configuration differs';
+  requireCurrent(
+    work.execution.status === 'active' &&
       work.execution.run_id === journal.state.run_id &&
       work.lifecycle.phase === 'PLAN' &&
       work.lease !== null &&
@@ -331,6 +257,12 @@ function attachObservedImplementationPolicyPreparation(input: {
     'prewriter attachment journal differs from current Host execution',
   );
 
+  return { input, identity, host, work, config, journal, threadId: work.lease.thread_id };
+}
+
+type AttachmentContext = ReturnType<typeof attachmentHost>;
+
+function readAttachmentScope({ input, work, identity, journal, threadId }: AttachmentContext) {
   const access = requireSafeRepositoryAccess(input.repositoryRoot);
   const scopeBytes = access.readBytes(work.contracts.scope.path, 'prewriter attachment current scope');
   requireCurrent(
@@ -353,10 +285,14 @@ function attachObservedImplementationPolicyPreparation(input: {
       scope.source_revision === acceptedRevision &&
       scope.scope_id === work.binding.scope_id &&
       canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(work.binding.ac_ids) &&
-      scope.attribution.thread_id === work.lease.thread_id,
+      scope.attribution.thread_id === threadId,
     'prewriter attachment scope or owning thread differs from Host',
   );
 
+  return { access, scopeBytes };
+}
+
+function attachmentWorkItem({ input, work, identity }: AttachmentContext) {
   const projectId = work.binding.project_ids.length === 1 ? work.binding.project_ids[0]! : null;
   requireCurrent(projectId !== null, 'prewriter attachment requires one admitted project');
   const admitted = readAdmittedSessionExecutionContext(input.repositoryRoot, input.hostState, projectId, input.workId);
@@ -373,7 +309,13 @@ function attachObservedImplementationPolicyPreparation(input: {
       canonicalJsonDigest(admitted.workItem) === work.binding.work_item_digest,
     'prewriter attachment admitted work item differs from Host',
   );
-  const workItem = parsedWorkItem.data;
+
+  return parsedWorkItem.data;
+}
+
+function validateAttachmentPacket(ctx: AttachmentContext, scopeBytes: Buffer) {
+  const { work, input, host, config, journal } = ctx;
+  const workItem = attachmentWorkItem(ctx);
 
   const selection: WorkItemSelection = {
     team: work.binding.team_id,
@@ -403,199 +345,100 @@ function attachObservedImplementationPolicyPreparation(input: {
       requiresSourcePrewriterSecurityReview(work.lifecycle.risk, taskPacket.risk_flags),
     'prewriter attachment is not applicable to the current lifecycle risk or admitted packet flags',
   );
-  const workflow = config.workflows[work.binding.workflow_id];
-  const team = config.teams[work.binding.team_id];
-  const workflowStages = workflow?.stages ?? [];
-  const prewriterMatches = workflowStages.filter((stage) => stage.id === 'review_source_prewrite');
-  const prewriter = prewriterMatches.length === 1 ? prewriterMatches[0] : undefined;
+}
 
-  const securityAssignments =
-    prewriter?.assignments.flatMap((assignment, assignmentIndex) =>
-      assignment.role === 'security-prewriter' && assignment.profile === 'reviewer-security'
-        ? [{ assignment, assignmentIndex }]
-        : [],
-    ) ?? [];
-
-  const prewriterAssignment = securityAssignments.length === 1 ? securityAssignments[0]!.assignment : undefined;
-  const prewriterAssignmentIndex = securityAssignments.length === 1 ? securityAssignments[0]!.assignmentIndex : -1;
-
-  const plannerAssignments =
-    prewriter?.assignments.filter(
-      (assignment) => assignment.role === 'source-planner' && assignment.profile === 'architect',
-    ) ?? [];
-
-  const prewriterProfile = prewriterAssignment && config.agents.profiles[prewriterAssignment.profile];
-  const prewriterPolicy = prewriterProfile && config.agents.tool_policies[prewriterProfile.tools_policy];
-  const developers = workflowStages.filter((stage) => stage.kind === 'develop');
+function attachmentRoute({ work, config }: AttachmentContext) {
+  const route = configuredSourcePrewriter(config, work.binding.team_id, work.binding.workflow_id);
   requireCurrent(
-    prewriter !== undefined &&
-      prewriterAssignment !== undefined &&
-      prewriterMatches.length === 1 &&
-      prewriter.kind === 'validate' &&
-      prewriter.mode === 'parallel' &&
-      canonicalJsonDigest(prewriter.required_after) === canonicalJsonDigest(['synthesize_task']) &&
-      prewriter.assignments.length === 2 &&
-      plannerAssignments.length === 1 &&
-      !plannerAssignments[0]!.risk_flags?.length &&
-      canonicalJsonDigest(prewriter.consumes) === canonicalJsonDigest(['DevelopmentTaskPacket/v1']) &&
-      canonicalJsonDigest(prewriter.produces) === canonicalJsonDigest(['LifecyclePreparationObservation/v1']) &&
-      (prewriter.risk_flags ?? []).length === 0 &&
-      canonicalJsonDigest([...(prewriterAssignment.risk_flags ?? [])].sort()) ===
-        canonicalJsonDigest([...SECURITY_RISK_FLAGS].sort()) &&
-      team?.enabled === true &&
-      (team.stage_overrides[prewriter.id] ?? team.roles['security-prewriter']) === prewriterAssignment.profile &&
-      (team.stage_overrides[prewriter.id] ?? team.roles['source-planner']) === plannerAssignments[0]!.profile &&
-      config.agents.profiles.architect?.mutation_scope === 'none' &&
-      config.agents.profiles.architect?.tools_policy === 'read_only' &&
-      prewriterProfile?.mutation_scope === 'none' &&
-      prewriterPolicy?.source_write === false &&
-      developers.length === 1 &&
-      canonicalJsonDigest(developers[0]!.required_after) === canonicalJsonDigest(['review_source_prewrite']),
+    route !== null && config.agents.profiles.architect?.tools_policy === 'read_only',
     'current configured read-only prewriter does not gate the Source writer',
   );
 
+  return route;
+}
+
+function attachmentObservation(input: AttachmentInput) {
+  const observation = parseSessionBridgeObservation(input.observation);
+  requireCurrent(
+    observation.status === 'reported_complete' &&
+      observation.output_digest === canonicalJsonDigest(observation.summary),
+    'prewriter attachment requires an accepted complete observation',
+  );
+
+  return observation;
+}
+
+function persistedAttachment(journal: MastraSessionLedgerSnapshot, observation: SessionBridgeObservation) {
   const journalItems = [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items];
   const matches = journalItems.filter((item) => item.request.action_id === observation.action_id);
   requireCurrent(matches.length === 1, 'prewriter attachment action is missing or ambiguous in the journal');
   const item = matches[0]!;
+
   requireCurrent(
     item.issue_id !== null &&
       item.observation !== null &&
       !item.host_reservation &&
       item.issue_id === observation.issue_id &&
-      canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation) &&
-      item.request.run_id === journal.state.run_id &&
+      canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation),
+    'prewriter attachment report is not the current configured read-only action',
+  );
+
+  return item;
+}
+
+function attachmentItem(ctx: AttachmentContext, observation: SessionBridgeObservation) {
+  const { work, journal } = ctx;
+  const { securityAssignmentIndex: prewriterAssignmentIndex, developerStageId } = attachmentRoute(ctx);
+  const item = persistedAttachment(journal, observation);
+  requireCurrent(
+    item.request.run_id === journal.state.run_id &&
       item.request.workflow_id === work.binding.workflow_id &&
       item.request.stage_id === 'review_source_prewrite' &&
       item.request.assignment_index === prewriterAssignmentIndex &&
       item.request.role === 'security-prewriter' &&
       item.request.config_digest === work.binding.config_digest &&
       item.request.scope_digest === work.binding.work_source_revision &&
-      !work.execution.assignment_attempts.some((attempt) => attempt.stage_id === developers[0]!.id),
+      !work.execution.assignment_attempts.some((attempt) => attempt.stage_id === developerStageId),
     'prewriter attachment report is not the current configured read-only action',
   );
 
-  let sourceRecord: ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
+  return item;
+}
 
-  try {
-    sourceRecord = lifecyclePreparationObservationSchema.parse(JSON.parse(observation.summary));
-  } catch {
-    throw new Error('source write preflight: accepted prewriter report is not a LifecyclePreparationObservation/v1');
-  }
+/**
+ * Attach the configured read-only prewriter's accepted report as the current
+ * Host implementation-policy prerequisite. The journal record is authoritative
+ * for the observed report; this derived lifecycle artifact adds a receipt URI
+ * only after that report has a persisted digest, avoiding a self-referential
+ * report hash.
+ */
+function attachObservedImplementationPolicyPreparation(input: AttachmentInput): HostStateSnapshot {
+  validateAttachmentInput(input);
+  validateAttachmentJournal(input);
+  const observation = attachmentObservation(input);
+  const ctx = attachmentHost(input);
+  const { access, scopeBytes } = readAttachmentScope(ctx);
+  validateAttachmentPacket(ctx, scopeBytes);
+  const item = attachmentItem(ctx, observation);
+  const { host, config, work, journal } = ctx;
 
-  requireCurrent(
-    sourceRecord.kind === 'implementation_policy' &&
-      sourceRecord.work_id === input.workId &&
-      sourceRecord.attempt === input.attempt &&
-      sourceRecord.source_revision === work.binding.work_source_revision &&
-      sourceRecord.scope_id === work.binding.scope_id &&
-      sourceRecord.config_digest === work.binding.config_digest &&
-      canonicalJsonDigest(sourceRecord.ac_ids) === canonicalJsonDigest(work.binding.ac_ids) &&
-      sourceRecord.observer_id === observation.agent_id &&
-      (sourceRecord.status === 'pass' ? sourceRecord.gaps.length === 0 : sourceRecord.gaps.length > 0),
-    'prewriter preparation report is stale, foreign or inconsistent',
-  );
-  validateObservedEvidenceReferences(sourceRecord.evidence_refs);
-  validateObservedEvidenceReferences(observation.evidence_refs);
-  requireCurrent(
-    sourceRecord.observations.every((entry) => sourceRecord.evidence_refs.includes(entry.evidence_ref)) &&
-      new Set(sourceRecord.observations.map((entry) => entry.mechanic)).size === sourceRecord.observations.length,
-    'prewriter preparation evidence or mechanics are ambiguous',
-  );
-  const gateObservations = sourceRecord.observations.filter((entry) => entry.mechanic === 'prewriter_security_gate');
-  requireCurrent(
-    gateObservations.length <= 1 &&
-      (sourceRecord.status !== 'pass' ||
-        (sourceRecord.observations.some((entry) => entry.mechanic === 'root_cause_owner') &&
-          sourceRecord.observations.some((entry) => entry.mechanic === 'affected_callers') &&
-          sourceRecord.observations.some((entry) => entry.mechanic === 'existing_primitives') &&
-          gateObservations.length === 1 &&
-          gateObservations[0]!.actual.trim().length > 0)),
-    'prewriter preparation is missing or duplicates a required mechanic',
-  );
-  const receiptReference = observedReceiptEvidenceReference(journal, item.request.action_id, observation.output_digest);
-
-  const derivedRecord = {
-    ...sourceRecord,
-    record_id: 'prewriter-' + item.request.action_id,
-    evidence_refs: sourceRecord.evidence_refs.includes(receiptReference)
-      ? [...sourceRecord.evidence_refs]
-      : [...sourceRecord.evidence_refs, receiptReference],
-    observations: sourceRecord.observations.map((entry) =>
-      entry.mechanic === 'prewriter_security_gate' ? { ...entry, evidence_ref: receiptReference } : entry,
-    ),
-  };
-
-  const derivedBytes = Buffer.from(canonicalJson(derivedRecord) + '\n');
-
-  const relativePath = path.posix.join(
-    config.control.work_root,
-    input.workId,
-    'preparations',
-    `implementation-policy-prewriter-${item.request.action_id}.v1.json`,
-  );
-
-  const reference: LifecycleArtifactReference = {
-    schema: 'LifecycleArtifactReference/v1',
+  const artifact = preparationFromPrewriterObservation({
+    config,
+    work,
+    journal,
+    item,
+    observation,
     kind: 'implementation_policy',
-    artifact_schema: 'LifecyclePreparationObservation/v1',
-    record_id: derivedRecord.record_id,
-    path: relativePath,
-    sha256: sha256(derivedBytes),
-    source_revision: work.binding.work_source_revision,
-    scope_id: work.binding.scope_id,
-    ac_ids: [...work.binding.ac_ids],
-    generation: null,
-    implementation_fingerprint: null,
-    delivery_cycle_id: null,
-    principal: null,
-    decision: null,
-    disposition: 'current',
-  };
+  });
 
-  const currentPolicyRefs = work.lifecycle.references.filter(
-    (candidate) => candidate.kind === 'implementation_policy' && candidate.disposition === 'current',
-  );
-
-  if (currentPolicyRefs.length) {
-    requireCurrent(
-      currentPolicyRefs.length === 1 &&
-        canonicalJsonDigest(currentPolicyRefs[0]) === canonicalJsonDigest(reference) &&
-        access.fileExists(relativePath, 'prewriter preparation retry') &&
-        access.readBytes(relativePath, 'prewriter preparation retry').equals(derivedBytes),
-      'current implementation policy preparation belongs to a different observation',
-    );
-
-    return host;
-  }
-
-  requireCurrent(work.lifecycle.phase === 'PLAN', 'prewriter preparation attachment is outside PLAN');
-  access.ensureDirectory(path.posix.dirname(relativePath), 'prewriter preparation directory');
-
-  if (access.fileExists(relativePath, 'prewriter preparation retry'))
-    requireCurrent(
-      access.readBytes(relativePath, 'prewriter preparation retry').equals(derivedBytes),
-      'prewriter preparation retry bytes differ',
-    );
-  else access.writeExclusive(relativePath, derivedBytes.toString('utf8'), 'prewriter preparation');
-
-  const nextWork: WorkState = {
-    ...work,
-    revision: work.revision + 1,
-    lifecycle: {
-      ...work.lifecycle,
-      revision: work.lifecycle.revision + 1,
-      references: [...work.lifecycle.references, reference],
-    },
-  };
-
-  return input.hostState.compareAndSwapHostState({
-    expectedWork: host.workVersion,
-    expectedLedger: host.ledgerVersion,
-    expectedMaintenanceGeneration: host.maintenanceGeneration,
-    expectedSessionJournal: { attempt: input.attempt, version: journal.version },
-    nextWork,
-    nextLedger: { ...host.ledger, revision: host.ledger.revision + 1 },
+  return attachPreparationArtifact({
+    hostState: input.hostState,
+    attempt: input.attempt,
+    host,
+    journal,
+    access,
+    artifact,
+    expectedPhase: 'PLAN',
   });
 }
 
@@ -633,14 +476,16 @@ function readAcceptedPrewriterObservation(
   return { item, observation };
 }
 
-function preparationFromPrewriterObservation(input: {
+interface PreparationInput {
   readonly config: ReturnType<typeof loadRuntimeConfig>;
   readonly work: WorkState;
   readonly journal: MastraSessionLedgerSnapshot;
   readonly item: MastraLedgerItem;
   readonly observation: SessionBridgeObservation;
   readonly kind: 'source_plan' | 'implementation_policy';
-}) {
+}
+
+function readPreparationReport(input: PreparationInput) {
   let sourceRecord: ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
 
   try {
@@ -649,7 +494,11 @@ function preparationFromPrewriterObservation(input: {
     throw new Error('source write preflight: accepted prewriter report is not a LifecyclePreparationObservation/v1');
   }
 
-  const { work, item, observation, kind } = input;
+  return sourceRecord;
+}
+
+function validatePreparationReport(input: PreparationInput, sourceRecord: ReturnType<typeof readPreparationReport>) {
+  const { work, observation, kind } = input;
   requireCurrent(
     sourceRecord.kind === kind &&
       sourceRecord.work_id === work.binding.lifecycle_work_id &&
@@ -658,31 +507,52 @@ function preparationFromPrewriterObservation(input: {
       sourceRecord.scope_id === work.binding.scope_id &&
       sourceRecord.config_digest === work.binding.config_digest &&
       canonicalJsonDigest(sourceRecord.ac_ids) === canonicalJsonDigest(work.binding.ac_ids) &&
-      sourceRecord.observer_id === observation.agent_id &&
-      (sourceRecord.status === 'pass' ? sourceRecord.gaps.length === 0 : sourceRecord.gaps.length > 0),
+      sourceRecord.observer_id === observation.agent_id,
     'prewriter preparation report is stale, foreign or inconsistent',
   );
+  requireCurrent(
+    sourceRecord.status === 'pass' ? sourceRecord.gaps.length === 0 : sourceRecord.gaps.length > 0,
+    'prewriter preparation report is stale, foreign or inconsistent',
+  );
+  verifyReportEvidence(input, sourceRecord);
+}
+
+function verifyReportEvidence(
+  { kind, observation }: PreparationInput,
+  sourceRecord: ReturnType<typeof readPreparationReport>,
+) {
   validateObservedEvidenceReferences(sourceRecord.evidence_refs);
+
+  if (kind === 'implementation_policy') validateObservedEvidenceReferences(observation.evidence_refs);
   requireCurrent(
     sourceRecord.observations.every((entry) => sourceRecord.evidence_refs.includes(entry.evidence_ref)) &&
       new Set(sourceRecord.observations.map((entry) => entry.mechanic)).size === sourceRecord.observations.length,
     'prewriter preparation evidence or mechanics are ambiguous',
   );
+}
 
-  const requiredMechanics =
-    kind === 'source_plan'
-      ? ['scope_acceptance_trace', 'verification_rollback']
-      : ['root_cause_owner', 'affected_callers', 'existing_primitives'];
+function preparationFromPrewriterObservation(input: PreparationInput) {
+  const { work, item, observation, kind } = input;
+  const sourceRecord = readPreparationReport(input);
+  validatePreparationReport(input, sourceRecord);
 
-  if (sourceRecord.status === 'pass')
-    requireCurrent(
-      requiredMechanics.every(
-        (mechanic) =>
-          sourceRecord.observations.filter((entry) => entry.mechanic === mechanic && entry.actual.trim().length > 0)
-            .length === 1,
-      ),
-      'prewriter preparation is missing a required current observation',
+  if (sourceRecord.status === 'pass') {
+    const required =
+      kind === 'source_plan'
+        ? ['scope_acceptance_trace', 'verification_rollback']
+        : ['root_cause_owner', 'affected_callers', 'existing_primitives', 'prewriter_security_gate'];
+
+    const filled = new Set(
+      sourceRecord.observations.filter((entry) => entry.actual.trim().length > 0).map((entry) => entry.mechanic),
     );
+
+    requireCurrent(
+      required.every((mechanic) => filled.has(mechanic)),
+      kind === 'source_plan'
+        ? 'prewriter preparation is missing a required current observation'
+        : 'prewriter preparation is missing or duplicates a required mechanic',
+    );
+  }
 
   const receiptReference = observedReceiptEvidenceReference(
     input.journal,

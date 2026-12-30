@@ -434,6 +434,39 @@ const traceDrift = () => {
   if (!completed) throw bodyError;
 };
 
+export function rejectBlankPolicyEvidence() {
+  const fixture = makePrewriterHostFixture();
+
+  try {
+    const { issued, items } = issuePolicyPair(fixture);
+    const planner = policyObservation(fixture, 'source-planner', items.get('source-planner'));
+    const current = fixture.ledger.report(fixture.workId, 1, issued.version, planner.observation, fixture.taskScope);
+    const reviewer = items.get('security-prewriter');
+    assert.ok(reviewer);
+    const action = fixtureActionForRole(fixture, 'security-prewriter');
+    const record = preparationRecord(fixture, action, 'implementation_policy');
+
+    const observations = record.observations.map((entry) =>
+      entry.mechanic === 'root_cause_owner' ? { ...entry, actual: '   ' } : entry,
+    );
+
+    const observation = acceptedPreparationObservation(
+      action,
+      { ...record, observations },
+      requiredLedgerIssueId(reviewer),
+    );
+
+    expect(() => fixture.ledger.report(fixture.workId, 1, current.version, observation, fixture.taskScope)).toThrow(
+      /prewriter preparation is missing/,
+    );
+    const { phase, references } = hostWork(fixture.store.readHostStateSnapshot(fixture.workIdentity)).lifecycle;
+    expect(phase).toBe('PLAN');
+    expect(references.some((ref) => ref.kind === 'implementation_policy' && ref.disposition === 'current')).toBe(false);
+  } finally {
+    fixture.close();
+  }
+}
+
 const attachSecurity = async () => {
   const fixture = makePrewriterHostFixture({ lifecycleRisk: 'low', packetRiskFlags: ['high'] });
 

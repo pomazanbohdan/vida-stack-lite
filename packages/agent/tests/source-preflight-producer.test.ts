@@ -1,7 +1,8 @@
+import { rejectBlankPolicyEvidence } from './helpers/binding-case-policy.ts';
 import { fixtureSha256 as sha } from './helpers/fixture-sha256.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { configuredTestContext } from './configured-context.ts';
 import { runtimeConfigDigest } from '../src/config/runtime-config.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
@@ -450,10 +451,10 @@ function fixture(role = 'developer-orchestrator') {
   };
 
   const checkEffects = (checks: number) => {
-    assert.equal(currentChecks, checks);
+    expect(currentChecks).toBe(checks);
     const currentWork = context.hostSnapshot.work;
     assert.ok(currentWork, 'fixture contains its current Host work');
-    assert.deepEqual(currentWork.execution.assignment_attempts, []);
+    expect(currentWork.execution.assignment_attempts).toEqual([]);
   };
 
   return { input, checkEffects };
@@ -493,3 +494,5 @@ test('a stale Host configuration digest stops the Source producer before Host at
   );
   checkEffects(1);
 });
+
+test('Host rejects blank required prewriter evidence', rejectBlankPolicyEvidence);

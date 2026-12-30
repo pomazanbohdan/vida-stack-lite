@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { expectReturned } from './helpers/expect-rejection.ts';
-import { test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { validateSourceWritePreflight } from '../src/orchestration/source-preflight.ts';
 import type { MastraLedgerItem } from '../src/orchestration/persistent-session-handoff.ts';
@@ -33,7 +33,8 @@ test('fully bound current preflight passes before Host attempt reservation', () 
   let reads = 0;
   Object.defineProperty(first, 'bytes', { get: () => (reads++ === 0 ? bytes : Buffer.from('{}')) });
   const result = expectReturned(() => validateSourceWritePreflight(value.input));
-  assert.equal(result.length, 5);
+  expect(reads).toBe(1);
+  expect(result).toHaveLength(5);
   assert.equal(
     result.every((reference) => workOf(value).lifecycle.references.includes(reference)),
     true,
