@@ -1,3 +1,4 @@
+import { nativeTarget, verifyFrontierCli } from './helpers/initial-source-frontier-cli.ts';
 import { qualifiedRuntimeCodeEndpointFixture } from './helpers/qualified-runtime-code-fixture.ts';
 import * as fixture from './helpers/initial-source-work-fixture.ts';
 import {
@@ -34,21 +35,6 @@ import {
 import type { CoordinationLedger } from '../src/contracts/envelopes.ts';
 
 type Fixture = fixture.InitialWorkFixture;
-
-function nativeTarget(name: string, currentRuntimeCodePaths: readonly string[]) {
-  const install = `.tmp/${name}/install.json`;
-
-  return {
-    currentRuntimeCodePaths,
-    currentRuntimeCodeDigest: canonicalJsonDigest(name),
-    currentManifestRef: `.tmp/${name}/manifest.json`,
-    currentManifestDigest: canonicalJsonDigest(name + '-manifest'),
-    currentInstallRef: install,
-    systemUpdateRef: install,
-    systemUpdateOperationId: 'fixture-' + name,
-    nativeSelfAttestationDigest: canonicalJsonDigest(name + '-self'),
-  };
-}
 
 /** Pure request fixtures establish no Host authority or native qualification. */
 if (!fixtureChild) {
@@ -494,5 +480,11 @@ test(
         expectNoChange(f, fixture.initialRequest(f));
       });
   }),
+  fixtureTimeout,
+);
+
+test(
+  'frontier CLI verifies release ownership and applies a frozen plan exactly once',
+  ownedFixture(import.meta.path, verifyFrontierCli),
   fixtureTimeout,
 );
