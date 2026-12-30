@@ -9413,6 +9413,32 @@ function waveProgress(journal: SourceJournal, requiresReconciliation: boolean, t
   };
 }
 
+async function waveSynthesisCatalog({ values, config, ledger, context, projectId }: WaveRun, journal: SourceJournal) {
+  const { admittedResearchResultsForSynthesis, synthesisSourceCatalog } =
+    await import('../src/orchestration/observed-synthesis-result.ts');
+
+  const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
+  const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [projectId]);
+
+  const host = ledger.hostState.readHostStateSnapshot({
+    repository_id: project.repository_id,
+    project_ids: project.project_ids,
+    integrations_digest: project.integrations_digest,
+    work_id: context.work_id,
+  });
+
+  return synthesisSourceCatalog(
+    admittedResearchResultsForSynthesis({
+      repositoryRoot: values.project_root,
+      config,
+      journal,
+      work: requireRunData(host.work, 'Synthesis Host Work is unavailable.'),
+      workflowId: values.workflow,
+    }),
+  );
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -10956,8 +10982,53 @@ export async function run(args: string[] = process.argv.slice(2)) {
             );
       };
 
+      const waveRun = { values, config, ledger, context, projectId: pathProject.project_id, configDigest };
+
+      const describeWaveActions = async (journal: SourceJournal, actions: WaveActions, hasIssuedActions: boolean) => {
+        const actionById = new Map(actions.map((action) => [action.action_id, action]));
+        const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
+
+        const { synthesisObservationOutputContract } =
+          await import('../src/orchestration/observed-synthesis-result.ts');
+
+        const synthesisStageIds = new Set(
+          activeWorkflow.stages
+            .filter((stage) => stage.produces.includes('ResearchSynthesis/v1'))
+            .map((stage) => stage.id),
+        );
+
+        const exposeContext = journal.resume_status === 'ready' || hasIssuedActions;
+
+        const synthesisCatalog =
+          exposeContext && journal.state.items.some(({ request }) => synthesisStageIds.has(request.stage_id))
+            ? await waveSynthesisCatalog(waveRun, journal)
+            : null;
+
+        const contextByAction = new Map(
+          (exposeContext ? journal.state.items : []).map((item) => [
+            item.request.action_id,
+            requireConfiguredContext(item.request),
+          ]),
+        );
+
+        return (request: ReportItem['request']) => {
+          const action = actionById.get(request.action_id);
+          const details = { action, configured_context: contextByAction.get(request.action_id) };
+
+          if (action?.stage_kind === 'research')
+            Object.assign(details, { research_output_contract: researchObservationOutputContract });
+
+          if (synthesisStageIds.has(request.stage_id))
+            Object.assign(details, {
+              synthesis_output_contract: synthesisObservationOutputContract,
+              synthesis_source_catalog: synthesisCatalog,
+            });
+
+          return details;
+        };
+      };
+
       if (requiresPrepared) {
-        const waveRun = { values, config, ledger, context, projectId: pathProject.project_id, configDigest };
         assertRunJournalVersion(journal, values, 'The Mastra session ledger version is stale.');
 
         if (values.reconcile) {
@@ -11215,71 +11286,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       const finalSnapshot = requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.');
       const actions = actionsForSnapshot(finalSnapshot, journal);
 
-      const actionById = new Map(actions.map((action) => [action.action_id, action]));
-      const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
-
-      const { synthesisObservationOutputContract, admittedResearchResultsForSynthesis, synthesisSourceCatalog } =
-        await import('../src/orchestration/observed-synthesis-result.ts');
-
-      const synthesisStageIds = new Set(
-        activeWorkflow.stages
-          .filter((stage) => stage.produces.includes('ResearchSynthesis/v1'))
-          .map((stage) => stage.id),
-      );
-
-      const synthesisCatalog = journal.state.items.some(
-        (item) =>
-          synthesisStageIds.has(item.request.stage_id) &&
-          (journal.resume_status === 'ready' || issuedActions.length > 0),
-      )
-        ? await (async () => {
-            const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-
-            const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
-              pathProject.project_id,
-            ]);
-
-            const host = ledger.hostState.readHostStateSnapshot({
-              repository_id: project.repository_id,
-              project_ids: project.project_ids,
-              integrations_digest: project.integrations_digest,
-              work_id: context.work_id,
-            });
-
-            return synthesisSourceCatalog(
-              admittedResearchResultsForSynthesis({
-                repositoryRoot: values.project_root,
-                config,
-                journal,
-                work: requireRunData(host.work, 'Synthesis Host Work is unavailable.'),
-                workflowId: values.workflow,
-              }),
-            );
-          })()
-        : null;
-
-      const contextByAction = new Map(
-        (journal.resume_status === 'ready' || issuedActions.length > 0 ? journal.state.items : []).map((item) => [
-          item.request.action_id,
-          requireConfiguredContext(item.request),
-        ]),
-      );
-
-      const describeAction = (request: ReportItem['request']) => {
-        const action = actionById.get(request.action_id);
-        const details = { action, configured_context: contextByAction.get(request.action_id) };
-
-        if (action?.stage_kind === 'research')
-          Object.assign(details, { research_output_contract: researchObservationOutputContract });
-
-        if (synthesisStageIds.has(request.stage_id))
-          Object.assign(details, {
-            synthesis_output_contract: synthesisObservationOutputContract,
-            synthesis_source_catalog: synthesisCatalog,
-          });
-
-        return details;
-      };
+      const describeAction = await describeWaveActions(journal, actions, issuedActions.length > 0);
 
       const progress = waveProgress(
         journal,

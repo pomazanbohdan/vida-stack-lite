@@ -1010,6 +1010,7 @@ const reportReplacement = async () => {
     );
 
     const invalidReports = [
+      [observation('[]'), 'Replacement research output differs from required scope.'],
       [observation('{'), 'Replacement research summary must be structured JSON.'],
       [
         { ...observation(summary), evidence_refs: ['foreign-source'] },
