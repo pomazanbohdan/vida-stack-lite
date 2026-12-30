@@ -8226,6 +8226,180 @@ function verifyInitialWriterScope(
   fail('GAP-VIDA-RUN-CONTEXT-001', 'Initial Source continuation does not match the current scoped Source snapshot.');
 }
 
+type ReportItem = SourceJournal['state']['items'][number];
+
+type ReportReservation = NonNullable<ReportItem['host_reservation']>;
+
+type ReportStage = Awaited<ReturnType<typeof selectRunWorkflow>>['activeWorkflow']['stages'][number];
+
+interface ReportExecution {
+  ledger: RunLedger;
+  root: string;
+  projectId: string;
+  workId: string;
+  observation: RunSessionObservation;
+}
+
+interface StageReport extends ReportExecution {
+  config: RunConfig;
+  workflow: StandardRunOptions['workflow'];
+  workflowWorkItemSchema: WorkItemSchema;
+  journal: SourceJournal;
+  issued: ReportItem;
+  preparedDelivery: (candidate: SourceJournal, evidence: SourceJournal) => Promise<object>;
+}
+
+async function validateStageVerdict(reportedStage: ReportStage, observation: RunSessionObservation) {
+  if (reportedStage.kind === 'validate' && reportedStage.produces.includes('ValidationReceipt/v1')) {
+    const { parseObservedValidatorVerdict } = await import('../src/orchestration/observed-verdicts.ts');
+    parseObservedValidatorVerdict(observation);
+  }
+
+  if (reportedStage.kind === 'test') {
+    const { parseObservedTesterVerdict } = await import('../src/orchestration/observed-verdicts.ts');
+    parseObservedTesterVerdict(observation);
+  }
+}
+
+async function observedResearchInput(input: StageReport, kind: 'Research' | 'Synthesis') {
+  const { issued, root, projectId, workId, ledger, workflowWorkItemSchema, config, observation } = input;
+
+  if (!issued.issue_id || !issued.research_activation)
+    fail('GAP-VIDA-RUN-EXECUTION-001', `${kind} action lacks a committed instruction activation.`);
+
+  const { readAdmittedSessionExecutionContext } = await import('../src/orchestration/admitted-session-execution.ts');
+  const execution = readAdmittedSessionExecutionContext(root, ledger.hostState, projectId, workId);
+  const { work } = ledger.hostState.readHostStateSnapshot(execution.identity);
+
+  if (!work) fail('GAP-VIDA-RUN-EXECUTION-001', `${kind} work is missing.`);
+
+  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+  const access = requireSafeRepositoryAccess(root);
+  const workItem = parseWorkflowWorkItem(workflowWorkItemSchema, execution.workItem);
+  const label = kind.toLowerCase();
+
+  return {
+    config,
+    observation,
+    request: issued.request,
+    issueId: issued.issue_id,
+    activationUse: issued.research_activation.use,
+    work,
+    scopeBytes: access.readBytes(work.contracts.scope.path, `${label} accepted scope`),
+    acceptanceBytes: access.readBytes(work.contracts.acceptance.path, `${label} accepted acceptance`),
+    workItem,
+  };
+}
+
+async function validateReportedStage(stage: ReportStage, input: StageReport) {
+  const { observation, journal, preparedDelivery } = input;
+
+  if (stage.kind === 'validate' || stage.kind === 'test') await validateStageVerdict(stage, observation);
+
+  if (observation.status !== 'reported_complete') return;
+
+  if (stage.kind === 'research') {
+    const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
+    buildObservedResearchResult(await observedResearchInput(input, 'Research'));
+  }
+
+  if (stage.produces.includes('ResearchSynthesis/v1')) {
+    const { admittedResearchResultsForSynthesis, buildObservedSynthesisResult } =
+      await import('../src/orchestration/observed-synthesis-result.ts');
+
+    const synthesis = await observedResearchInput(input, 'Synthesis');
+    buildObservedSynthesisResult({
+      ...synthesis,
+      researchResults: admittedResearchResultsForSynthesis({
+        repositoryRoot: input.root,
+        config: input.config,
+        journal,
+        work: synthesis.work,
+        workflowId: input.workflow,
+      }),
+    });
+  }
+
+  if (stage.kind === 'deliver') {
+    const { parseObservedDeliveryProposal } = await import('../src/orchestration/observed-delivery.ts');
+    parseObservedDeliveryProposal(observation);
+    // Check the whole existing delivery contract before committing an
+    // unreplaceable observation; the actual instruction is rebuilt only
+    // from the persisted journal after report CAS succeeds.
+    await preparedDelivery(
+      {
+        ...journal,
+        state: {
+          ...journal.state,
+          items: journal.state.items.map((item) => addObservationForAction(item, observation.action_id, observation)),
+        },
+      },
+      journal,
+    );
+  }
+}
+
+function validateReservationChanges(
+  reservation: ReportReservation,
+  observation: RunSessionObservation,
+  storedScope: RunSourceSnapshot | null | undefined,
+  sourceSnapshot: RunSourceSnapshot | null,
+  compareScopedSourceSnapshots: InitialWriterScope['compare'],
+) {
+  if (observation.host_attempt_id !== reservation.receipt.attempt.attempt_id)
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native host attempt differs.');
+
+  const changedPaths =
+    storedScope && sourceSnapshot
+      ? compareScopedSourceSnapshots(storedScope, sourceSnapshot).map((entry) => entry.path)
+      : null;
+
+  if (
+    !changedPaths ||
+    canonicalJsonDigest(changedPaths) !== canonicalJsonDigest([...(observation.changed_paths ?? [])].sort())
+  )
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes differ from scoped files.');
+  const issuedResources = reservation.invocation.workContext.permit.lease.active_resources;
+
+  if (
+    !Array.isArray(observation.changed_paths) ||
+    changedPaths.some((file) => !issuedResources.includes('file:' + file))
+  )
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes exceed the issued writer scope.');
+
+  return { changedPaths, reportedPaths: observation.changed_paths };
+}
+
+async function settleLiveAssignment(
+  input: ReportExecution,
+  reservation: ReportReservation,
+  changedPaths: readonly string[],
+) {
+  const { root, ledger, projectId, workId, observation } = input;
+  const { openAdmittedSessionExecution } = await import('../src/orchestration/admitted-session-execution.ts');
+  const execution = await openAdmittedSessionExecution(root, ledger.hostState, projectId, workId);
+
+  const live = ledger.hostState.readHostStateSnapshot(execution.identity);
+
+  const prior = live.work?.execution.assignment_attempts.find(
+    (item) => item.attempt_id === observation.host_attempt_id,
+  );
+
+  if (prior?.status === 'started') {
+    const ticket = live.ledger?.tickets.find(({ ticket_id }) => ticket_id === prior.lease.ticket_id);
+
+    if (changedPaths.some((file) => !ticket?.active_resources.includes('file:' + file)))
+      fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes exceed the current writer scope.');
+    const { completeWorkflowAssignmentForSession } = await import('../src/runtime-kernel.ts');
+    await completeWorkflowAssignmentForSession(
+      requireRunData(execution.composition.workflowExecutionCapability, 'Workflow execution capability is missing.'),
+      reservation,
+      observation,
+    );
+  } else if (prior?.status !== 'completed' || prior.result_digest !== canonicalJsonDigest(observation))
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Native host attempt needs explicit reconciliation.');
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -10627,158 +10801,43 @@ export async function run(args: string[] = process.argv.slice(2)) {
         } else {
           const observation = requireRunData(reportObservation, 'Current report is unavailable.');
           const issued = journal.state.items.find((item) => item.request.action_id === observation.action_id);
+
+          const executionInput = {
+            root: values.project_root,
+            ledger,
+            projectId: pathProject.project_id,
+            workId: context.work_id,
+            observation,
+          };
+
           const reportedStage = issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id);
 
-          if (reportedStage?.kind === 'validate' && reportedStage.produces.includes('ValidationReceipt/v1')) {
-            const { parseObservedValidatorVerdict } = await import('../src/orchestration/observed-verdicts.ts');
-            parseObservedValidatorVerdict(observation);
-          }
-
-          if (issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id)?.kind === 'test') {
-            const { parseObservedTesterVerdict } = await import('../src/orchestration/observed-verdicts.ts');
-            parseObservedTesterVerdict(observation);
-          }
-
-          if (
-            issued &&
-            observation.status === 'reported_complete' &&
-            activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id)?.kind === 'research'
-          ) {
-            if (!issued.issue_id || !issued.research_activation)
-              fail('GAP-VIDA-RUN-EXECUTION-001', 'Research action lacks a committed instruction activation.');
-
-            const { readAdmittedSessionExecutionContext } =
-              await import('../src/orchestration/admitted-session-execution.ts');
-
-            const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
-
-            const execution = readAdmittedSessionExecutionContext(
-              values.project_root,
-              ledger.hostState,
-              pathProject.project_id,
-              context.work_id,
-            );
-
-            const host = ledger.hostState.readHostStateSnapshot(execution.identity);
-
-            if (!host.work) fail('GAP-VIDA-RUN-EXECUTION-001', 'Research work is missing.');
-            const access = requireSafeRepositoryAccess(values.project_root);
-            const workItem = parseWorkflowWorkItem(workflowWorkItemSchema, execution.workItem);
-            buildObservedResearchResult({
+          if (issued && reportedStage)
+            await validateReportedStage(reportedStage, {
+              ...executionInput,
               config,
-              observation,
-              request: issued.request,
-              issueId: issued.issue_id,
-              activationUse: issued.research_activation.use,
-              work: host.work,
-              scopeBytes: access.readBytes(host.work.contracts.scope.path, 'research accepted scope'),
-              acceptanceBytes: access.readBytes(host.work.contracts.acceptance.path, 'research accepted acceptance'),
-              workItem,
-            });
-          }
-
-          if (
-            issued &&
-            observation.status === 'reported_complete' &&
-            activeWorkflow.stages
-              .find((stage) => stage.id === issued.request.stage_id)
-              ?.produces.includes('ResearchSynthesis/v1')
-          ) {
-            if (!issued.issue_id || !issued.research_activation)
-              fail('GAP-VIDA-RUN-EXECUTION-001', 'Synthesis action lacks a committed instruction activation.');
-
-            const { readAdmittedSessionExecutionContext } =
-              await import('../src/orchestration/admitted-session-execution.ts');
-
-            const { admittedResearchResultsForSynthesis, buildObservedSynthesisResult } =
-              await import('../src/orchestration/observed-synthesis-result.ts');
-
-            const execution = readAdmittedSessionExecutionContext(
-              values.project_root,
-              ledger.hostState,
-              pathProject.project_id,
-              context.work_id,
-            );
-
-            const host = ledger.hostState.readHostStateSnapshot(execution.identity);
-
-            if (!host.work) fail('GAP-VIDA-RUN-EXECUTION-001', 'Synthesis work is missing.');
-            const access = requireSafeRepositoryAccess(values.project_root);
-            const workItem = parseWorkflowWorkItem(workflowWorkItemSchema, execution.workItem);
-            buildObservedSynthesisResult({
-              config,
-              observation,
-              request: issued.request,
-              issueId: issued.issue_id,
-              activationUse: issued.research_activation.use,
-              work: host.work,
-              scopeBytes: access.readBytes(host.work.contracts.scope.path, 'synthesis accepted scope'),
-              acceptanceBytes: access.readBytes(host.work.contracts.acceptance.path, 'synthesis accepted acceptance'),
-              workItem,
-              researchResults: admittedResearchResultsForSynthesis({
-                repositoryRoot: values.project_root,
-                config,
-                journal,
-                work: requireRunData(host.work, 'Synthesis Host Work is unavailable.'),
-                workflowId: values.workflow,
-              }),
-            });
-          }
-
-          if (
-            issued &&
-            observation.status === 'reported_complete' &&
-            activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id)?.kind === 'deliver'
-          ) {
-            const { parseObservedDeliveryProposal } = await import('../src/orchestration/observed-delivery.ts');
-            parseObservedDeliveryProposal(observation);
-            // Check the whole existing delivery contract before committing an
-            // unreplaceable observation; the actual instruction is rebuilt only
-            // from the persisted journal after report CAS succeeds.
-            await preparedDelivery(
-              {
-                ...journal,
-                state: {
-                  ...journal.state,
-                  items: journal.state.items.map((item) =>
-                    addObservationForAction(item, observation.action_id, observation),
-                  ),
-                },
-              },
+              workflow: values.workflow,
+              workflowWorkItemSchema,
               journal,
-            );
-          }
+              issued,
+              preparedDelivery,
+            });
 
           if (issued?.host_reservation) {
-            if (observation.host_attempt_id !== issued.host_reservation.receipt.attempt.attempt_id)
-              fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native host attempt differs.');
+            const { changedPaths, reportedPaths } = validateReservationChanges(
+              issued.host_reservation,
+              observation,
+              storedScope,
+              sourceSnapshot,
+              compareScopedSourceSnapshots,
+            );
 
-            const { compareScopedSourceSnapshots } =
-              await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
-
-            const changedPaths =
-              storedScope && sourceSnapshot
-                ? compareScopedSourceSnapshots(storedScope, sourceSnapshot).map((entry) => entry.path)
-                : null;
-
-            if (
-              !changedPaths ||
-              canonicalJsonDigest(changedPaths) !== canonicalJsonDigest([...(observation.changed_paths ?? [])].sort())
-            )
-              fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes differ from scoped files.');
-            const issuedResources = issued.host_reservation.invocation.workContext.permit.lease.active_resources;
-
-            if (
-              !Array.isArray(observation.changed_paths) ||
-              changedPaths.some((file) => !issuedResources.includes('file:' + file))
-            )
-              fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes exceed the issued writer scope.');
-            requireConfiguredContext(issued.request, observation.changed_paths);
-
-            const { completeAdmittedTaskSourceWriterReport, openAdmittedSessionExecution } =
-              await import('../src/orchestration/admitted-session-execution.ts');
+            requireConfiguredContext(issued.request, reportedPaths);
 
             if (writerReport && capturedWriterSource) {
+              const { completeAdmittedTaskSourceWriterReport } =
+                await import('../src/orchestration/admitted-session-execution.ts');
+
               await completeAdmittedTaskSourceWriterReport(
                 values.project_root,
                 ledger.hostState,
@@ -10787,40 +10846,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 writerReport,
                 capturedWriterSource,
               );
-            } else {
-              const execution = await openAdmittedSessionExecution(
-                values.project_root,
-                ledger.hostState,
-                pathProject.project_id,
-                context.work_id,
-              );
-
-              const live = ledger.hostState.readHostStateSnapshot(execution.identity);
-
-              const prior = live.work?.execution.assignment_attempts.find(
-                (item) => item.attempt_id === observation.host_attempt_id,
-              );
-
-              if (prior?.status === 'started') {
-                const ticket = live.ledger?.tickets.find(({ ticket_id }) => ticket_id === prior.lease.ticket_id);
-
-                if (changedPaths.some((file) => !ticket?.active_resources.includes('file:' + file)))
-                  fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native source changes exceed the current writer scope.');
-                const { completeWorkflowAssignmentForSession } = await import('../src/runtime-kernel.ts');
-                await completeWorkflowAssignmentForSession(
-                  requireRunData(
-                    execution.composition.workflowExecutionCapability,
-                    'Workflow execution capability is missing.',
-                  ),
-                  issued.host_reservation,
-                  observation,
-                );
-              } else if (prior?.status !== 'completed' || prior.result_digest !== canonicalJsonDigest(observation))
-                fail('GAP-VIDA-RUN-EXECUTION-001', 'Native host attempt needs explicit reconciliation.');
-            }
-          }
-
-          if (!issued?.host_reservation && issued) requireConfiguredContext(issued.request);
+            } else await settleLiveAssignment(executionInput, issued.host_reservation, changedPaths);
+          } else if (issued) requireConfiguredContext(issued.request);
 
           try {
             journal = ledger.report(

@@ -945,6 +945,9 @@ const acceptWriterReport = async () => {
     );
 
     await rejectChangedScope('--report', foreignReportPath);
+    const incompletePath = path.join(path.dirname(reportPath), 'initial-source-incomplete-report.json');
+    writeFileSync(incompletePath, JSON.stringify({ ...observation, changed_paths: [] }), { flag: 'wx' });
+    await rejectChangedScope('--report', incompletePath);
     writeFileSync(reportPath, JSON.stringify(observation), { flag: 'wx' });
 
     const reportWriter = (at: StateVersion) =>
