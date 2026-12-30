@@ -1,4 +1,5 @@
 import { invokeUntrusted } from './untrusted-call.ts';
+import { coordinationLedgerDigest, coordinationLedgerJson } from '../../src/contracts/envelopes.ts';
 import { bindConfiguredFrontierCurrentRuntimeEndpoint } from './configured-frontier-host-fixture.ts';
 import { expect, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
@@ -266,7 +267,7 @@ function readContinuationLookup(f: ContinuationCaseFixture, label: string) {
   return requireFixtureValue(f.store.readDeliveredWorkContinuation(f.identity, 1), label);
 }
 
-export async function continueAfterEarlierRelease() {
+export async function continueAfterEarlierRelease(expectedDenial: RegExp) {
   const f = await continuationFixture({ earlierRelease: true });
   const { snapshot } = await applyFixtureContinuation(f, fixtureContinuationPlan(continuationRequestFor(f)));
   const ledger = requireFixtureValue(snapshot.ledger, 'continued ledger');
@@ -279,6 +280,20 @@ export async function continueAfterEarlierRelease() {
   const successor = requireFixtureValue(ledger.tickets.at(-1), 'continued ticket');
   expect(snapshot.work?.lease?.ticket_id).toBe(successor.ticket_id);
   expect(successor.contour_keys).toEqual(released.contour_keys);
+  expect(f.store.readDeliveredWorkContinuation(f.identity, 1)?.action_status).toBe('unissued');
+
+  const drifted = {
+    ...ledger,
+    revision: ledger.revision + 1,
+    tickets: ledger.tickets.map((ticket) =>
+      ticket.ticket_id === successor.ticket_id ? { ...ticket, contour_keys: ['task:' + f.identity.work_id] } : ticket,
+    ),
+  };
+
+  f.db
+    .query("UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger'")
+    .run(drifted.revision, coordinationLedgerJson(drifted), coordinationLedgerDigest(drifted), fixtureWorkspace);
+  expect(() => f.store.readDeliveredWorkContinuation(f.identity, 1)).toThrow(expectedDenial);
 }
 
 const bridgeCapture = async () => {

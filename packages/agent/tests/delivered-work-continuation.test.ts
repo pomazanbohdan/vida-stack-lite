@@ -58,10 +58,8 @@ test('canonical envelope depth keeps exact ordinary component node and byte budg
 
 afterEach(() => cleanupContinuationFixtures());
 
-test(
-  'continued ticket inherits the captured release contour despite an earlier matching ticket',
-  continueAfterEarlierRelease,
-);
+test('continued ticket inherits the captured release contour despite an earlier matching ticket', () =>
+  continueAfterEarlierRelease(/original owner lease or FIFO position/));
 
 test('configured frontier joins released writer custody despite later unrelated ledger revisions', releasedCustody);
 
