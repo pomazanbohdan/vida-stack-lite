@@ -14,6 +14,7 @@ import {
   captureInput,
   closeFixtures,
   expectAlteredReceiptsRefused,
+  expectForeignSynthesisDenied,
   fixture,
   hostSnapshot,
   identity,
@@ -218,6 +219,7 @@ test('exact terminal synthesis receipt verification is read-only and binds all r
 
   expect(verified?.receipt).toEqual(receipt);
   expect(verified?.snapshot).toEqual(hostBefore);
+  expectForeignSynthesisDenied(reader, input);
   expect(() =>
     reader.readHistoricalTerminalSynthesisCaptureForRequest({
       ...input,

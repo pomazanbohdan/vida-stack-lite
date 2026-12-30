@@ -1005,10 +1005,94 @@ function historicalTerminalSynthesisBodyBytes(bodyBytes: Uint8Array, errorMessag
   return Buffer.from(bodyBytes);
 }
 
+function matchesSynthesisRequest(receipt: HistoricalTerminalSynthesisCaptureReceipt) {
+  const { request } = receipt;
+
+  return (
+    request.schema === 'HistoricalTerminalSynthesisCapture/v1' &&
+    sameJson(request.identity, receipt.identity) &&
+    request.attempt === receipt.attempt &&
+    request.action_id === receipt.action_id &&
+    request.issue_id === receipt.issue_id &&
+    sameJson(request.expected_journal, receipt.journal_version) &&
+    request.body_base64 === receipt.body_base64 &&
+    sameJson(request.provenance, receipt.provenance)
+  );
+}
+
 function historicalTerminalSynthesisCaptureBodyMatches(capture: HistoricalTerminalSynthesisCaptureReceipt): boolean {
+  if (
+    capture.body_byte_length < 1 ||
+    capture.body_byte_length > 65536 ||
+    capture.body_base64.length !== 4 * Math.ceil(capture.body_byte_length / 3)
+  )
+    return false;
   const body = Buffer.from(capture.body_base64, 'base64');
 
-  return body.byteLength === capture.body_byte_length && sha256Hex(body) === capture.body_sha256;
+  return (
+    body.byteLength === capture.body_byte_length &&
+    body.toString('base64') === capture.body_base64 &&
+    sha256Hex(body) === capture.body_sha256
+  );
+}
+
+function synthesisText(value: string, max: number) {
+  return isStringValue(value) && value.length > 0 && value.length <= max;
+}
+
+function checkedSynthesisRequest(input: HistoricalTerminalSynthesisCaptureRequest) {
+  const validatedBodyBytes = historicalTerminalSynthesisBodyBytes(
+    input.bodyBytes,
+    'historical synthesis custody request invalid',
+  );
+
+  requireState(
+    input.schema === 'HistoricalTerminalSynthesisCapture/v1' &&
+      Number.isSafeInteger(input.attempt) &&
+      input.attempt > 0 &&
+      synthesisText(input.actionId, 256) &&
+      synthesisText(input.issueId, 256) &&
+      synthesisText(input.nativeSessionHandle, 256) &&
+      synthesisText(input.userRequestPointer, 2048) &&
+      !/\p{Cc}/u.test(input.nativeSessionHandle + input.userRequestPointer),
+    'historical synthesis custody request invalid',
+  );
+  const provenance = snapshot(input.provenance);
+  assertSynthesisProvenance(provenance);
+
+  return historicalTerminalSynthesisCaptureRequest(input, provenance, validatedBodyBytes);
+}
+
+function assertSynthesisProvenance(provenance: HistoricalTerminalSynthesisProvenance) {
+  assertCanonicalJsonValue(provenance);
+
+  const validDenial = () =>
+    provenance.denial_status === 'blocked' &&
+    provenance.denial_code === 'GAP-VIDA-RUN-EXECUTION-001' &&
+    synthesisText(provenance.denial_message, 2048) &&
+    provenance.denial_reason_gap === 'GAP-VIDA-RUN-EXECUTION-001' &&
+    isStringValue(provenance.input_bytes_base64) &&
+    isStringValue(provenance.report_bytes_base64);
+
+  requireState(
+    provenance.schema === 'HistoricalTerminalSynthesisProvenance/v1' &&
+      [provenance.body_ref, provenance.input_ref, provenance.report_ref, provenance.followup_ref].every(
+        (value) => isStringValue(value) && value.length > 0 && value.length <= 2048 && !/\p{Cc}/u.test(value),
+      ) &&
+      synthesisText(provenance.original_actor_id, 256) &&
+      validDenial() &&
+      isUnknownArray(provenance.predecessor_refs) &&
+      provenance.predecessor_refs.length === 2 &&
+      provenance.predecessor_refs[0]?.result_id !== provenance.predecessor_refs[1]?.result_id &&
+      provenance.predecessor_refs.every(
+        (ref) =>
+          isStringValue(ref?.result_id) &&
+          ref.result_id.length > 0 &&
+          isStringValue(ref.digest) &&
+          SHA256_HEX.test(ref.digest),
+      ),
+    'historical synthesis provenance invalid',
+  );
 }
 
 function historicalTerminalSynthesisCaptureRequest(
@@ -25576,26 +25660,26 @@ export class HostStateStore {
         request.expectedMaintenanceGeneration >= 0,
       'interrupted Source retirement request invalid',
     );
-    requireState(
+    const hasEvidenceRef = (ref: string) => isStringValue(ref) && ref.trim().length > 0;
+
+    const validInterruptionEvidence = () =>
       request.evidence?.schema === 'InterruptedSourceRetirementEvidence/v1' &&
-        request.evidence.source_thread_status === 'interrupted' &&
-        isStringValue(request.evidence.read_thread_ref) &&
-        request.evidence.read_thread_ref.trim().length > 0 &&
-        isStringValue(request.evidence.list_agents_ref) &&
-        request.evidence.list_agents_ref.trim().length > 0 &&
-        isStringValue(request.evidence.source_thread_id) &&
-        request.evidence.source_thread_id.trim().length > 0 &&
-        request.evidence.source_thread_id.length <= 256 &&
-        Array.isArray(request.evidence.active_source_writer_ids) &&
-        request.evidence.active_source_writer_ids.length === 0,
+      hasEvidenceRef(request.evidence.read_thread_ref) &&
+      hasEvidenceRef(request.evidence.list_agents_ref) &&
+      hasEvidenceRef(request.evidence.source_thread_id) &&
+      request.evidence.source_thread_status === 'interrupted' &&
+      request.evidence.source_thread_id.length <= 256 &&
+      Array.isArray(request.evidence.active_source_writer_ids) &&
+      request.evidence.active_source_writer_ids.length === 0;
+
+    requireState(
+      validInterruptionEvidence(),
       'interrupted Source retirement evidence is missing, running, or competing',
     );
     requireState(
-      isStringValue(request.operatorHandle) &&
-        request.operatorHandle.trim().length > 0 &&
+      hasEvidenceRef(request.operatorHandle) &&
         request.operatorHandle === request.authorization.receipt.attempt.lease.thread_id &&
-        isStringValue(request.decisionPointer) &&
-        request.decisionPointer.trim().length > 0,
+        hasEvidenceRef(request.decisionPointer),
       'interrupted Source retirement owner attribution is required',
     );
 
@@ -25813,31 +25897,37 @@ export class HostStateStore {
       'completed writer work ownership unavailable',
     );
 
-    const item = [...input.nextJournal.items, ...input.nextJournal.completed.flatMap((wave) => wave.items)].find(
-      (item) => item.request.action_id === input.actionId,
-    );
+    const checkedOutcome = () => {
+      const item = [...input.nextJournal.items, ...input.nextJournal.completed.flatMap((wave) => wave.items)].find(
+        (item) => item.request.action_id === input.actionId,
+      );
 
-    const reservation = item?.host_reservation;
-    validateWorkSessionBinding(work, input.nextJournal, this.#repositoryRoot);
+      const reservation = item?.host_reservation;
+      validateWorkSessionBinding(work, input.nextJournal, this.#repositoryRoot);
 
-    const completed = work.execution.assignment_attempts.find(
-      (attempt) => attempt.attempt_id === reservation?.receipt.attempt.attempt_id,
-    );
+      const completed = work.execution.assignment_attempts.find(
+        (attempt) => attempt.attempt_id === reservation?.receipt.attempt.attempt_id,
+      );
 
-    requireState(
-      !!(
-        item &&
-        completedSourceJournalObservationMatches(work, item) &&
-        reservation &&
-        completed?.status === 'completed' &&
-        completed.result_digest === canonicalJsonDigest(item.observation) &&
-        sameJson(reservation.receipt.identity, input.identity) &&
-        input.nextJournal.work_id === input.identity.work_id &&
-        input.nextJournal.workspace_id === this.#workspaceId &&
-        input.nextJournal.attempt === input.attempt
-      ),
-      'completed writer report identity or host outcome differs',
-    );
+      requireState(
+        !!(
+          item &&
+          completedSourceJournalObservationMatches(work, item) &&
+          reservation &&
+          completed?.status === 'completed' &&
+          completed.result_digest === canonicalJsonDigest(item.observation) &&
+          sameJson(reservation.receipt.identity, input.identity) &&
+          input.nextJournal.work_id === input.identity.work_id &&
+          input.nextJournal.workspace_id === this.#workspaceId &&
+          input.nextJournal.attempt === input.attempt
+        ),
+        'completed writer report identity or host outcome differs',
+      );
+
+      return { item, completed };
+    };
+
+    const { item, completed } = checkedOutcome();
     const prior = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id);
     const durableJournal = this.readWorkSessionJournal(input.identity);
     const durableState = durableJournal?.state;
@@ -25849,20 +25939,19 @@ export class HostStateStore {
           recorded.request.action_id === input.actionId && completedSourceJournalObservationMatches(work, recorded),
       );
 
-    requireState(
-      !!(
-        prior &&
-        sameJson(completed.lease, work.lease) &&
-        prior.status === 'active' &&
-        completedSourceTicketEpochMatches(work.execution.assignment_attempts, work.lease, ledger.open_generation) &&
-        prior.thread_id === work.lease.thread_id &&
-        prior.generation === work.lease.generation &&
-        prior.expires_at !== null &&
-        (timestamp(prior.expires_at) > Date.now() || alreadyDurable) &&
-        !work.execution.assignment_attempts.some((attempt) => ['started', 'uncertain'].includes(attempt.status))
-      ),
-      'completed writer lease is stale or an effect remains uncertain',
-    );
+    const lease = work.lease;
+
+    const isLiveWriter = (ticket: CoordinationTicket) =>
+      sameJson(completed.lease, lease) &&
+      ticket.status === 'active' &&
+      completedSourceTicketEpochMatches(work.execution.assignment_attempts, lease, ledger.open_generation) &&
+      ticket.thread_id === lease.thread_id &&
+      ticket.generation === lease.generation &&
+      ticket.expires_at !== null &&
+      (timestamp(ticket.expires_at) > Date.now() || alreadyDurable) &&
+      !work.execution.assignment_attempts.some((attempt) => ['started', 'uncertain'].includes(attempt.status));
+
+    requireState(!!(prior && isLiveWriter(prior)), 'completed writer lease is stale or an effect remains uncertain');
     requireState(
       prior.exclusive_resources.some((resource) => resource.startsWith('file:')),
       'completed writer file ownership already reconciled',
@@ -26286,42 +26375,7 @@ export class HostStateStore {
       const verifyAndBind = (): CompletedSourceReportRecoveryVerifiedCurrent => {
         const proof = validateCompletedSourceReportRecoveryVerifiedCurrent(verifyCurrent(request, state), request);
         requireState(
-          proof.terminal.nativeSessionHandle === request.nativeSessionHandle &&
-            proof.terminal.attempt === request.attempt &&
-            proof.terminal.actionId === request.actionId &&
-            proof.terminal.issueId === request.issueId &&
-            proof.terminal.hostAttemptId === request.hostAttemptId &&
-            proof.terminal.leaseGeneration === request.leaseGeneration &&
-            proof.terminal.quiescent === true &&
-            proof.terminal.outcome === 'reported_complete' &&
-            proof.terminal.callerObservationRef === request.terminalCallerObservationRef &&
-            proof.terminal.commandReceiptRef === request.terminalCommandReceiptRef &&
-            proof.terminal.reportId === request.reportId &&
-            proof.terminal.reportDigest === request.reportDigest &&
-            proof.terminal.sourceDiffDigest === request.sourceDiffDigest &&
-            sameJson(proof.terminal.reportSourcePaths, request.reportSourcePaths) &&
-            proof.source.reservationDigest === request.sourceReservationDigest &&
-            proof.source.authorizationDigest === request.originalSourceAuthorizationDigest &&
-            proof.source.originalScopeDigest === request.originalSourceScopeDigest &&
-            proof.source.evolvedScopeDigest === request.evolvedJournalSourceScopeDigest &&
-            proof.source.snapshotRef === request.sourceSnapshotRef &&
-            proof.source.diffRef === request.sourceDiffRef &&
-            sameJson(proof.source.changedPaths, request.changedPaths) &&
-            proof.oldRuntime.codeDigest === request.oldRuntimeCodeDigest &&
-            sameJson(proof.oldRuntime.codePaths, request.oldRuntimeCodePaths) &&
-            proof.oldRuntime.manifestRef === request.oldManifestRef &&
-            proof.oldRuntime.manifestDigest === request.oldManifestDigest &&
-            proof.oldRuntime.installRef === request.oldInstallRef &&
-            proof.currentRuntime.codeDigest === request.currentRuntimeCodeDigest &&
-            sameJson(proof.currentRuntime.codePaths, request.currentRuntimeCodePaths) &&
-            proof.currentRuntime.manifestRef === request.currentManifestRef &&
-            proof.currentRuntime.manifestDigest === request.currentManifestDigest &&
-            proof.currentRuntime.installRef === request.currentInstallRef &&
-            proof.systemUpdate.ref === request.systemUpdateRef &&
-            proof.systemUpdate.operationId === request.systemUpdateOperationId &&
-            proof.nativeSelfAttestationDigest === request.nativeSelfAttestationDigest &&
-            proof.terminal.ownerThreadId === ticket!.thread_id &&
-            ticket!.generation === proof.terminal.leaseGeneration,
+          proof.terminal.ownerThreadId === ticket!.thread_id && ticket!.generation === proof.terminal.leaseGeneration,
           'completed Source report recovery current terminal, source, code, or installation proof differs',
         );
 
@@ -26829,64 +26883,50 @@ export class HostStateStore {
   }): HostStateSnapshot {
     return this.#commitHostState(input);
   }
+  #verifiedSynthesisRetry(
+    receipt: HistoricalTerminalSynthesisCaptureReceipt,
+    { request, requestDigest }: ReturnType<typeof historicalTerminalSynthesisCaptureRequest>,
+  ) {
+    const identity = receipt.identity,
+      attempt = receipt.attempt;
+
+    const current = this.#read(identity),
+      journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id, attempt);
+
+    requireState(receipt.request_digest === requestDigest, 'historical synthesis custody exact retry differs');
+    requireState(sameJson(receipt.request, request), 'historical synthesis custody exact retry differs');
+    const expectedMaintenanceGeneration = receipt.request.expected_maintenance_generation;
+    requireState(
+      isNumberValue(expectedMaintenanceGeneration) &&
+        Number.isSafeInteger(expectedMaintenanceGeneration) &&
+        expectedMaintenanceGeneration >= 0,
+      'historical synthesis custody retry maintenance generation invalid',
+    );
+    this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
+
+    const unchangedSynthesisCapture = () =>
+      current.work?.lease === null &&
+      current.work.execution.status === 'suspended' &&
+      current.ledger !== null &&
+      current.workVersion !== null &&
+      current.ledgerVersion !== null &&
+      sameJson(current.workVersion, receipt.work_version) &&
+      sameJson(current.ledgerVersion, receipt.ledger_version) &&
+      journal &&
+      sameJson({ revision: journal.revision, digest: journal.digest }, receipt.journal_version);
+
+    if (!unchangedSynthesisCapture())
+      throw new HostStateError('historical synthesis custody retry follows dependent Host or Journal write');
+
+    return { snapshot: current, request_digest: requestDigest, receipt };
+  }
   /** Preserve one exact denied synthesis body while releasing only its original owner. */
   captureHistoricalTerminalSynthesisAndRelease(
     input: HistoricalTerminalSynthesisCaptureRequest,
   ): HistoricalTerminalSynthesisCaptureResult {
-    const validatedBodyBytes = historicalTerminalSynthesisBodyBytes(
-      input.bodyBytes,
-      'historical synthesis custody request invalid',
-    );
-
-    requireState(
-      input.schema === 'HistoricalTerminalSynthesisCapture/v1' &&
-        Number.isSafeInteger(input.attempt) &&
-        input.attempt > 0 &&
-        input.actionId.length > 0 &&
-        input.actionId.length <= 256 &&
-        input.issueId.length > 0 &&
-        input.issueId.length <= 256 &&
-        input.nativeSessionHandle.length > 0 &&
-        input.nativeSessionHandle.length <= 256 &&
-        input.userRequestPointer.length > 0 &&
-        input.userRequestPointer.length <= 2048 &&
-        !/\p{Cc}/u.test(input.nativeSessionHandle + input.userRequestPointer),
-      'historical synthesis custody request invalid',
-    );
-    const provenance = snapshot(input.provenance);
-    assertCanonicalJsonValue(provenance);
-    requireState(
-      provenance.schema === 'HistoricalTerminalSynthesisProvenance/v1' &&
-        [provenance.body_ref, provenance.input_ref, provenance.report_ref, provenance.followup_ref].every(
-          (value) => isStringValue(value) && value.length > 0 && value.length <= 2048 && !/\p{Cc}/u.test(value),
-        ) &&
-        isStringValue(provenance.original_actor_id) &&
-        provenance.original_actor_id.length > 0 &&
-        provenance.original_actor_id.length <= 256 &&
-        provenance.denial_status === 'blocked' &&
-        provenance.denial_code === 'GAP-VIDA-RUN-EXECUTION-001' &&
-        provenance.denial_message.length > 0 &&
-        provenance.denial_message.length <= 2048 &&
-        provenance.denial_reason_gap === 'GAP-VIDA-RUN-EXECUTION-001' &&
-        isStringValue(provenance.input_bytes_base64) &&
-        isStringValue(provenance.report_bytes_base64) &&
-        provenance.predecessor_refs.length === 2 &&
-        new Set(provenance.predecessor_refs.map((ref) => ref.result_id)).size === 2 &&
-        provenance.predecessor_refs.every(
-          (ref) =>
-            isStringValue(ref.result_id) &&
-            ref.result_id.length > 0 &&
-            isStringValue(ref.digest) &&
-            SHA256_HEX.test(ref.digest),
-        ),
-      'historical synthesis provenance invalid',
-    );
-
-    const { bodyBytes, bodyBase64, request, requestDigest } = historicalTerminalSynthesisCaptureRequest(
-      input,
-      provenance,
-      validatedBodyBytes,
-    );
+    const capture = checkedSynthesisRequest(input);
+    const { bodyBytes, bodyBase64, request, requestDigest } = capture;
+    const provenance = request.provenance;
 
     requireState(!this.#database.inTransaction, 'nested historical synthesis custody transaction forbidden');
 
@@ -26896,55 +26936,9 @@ export class HostStateStore {
       );
       this.#assertReconciliationWritesAllowed();
 
-      const existing = this.#database
-        .query<{ payload: string; digest: string }, [string, string, number, string]>(
-          'SELECT payload,digest FROM agent_host_historical_terminal_synthesis_capture WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
-        )
-        .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
+      const retained = this.readHistoricalTerminalSynthesisCapture(input.identity, input.attempt, input.actionId);
 
-      if (existing) {
-        const receiptValue: unknown = JSON.parse(existing.payload);
-
-        assertHistoricalTerminalSynthesisCaptureReceipt(receiptValue);
-
-        const receipt = receiptValue,
-          current = this.#read(input.identity),
-          journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
-
-        const validateSynthesisRetry = () => {
-          requireState(
-            canonicalJsonDigest(receipt) === existing.digest &&
-              receipt.request_digest === requestDigest &&
-              receipt.identity.work_id === input.identity.work_id &&
-              receipt.action_id === input.actionId &&
-              receipt.issue_id === input.issueId,
-            'historical synthesis custody exact retry differs',
-          );
-          const expectedMaintenanceGeneration = receipt.request.expected_maintenance_generation;
-          requireState(
-            isNumberValue(expectedMaintenanceGeneration) &&
-              Number.isSafeInteger(expectedMaintenanceGeneration) &&
-              expectedMaintenanceGeneration >= 0,
-            'historical synthesis custody retry maintenance generation invalid',
-          );
-          this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
-        };
-
-        validateSynthesisRetry();
-
-        const unchangedSynthesisCapture = () =>
-          current.work?.lease === null &&
-          current.work.execution.status === 'suspended' &&
-          sameJson(current.workVersion, receipt.work_version) &&
-          sameJson(current.ledgerVersion, receipt.ledger_version) &&
-          journal &&
-          sameJson({ revision: journal.revision, digest: journal.digest }, receipt.journal_version);
-
-        if (!unchangedSynthesisCapture())
-          throw new HostStateError('historical synthesis custody retry follows dependent Host or Journal write');
-
-        return { snapshot: current, request_digest: requestDigest, receipt: snapshot(receipt) };
-      }
+      if (retained) return this.#verifiedSynthesisRetry(retained, capture);
 
       const readSynthesisOwner = () => {
         const before = this.#read(input.identity),
@@ -27220,19 +27214,16 @@ export class HostStateStore {
     assertHistoricalTerminalSynthesisCaptureReceipt(receiptValue);
     const receipt = receiptValue;
     requireState(
-      receipt.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
-        receipt.identity.work_id === identity.work_id &&
+      sameJson(receipt.identity, identity) &&
         receipt.attempt === attempt &&
         receipt.action_id === actionId &&
         canonicalJsonDigest(receipt) === row.digest &&
         canonicalJsonDigest(receipt.request) === receipt.request_digest &&
-        receipt.terminal_status === 'known_terminal_unaccepted' &&
-        receipt.task_status === 'unfinished' &&
-        receipt.accepted_result === false &&
-        receipt.rights_granted === false &&
-        receipt.runtime_acceptance === false,
-      'historical synthesis custody receipt is corrupt or foreign',
+        matchesSynthesisRequest(receipt) &&
+        historicalTerminalSynthesisCaptureBodyMatches(receipt),
+      'historical synthesis custody receipt differs',
     );
+    assertSynthesisProvenance(receipt.provenance);
 
     return snapshot(receipt);
   }
@@ -27253,75 +27244,10 @@ export class HostStateStore {
 
         if (!receipt) return null;
 
-        const provenance = snapshot(input.provenance),
-          { bodyBytes, bodyBase64, request, requestDigest } = historicalTerminalSynthesisCaptureRequest(
-            input,
-            provenance,
-          ),
-          expectedMaintenanceGeneration = receipt.request.expected_maintenance_generation,
-          current = this.#read(input.identity),
-          journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
-
-        requireState(receipt.request_digest === requestDigest, 'historical synthesis custody exact retry differs');
-        requireState(sameJson(receipt.request, request), 'historical synthesis custody exact retry differs');
-        requireState(sameJson(receipt.identity, input.identity), 'historical synthesis custody exact retry differs');
-        requireState(receipt.attempt === input.attempt, 'historical synthesis custody exact retry differs');
-        requireState(receipt.action_id === input.actionId, 'historical synthesis custody exact retry differs');
-        requireState(receipt.issue_id === input.issueId, 'historical synthesis custody exact retry differs');
-        requireState(sameJson(receipt.provenance, provenance), 'historical synthesis custody exact retry differs');
-        requireState(receipt.body_base64 === bodyBase64, 'historical synthesis custody exact retry differs');
-        requireState(
-          receipt.body_byte_length === bodyBytes.byteLength,
-          'historical synthesis custody exact retry differs',
+        return this.#verifiedSynthesisRetry(
+          receipt,
+          historicalTerminalSynthesisCaptureRequest(input, snapshot(input.provenance)),
         );
-        requireState(receipt.body_sha256 === sha256Hex(bodyBytes), 'historical synthesis custody exact retry differs');
-        requireState(
-          isNumberValue(expectedMaintenanceGeneration),
-          'historical synthesis custody retry maintenance generation invalid',
-        );
-        requireState(
-          Number.isSafeInteger(expectedMaintenanceGeneration),
-          'historical synthesis custody retry maintenance generation invalid',
-        );
-        requireState(
-          expectedMaintenanceGeneration === input.expectedMaintenanceGeneration,
-          'historical synthesis custody retry maintenance generation invalid',
-        );
-        this.#assertMaintenanceGeneration(expectedMaintenanceGeneration);
-        const work = current.work;
-        requireState(work !== null, 'historical synthesis custody retry follows dependent Host or Journal write');
-        requireState(
-          current.ledger !== null,
-          'historical synthesis custody retry follows dependent Host or Journal write',
-        );
-        requireState(work.lease === null, 'historical synthesis custody retry follows dependent Host or Journal write');
-        requireState(
-          work.execution.status === 'suspended',
-          'historical synthesis custody retry follows dependent Host or Journal write',
-        );
-        requireState(
-          current.workVersion !== null,
-          'historical synthesis custody retry follows dependent Host or Journal write',
-        );
-        requireState(
-          current.ledgerVersion !== null,
-          'historical synthesis custody retry follows dependent Host or Journal write',
-        );
-        requireState(
-          sameJson(current.workVersion, receipt.work_version),
-          'historical synthesis custody retry follows dependent Host or Journal write',
-        );
-        requireState(
-          sameJson(current.ledgerVersion, receipt.ledger_version),
-          'historical synthesis custody retry follows dependent Host or Journal write',
-        );
-        requireState(journal !== null, 'historical synthesis custody retry follows dependent Host or Journal write');
-        requireState(
-          sameJson({ revision: journal.revision, digest: journal.digest }, receipt.journal_version),
-          'historical synthesis custody retry follows dependent Host or Journal write',
-        );
-
-        return { snapshot: current, request_digest: requestDigest, receipt };
       })
       .deferred();
   }

@@ -462,6 +462,21 @@ export function queueTicket(f: Fixture, ownerKind: 'same' | 'overlap') {
   });
 }
 
+export function expectForeignSynthesisDenied(
+  reader: ReturnType<typeof readOnlyStore>,
+  input: ReturnType<typeof captureInput>,
+) {
+  for (const foreign of [
+    { repository_id: 'foreign-repository' },
+    { project_ids: ['foreign-project'] },
+    { integrations_digest: '0'.repeat(64) },
+  ]) {
+    expect(() =>
+      reader.readHistoricalTerminalSynthesisCapture({ ...identity, ...foreign }, input.attempt, input.actionId),
+    ).toThrow(/historical synthesis custody receipt/);
+  }
+}
+
 export function expectAlteredReceiptsRefused(f: Fixture, receipt: HistoricalTerminalSynthesisCaptureReceipt) {
   const replace = f.db.query(
     'UPDATE agent_host_historical_terminal_synthesis_capture SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
@@ -473,6 +488,12 @@ export function expectAlteredReceiptsRefused(f: Fixture, receipt: HistoricalTerm
     { runtime_acceptance: true },
     { journal_version: { ...receipt.journal_version, revision: 0 } },
     { body_byte_length: '0' },
+    { body_byte_length: receipt.body_byte_length + 1 },
+    { body_sha256: '0'.repeat(64) },
+    { body_base64: receipt.body_base64 + ' ' },
+    { issue_id: 'foreign-issue' },
+    { journal_version: { ...receipt.journal_version, revision: receipt.journal_version.revision + 1 } },
+    { provenance: { ...receipt.provenance, original_actor_id: 'another-actor' } },
   ]) {
     const altered = { ...receipt, ...change };
     expect(
