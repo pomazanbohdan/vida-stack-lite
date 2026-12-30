@@ -332,6 +332,46 @@ export function compareRuntimeEndpointSnapshots(
   return Object.freeze(changes);
 }
 
+function isMaintainedSchemaName(name: string): boolean {
+  return !name.includes('/') && name.endsWith('.schema.json');
+}
+
+function validateSchemaPairs(
+  entries: ReadonlyMap<string, ScopedSourceEntry>,
+  sourceSchemaPrefix: string,
+  copiedSchemaPrefix: string,
+): void {
+  for (const entry of entries.values()) {
+    if (!entry.exists || (!entry.path.startsWith(sourceSchemaPrefix) && !entry.path.startsWith(copiedSchemaPrefix)))
+      continue;
+
+    const copied = entry.path.startsWith(copiedSchemaPrefix),
+      name = entry.path.slice(copied ? copiedSchemaPrefix.length : sourceSchemaPrefix.length),
+      counterpart = entries.get(`${copied ? sourceSchemaPrefix : copiedSchemaPrefix}${name}`);
+
+    requireSnapshot(
+      isMaintainedSchemaName(name) &&
+        counterpart?.exists &&
+        counterpart.bytes === entry.bytes &&
+        counterpart.sha256 === entry.sha256,
+      'copied schema target does not match its maintained Source pair',
+    );
+  }
+}
+
+function maintainedSchemaTarget(
+  name: string,
+  sourcePrefix: string,
+  entries: ReadonlyMap<string, ScopedSourceEntry>,
+): ScopedSourceEntry {
+  requireSnapshot(isMaintainedSchemaName(name), 'copied schema path is not maintained');
+  const path = sourcePrefix + name;
+  const source = entries.get(path);
+
+  // Pair validation already excludes one-sided additions and removals.
+  return source?.exists ? source : Object.freeze({ path, exists: false, bytes: null, sha256: null });
+}
+
 /** Source-byte targets only; generated outputs stay in the verified complete runtime snapshots. */
 export function runtimeEndpointSourceTargets(
   bundlePath: string,
@@ -353,23 +393,7 @@ export function runtimeEndpointSourceTargets(
   const sourceSchemaPrefix = `${bundlePath}/schemas/`,
     copiedSchemaPrefix = `${bundlePath}/dist/schemas/`;
 
-  for (const entry of target.entries) {
-    if (!entry.exists || (!entry.path.startsWith(sourceSchemaPrefix) && !entry.path.startsWith(copiedSchemaPrefix)))
-      continue;
-
-    const copied = entry.path.startsWith(copiedSchemaPrefix),
-      name = entry.path.slice(copied ? copiedSchemaPrefix.length : sourceSchemaPrefix.length),
-      counterpart = entries.get(`${copied ? sourceSchemaPrefix : copiedSchemaPrefix}${name}`);
-
-    requireSnapshot(
-      !name.includes('/') &&
-        name.endsWith('.schema.json') &&
-        counterpart?.exists &&
-        counterpart.bytes === entry.bytes &&
-        counterpart.sha256 === entry.sha256,
-      'copied schema target does not match its maintained Source pair',
-    );
-  }
+  validateSchemaPairs(entries, sourceSchemaPrefix, copiedSchemaPrefix);
 
   for (const change of changes) {
     requireSnapshot(change.path.startsWith(`${bundlePath}/`), 'runtime path differs from the package identity');
@@ -379,26 +403,9 @@ export function runtimeEndpointSourceTargets(
       continue;
     }
 
-    const copiedPrefix = `${bundlePath}/dist/schemas/`;
-
-    if (change.path.startsWith(copiedPrefix)) {
-      const name = change.path.slice(copiedPrefix.length),
-        sourcePath = `${bundlePath}/schemas/${name}`;
-
-      requireSnapshot(!name.includes('/') && name.endsWith('.schema.json'), 'copied schema path is not maintained');
-      const source = entries.get(sourcePath);
-
-      if (!change.after.exists) {
-        requireSnapshot(!source || !source.exists, 'copied schema removal differs from its maintained Source');
-        targets.set(sourcePath, Object.freeze({ path: sourcePath, exists: false, bytes: null, sha256: null }));
-      } else {
-        requireSnapshot(
-          source?.exists && source.bytes === change.after.bytes && source.sha256 === change.after.sha256,
-          'copied schema bytes differ from the maintained Source',
-        );
-        targets.set(sourcePath, source);
-      }
-
+    if (change.path.startsWith(copiedSchemaPrefix)) {
+      const source = maintainedSchemaTarget(change.path.slice(copiedSchemaPrefix.length), sourceSchemaPrefix, entries);
+      targets.set(source.path, source);
       continue;
     }
 

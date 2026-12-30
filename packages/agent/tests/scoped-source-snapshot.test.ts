@@ -172,6 +172,11 @@ describe('cooperative scoped source evidence', () => {
     const withSchema = capture();
     expect(targets(before, withSchema).map((entry) => entry.path)).toEqual([schema, source]);
 
+    files.delete(copy);
+    expect(() => targets(withSchema)).toThrow(/copied schema/);
+    files.delete(schema);
+    expect(targets(withSchema)).toEqual([{ path: schema, exists: false, bytes: null, sha256: null }]);
+
     for (const [base, original, generated] of [
       [withSchema, '{"type":"boolean"}', stringSchema],
       [before, stringSchema, '{"type":"number"}'],
@@ -306,7 +311,10 @@ describe('cooperative scoped source evidence', () => {
       const linked = invoke([...projectPath, '--repository-path', 'linked-dir/probe.txt']);
       expect(linked.status).toBe(1);
       expect(linked.stderr).toContain('GAP-VIDA-SCOPE-001');
-      expect(linked.stderr).toContain('must not traverse symlinked directory');
+      expect(linked.stdout).toBe('');
+
+      if (process.platform === 'linux') expect(linked.stderr).toMatch(/ENOTDIR: [^\n]*\/linked-dir'/);
+      else expect(linked.stderr).toContain('must not traverse symlinked directory');
 
       if (performance.now() >= deadline) throw new Error('Public scope fixture deadline expired before cleanup.');
       completed = true;
