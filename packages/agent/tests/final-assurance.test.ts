@@ -6,6 +6,7 @@ import {
   finalAssuranceStatus,
   validateFinalAssuranceState,
   validateFinalAssuranceProgress,
+  validateDeliveryManifest,
   configuredReadonlyAssignment,
   eligibleReadonlyRelinquishment,
   settledSessionItems,
@@ -399,6 +400,29 @@ test('two reviewers cannot advance; three pairs satisfy only the reviewed gate',
   }
 
   expect(expectReturned(() => finalAssuranceStatus(state))).toBe('reviewed');
+  const { work_id, implementation_fingerprint } = state.packet;
+
+  const manifest = {
+    schema: 'FinalAssuranceDelivery/v1',
+    work_id,
+    implementation_fingerprint,
+    destination: 'fixture',
+    order: ['src'],
+    post_deployment_checks: ['verify'],
+  };
+
+  const validate = (change: Partial<typeof manifest>) =>
+    validateDeliveryManifest(Buffer.from(JSON.stringify({ ...manifest, ...change })), state.packet);
+
+  expect(validate({})).toBe(manifest.schema);
+
+  for (const change of [
+    { work_id: 'different-work' },
+    { implementation_fingerprint: 'foreign' },
+    { post_deployment_checks: [] },
+  ]) {
+    expect(() => validate(change)).toThrow('current explicit delivery manifest missing');
+  }
 });
 
 test('unissued foreign stale and self-review observations are denied', () => {

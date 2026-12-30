@@ -141,6 +141,8 @@ import {
 import { invalidatedCorrectionStages } from './orchestration/corrective-authority.js';
 import {
   createFinalAssuranceState,
+  validateDeliveryManifest,
+  finalAssurancePreparationSchema,
   prepareBoundFinalAssurance,
   validateFinalAssuranceState,
   validateFinalAssuranceProgress,
@@ -13302,7 +13304,7 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested recovery transaction forbidden');
     const result: unknown = observed === undefined ? undefined : snapshot(observed);
 
-    if (result !== undefined) {
+    const validateObservation = () => {
       requireState(isObjectRecord(result), 'recovery terminal observation differs');
       const value = result;
       const observationValue: unknown = value.observation;
@@ -13329,7 +13331,9 @@ export class HostStateStore {
           observation.result !== null,
         'recovery actual native observation missing',
       );
-    }
+    };
+
+    if (result !== undefined) validateObservation();
 
     return this.#transactionWithProducerFence(() => {
       this.#assertRecoveryReviewContext(entry.binding, entry.verifyContext);
@@ -27536,10 +27540,9 @@ export class HostStateStore {
   #assertDeliveryEvidence(state: FinalAssuranceState, references: readonly LifecycleArtifactReference[]) {
     if (!this.#repositoryRoot) throw new HostStateError('assurance delivery repository missing');
     const access = requireSafeRepositoryAccess(this.#repositoryRoot);
-    const reports = state.actions;
     requireState(references.length === 8, 'six reports, CLEAR and delivery manifest required');
 
-    for (const action of reports) {
+    const verifyReport = (action: FinalAssuranceState['actions'][number]) => {
       const report = action.observation!,
         ref = references.find((ref) => ref.record_id === action.action_id);
 
@@ -27557,13 +27560,34 @@ export class HostStateStore {
         sha256Hex(bytes) === ref.sha256 && sameJson(JSON.parse(bytes.toString('utf8')), report),
         'report bytes differ from accepted observation',
       );
-    }
+    };
 
-    for (const ref of references)
-      requireState(
-        sha256Hex(access.readBytes(ref.path, 'assurance evidence')) === ref.sha256,
-        'assurance reference bytes changed',
-      );
+    state.actions.forEach(verifyReport);
+
+    const manifests = references.filter((ref) => ref.kind === 'delivery_manifest');
+    const manifest = manifests[0];
+    requireState(manifests.length === 1 && manifest !== undefined, 'one delivery manifest required');
+
+    const preparation = finalAssurancePreparationSchema.parse(
+      JSON.parse(access.readText(state.packet.preparation_path, 'assurance preparation')),
+    );
+
+    requireState(
+      manifest.path === preparation.delivery_manifest_path &&
+        manifest.record_id === 'delivery-' + state.packet.packet_id,
+      'delivery manifest reference differs',
+    );
+
+    for (const ref of references) {
+      const bytes = access.readBytes(ref.path, 'assurance evidence');
+      requireState(sha256Hex(bytes) === ref.sha256, 'assurance reference bytes changed');
+
+      if (ref === manifest)
+        requireState(
+          validateDeliveryManifest(bytes, state.packet) === ref.artifact_schema,
+          'delivery manifest schema differs',
+        );
+    }
   }
 
   /** Validate the append and phase transition separately, publish both in one Host transaction. */
@@ -27643,30 +27667,30 @@ export class HostStateStore {
       );
       this.#assertFinalAssuranceBinding(delivered, assurance.state, true, binding?.source_root);
 
-      for (const [kind, id, value, expected] of [
-        ['work', identityKey(input.identity), delivered, before.workVersion!],
-        ['ledger', 'shared', deliveryLedger, before.ledgerVersion!],
-      ] as const) {
-        casUpdate(
-          this.#database,
-          stateCasSql,
-          [
-            value.revision,
-            ...stateValues(kind, value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected.revision,
-            expected.digest,
-          ],
-          'atomic assurance delivery CAS conflict',
-        );
-      }
+      requireState(timestamp(ticket.expires_at) > Date.now(), 'assurance delivery lease expired');
+      this.#writeHostPair(before, delivered, deliveryLedger, 'atomic assurance delivery CAS conflict');
 
       this.#onReconciledWorkWrite(input.identity, before.workVersion, version(delivered)!);
 
       return this.#read(input.identity);
     }).immediate();
+  }
+  #writeHostPair(before: HostStateSnapshot, work: WorkState, ledger: CoordinationLedger, message: string) {
+    for (const [kind, id, value, expected] of [
+      ['work', identityKey(workIdentity(work)), work, before.workVersion],
+      ['ledger', 'shared', ledger, before.ledgerVersion],
+    ] as const) {
+      const values = [value.revision, ...stateValues(kind, value), this.#workspaceId, kind, id] as const;
+
+      if (expected === null) {
+        casUpdate(
+          this.#database,
+          'INSERT INTO agent_host_state (revision, payload, digest, workspace_id, kind, id) VALUES (?, ?, ?, ?, ?, ?)',
+          [...values],
+          message,
+        );
+      } else casUpdate(this.#database, stateCasSql, [...values, expected.revision, expected.digest], message);
+    }
   }
   #commitHostState(
     input: Parameters<HostStateStore['compareAndSwapHostState']>[0],
@@ -27702,71 +27726,66 @@ export class HostStateStore {
       'nested host state transaction forbidden',
     );
 
-    const commit = () => {
-      const before = this.#read(workIdentity(work));
-      assertTaskSourceResourceCommit(
-        resourceTransition,
-        resourcePreparation,
-        before,
-        work,
-        ledger,
-        taskSourceResourceAdditions,
+    const checkJournal = (before: HostStateSnapshot) => {
+      if (!expectedSessionJournal) return;
+
+      const journal = readWorkspaceMastraSqlRow(
+        this.#database,
+        this.#workspaceId,
+        work.binding.lifecycle_work_id,
+        expectedSessionJournal.attempt,
       );
-      this.#assertMaintenanceGeneration(data.expectedMaintenanceGeneration, before.maintenanceGeneration);
-      matchesExpected(before.workVersion, data.expectedWork);
-      matchesExpected(before.ledgerVersion, data.expectedLedger);
-      assertSourceWriterPromotion(before, work, ledger);
 
-      if (expectedSessionJournal) {
-        const journal = readWorkspaceMastraSqlRow(
-          this.#database,
-          this.#workspaceId,
-          work.binding.lifecycle_work_id,
-          expectedSessionJournal.attempt,
-        );
-
-        if (
-          !(
-            journal &&
-            journal.revision === expectedSessionJournal.version.revision &&
-            journal.digest === expectedSessionJournal.version.digest
-          )
+      if (
+        !(
+          journal &&
+          journal.revision === expectedSessionJournal.version.revision &&
+          journal.digest === expectedSessionJournal.version.digest
         )
-          throw new HostStateError('session journal CAS changed');
+      )
+        throw new HostStateError('session journal CAS changed');
 
-        if (terminalJournal)
-          assertTerminalJournalTransition(before, parseMastraSessionLedgerState(journal.value), terminalJournal);
-      }
+      if (terminalJournal)
+        assertTerminalJournalTransition(before, parseMastraSessionLedgerState(journal.value), terminalJournal);
+    };
 
+    const validateRecoveryProjection = (
+      before: HostStateSnapshot,
+      projection: NonNullable<typeof sourceReportRecoveryProjection>,
+    ) => {
+      const receipt = validateCompletedSourceReportRecoveryReceipt(projection.receipt),
+        original = receipt.record.prior_work,
+        projected = projection.progressWork;
+
+      requireState(
+        sameJson(receipt.record.successor_work, work) &&
+          sameJson(projected, {
+            ...work,
+            binding: original.binding,
+            lifecycle: {
+              ...work.lifecycle,
+              source_revision: original.lifecycle.source_revision,
+              config_binding: original.lifecycle.config_binding,
+            },
+          }) &&
+          sameJson(work.binding, {
+            ...original.binding,
+            runtime_code_digest: receipt.record.request.currentRuntimeCodeDigest,
+            runtime_source_revision: receipt.record.request.currentRuntimeCodeDigest,
+          }) &&
+          work.lifecycle.config_binding.runtime_code_digest === receipt.record.request.currentRuntimeCodeDigest &&
+          work.lifecycle.source_revision === original.lifecycle.source_revision &&
+          work.binding.work_source_revision === original.binding.work_source_revision &&
+          sameJson(work.contracts, original.contracts) &&
+          sameJson(work.artifacts, original.artifacts),
+        'completed Source report recovery progress projection differs from its receipt',
+      );
+      this.#validateProgress(before, projected, ledger, documentationContext, taskSourceResourceAdditions);
+    };
+
+    const validateProgress = (before: HostStateSnapshot) => {
       if (sourceReportRecoveryProjection) {
-        const receipt = validateCompletedSourceReportRecoveryReceipt(sourceReportRecoveryProjection.receipt),
-          original = receipt.record.prior_work,
-          projected = sourceReportRecoveryProjection.progressWork;
-
-        requireState(
-          sameJson(receipt.record.successor_work, work) &&
-            sameJson(projected, {
-              ...work,
-              binding: original.binding,
-              lifecycle: {
-                ...work.lifecycle,
-                source_revision: original.lifecycle.source_revision,
-                config_binding: original.lifecycle.config_binding,
-              },
-            }) &&
-            sameJson(work.binding, {
-              ...original.binding,
-              runtime_code_digest: receipt.record.request.currentRuntimeCodeDigest,
-              runtime_source_revision: receipt.record.request.currentRuntimeCodeDigest,
-            }) &&
-            work.lifecycle.config_binding.runtime_code_digest === receipt.record.request.currentRuntimeCodeDigest &&
-            work.lifecycle.source_revision === original.lifecycle.source_revision &&
-            work.binding.work_source_revision === original.binding.work_source_revision &&
-            sameJson(work.contracts, original.contracts) &&
-            sameJson(work.artifacts, original.artifacts),
-          'completed Source report recovery progress projection differs from its receipt',
-        );
-        this.#validateProgress(before, projected, ledger, documentationContext, taskSourceResourceAdditions);
+        validateRecoveryProjection(before, sourceReportRecoveryProjection);
       } else if (sourceRetirementRequest) {
         if (
           !(
@@ -27788,25 +27807,46 @@ export class HostStateStore {
           taskSourceResourceAdditions,
           resourceTransition,
         );
+    };
 
-      if (terminalAssurance) {
-        const original = terminalAssurance.work;
-        requireState(
-          transactionMode === 'producer-fenced' &&
-            !terminalJournal &&
-            !resourceTransition &&
-            !sourceRetirementRequest &&
-            sameJson(workIdentity(work), terminalAssurance.identity) &&
-            sameJson(expectedSessionJournal, {
-              attempt: terminalAssurance.attempt,
-              version: terminalAssurance.version,
-            }) &&
-            sameJson({ ...work, revision: original.revision, lifecycle: original.lifecycle }, original) &&
-            sameJson({ ...ledger, revision: terminalAssurance.ledger.revision }, terminalAssurance.ledger) &&
-            ['PLAN', 'EXECUTE', 'VERIFY'].includes(work.lifecycle.phase),
-          'expired terminal assurance may only prepare the original attempt',
-        );
-      } else if (work.lease) {
+    const validateTerminalPreparation = (assurance: ExpiredTerminalAssurancePreparation) => {
+      const original = assurance.work;
+      requireState(
+        transactionMode === 'producer-fenced' &&
+          !terminalJournal &&
+          !resourceTransition &&
+          !sourceRetirementRequest &&
+          sameJson(workIdentity(work), assurance.identity) &&
+          sameJson(expectedSessionJournal, {
+            attempt: assurance.attempt,
+            version: assurance.version,
+          }) &&
+          sameJson({ ...work, revision: original.revision, lifecycle: original.lifecycle }, original) &&
+          sameJson({ ...ledger, revision: assurance.ledger.revision }, assurance.ledger) &&
+          ['PLAN', 'EXECUTE', 'VERIFY'].includes(work.lifecycle.phase),
+        'expired terminal assurance may only prepare the original attempt',
+      );
+    };
+
+    const commit = () => {
+      const before = this.#read(workIdentity(work));
+      assertTaskSourceResourceCommit(
+        resourceTransition,
+        resourcePreparation,
+        before,
+        work,
+        ledger,
+        taskSourceResourceAdditions,
+      );
+      this.#assertMaintenanceGeneration(data.expectedMaintenanceGeneration, before.maintenanceGeneration);
+      matchesExpected(before.workVersion, data.expectedWork);
+      matchesExpected(before.ledgerVersion, data.expectedLedger);
+      assertSourceWriterPromotion(before, work, ledger);
+      checkJournal(before);
+      validateProgress(before);
+
+      if (terminalAssurance) validateTerminalPreparation(terminalAssurance);
+      else if (work.lease) {
         const ticket = ledger.tickets.find((entry) => entry.ticket_id === work.lease!.ticket_id)!;
         requireState(
           ticket.expires_at !== null && timestamp(ticket.expires_at) > Date.now(),
@@ -27814,27 +27854,7 @@ export class HostStateStore {
         );
       }
 
-      for (const [kind, id, value, expected] of [
-        ['work', identityKey(workIdentity(work)), work, before.workVersion],
-        ['ledger', 'shared', ledger, before.ledgerVersion],
-      ] as const) {
-        const values = [value.revision, ...stateValues(kind, value), this.#workspaceId, kind, id] as const;
-
-        const result =
-          expected === null
-            ? this.#database
-                .query(
-                  'INSERT INTO agent_host_state (revision, payload, digest, workspace_id, kind, id) VALUES (?, ?, ?, ?, ?, ?)',
-                )
-                .run(...values)
-            : this.#database
-                .query(
-                  'UPDATE agent_host_state SET revision=?, payload=?, digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-                )
-                .run(...values, expected.revision, expected.digest);
-
-        requireState(result.changes === 1, 'state write did not change exactly one row');
-      }
+      this.#writeHostPair(before, work, ledger, 'state write did not change exactly one row');
 
       writeTaskSourceResourceHistory(this.#database, resourceTransition, this.#storedWorkHistoryReadCache);
       this.#onReconciledWorkWrite(workIdentity(work), before.workVersion, version(work)!);

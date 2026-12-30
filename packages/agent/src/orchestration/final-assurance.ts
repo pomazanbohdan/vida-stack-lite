@@ -2008,24 +2008,7 @@ export function finalAssuranceReceiptReferences(
   );
 
   const manifestBytes = access.readBytes(preparation.delivery_manifest_path, 'delivery manifest');
-  const parsedManifest: unknown = JSON.parse(manifestBytes.toString('utf8'));
-  const manifest = isPlainRecord(parsedManifest) ? parsedManifest : undefined;
-  const manifestSchema: unknown = manifest?.schema;
-  const manifestDestination: unknown = manifest?.destination;
-  const manifestOrder: unknown = manifest?.order;
-  const manifestPostDeploymentChecks: unknown = manifest?.post_deployment_checks;
-
-  if (
-    manifestSchema !== 'FinalAssuranceDelivery/v1' ||
-    manifest?.work_id !== state.packet.work_id ||
-    manifest?.implementation_fingerprint !== state.packet.implementation_fingerprint ||
-    !isStringValue(manifestDestination) ||
-    manifestDestination.length === 0 ||
-    !Array.isArray(manifestOrder) ||
-    !Array.isArray(manifestPostDeploymentChecks) ||
-    manifestPostDeploymentChecks.length === 0
-  )
-    throw new Error('GAP-FINAL-ASSURANCE-001: current explicit delivery manifest missing');
+  const manifestSchema = validateDeliveryManifest(manifestBytes, state.packet);
   refs.push(
     reference(
       work,
@@ -2038,4 +2021,27 @@ export function finalAssuranceReceiptReferences(
   );
 
   return refs;
+}
+
+export function validateDeliveryManifest(manifestBytes: Buffer, packet: FinalAssurancePacket) {
+  const parsedManifest: unknown = JSON.parse(manifestBytes.toString('utf8'));
+  const manifest = isPlainRecord(parsedManifest) ? parsedManifest : undefined;
+  const manifestSchema: unknown = manifest?.schema;
+  const manifestDestination: unknown = manifest?.destination;
+  const manifestOrder: unknown = manifest?.order;
+  const manifestPostDeploymentChecks: unknown = manifest?.post_deployment_checks;
+
+  if (
+    manifestSchema !== 'FinalAssuranceDelivery/v1' ||
+    manifest?.work_id !== packet.work_id ||
+    manifest?.implementation_fingerprint !== packet.implementation_fingerprint ||
+    !isStringValue(manifestDestination) ||
+    manifestDestination.length === 0 ||
+    !Array.isArray(manifestOrder) ||
+    !Array.isArray(manifestPostDeploymentChecks) ||
+    manifestPostDeploymentChecks.length === 0
+  )
+    throw new Error('GAP-FINAL-ASSURANCE-001: current explicit delivery manifest missing');
+
+  return manifestSchema;
 }

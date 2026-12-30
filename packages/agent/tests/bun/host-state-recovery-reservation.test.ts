@@ -300,7 +300,14 @@ function runRecoveryCompletion(
       'recovery terminal observation differs',
     );
 
-  for (const patch of [{ agent_id: '' }, { agent_id: 'x'.repeat(513) }, { tool_call_ref: ' ' }, { result: null }])
+  for (const patch of [
+    { agent_id: '' },
+    { agent_id: 'x'.repeat(513) },
+    { tool_call_ref: ' ' },
+    { tool_call_ref: 'x'.repeat(513) },
+    { result: null },
+    { extra: true },
+  ])
     unchanged(
       () =>
         guarded.completeRecoveryReview(handle, {

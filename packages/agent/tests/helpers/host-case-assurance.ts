@@ -12,6 +12,7 @@ import {
   finalAssuranceReceiptReferences,
   type FinalAssuranceReport,
 } from '../../src/orchestration/final-assurance.ts';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { mastraLedgerStatus } from '../../src/orchestration/persistent-session-handoff.ts';
@@ -278,6 +279,26 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
       manifestPath,
       () => f.store.commitFinalAssuranceDelivery(request),
       'assurance reference bytes changed',
+    );
+    const manifestFile = path.join(f.root, manifestPath);
+    const original = readFileSync(manifestFile, 'utf8');
+    withHostProbeCleanup(
+      () => {
+        const foreign = original.replace(JSON.stringify(f.identity.work_id), '"foreign-work"');
+        expect(foreign).not.toBe(original);
+        writeFileSync(manifestFile, foreign);
+        const sha256 = createHash('sha256').update(foreign).digest('hex');
+        const changed = references.map((ref) => (ref.path === manifestPath ? { ...ref, sha256 } : ref));
+        expect(() => f.store.commitFinalAssuranceDelivery({ ...request, references: changed })).toThrow(
+          'current explicit delivery manifest missing',
+        );
+        expectUnchangedAssurance();
+      },
+      () => {
+        writeFileSync(manifestFile, original);
+
+        return undefined;
+      },
     );
     const delivered = presentSnapshot(f.store.commitFinalAssuranceDelivery(request));
     expect(delivered.work.lifecycle.phase).toBe('DELIVERY');
