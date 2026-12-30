@@ -230,20 +230,21 @@ export function assertManifestPin(manifest: Record<string, unknown>, pin: string
   }
 }
 
+function matchesPinFile(current: BigIntStats, identity: Pick<BigIntStats, 'dev' | 'ino'>): boolean {
+  return current.isFile() && !current.isSymbolicLink() && current.dev === identity.dev && current.ino === identity.ino;
+}
+
 function pinStageStatus(file: string, identity: Pick<BigIntStats, 'dev' | 'ino'>) {
   const current = lstatSync(file, { bigint: true, throwIfNoEntry: false });
 
   if (current === undefined) return 'missing';
 
-  if (!current.isFile() || current.isSymbolicLink() || current.dev !== identity.dev || current.ino !== identity.ino)
-    return 'identity-mismatch';
+  if (!matchesPinFile(current, identity)) return 'identity-mismatch';
 
   return 'match';
 }
 
-export function syncPin(root: string = bundleRoot): boolean {
-  const pin = readPin(root);
-  const file = path.join(root, 'package.json');
+function assertManifestRoot(root: string): void {
   let ancestor = path.resolve(root);
 
   for (;;) {
@@ -253,6 +254,22 @@ export function syncPin(root: string = bundleRoot): boolean {
     if (parent === ancestor) break;
     ancestor = parent;
   }
+}
+
+function assertPinUnchanged(root: string, file: string, identity: BigIntStats, before: string, pin: string): void {
+  if (
+    !matchesPinFile(lstatSync(file, { bigint: true }), identity) ||
+    readFileSync(file, 'utf8') !== before ||
+    readPin(root) !== pin
+  ) {
+    throw new Error('Bun pin or manifest changed during synchronization; retry against the current files.');
+  }
+}
+
+export function syncPin(root: string = bundleRoot): boolean {
+  const pin = readPin(root);
+  const file = path.join(root, 'package.json');
+  assertManifestRoot(root);
 
   const identity = lstatSync(file, { bigint: true });
 
@@ -279,18 +296,7 @@ export function syncPin(root: string = bundleRoot): boolean {
     fsyncSync(descriptor);
     closeSync(descriptor);
     descriptor = undefined;
-    const current = lstatSync(file, { bigint: true });
-
-    if (
-      !current.isFile() ||
-      current.isSymbolicLink() ||
-      current.dev !== identity.dev ||
-      current.ino !== identity.ino ||
-      readFileSync(file, 'utf8') !== before ||
-      readPin(root) !== pin
-    ) {
-      throw new Error('Bun pin or manifest changed during synchronization; retry against the current files.');
-    }
+    assertPinUnchanged(root, file, identity, before, pin);
 
     if (pinStageStatus(temporary, stageIdentity) !== 'match')
       throw new Error('Bun staged manifest identity changed during synchronization; no replacement permitted.');
@@ -778,6 +784,77 @@ function resolveEmbeddedBun(embedded: StandaloneRuntime, options: BunOptions): s
   return embedded.executable;
 }
 
+function findPathBun({ root, env }: BunResolutionContext): string | undefined {
+  const { key: pathKey } = environmentVariableKeys(env, 'PATH', process.platform === 'win32');
+  const { key: extensionKey } = environmentVariableKeys(env, 'PATHEXT', true);
+
+  const extensions =
+    process.platform === 'win32'
+      ? String(env[extensionKey] ?? '.COM;.EXE')
+          .split(';')
+          .filter((extension) => /^\.(exe|com)$/i.test(extension))
+      : [''];
+
+  for (const directory of String(env[pathKey] ?? '')
+    .split(path.delimiter)
+    .filter(Boolean)) {
+    for (const extension of extensions) {
+      const candidate = path.resolve(
+        root,
+        process.platform === 'win32' ? directory.replace(/^"(.*)"$/, '$1') : directory,
+        `bun${extension}`,
+      );
+
+      try {
+        if (statSync(candidate).isFile()) return realpathSync(candidate);
+      } catch {
+        /* Missing PATH entries fall through to the exact npm resolver. */
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function matchingPathBun(context: BunResolutionContext, pin: string, budget: ExecutionBudget | undefined) {
+  const discovered = findPathBun(context);
+
+  if (!discovered || !path.isAbsolute(discovered) || /[\r\n\0]/.test(discovered)) return undefined;
+
+  try {
+    const version = probeBunVersion(discovered, 'PATH Bun version check', context, budget);
+
+    if (version === pin) return discovered;
+  } catch (error: unknown) {
+    if (errorProperty(error, 'timedOut')) throw error;
+    /* A failed PATH probe cannot bypass pinned npm resolution. */
+  }
+
+  return undefined;
+}
+
+function resolveLocalBun(options: BunOptions, resolution: BunResolutionContext, pin: string): string {
+  if (options.executable) return resolveSelectedBunExecutable(options, resolution, pin);
+
+  if (options.node === undefined && isStringValue(process.versions.bun)) {
+    const version = probeBunVersion(process.execPath, 'Bun host version check', resolution, options.budget);
+
+    if (version !== pin) throw new Error(`Bun host is ${version}; .bun-version requires ${pin}.`);
+
+    return process.execPath;
+  }
+
+  const discovered = matchingPathBun(resolution, pin, options.budget);
+
+  if (discovered) return discovered;
+
+  if (options.node === undefined) {
+    throw new Error('No Bun runtime matching .bun-version was found; run this launcher with the pinned Bun runtime.');
+  }
+
+  return resolveSelectedBunExecutable(options, resolution, pin);
+}
+
 export function resolvePinnedBun(options: BunOptions = {}): string {
   const embedded = standaloneRuntime(options.env ?? process.env);
 
@@ -790,66 +867,7 @@ export function resolvePinnedBun(options: BunOptions = {}): string {
   const cleanup = options.cleanup ?? defaultTimeoutCleanup;
   const resolution = { root, env, spawn, cleanup };
 
-  if (!options.executable && options.node === undefined && isStringValue(process.versions.bun)) {
-    const version = probeBunVersion(process.execPath, 'Bun host version check', resolution, options.budget);
-
-    if (version !== pin) throw new Error(`Bun host is ${version}; .bun-version requires ${pin}.`);
-
-    return process.execPath;
-  }
-
-  if (!options.executable) {
-    const { key: pathKey } = environmentVariableKeys(env, 'PATH', process.platform === 'win32');
-    const { key: extensionKey } = environmentVariableKeys(env, 'PATHEXT', true);
-
-    const extensions =
-      process.platform === 'win32'
-        ? String(env[extensionKey] ?? '.COM;.EXE')
-            .split(';')
-            .filter((extension) => /^\.(exe|com)$/i.test(extension))
-        : [''];
-
-    let discovered: string | undefined;
-
-    for (const directory of String(env[pathKey] ?? '')
-      .split(path.delimiter)
-      .filter(Boolean)) {
-      for (const extension of extensions) {
-        const candidate = path.resolve(
-          root,
-          process.platform === 'win32' ? directory.replace(/^"(.*)"$/, '$1') : directory,
-          `bun${extension}`,
-        );
-
-        try {
-          if (statSync(candidate).isFile()) discovered = realpathSync(candidate);
-        } catch {
-          /* Missing PATH entries fall through to the exact npm resolver. */
-        }
-
-        if (discovered) break;
-      }
-
-      if (discovered) break;
-    }
-
-    if (discovered && path.isAbsolute(discovered) && !/[\r\n\0]/.test(discovered)) {
-      try {
-        const version = probeBunVersion(discovered, 'PATH Bun version check', resolution, options.budget);
-
-        if (version === pin) return discovered;
-      } catch (error: unknown) {
-        if (errorProperty(error, 'timedOut')) throw error;
-        /* A failed PATH probe cannot bypass pinned npm resolution. */
-      }
-    }
-  }
-
-  if (options.node === undefined && !options.executable) {
-    throw new Error('No Bun runtime matching .bun-version was found; run this launcher with the pinned Bun runtime.');
-  }
-
-  return resolveSelectedBunExecutable(options, resolution, pin);
+  return resolveLocalBun(options, resolution, pin);
 }
 
 function normalizedEntryPath(base: string, entry: string): string {

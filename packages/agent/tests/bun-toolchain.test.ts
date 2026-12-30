@@ -8,6 +8,7 @@ import {
   commandOutcomeUnknown,
   requireTerminalCommand,
   pinnedEnvironment,
+  resolvePinnedBun,
   runPinnedBun,
 } from '../bin/bun.ts';
 import { coverageReviewEnvironmentSha256, coverageEnvironmentSha256 } from '../tooling/bun-coverage-evidence.ts';
@@ -36,6 +37,29 @@ import { outcomesCases } from './helpers/bun-toolchain-outcomes.ts';
 import { diagnosticsCases, checkDiagnostics } from './helpers/bun-toolchain-diagnostics.ts';
 
 afterEach(cleanupFixtures);
+
+test('an explicit Bun version mismatch stops resolution before npm fallback', () => {
+  const { root } = fixture();
+  const executable = path.join(root, 'explicit-bun');
+  const calls: LauncherCall[] = [];
+
+  assert.throws(
+    () =>
+      resolvePinnedBun({
+        root,
+        executable,
+        node: '/fixture-node',
+        npmCli: '/npm-cli.js',
+        env: { PATH: '' },
+        spawn: recordLaunch(calls, () => success('99.0.0')),
+      }),
+    /Resolved Bun is 99\.0\.0; .bun-version requires/,
+  );
+  assert.deepEqual(
+    calls.map(({ command, argv }) => [command, argv]),
+    [[executable, ['--version']]],
+  );
+});
 
 test.each([
   { label: 'zero', status: 0 },
