@@ -501,7 +501,7 @@ const attachSecurity = async () => {
 
 // Both public calls re-enter the full initialized runtime and verify persisted policy, wire output, and Host CAS.
 
-const serializeIssue = async () => {
+const serializeIssue = async (checkReassignment: (issue: () => Promise<void>, sourceRoot: string) => Promise<void>) => {
   const fixture = makePrewriterHostFixture({ includeSourceAuthorization: true });
   let completed = false;
 
@@ -573,8 +573,12 @@ const serializeIssue = async () => {
     const runOperation = (mode: 'prepare' | 'issue') =>
       run(['--project-root', repositoryRoot, '--task-source-operation', mode, '--task-source-request', requestPath]);
 
-    const prepared: unknown = await runOperation('prepare'),
-      issued: unknown = await runOperation('issue'),
+    const prepared: unknown = await runOperation('prepare');
+    await checkReassignment(async () => {
+      await runOperation('issue');
+    }, sourceRoot);
+
+    const issued: unknown = await runOperation('issue'),
       wire: unknown = JSON.parse(JSON.stringify(issued));
 
     if (!isRecord(prepared) || prepared.status !== 'task_source_prepare')

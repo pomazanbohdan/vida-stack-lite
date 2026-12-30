@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, test } from 'bun:test';
+import * as preflight from '../src/orchestration/source-preflight.ts';
+import { existsSync } from 'node:fs';
+import { expectRejection } from './helpers/expect-rejection.ts';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { openBindingCase, closeBindingCase } from './helpers/binding-case-state.ts';
 import {
   prepareRetry,
@@ -85,7 +88,32 @@ test('low lifecycle risk still attaches security policy when the admitted packet
 
 test(
   'public run awaits configured TaskSource policy and serializes the persisted Host issue result',
-  serializeIssue,
+  () =>
+    serializeIssue(async (issue, sourceRoot) => {
+      const resolveRoute = preflight.configuredSourcePrewriter;
+
+      const changed = spyOn(preflight, 'configuredSourcePrewriter').mockImplementation((...args) => {
+        const route = resolveRoute(...args);
+
+        return (
+          route && {
+            ...route,
+            securityAssignmentIndex: route.plannerAssignmentIndex,
+            plannerAssignmentIndex: route.securityAssignmentIndex,
+          }
+        );
+      });
+
+      try {
+        await expectRejection(
+          issue(),
+          'high-risk task-source mutation requires a current configured prewriter security observation',
+        );
+        expect(existsSync(sourceRoot)).toBe(false);
+      } finally {
+        changed.mockRestore();
+      }
+    }),
   20_000,
 );
 
