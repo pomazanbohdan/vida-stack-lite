@@ -7,7 +7,7 @@ import {
   openCliWorkspaceDatabase,
 } from './workspace-database-cli.ts';
 import { reconcileCliContracts, reconcileExpectedOptions } from './reconcile-cli-contracts.ts';
-import { lstatSync } from 'node:fs';
+import { lstatSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { canonicalJsonDigest, rfc3339TimestampMilliseconds } from '../src/contracts/public-ingress.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
@@ -56,12 +56,13 @@ function isValidPlanningAttribution(values: CliValues): boolean {
 
 function isValidPlanningIdentity(values: CliValues): boolean {
   const projectIds = value(values, '--projects').split(',');
+  const attempt = value(values, '--attempt');
 
   return (
     value(values, '--work-id').length > 0 &&
-    /^[1-9][0-9]*$/.test(value(values, '--attempt')) &&
+    /^[1-9][0-9]*$/.test(attempt) &&
+    Number.isSafeInteger(Number(attempt)) &&
     digestPattern.test(value(values, '--action-id')) &&
-    projectIds.length > 0 &&
     projectIds.every((id) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) &&
     new Set(projectIds).size === projectIds.length
   );
@@ -74,7 +75,7 @@ function validatePlanningArgs(values: CliValues): void {
   );
 }
 
-function parse(args: readonly string[]) {
+function pairedArguments(args: readonly string[]) {
   const values: Record<string, string> = {};
   required(args.length % 2 === 0, 'repair arguments must be paired');
 
@@ -92,6 +93,11 @@ function parse(args: readonly string[]) {
     values[key] = argument;
   }
 
+  return values;
+}
+
+function parse(args: readonly string[]) {
+  const values = pairedArguments(args);
   const mode = value(values, '--mode');
   required(
     value(values, '--kind') === 'delivered-work-continuation' &&
@@ -110,9 +116,13 @@ function parse(args: readonly string[]) {
 
 const maxPlanBytes = 64 * 1024 * 1024;
 
+function singleLinkFile(info: BigIntStats): boolean {
+  return info.isFile() && !info.isSymbolicLink() && info.nlink === 1n;
+}
+
 function safeIdentity(file: string, label: string) {
   const info = lstatSync(file, { bigint: true });
-  required(info.isFile() && !info.isSymbolicLink() && info.nlink === 1n, `${label} must be a single-link regular file`);
+  required(singleLinkFile(info), `${label} must be a single-link regular file`);
 
   return { dev: info.dev, ino: info.ino };
 }
@@ -121,20 +131,16 @@ function readPlan(access: SafeRepositoryAccess, root: string, repairId: string):
   const relative = `.agent/work/${repairId}/repair-plan.v1.json`;
   const file = path.join(root, relative);
   const before = lstatSync(file, { bigint: true });
-  required(
-    before.isFile() && !before.isSymbolicLink() && before.nlink === 1n && before.size <= BigInt(maxPlanBytes),
-    'repair plan path or size is unsafe',
-  );
+  required(singleLinkFile(before) && before.size <= BigInt(maxPlanBytes), 'repair plan path or size is unsafe');
   const bytes = access.readBytes(relative, 'delivered-work continuation repair plan');
   const after = lstatSync(file, { bigint: true });
   required(
-    after.isFile() &&
-      !after.isSymbolicLink() &&
-      after.nlink === 1n &&
+    singleLinkFile(after) &&
       before.dev === after.dev &&
       before.ino === after.ino &&
       before.size === after.size &&
       before.mtimeNs === after.mtimeNs &&
+      BigInt(bytes.length) === before.size &&
       bytes.length <= maxPlanBytes,
     'repair plan identity changed or bounded read exceeded',
   );

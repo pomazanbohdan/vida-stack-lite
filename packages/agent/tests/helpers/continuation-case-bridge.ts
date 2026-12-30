@@ -801,6 +801,12 @@ const publicRepair = async (proofKind: 'delivery' | 'normal') => {
     input.receipt.request.action.request.action_id,
   );
 
+  const unsafeAttempt = [...details];
+  unsafeAttempt[unsafeAttempt.indexOf('--attempt') + 1] = '9007199254740993';
+  await expectRejection(
+    runDeliveredWorkContinuationRepair([...prefix, '--mode', 'plan', ...unsafeAttempt]),
+    /inspect\/plan identity or attribution missing/,
+  );
   const planned: unknown = await runDeliveredWorkContinuationRepair([...prefix, '--mode', 'plan', ...details]);
 
   if (!isPlainRecord(planned)) throw new Error('Fixture repair plan returned no result record');

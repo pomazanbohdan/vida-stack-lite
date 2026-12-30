@@ -272,6 +272,7 @@ test('ordinary failed prewriter renews execution only and archives one wave befo
       renew();
       const renewed = continuationState(f);
       rejectChangedOwner(renewed, review);
+      expect(() => transitionFailedPrewriter(args('status', transition))).toThrow(/recovery has no recorded result/u);
       const plan = transitionFailedPrewriter(args('inspect', transition));
 
       if (plan.status !== 'failed_prewriter_transition_ready') throw new Error('transition inspection failed');
@@ -297,6 +298,17 @@ test('ordinary failed prewriter renews execution only and archives one wave befo
       expect(reset.journal.items).toEqual([{ request: item.request, issue_id: null, observation: null }]);
       expect(reset.journal.completed).toEqual(stopped.state.completed);
       expect(reset.work.lease).toEqual(renewed.work.lease);
+
+      const changed = {
+        ...plan.request,
+        expectedMaintenanceGeneration: plan.request.expectedMaintenanceGeneration + 1,
+      };
+
+      expect(() => transitionFailedPrewriter(args('apply', { ...transition, request: changed }))).toThrow(
+        /recorded recovery intent differs/u,
+      );
+      expect(continuationState(f)).toEqual(reset);
+
       const operations = ['apply', 'status', 'recovery_id', 'nativeSessionHandle'] as const;
       assertProperty(
         fc.property(fc.shuffledSubarray([...operations], { minLength: operations.length }), (order) => {

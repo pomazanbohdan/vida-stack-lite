@@ -13,7 +13,10 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 
 import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
 import { validateFailedPrewriterRecoveryBasis } from '../src/orchestration/failed-prewriter-recovery.ts';
-import { validateFailedPrewriterTransitionRequest } from '../src/orchestration/failed-prewriter-transition.ts';
+import {
+  validateFailedPrewriterTransitionRequest,
+  type FailedPrewriterRecoveryReceipt,
+} from '../src/orchestration/failed-prewriter-transition.ts';
 import { verifyFailedPrewriterCurrent } from './recover-failed-prewriter-owner.ts';
 import { isRecoveryText, isRecoveryWorkIdentity } from './recovery-request-fields.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
@@ -145,6 +148,33 @@ function transitionInput(value: unknown, inspecting: boolean): TransitionInput {
   };
 }
 
+function recordedTransition(
+  recorded: FailedPrewriterRecoveryReceipt,
+  input: TransitionInput,
+  inspecting: boolean,
+): TransitionResult {
+  requireTransition(
+    recorded.request.recovery_id === input.recovery_id &&
+      recorded.request.nativeSessionHandle === input.nativeSessionHandle &&
+      same(recorded.request.identity, input.identity) &&
+      recorded.request.attempt === input.attempt &&
+      (inspecting || same(input.request, recorded.request)),
+    'recorded recovery intent differs',
+  );
+
+  return {
+    status: 'failed_prewriter_transition_recorded',
+    work_version: recorded.work_version,
+    ledger_version: recorded.ledger_version,
+    journal_version: recorded.journal_version,
+    request: recorded.request,
+    failed_reports_preserved: true,
+    rights_granted: false,
+    runtime_accepted: false,
+    effects_reissued: false,
+  };
+}
+
 export function transitionFailedPrewriter(args: readonly string[]): TransitionResult {
   const { mode, root, requestPath } = transitionOptions(args),
     access = requireSafeRepositoryAccess(root);
@@ -178,28 +208,7 @@ export function transitionFailedPrewriter(args: readonly string[]): TransitionRe
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
     const recorded = store.readFailedPrewriterRecoveryReceipt(input.identity, input.attempt);
 
-    if (recorded) {
-      requireTransition(
-        recorded.request.recovery_id === input.recovery_id &&
-          recorded.request.nativeSessionHandle === input.nativeSessionHandle &&
-          same(recorded.request.identity, input.identity) &&
-          recorded.request.attempt === input.attempt &&
-          (inspecting || same(input.request, recorded.request)),
-        'recorded recovery intent differs',
-      );
-
-      return {
-        status: 'failed_prewriter_transition_recorded',
-        work_version: recorded.work_version,
-        ledger_version: recorded.ledger_version,
-        journal_version: recorded.journal_version,
-        request: recorded.request,
-        failed_reports_preserved: true,
-        rights_granted: false,
-        runtime_accepted: false,
-        effects_reissued: false,
-      };
-    }
+    if (recorded) return recordedTransition(recorded, input, inspecting);
 
     requireTransition(mode !== 'status', 'recovery has no recorded result');
     const { host, journal } = store.readWorkSessionSnapshot(input.identity, input.attempt);
