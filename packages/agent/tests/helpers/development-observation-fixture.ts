@@ -273,7 +273,10 @@ function callerContextChild(controllerRoot: string, marker: string) {
   });
 }
 
-function compoundChild(controllerRoot: string, mode: 'compound' | 'missing-nested-receipt' | 'persistence-failure') {
+function compoundChild(
+  controllerRoot: string,
+  mode: 'compound' | 'missing-nested-receipt' | 'persistence-failure' | 'foreign-parent',
+) {
   const scripts = roles.map((role) =>
     script(controllerRoot, `${role}.mjs`, `process.stdout.write(${jsonText(role)});\n`),
   );
@@ -307,6 +310,10 @@ function compoundChild(controllerRoot: string, mode: 'compound' | 'missing-neste
    catch {duplicate=true;}
    if(!independent||!duplicate) process.exit(22);
    process.stdout.write('independent=blocked;duplicate=blocked');`);
+  else if (mode === 'foreign-parent')
+    commands.push(`const file=path.join(process.env.VIDA_CONTROLLER_OBSERVATION_RUN_ROOT,'nested','qualifier-repair-apply.json');
+      const receipt=JSON.parse(fs.readFileSync(file,'utf8'));
+      fs.writeFileSync(file,JSON.stringify({...receipt,parent_id:crypto.randomUUID()})+'\\n');`);
   else
     commands.push(
       missing

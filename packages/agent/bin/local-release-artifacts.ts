@@ -655,19 +655,8 @@ export function registerRepairSourcePath(pass: RepairSourcePass, relative: strin
   state.nodePaths.set(key, marker);
 }
 
-function releaseSourceInputsForRepair(
-  root: string,
-  relative: string,
-  observations: SourceObservation[] | undefined,
-  pass: RepairSourcePass,
-  suppliedStat?: BigIntStats,
-  suppliedAncestors?: readonly SourceDirectoryIdentity[],
-): ReleaseSourceInput[] {
-  const state = repairSourcePasses.get(pass);
-  requireRelease(state, 'invalid repair Source enumeration pass');
-
-  const inputRoot = path.resolve(root),
-    key = releaseRelative(relative);
+function repairSourceRoot(root: string, state: RepairSourceState) {
+  const inputRoot = path.resolve(root);
 
   if (!state.root) {
     const physicalRoot = realpathSync(root);
@@ -681,13 +670,70 @@ function releaseSourceInputsForRepair(
   requireRelease(state.rootInput === inputRoot, 'repair Source enumeration root changed');
   requireRelease(state.rootIdentity !== null, 'repair Source root identity is missing');
 
-  const physicalRoot = state.root,
-    rootIdentity = state.rootIdentity;
+  return { physicalRoot: state.root, rootIdentity: state.rootIdentity };
+}
+
+function repairSourceAncestors(physicalRoot: string, rootIdentity: SourceIdentity, key: string) {
+  const result = [{ path: physicalRoot, identity: rootIdentity }];
+  let current = physicalRoot;
+
+  for (const part of key.split('/').slice(0, -1)) {
+    current = path.join(current, part);
+    const info = lstatSync(current, { bigint: true });
+    requireRelease(!info.isSymbolicLink() && info.isDirectory(), 'linked source');
+    result.push({ path: current, identity: sourceIdentity(info) });
+  }
+
+  return result;
+}
+
+function repairSourceChildren(state: RepairSourceState, physicalRoot: string, key: string, file: string) {
+  const directory = opendirSync(file);
+  const children: { name: string; child: string; info: BigIntStats }[] = [];
+
+  try {
+    while (true) {
+      const entry = directory.readSync();
+
+      if (!entry) break;
+
+      const name = entry.name,
+        child = key + '/' + name;
+
+      const childFile = path.join(physicalRoot, ...child.split('/')),
+        info = lstatSync(childFile, { bigint: true });
+
+      requireRelease(!info.isSymbolicLink(), 'linked source');
+
+      if (info.isDirectory() && (excluded.has(name) || scratch.has(child))) continue;
+      registerRepairSourceNode(state, child, childFile, info);
+      children.push({ name, child, info });
+    }
+  } finally {
+    directory.closeSync();
+  }
+
+  return children;
+}
+
+function releaseSourceInputsForRepair(
+  root: string,
+  relative: string,
+  observations: SourceObservation[] | undefined,
+  pass: RepairSourcePass,
+  suppliedStat?: BigIntStats,
+  suppliedAncestors?: readonly SourceDirectoryIdentity[],
+): ReleaseSourceInput[] {
+  const state = repairSourcePasses.get(pass);
+  requireRelease(state, 'invalid repair Source enumeration pass');
+
+  const key = releaseRelative(relative);
+  const { physicalRoot, rootIdentity } = repairSourceRoot(root, state);
 
   const cached = state.paths.get(key);
 
   if (cached) {
-    if (observations && cached.observations) observations.push(...cached.observations);
+    observations?.push(...cached.observations);
 
     return cached.entries.slice();
   }
@@ -696,21 +742,7 @@ function releaseSourceInputsForRepair(
     stat = suppliedStat ?? lstatSync(file, { bigint: true }),
     identity = sourceIdentity;
 
-  const ancestors =
-    suppliedAncestors ??
-    (() => {
-      const result = [{ path: physicalRoot, identity: rootIdentity }];
-      let current = physicalRoot;
-
-      for (const part of key.split('/').slice(0, -1)) {
-        current = path.join(current, part);
-        const info = lstatSync(current, { bigint: true });
-        requireRelease(!info.isSymbolicLink() && info.isDirectory(), 'linked source');
-        result.push({ path: current, identity: identity(info) });
-      }
-
-      return result;
-    })();
+  const ancestors = suppliedAncestors ?? repairSourceAncestors(physicalRoot, rootIdentity, key);
 
   if (stat.isDirectory() && scratch.has(relative)) {
     state.paths.set(key, { entries: [], observations: [] });
@@ -718,7 +750,7 @@ function releaseSourceInputsForRepair(
     return [];
   }
 
-  registerRepairSourceNode(state, key, file, stat);
+  if (!suppliedStat) registerRepairSourceNode(state, key, file, stat);
 
   if (stat.isFile()) {
     verifySourceDirectories(ancestors);
@@ -746,30 +778,7 @@ function releaseSourceInputsForRepair(
   requireRelease(stat.isDirectory(), 'source is not regular');
   const directoryChain = [...ancestors, { path: file, identity: identity(stat) }];
   verifySourceDirectories(directoryChain);
-  const directory = opendirSync(file);
-  const children: { name: string; child: string; info: BigIntStats }[] = [];
-
-  try {
-    while (true) {
-      const entry = directory.readSync();
-
-      if (!entry) break;
-
-      const name = entry.name,
-        child = key + '/' + name;
-
-      const childFile = path.join(physicalRoot, ...child.split('/')),
-        info = lstatSync(childFile, { bigint: true });
-
-      requireRelease(!info.isSymbolicLink(), 'linked source');
-
-      if (info.isDirectory() && (excluded.has(name) || scratch.has(child))) continue;
-      registerRepairSourceNode(state, child, childFile, info);
-      children.push({ name, child, info });
-    }
-  } finally {
-    directory.closeSync();
-  }
+  const children = repairSourceChildren(state, physicalRoot, key, file);
 
   verifySourceDirectories(directoryChain);
   children.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
@@ -1410,16 +1419,7 @@ export function retargetStateRelative(operation: string): string {
   return '.agent/work/agent-local-release/' + operation + '/retarget/state.json';
 }
 
-export function assertReleaseRetargetSettled(root: string, operation: string): void {
-  const file = releasePath(root, retargetStateRelative(operation), true);
-  const planFile = releasePath(root, '.agent/work/agent-local-release/' + operation + '/retarget/plan.json', true);
-
-  if (!existsSync(file)) {
-    requireRelease(!existsSync(planFile), 'retarget repair missing phase');
-
-    return;
-  }
-
+function completedRetargetState(root: string, operation: string) {
   const state: unknown = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(readReleaseBytes(root, retargetStateRelative(operation))),
   );
@@ -1435,6 +1435,21 @@ export function assertReleaseRetargetSettled(root: string, operation: string): v
       digest === releaseDigest(releaseJSON(body)),
     'retarget repair active or invalid',
   );
+
+  return state;
+}
+
+export function assertReleaseRetargetSettled(root: string, operation: string): void {
+  const file = releasePath(root, retargetStateRelative(operation), true);
+  const planFile = releasePath(root, '.agent/work/agent-local-release/' + operation + '/retarget/plan.json', true);
+
+  if (!existsSync(file)) {
+    requireRelease(!existsSync(planFile), 'retarget repair missing phase');
+
+    return;
+  }
+
+  const state = completedRetargetState(root, operation);
 
   const plan: unknown = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(

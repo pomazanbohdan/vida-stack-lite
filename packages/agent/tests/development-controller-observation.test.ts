@@ -445,6 +445,12 @@ test('correlates only the declared qualification children and denies independent
 });
 
 test('marks a missing declared nested receipt UNKNOWN and retains the active reservation', () => {
+  const foreign = fixtureRoot();
+  preserve.add(foreign);
+  const mismatched = driver.compoundChild(foreign, 'foreign-parent');
+  assert.equal(mismatched.status, 0, driver.capturedText(mismatched.stderr));
+  assert.equal(mismatched.observation_complete, false);
+  assert.equal(existsSync(path.join(foreign, 'observations/active/reservation.json')), true);
   const controllerRoot = fixtureRoot();
   preserve.add(controllerRoot);
   const omittedRole = roles[2];
@@ -462,6 +468,7 @@ test('marks a missing declared nested receipt UNKNOWN and retains the active res
   assert.equal(parentUnknown.run_id, path.basename(driver.latestRun(controllerRoot)));
   assert.equal(parentUnknown.status, 'UNKNOWN');
   assert.equal(parentUnknown.controller_child, 'complete');
+  assert.deepEqual(receipt(foreign, 'parent-unknown.json').nested, parentUnknown.nested);
   assert.match(driver.asString(parentUnknown.observed_at, 'UNKNOWN observation time'), /^\d{4}-\d\d-\d\dT/);
   assert.deepEqual(parentUnknown.nested, [
     { role: 'qualifier-repair-apply', capture_status: 'UNKNOWN' },

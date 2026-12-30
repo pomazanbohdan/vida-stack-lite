@@ -196,9 +196,23 @@ function isNestedRole(value: unknown): value is NestedRole {
   );
 }
 
-/** @param {unknown} value */
-function isNestedReceipt(value: unknown): value is { readonly capture_status: string; readonly role: string } {
-  return isRecord(value) && isStringValue(value.capture_status) && isStringValue(value.role);
+function nestedObservation(runRoot: string, runId: string, role: NestedRole): NestedObservationSummary {
+  const file = path.join(runRoot, 'nested', `${role}.json`);
+
+  if (!existsSync(file)) return { role, capture_status: 'UNKNOWN' };
+
+  const receipt: unknown = JSON.parse(readFileSync(file, 'utf8'));
+
+  if (!isRecord(receipt) || !isStringValue(receipt.capture_status) || !isStringValue(receipt.role))
+    fail('nested observation receipt is malformed');
+
+  const complete =
+    receipt.schema === OBSERVATION_SCHEMA &&
+    receipt.parent_id === runId &&
+    receipt.role === role &&
+    receipt.capture_status === 'complete';
+
+  return { role, capture_status: complete ? 'complete' : 'UNKNOWN' };
 }
 
 function fail(message: string): never {
@@ -487,27 +501,10 @@ export function invokeObservedControllerChild({
   const rootReceipt: ChildObservation = { ...receipt, role: 'controller-child' };
   durableExclusive(path.join(runRoot, 'controller-child.json'), rootReceipt);
 
-  let nestedComplete = true;
-  const nestedSummary: NestedObservationSummary[] = [];
+  const nestedSummary = expectedNested.map((role) => nestedObservation(runRoot, runId, role));
 
-  for (const role of expectedNested) {
-    const file = path.join(runRoot, 'nested', `${role}.json`);
-
-    if (!existsSync(file)) {
-      nestedComplete = false;
-      nestedSummary.push({ role, capture_status: 'UNKNOWN' });
-      continue;
-    }
-
-    const parsedNested: unknown = JSON.parse(readFileSync(file, 'utf8'));
-
-    if (!isNestedReceipt(parsedNested)) fail('nested observation receipt is malformed');
-
-    if (parsedNested.role !== role || parsedNested.capture_status !== 'complete') nestedComplete = false;
-    nestedSummary.push({ role, capture_status: parsedNested.capture_status ?? 'UNKNOWN' });
-  }
-
-  const complete = receipt.capture_status === 'complete' && nestedComplete;
+  const complete =
+    receipt.capture_status === 'complete' && nestedSummary.every((item) => item.capture_status === 'complete');
 
   if (complete) {
     durableExclusive(path.join(runRoot, 'parent-complete.json'), {

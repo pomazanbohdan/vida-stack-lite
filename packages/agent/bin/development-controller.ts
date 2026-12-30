@@ -692,16 +692,7 @@ export async function prepareDevelopmentController({
   return state;
 }
 
-export async function inspectDevelopmentController({ controllerRoot }: { readonly controllerRoot: string }) {
-  try {
-    canonicalDirectory(controllerRoot);
-  } catch (error) {
-    if (!isMissingPathError(error)) throw error;
-    throw new Error('Development controller root is unavailable.', { cause: error });
-  }
-
-  const state = readControllerState(path.join(controllerRoot, 'controller.json'));
-
+function requireControllerMetadata(state: ControllerState, controllerRoot: string) {
   const keys = [
     'schema',
     'controller_root',
@@ -729,6 +720,19 @@ export async function inspectDevelopmentController({ controllerRoot }: { readonl
     state.engine !== path.join(controllerRoot, process.platform === 'win32' ? 'bun.exe' : 'bun')
   )
     throw new Error('Controller operational metadata differs.');
+}
+
+export async function inspectDevelopmentController({ controllerRoot }: { readonly controllerRoot: string }) {
+  try {
+    canonicalDirectory(controllerRoot);
+  } catch (error) {
+    if (!isMissingPathError(error)) throw error;
+    throw new Error('Development controller root is unavailable.', { cause: error });
+  }
+
+  const state = readControllerState(path.join(controllerRoot, 'controller.json'));
+
+  requireControllerMetadata(state, controllerRoot);
   requireReadyQualification(state);
   targetRoot(state.target);
   canonicalDirectory(state.package_root);
@@ -850,6 +854,17 @@ function parseControllerCli(args: string[]) {
   return { action, options, args };
 }
 
+function controlledCommand(commandArgs: string[]) {
+  if (commandArgs.shift() !== '--') throw new Error('Controlled command separator missing.');
+
+  if (commandArgs[0] === 'vida-agent') commandArgs.shift();
+  const command = commandArgs.shift();
+
+  if (!command) throw new Error('Controlled command is missing.');
+
+  return { command, args: commandArgs };
+}
+
 export async function main(args: string[]): Promise<void> {
   const { action, options, args: commandArgs } = parseControllerCli(args);
 
@@ -859,15 +874,8 @@ export async function main(args: string[]): Promise<void> {
   };
 
   if (action === 'exec') {
-    if (commandArgs.shift() !== '--') throw new Error('Controlled command separator missing.');
-    const executionArgs = commandArgs;
-
-    if (executionArgs[0] === 'vida-agent') executionArgs.shift();
-    const command = executionArgs.shift();
-
-    if (!command) throw new Error('Controlled command is missing.');
     process.stdout.write(
-      await executeDevelopmentController({ controllerRoot: input.controllerRoot, command, args: executionArgs }),
+      await executeDevelopmentController({ controllerRoot: input.controllerRoot, ...controlledCommand(commandArgs) }),
     );
 
     return;
