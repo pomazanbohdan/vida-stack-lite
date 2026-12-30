@@ -1,7 +1,6 @@
 import { type AgentRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
-import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import { snapshotAdmittedTaskSources, snapshotDeclaredSources } from './scoped-source-snapshot.js';
+import { observedSourceDigest } from './observed-action-binding.js';
 import { sessionActionsForWave } from './session-handoff.js';
 import { validateWorkSessionBinding, type RetainedCorrectiveObservation } from './final-assurance.js';
 import type { HostStateSnapshot, HostStateStore } from '../host-state.js';
@@ -89,6 +88,27 @@ function configuredValidatorRole(
 }
 
 export function issueObservedValidationReceipt(input: ObservedValidationInput): ValidationReceipt {
+  function validateObservationBinding(
+    { journal, packet, implementationResult }: ObservedValidationInput,
+    observedJournal: Pick<MastraSessionLedgerSnapshot, 'state'>,
+    request: SessionBridgeRequest,
+  ) {
+    requireValidation(
+      journal.state.work_id === packet.work_item_id &&
+        journal.state.attempt === packet.attempt &&
+        observedJournal.state.work_id === journal.state.work_id &&
+        observedJournal.state.attempt === journal.state.attempt &&
+        observedJournal.state.run_id === request.run_id &&
+        observedJournal.state.source_scope?.digest === implementationResult.implementation_fingerprint &&
+        journal.state.source_scope?.digest === implementationResult.implementation_fingerprint,
+      'persisted validation source or work binding differs',
+    );
+    requireValidation(
+      packet.workflow_id === request.workflow_id && packet.source_revision === request.scope_digest,
+      'packet binding differs',
+    );
+  }
+
   const { repositoryRoot, config, packet, implementationResult, journal, authority } = input;
 
   if (journal.state.corrective_execution) {
@@ -100,38 +120,14 @@ export function issueObservedValidationReceipt(input: ObservedValidationInput): 
   const request: SessionBridgeRequest = item.request;
   const issueId = item.issue_id!;
   const observation: SessionBridgeObservation = item.observation!;
-  requireValidation(
-    journal.state.work_id === packet.work_item_id &&
-      journal.state.attempt === packet.attempt &&
-      observedJournal.state.work_id === journal.state.work_id &&
-      observedJournal.state.attempt === journal.state.attempt &&
-      observedJournal.state.run_id === request.run_id &&
-      observedJournal.state.source_scope?.digest === implementationResult.implementation_fingerprint &&
-      journal.state.source_scope?.digest === implementationResult.implementation_fingerprint,
-    'persisted validation source or work binding differs',
-  );
-  requireValidation(
-    packet.workflow_id === request.workflow_id && packet.source_revision === request.scope_digest,
-    'packet binding differs',
-  );
+  validateObservationBinding(input, observedJournal, request);
   validateImplementationResult(packet, implementationResult);
   const scope = journal.state.source_scope;
   requireValidation(scope, 'full recorded Source scope is required');
-  const paths = scope.entries.map(({ path }) => path);
-
-  const source =
-    input.sourceStore && input.host
-      ? snapshotAdmittedTaskSources({
-          store: input.sourceStore,
-          host: input.host,
-          canonicalHostRoot: repositoryRoot,
-          paths,
-          attempt: journal.state.attempt,
-        })
-      : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), paths);
+  const digest = observedSourceDigest(input, scope);
 
   requireValidation(
-    source.digest === implementationResult.implementation_fingerprint,
+    digest === implementationResult.implementation_fingerprint,
     'source changed after implementation evidence',
   );
   const role = configuredValidatorRole(config, packet, request, observedJournal);

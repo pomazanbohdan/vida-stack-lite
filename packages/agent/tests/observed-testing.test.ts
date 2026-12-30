@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { configuredTestContext } from './configured-context.ts';
+import { prepareObservedDeliveryInstruction } from '../src/orchestration/observed-delivery.ts';
 import { runtimeConfigDigest } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
@@ -310,6 +311,14 @@ test('a current observed tester pass remains caller report consistency, not exec
   const result = issueObservedTestReceipt(receiptInput);
 
   expectCallerEvidence(result);
+
+  const wave = journal.state.completed[0]!;
+  const item = wave.items[0]!;
+  const foreign = { ...item, request: { ...request, workflow_id: 'foreign-workflow' } };
+  const state = { ...journal.state, completed: [{ ...wave, items: [foreign] }] };
+  expect(() => issueObservedTestReceipt({ ...receiptInput, journal: { ...journal, state } })).toThrow(
+    /tester action is not a matching persisted observation/,
+  );
 });
 
 test('packet validation rejects extra and substituted keys before digest and stage checks', () => {
@@ -363,4 +372,17 @@ test('the full delivery caller uses Host-bound Source and still rejects drift an
   expect(() => issueObservedTestReceipt({ ...fullCaller, sourceStore: driftedSourceStore })).toThrow(
     /source or work changed/,
   );
+
+  const delivery = {
+    ...fullCaller,
+    validationReceipts: [],
+    testerInstruction: result.instruction,
+    testReceipt: result.receipt,
+  };
+
+  expect(() => prepareObservedDeliveryInstruction({ ...delivery, sourceStore: driftedSourceStore })).toThrow(
+    /source or work changed after validated implementation/,
+  );
+  expect(() => prepareObservedDeliveryInstruction(delivery)).toThrow(/one persisted configured delivery proposal/);
+  expect(sourceCalls).toBe(2);
 });

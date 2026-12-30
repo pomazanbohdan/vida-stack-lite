@@ -1,6 +1,5 @@
 import z from 'zod';
-import { type AgentRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
-import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
+import type { AgentRuntimeConfig } from '../config/runtime-config.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import {
   prepareDeliveryInstruction,
@@ -15,7 +14,7 @@ import {
 } from './mastra-boundary.js';
 import type { SessionBridgeObservation } from './mastra-session-bridge.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
-import { snapshotAdmittedTaskSources, snapshotDeclaredSources } from './scoped-source-snapshot.js';
+import { matchesObservedAction, observedSourceDigest } from './observed-action-binding.js';
 import type { HostStateSnapshot, HostStateStore } from '../host-state.js';
 import { sessionActionsForWave } from './session-handoff.js';
 
@@ -71,7 +70,6 @@ export function prepareObservedDeliveryInstruction(input: {
   sourceStore?: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'>;
 }): DeliveryInstruction {
   const {
-    repositoryRoot,
     config,
     packet,
     implementationResult,
@@ -85,22 +83,11 @@ export function prepareObservedDeliveryInstruction(input: {
   validateImplementationResult(packet, implementationResult);
   const scope = journal.state.source_scope;
   requireDelivery(scope, 'full recorded Source scope is required');
-  const paths = scope.entries.map(({ path }) => path);
-
-  const source =
-    input.sourceStore && input.host
-      ? snapshotAdmittedTaskSources({
-          store: input.sourceStore,
-          host: input.host,
-          canonicalHostRoot: repositoryRoot,
-          paths,
-          attempt: journal.state.attempt,
-        })
-      : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), paths);
+  const digest = observedSourceDigest(input, scope);
 
   requireDelivery(
-    source.digest === implementationResult.implementation_fingerprint &&
-      journal.state.source_scope?.digest === source.digest &&
+    digest === implementationResult.implementation_fingerprint &&
+      scope.digest === digest &&
       journal.state.work_id === packet.work_item_id &&
       journal.state.attempt === packet.attempt,
     'source or work changed after validated implementation',
@@ -130,13 +117,7 @@ export function prepareObservedDeliveryInstruction(input: {
   const action = actions.find((candidate) => candidate.action_id === item.request.action_id);
   requireDelivery(
     action?.stage_kind === 'deliver' &&
-      action.stage_id === item.request.stage_id &&
-      action.role === item.request.role &&
-      action.assignment_index === item.request.assignment_index &&
-      item.request.run_id === journal.state.run_id &&
-      item.request.workflow_id === packet.workflow_id &&
-      item.request.scope_digest === packet.source_revision &&
-      item.request.config_digest === runtimeConfigDigest(config) &&
+      matchesObservedAction(input, action, item.request) &&
       item.observation!.action_id === item.request.action_id &&
       item.observation!.issue_id === item.issue_id &&
       item.observation!.output_digest === canonicalJsonDigest(item.observation!.summary),

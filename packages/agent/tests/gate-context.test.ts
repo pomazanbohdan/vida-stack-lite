@@ -16,6 +16,7 @@ const suites = [
   'tests/smoke.test.ts',
   'tests/source-preflight.test.ts',
   'tests/source-preflight-producer.test.ts',
+  'tests/observed-testing.test.ts',
   // Both handoff shards import the configured fixture before filtering cases.
   'tests/bun/persistent-session-handoff.test.ts',
   'tests/bun/persistent-session-handoff.test.ts',
@@ -27,7 +28,9 @@ test('concurrent config readers get independent consumer bytes until each proces
   const env = { VIDA_TEST_JOBS: '3' };
 
   try {
-    for (const file of repositoryTestContextFiles) {
+    const source = 'packages/agent/TESTING.md';
+
+    for (const file of [...repositoryTestContextFiles, source]) {
       const target = path.join(root.dir, file);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, file);
@@ -44,6 +47,9 @@ test('concurrent config readers get independent consumer bytes until each proces
           await Promise.resolve();
 
           for (const name of repositoryTestContextFiles) expect(readFileSync(path.join(dir, name), 'utf8')).toBe(name);
+
+          if (file === 'tests/observed-testing.test.ts')
+            expect(readFileSync(path.join(dir, source), 'utf8')).toBe(source);
           writeFileSync(path.join(dir, 'reader.lock'), file, { flag: 'wx' });
         }),
       ),

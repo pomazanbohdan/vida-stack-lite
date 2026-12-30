@@ -1,5 +1,4 @@
-import { type AgentRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
-import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
+import type { AgentRuntimeConfig } from '../config/runtime-config.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import {
   buildTesterInstruction,
@@ -10,7 +9,7 @@ import {
   type TesterInstruction,
 } from './mastra-boundary.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
-import { snapshotAdmittedTaskSources, snapshotDeclaredSources } from './scoped-source-snapshot.js';
+import { matchesObservedAction, observedSourceDigest } from './observed-action-binding.js';
 import { sessionActionsForWave } from './session-handoff.js';
 import { validateWorkSessionBinding } from './final-assurance.js';
 import type { HostStateSnapshot, HostStateStore } from '../host-state.js';
@@ -48,8 +47,7 @@ const observedTestEvidenceClassification: ObservedTestEvidenceClassification = O
   test_execution_verified: false,
 });
 
-/** Reissues in-memory authority only from the exact persisted native tester observation. */
-export function issueObservedTestReceipt(input: {
+interface ObservedTestInput {
   repositoryRoot: string;
   config: AgentRuntimeConfig;
   packet: DevelopmentTaskPacket;
@@ -58,52 +56,10 @@ export function issueObservedTestReceipt(input: {
   authority: DeliveryEvidenceAuthority;
   host?: HostStateSnapshot;
   sourceStore?: Pick<HostStateStore, 'snapshotCurrentTaskSourceSources'>;
-}) {
-  const { repositoryRoot, config, packet, implementationResult, journal, authority } = input;
-  requireTest(
-    Object.keys(input).every((key) =>
-      [
-        'repositoryRoot',
-        'config',
-        'packet',
-        'implementationResult',
-        'journal',
-        'authority',
-        'host',
-        'sourceStore',
-      ].includes(key),
-    ),
-    'test evidence classification is runtime-derived and caller fields are closed',
-  );
+}
 
-  if (journal.state.corrective_execution) {
-    requireTest(input.host?.work, 'corrective test receipt requires current Host binding');
-    validateWorkSessionBinding(input.host.work, journal.state, repositoryRoot);
-  }
-
-  validateImplementationResult(packet, implementationResult);
-  const scope = journal.state.source_scope;
-  requireTest(scope, 'full recorded Source scope is required');
-  const paths = scope.entries.map(({ path }) => path);
-
-  const source =
-    input.sourceStore && input.host
-      ? snapshotAdmittedTaskSources({
-          store: input.sourceStore,
-          host: input.host,
-          canonicalHostRoot: repositoryRoot,
-          paths,
-          attempt: journal.state.attempt,
-        })
-      : snapshotDeclaredSources(requireSafeRepositoryAccess(repositoryRoot), paths);
-
-  requireTest(
-    source.digest === implementationResult.implementation_fingerprint &&
-      journal.state.source_scope?.digest === source.digest &&
-      journal.state.work_id === packet.work_item_id &&
-      journal.state.attempt === packet.attempt,
-    'source or work changed after implementation evidence',
-  );
+function persistedTesterObservation(input: ObservedTestInput) {
+  const { config, packet, journal } = input;
   const completed = journal.state.completed.flatMap((entry) => entry.items);
 
   const testItems = completed.filter((item) =>
@@ -128,18 +84,54 @@ export function issueObservedTestReceipt(input: {
   const action = actions.find((candidate) => candidate.action_id === item.request.action_id);
   requireTest(
     action?.stage_kind === 'test' &&
-      action.role === item.request.role &&
-      action.stage_id === item.request.stage_id &&
-      action.assignment_index === item.request.assignment_index &&
-      item.request.config_digest === runtimeConfigDigest(config) &&
-      item.request.scope_digest === packet.source_revision &&
-      item.request.run_id === journal.state.run_id &&
+      matchesObservedAction(input, action, item.request) &&
       item.issue_id !== null &&
       item.observation?.issue_id === item.issue_id &&
       item.observation.action_id === item.request.action_id &&
       item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
     'tester action is not a matching persisted observation',
   );
+
+  return { request: item.request, issue_id: item.issue_id, observation: item.observation };
+}
+
+/** Reissues in-memory authority only from the exact persisted native tester observation. */
+export function issueObservedTestReceipt(input: ObservedTestInput) {
+  const { repositoryRoot, packet, implementationResult, journal, authority } = input;
+  requireTest(
+    Object.keys(input).every((key) =>
+      [
+        'repositoryRoot',
+        'config',
+        'packet',
+        'implementationResult',
+        'journal',
+        'authority',
+        'host',
+        'sourceStore',
+      ].includes(key),
+    ),
+    'test evidence classification is runtime-derived and caller fields are closed',
+  );
+
+  if (journal.state.corrective_execution) {
+    requireTest(input.host?.work, 'corrective test receipt requires current Host binding');
+    validateWorkSessionBinding(input.host.work, journal.state, repositoryRoot);
+  }
+
+  validateImplementationResult(packet, implementationResult);
+  const scope = journal.state.source_scope;
+  requireTest(scope, 'full recorded Source scope is required');
+  const digest = observedSourceDigest(input, scope);
+
+  requireTest(
+    digest === implementationResult.implementation_fingerprint &&
+      scope.digest === digest &&
+      journal.state.work_id === packet.work_item_id &&
+      journal.state.attempt === packet.attempt,
+    'source or work changed after implementation evidence',
+  );
+  const item = persistedTesterObservation(input);
   const verdict = parseObservedTesterVerdict(item.observation);
   const instruction = buildObservedTesterInstruction(packet, implementationResult);
 

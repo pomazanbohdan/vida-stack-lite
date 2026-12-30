@@ -311,6 +311,7 @@ const isolatedConsumers = new Set([
   'tests/smoke.test.ts',
   'tests/source-preflight.test.ts',
   'tests/source-preflight-producer.test.ts',
+  'tests/observed-testing.test.ts',
   'tests/bun/persistent-session-handoff.test.ts',
 ]);
 
@@ -336,10 +337,15 @@ export async function withGateTestContext<T>(
   if (env.AGENT_RUNTIME_TEST_CONTEXT_ROOT !== undefined || env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT !== undefined)
     return run(env);
 
-  // Never hide a project activation or unfinished upgrade behind the four-file fixture.
+  // Never hide a project activation or unfinished upgrade behind the fixture.
   if (!supportsConsumerFixture(root)) return run(env);
 
-  const inputs = await readQualityInputs(root, repositoryTestContextFiles, 'snapshot');
+  const contextFiles =
+    files[0] === 'tests/observed-testing.test.ts'
+      ? [...repositoryTestContextFiles, 'packages/agent/TESTING.md']
+      : repositoryTestContextFiles;
+
+  const inputs = await readQualityInputs(root, contextFiles, 'snapshot');
   const workspace = ownedTempWorkspace('vida-gate-context-');
 
   try {
