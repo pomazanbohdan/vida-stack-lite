@@ -26,6 +26,24 @@ import {
 
 afterEach(retainPendingAutomaticWorkAdmissionCase);
 
+test('admission rejects canonical intake drift before committing Work and Ledger', () =>
+  withAutomaticWorkAdmissionCase(({ createFixture }) => {
+    const f = createFixture();
+    const input = f.prepare('intake-drift', 'user:intake-drift');
+    const intakePath = '.agent/work/intake-drift/request.json';
+    writeFileSync(path.join(f.root, intakePath), canonicalJson({ work_item: input.workItem }));
+    const before = f.store.readWorkspaceSnapshot();
+    const admit = f.store.admitSuccessorWork.bind(f.store);
+    f.store.admitSuccessorWork = (request) => {
+      writeFileSync(path.join(f.root, '.agent/work/intake-drift/local-session-intake.v1.json'), '{}');
+
+      return admit(request);
+    };
+
+    expect(() => admitLocalSessionWork({ ...input, intakePath })).toThrow('canonical intake changed before admission');
+    expect(f.store.readWorkspaceSnapshot()).toEqual(before);
+  }));
+
 test('admission retains complete original entries and exact retry rejects a different base attempt', () => {
   const f = fixture();
 

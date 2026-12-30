@@ -83,7 +83,7 @@ interface ImplementationScopeArtifact {
   attribution: { thread_id: string; pointer: string };
 }
 
-interface AcceptanceArtifact {
+interface AcceptanceArtifact extends AcceptanceContractsArtifact {
   id: string;
   ac_ids: string[];
   source_revision: string;
@@ -175,54 +175,21 @@ function assertScopeBinding(
   );
 }
 
-/** Admit a fresh task with same-work execution fencing, without reserving future files. */
-export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
-  const { repositoryRoot, config, store, selection, context, nativeSessionHandle, workItem } = input;
+function admissionIntake(input: LocalWorkAdmissionInput, access: ReturnType<typeof requireSafeRepositoryAccess>) {
+  if (input.intakePath === undefined) return null;
+  const intakeBytes = access.readBytes(input.intakePath, 'local session intake');
+  requireAdmission(intakeBytes.length <= 32768, 'local session intake exceeds the bounded artifact size');
+  const intakeValue: unknown = JSON.parse(intakeBytes.toString('utf8'));
+  requireAdmission(isPlainRecord(intakeValue), 'local admission intake must be a JSON record');
   requireAdmission(
-    nativeSessionHandle.length > 0 && nativeSessionHandle.length <= 256 && !/\p{Cc}/u.test(nativeSessionHandle),
-    'native session handle is invalid',
+    canonicalJsonDigest(intakeValue.work_item) === canonicalJsonDigest(input.workItem),
+    'local session intake work item differs from admitted task',
   );
-  requireAdmission(store.workspaceId.length === 64, 'local work workspace is invalid');
-  const selected = selectWorkflow(config, selection);
-  assertSelectedWorkItem({ workItem, context, selection });
-  loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, [selection.project]);
-  store.recordAdmissionAttempt(context.work_id, context.attempt, {
-    workItem,
-    nativeSessionHandle,
-    context,
-    scopePath: input.scopePath,
-    acceptancePath: input.acceptancePath,
-  });
-  const access = requireSafeRepositoryAccess(repositoryRoot);
-  const scopeBytes = access.readBytes(input.scopePath, 'accepted implementation scope');
-  const acceptanceBytes = access.readBytes(input.acceptancePath, 'accepted acceptance manifest');
-  let intakeBytes = input.intakePath === undefined ? null : access.readBytes(input.intakePath, 'local session intake');
 
-  if (intakeBytes !== null) {
-    requireAdmission(intakeBytes.length <= 32768, 'local session intake exceeds the bounded artifact size');
-    const intakeValue: unknown = JSON.parse(intakeBytes.toString('utf8'));
-    const intakeWorkItem: unknown = isPlainRecord(intakeValue) ? intakeValue.work_item : undefined;
-    requireAdmission(
-      canonicalJsonDigest(intakeWorkItem) === canonicalJsonDigest(workItem),
-      'local session intake work item differs from admitted task',
-    );
-  }
+  return intakeValue;
+}
 
-  const scopeValue: unknown = JSON.parse(scopeBytes.toString('utf8'));
-  const acceptanceValue: unknown = JSON.parse(acceptanceBytes.toString('utf8'));
-
-  if (!isImplementationScopeArtifact(scopeValue) || !isAcceptanceArtifact(acceptanceValue))
-    throw new Error('accepted work scope or acceptance schema is invalid');
-  const scope = scopeValue;
-  const acceptance = acceptanceValue;
-  assertScopeBinding(scope, acceptance, { context, nativeSessionHandle, config, selection });
-  const source: IssuedScopedSourceSnapshot = snapshotDeclaredSources(access, scope.allowed_paths);
-  requireAdmission(
-    context.scope_digest === source.digest &&
-      scope.source_revision === source.digest &&
-      acceptance.source_revision === source.digest,
-    'accepted scope or AC source revision is stale',
-  );
+function admissionRuntime(config: AgentRuntimeConfig) {
   const packageAccess = runtimePackageAccess();
 
   const runtimeCode = snapshotRuntimePackageSources(
@@ -244,19 +211,17 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
   const schemaDigest = schemaEntry.sha256;
   const codeDigest = runtimeCode.digest;
 
-  const canonicalIntakePath =
-    input.intakePath === undefined ? null : `.agent/work/${context.work_id}/local-session-intake.v1.json`;
+  return { schemaDigest, codeDigest, runtimeCode };
+}
 
-  if (intakeBytes !== null) {
-    const raw: unknown = JSON.parse(intakeBytes.toString('utf8'));
-    requireAdmission(isPlainRecord(raw), 'local admission intake must be a JSON record');
-    intakeBytes = Buffer.from(
-      canonicalJson({ ...raw, runtime_code_paths: runtimeCode.entries.map((entry) => entry.path) }),
-    );
-    requireAdmission(intakeBytes.length <= 32768, 'canonical local session intake exceeds the bounded artifact size');
-  }
-
-  const configDigest = runtimeConfigDigest(config);
+function admissionAuthorization(
+  input: LocalWorkAdmissionInput,
+  scope: ImplementationScopeArtifact,
+  source: IssuedScopedSourceSnapshot,
+  configDigest: string,
+  selected: ReturnType<typeof selectWorkflow>,
+) {
+  const { repositoryRoot, config, context, nativeSessionHandle } = input;
 
   const sourceAuthorization =
     input.sourceAuthorizationPath === undefined
@@ -285,6 +250,61 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
     );
   }
 
+  return sourceAuthorization;
+}
+
+function prepareAdmission(input: LocalWorkAdmissionInput) {
+  const { repositoryRoot, config, store, selection, context, nativeSessionHandle, workItem } = input;
+  requireAdmission(
+    nativeSessionHandle.length > 0 && nativeSessionHandle.length <= 256 && !/\p{Cc}/u.test(nativeSessionHandle),
+    'native session handle is invalid',
+  );
+  requireAdmission(store.workspaceId.length === 64, 'local work workspace is invalid');
+  const selected = selectWorkflow(config, selection);
+  assertSelectedWorkItem({ workItem, context, selection });
+  loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, [selection.project]);
+  store.recordAdmissionAttempt(context.work_id, context.attempt, {
+    workItem,
+    nativeSessionHandle,
+    context,
+    scopePath: input.scopePath,
+    acceptancePath: input.acceptancePath,
+  });
+  const access = requireSafeRepositoryAccess(repositoryRoot);
+  const scopeBytes = access.readBytes(input.scopePath, 'accepted implementation scope');
+  const acceptanceBytes = access.readBytes(input.acceptancePath, 'accepted acceptance manifest');
+  const raw = admissionIntake(input, access);
+  const scopeValue: unknown = JSON.parse(scopeBytes.toString('utf8'));
+  const acceptanceValue: unknown = JSON.parse(acceptanceBytes.toString('utf8'));
+
+  if (!isImplementationScopeArtifact(scopeValue) || !isAcceptanceArtifact(acceptanceValue))
+    throw new Error('accepted work scope or acceptance schema is invalid');
+  const scope = scopeValue;
+  const acceptance = acceptanceValue;
+  assertScopeBinding(scope, acceptance, { context, nativeSessionHandle, config, selection });
+  const source: IssuedScopedSourceSnapshot = snapshotDeclaredSources(access, scope.allowed_paths);
+  requireAdmission(
+    context.scope_digest === source.digest &&
+      scope.source_revision === source.digest &&
+      acceptance.source_revision === source.digest,
+    'accepted scope or AC source revision is stale',
+  );
+  const { schemaDigest, codeDigest, runtimeCode } = admissionRuntime(config);
+
+  const canonicalIntakePath =
+    input.intakePath === undefined ? null : `.agent/work/${context.work_id}/local-session-intake.v1.json`;
+
+  let intakeBytes: Buffer | null = null;
+
+  if (raw !== null) {
+    intakeBytes = Buffer.from(
+      canonicalJson({ ...raw, runtime_code_paths: runtimeCode.entries.map((entry) => entry.path) }),
+    );
+    requireAdmission(intakeBytes.length <= 32768, 'canonical local session intake exceeds the bounded artifact size');
+  }
+
+  const configDigest = runtimeConfigDigest(config);
+  const sourceAuthorization = admissionAuthorization(input, scope, source, configDigest, selected);
   const projectIds = [selection.project];
   const project = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, projectIds);
   const integration = config.integrations.providers.find((entry) => entry.project_id === selection.project);
@@ -313,48 +333,103 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
     ac_ids: scope.ac_ids,
   };
 
-  const verifyRetainedSource = (work: NonNullable<HostStateSnapshot['work']>) => {
-    requireAdmission(work.execution.run_id === runId, 'local work retry differs from the original attempt');
-    const reference = work.artifacts.find((artifact) => artifact.artifact_id === sourceReference.artifact_id);
-    // Historical Work is not backfilled from a current postimage.
-
-    if (reference === undefined) return;
-    requireAdmission(
-      canonicalJsonDigest(reference) === canonicalJsonDigest(sourceReference) &&
-        access.readBytes(reference.path, 'retained original admission source').equals(sourceBytes),
-      'retained admission source snapshot differs',
-    );
+  return {
+    input,
+    access,
+    scopeBytes,
+    acceptanceBytes,
+    scope,
+    acceptance,
+    source,
+    selected,
+    codeDigest,
+    schemaDigest,
+    canonicalIntakePath,
+    intakeBytes,
+    configDigest,
+    sourceAuthorization,
+    projectIds,
+    integration,
+    identity,
+    runId,
+    sourceDirectory,
+    sourcePath,
+    sourceBytes,
+    sourceReference,
   };
+}
 
-  const before = store.readHostStateSnapshot(identity);
+type PreparedAdmission = ReturnType<typeof prepareAdmission>;
 
-  if (before.work) {
-    verifyRetainedSource(before.work);
-    const admittedIntake = before.work.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
-    requireAdmission(
-      intakeBytes === null
-        ? !admittedIntake
-        : admittedIntake?.path === canonicalIntakePath &&
-            admittedIntake.sha256 === digest(intakeBytes) &&
-            digest(access.readBytes(admittedIntake.path, 'canonical admitted intake')) === admittedIntake.sha256,
-      'canonical local work intake retry differs',
-    );
-    requireAdmission(
-      before.work.request_transition?.request_pointer === scope.attribution.pointer &&
-        before.work.request_transition.native_session_handle === nativeSessionHandle &&
-        before.work.binding.work_item_digest === canonicalJsonDigest(workItem) &&
-        before.work.binding.scope_contract_digest === digest(scopeBytes) &&
-        before.work.binding.acceptance_manifest_digest === digest(acceptanceBytes) &&
-        before.work.binding.work_source_revision === source.digest &&
-        before.work.binding.config_digest === configDigest &&
-        before.work.binding.runtime_code_digest === codeDigest &&
-        before.work.binding.workflow_id === selected.workflow_id &&
-        before.work.request_transition.successor_work_id === null,
-      'local work retry differs from the admitted successor',
-    );
+function verifyRetainedSource(prepared: PreparedAdmission, work: NonNullable<HostStateSnapshot['work']>) {
+  const { runId, sourceReference, access, sourceBytes } = prepared;
+  requireAdmission(work.execution.run_id === runId, 'local work retry differs from the original attempt');
+  const reference = work.artifacts.find((artifact) => artifact.artifact_id === sourceReference.artifact_id);
+  // Historical Work is not backfilled from a current postimage.
 
-    return { host: before, source };
-  }
+  if (reference === undefined) return;
+  requireAdmission(
+    canonicalJsonDigest(reference) === canonicalJsonDigest(sourceReference) &&
+      access.readBytes(reference.path, 'retained original admission source').equals(sourceBytes),
+    'retained admission source snapshot differs',
+  );
+}
+
+function verifyRetryIntake(prepared: PreparedAdmission, work: NonNullable<HostStateSnapshot['work']>) {
+  const { access, intakeBytes, canonicalIntakePath } = prepared;
+  const admittedIntake = work.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
+  requireAdmission(
+    intakeBytes === null
+      ? !admittedIntake
+      : admittedIntake?.path === canonicalIntakePath &&
+          admittedIntake.sha256 === digest(intakeBytes) &&
+          digest(access.readBytes(admittedIntake.path, 'canonical admitted intake')) === admittedIntake.sha256,
+    'canonical local work intake retry differs',
+  );
+}
+
+function verifyRetry(prepared: PreparedAdmission, work: NonNullable<HostStateSnapshot['work']>) {
+  const {
+    scope,
+    source,
+    configDigest,
+    codeDigest,
+    selected,
+    scopeBytes,
+    acceptanceBytes,
+    input: { nativeSessionHandle, workItem },
+  } = prepared;
+
+  verifyRetainedSource(prepared, work);
+  verifyRetryIntake(prepared, work);
+  requireAdmission(
+    work.request_transition?.request_pointer === scope.attribution.pointer &&
+      work.request_transition.native_session_handle === nativeSessionHandle &&
+      work.request_transition.successor_work_id === null,
+    'local work retry differs from the admitted successor',
+  );
+  requireAdmission(
+    work.binding.work_item_digest === canonicalJsonDigest(workItem) &&
+      work.binding.scope_contract_digest === digest(scopeBytes) &&
+      work.binding.acceptance_manifest_digest === digest(acceptanceBytes) &&
+      work.binding.work_source_revision === source.digest &&
+      work.binding.config_digest === configDigest &&
+      work.binding.runtime_code_digest === codeDigest &&
+      work.binding.workflow_id === selected.workflow_id,
+    'local work retry differs from the admitted successor',
+  );
+}
+
+function retainAdmission(prepared: PreparedAdmission) {
+  const {
+    access,
+    sourceDirectory,
+    sourcePath,
+    sourceBytes,
+    canonicalIntakePath,
+    intakeBytes,
+    input: { context },
+  } = prepared;
 
   access.ensureDirectory(sourceDirectory, 'canonical admission source directory');
 
@@ -375,7 +450,31 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
       );
     else access.writeExclusive(canonicalIntakePath, intakeBytes.toString('utf8'), 'canonical local session intake');
   }
+}
 
+function initialWorkAndLedger(prepared: PreparedAdmission, before: HostStateSnapshot) {
+  const {
+    input,
+    scopeBytes,
+    acceptanceBytes,
+    scope,
+    acceptance,
+    source,
+    selected,
+    codeDigest,
+    schemaDigest,
+    canonicalIntakePath,
+    intakeBytes,
+    configDigest,
+    sourceAuthorization,
+    projectIds,
+    integration,
+    identity,
+    runId,
+    sourceReference,
+  } = prepared;
+
+  const { store, selection, context, nativeSessionHandle, workItem } = input;
   const ticketId = 'ticket-' + canonicalJsonDigest({ identity, nativeSessionHandle }).slice(0, 40);
   const resources = ['execution:' + context.work_id];
   const allowedResources = [...scope.allowed_paths.map((item) => 'file:' + item), ...resources].sort();
@@ -601,121 +700,204 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
         retirements: [],
       };
 
+  return { nextWork, nextLedger, binding };
+}
+
+function verifyResearchBinding(
+  work: NonNullable<HostStateSnapshot['work']>,
+  item: MastraSessionLedgerState['items'][number],
+  plan: ReturnType<typeof validateObservedResearchRecordPlan>,
+) {
+  requireAdmission(
+    item.observation?.status === 'reported_complete' &&
+      plan.observation_digest === canonicalJsonDigest(item.observation) &&
+      plan.binding.work_id === work.binding.lifecycle_work_id &&
+      plan.binding.run_id === work.execution.run_id &&
+      plan.binding.scope_id === work.binding.scope_id &&
+      plan.binding.scope_digest === work.binding.work_source_revision &&
+      plan.binding.config_digest === work.binding.config_digest &&
+      plan.binding.issue_id === item.issue_id &&
+      plan.binding.action_id === item.observation.action_id,
+    'predecessor research normalization is pending or mismatched',
+  );
+}
+
+function verifyPredecessorResearch(
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+  work: NonNullable<HostStateSnapshot['work']>,
+  item: MastraSessionLedgerState['items'][number],
+) {
+  if (!item.research_normalization) return;
+  const plan = validateObservedResearchRecordPlan(item.research_normalization);
+
+  const artifact = work.artifacts.find(
+    (entry) =>
+      entry.path === plan.record_path &&
+      entry.sha256 === plan.record_sha256 &&
+      entry.stage_id === item.request.stage_id,
+  );
+
+  requireAdmission(artifact, 'predecessor research normalization is pending or mismatched');
+  verifyResearchBinding(work, item, plan);
+  const bytes = access.readBytes(artifact.path, 'predecessor accepted research provenance');
+  requireAdmission(digest(bytes) === artifact.sha256, 'predecessor canonical research artifact changed');
+  // SAFETY: artifact bytes are JSON text by construction (sha256 rechecked above); the validators recheck shape and canonical membership.
+  const candidate = JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
+
+  const record =
+    artifact.schema === 'ResearchResult/v1'
+      ? validateResearchResult(candidate)
+      : artifact.schema === 'ResearchSynthesis/v1'
+        ? validateResearchSynthesis(candidate)
+        : null;
+
+  requireAdmission(record !== null, 'predecessor normalized artifact has an unexpected contract');
+  requireAdmission(
+    record.digest === plan.result_digest &&
+      record.work_item_id === work.binding.lifecycle_work_id &&
+      record.source_revision === work.binding.work_source_revision &&
+      record.scope_id === work.binding.scope_id,
+    'predecessor normalized artifact authority differs',
+  );
+}
+
+function verifyCorrection(prepared: PreparedAdmission, work: NonNullable<HostStateSnapshot['work']>) {
+  const { access, scope, acceptance: newAcceptanceValue } = prepared;
+  const oldAcceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'unfinished predecessor acceptance');
+  requireAdmission(
+    digest(oldAcceptanceBytes) === work.contracts.acceptance.sha256,
+    'predecessor acceptance artifact changed',
+  );
+
+  const oldAcceptanceValue: unknown = JSON.parse(oldAcceptanceBytes.toString('utf8'));
+  requireAdmission(
+    work.binding.ac_ids.every((id) => scope.ac_ids.includes(id)),
+    'debug correction must carry unfinished predecessor acceptance',
+  );
+  requireAdmission(
+    hasAcceptanceContracts(oldAcceptanceValue) &&
+      oldAcceptanceValue.contracts.every((old) =>
+        newAcceptanceValue.contracts.some(
+          (current) => current.id === old.id && current.definition === old.definition && current.sr === old.sr,
+        ),
+      ) &&
+      work.binding.implementation_paths.every((item) => scope.implementation_paths.includes(item)),
+    'debug correction must preserve unfinished predecessor intent and scope',
+  );
+}
+
+function predecessorScope(
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+  work: NonNullable<HostStateSnapshot['work']>,
+  nativeSessionHandle: string,
+) {
+  const priorScopeBytes = access.readBytes(work.contracts.scope.path, 'predecessor bound implementation scope');
+  requireAdmission(digest(priorScopeBytes) === work.contracts.scope.sha256, 'predecessor scope artifact changed');
+  const priorScopeValue: unknown = JSON.parse(priorScopeBytes.toString('utf8'));
+  requireAdmission(
+    isImplementationScopeArtifact(priorScopeValue) &&
+      priorScopeValue.work_id === work.binding.lifecycle_work_id &&
+      priorScopeValue.attribution.thread_id === nativeSessionHandle &&
+      priorScopeValue.attribution.pointer.length > 0 &&
+      !/\p{Cc}/u.test(priorScopeValue.attribution.pointer),
+    'predecessor request attribution invalid',
+  );
+
+  return priorScopeValue;
+}
+
+function verifyPredecessor(
+  prepared: PreparedAdmission,
+  work: NonNullable<HostStateSnapshot['work']>,
+  journal: MastraSessionLedgerState,
+  requestPointer: string,
+) {
+  const {
+    access,
+    configDigest,
+    input: { nativeSessionHandle, config, changeKind },
+  } = prepared;
+
+  requireAdmission(work.binding.config_digest === configDigest, 'predecessor configured rights are stale');
+  const priorScope = predecessorScope(access, work, nativeSessionHandle);
+  requireAdmission(priorScope.attribution.pointer === requestPointer, 'predecessor request attribution invalid');
+
+  type PredecessorItem = MastraSessionLedgerState['items'][number];
+
+  const items: PredecessorItem[] = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)];
+  requireAdmission(
+    items.every((item) => {
+      const assignment = config.workflows[work.binding.workflow_id]?.stages.find(
+        (stage) => stage.id === item.request.stage_id,
+      )?.assignments[item.request.assignment_index];
+
+      const profile = assignment && config.agents.profiles[assignment.profile];
+
+      verifyPredecessorResearch(access, work, item);
+
+      return (
+        assignment?.role === item.request.role &&
+        profile &&
+        (item.host_reservation
+          ? completedSourceJournalObservationMatches(work, item)
+          : eligibleReadonlyRelinquishment(config, item))
+      );
+    }),
+    'predecessor active or reserved source effect prevents absorption',
+  );
+
+  if (changeKind === 'fix') verifyCorrection(prepared, work);
+}
+
+function eligiblePredecessor(prepared: PreparedAdmission, work: NonNullable<HostStateSnapshot['work']>) {
+  const {
+    input: { context },
+    identity,
+  } = prepared;
+
+  return !(
+    work.binding.lifecycle_work_id === context.work_id ||
+    work.binding.repository_id !== identity.repository_id ||
+    canonicalJsonDigest(work.binding.project_ids) !== canonicalJsonDigest(identity.project_ids) ||
+    work.binding.integrations_digest !== identity.integrations_digest ||
+    work.execution.status === 'complete' ||
+    work.lifecycle.phase === 'COMPLETE' ||
+    work.request_transition?.successor_work_id != null
+  );
+}
+
+function ownedPredecessor(
+  prepared: PreparedAdmission,
+  work: NonNullable<HostStateSnapshot['work']>,
+  ledger: HostStateSnapshot['ledger'],
+) {
+  const {
+    identity,
+    input: { nativeSessionHandle },
+  } = prepared;
+
+  const owners =
+    ledger?.tickets.filter(
+      (ticket) =>
+        ticket.work_id === work.binding.lifecycle_work_id &&
+        ticket.repository_id === identity.repository_id &&
+        sameCoordinationStrings(ticket.project_ids, identity.project_ids) &&
+        ticket.integrations_digest === identity.integrations_digest &&
+        ['active', 'queued', 'blocked'].includes(ticket.status),
+    ) ?? [];
+
+  return owners.length > 0 && owners.every((ticket) => ticket.thread_id === nativeSessionHandle);
+}
+
+function discoverPredecessors(prepared: PreparedAdmission, before: HostStateSnapshot) {
+  const {
+    input: { store, nativeSessionHandle },
+    access,
+    identity,
+    scope,
+  } = prepared;
+
   const predecessors: Parameters<HostStateStore['admitSuccessorWork']>[0]['predecessors'][number][] = [];
-
-  const verifyPredecessor = (
-    work: NonNullable<HostStateSnapshot['work']>,
-    journal: MastraSessionLedgerState,
-    requestPointer: string,
-  ) => {
-    requireAdmission(work.binding.config_digest === configDigest, 'predecessor configured rights are stale');
-    const priorScopeBytes = access.readBytes(work.contracts.scope.path, 'predecessor bound implementation scope');
-    requireAdmission(digest(priorScopeBytes) === work.contracts.scope.sha256, 'predecessor scope artifact changed');
-    const priorScopeValue: unknown = JSON.parse(priorScopeBytes.toString('utf8'));
-    requireAdmission(
-      isImplementationScopeArtifact(priorScopeValue) &&
-        priorScopeValue.work_id === work.binding.lifecycle_work_id &&
-        priorScopeValue.attribution.thread_id === nativeSessionHandle &&
-        priorScopeValue.attribution.pointer.length > 0 &&
-        priorScopeValue.attribution.pointer === requestPointer &&
-        !/\p{Cc}/u.test(priorScopeValue.attribution.pointer),
-      'predecessor request attribution invalid',
-    );
-
-    type PredecessorItem = MastraSessionLedgerState['items'][number];
-
-    const items: PredecessorItem[] = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)];
-    requireAdmission(
-      items.every((item) => {
-        const assignment = config.workflows[work.binding.workflow_id]?.stages.find(
-          (stage) => stage.id === item.request.stage_id,
-        )?.assignments[item.request.assignment_index];
-
-        const profile = assignment && config.agents.profiles[assignment.profile];
-
-        if (item.research_normalization) {
-          const plan = validateObservedResearchRecordPlan(item.research_normalization);
-
-          const artifact = work.artifacts.find(
-            (entry) =>
-              entry.path === plan.record_path &&
-              entry.sha256 === plan.record_sha256 &&
-              entry.stage_id === item.request.stage_id,
-          );
-
-          requireAdmission(
-            item.observation?.status === 'reported_complete' &&
-              plan.observation_digest === canonicalJsonDigest(item.observation) &&
-              artifact &&
-              plan.binding.work_id === work.binding.lifecycle_work_id &&
-              plan.binding.run_id === work.execution.run_id &&
-              plan.binding.scope_id === work.binding.scope_id &&
-              plan.binding.scope_digest === work.binding.work_source_revision &&
-              plan.binding.config_digest === work.binding.config_digest &&
-              plan.binding.issue_id === item.issue_id &&
-              plan.binding.action_id === item.observation.action_id,
-            'predecessor research normalization is pending or mismatched',
-          );
-          const bytes = access.readBytes(artifact.path, 'predecessor accepted research provenance');
-          requireAdmission(digest(bytes) === artifact.sha256, 'predecessor canonical research artifact changed');
-          // SAFETY: artifact bytes are JSON text by construction (sha256 rechecked above); the validators recheck shape and canonical membership.
-          const candidate = JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
-
-          const record =
-            artifact.schema === 'ResearchResult/v1'
-              ? validateResearchResult(candidate)
-              : artifact.schema === 'ResearchSynthesis/v1'
-                ? validateResearchSynthesis(candidate)
-                : null;
-
-          requireAdmission(record !== null, 'predecessor normalized artifact has an unexpected contract');
-          requireAdmission(
-            record.digest === plan.result_digest &&
-              record.work_item_id === work.binding.lifecycle_work_id &&
-              record.source_revision === work.binding.work_source_revision &&
-              record.scope_id === work.binding.scope_id,
-            'predecessor normalized artifact authority differs',
-          );
-        }
-
-        return (
-          assignment?.role === item.request.role &&
-          profile &&
-          (item.host_reservation
-            ? completedSourceJournalObservationMatches(work, item)
-            : eligibleReadonlyRelinquishment(config, item))
-        );
-      }),
-      'predecessor active or reserved source effect prevents absorption',
-    );
-
-    if (input.changeKind === 'fix') {
-      const oldAcceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'unfinished predecessor acceptance');
-      requireAdmission(
-        digest(oldAcceptanceBytes) === work.contracts.acceptance.sha256,
-        'predecessor acceptance artifact changed',
-      );
-
-      const oldAcceptanceValue: unknown = JSON.parse(oldAcceptanceBytes.toString('utf8'));
-      const newAcceptanceValue: unknown = JSON.parse(acceptanceBytes.toString('utf8'));
-      requireAdmission(
-        work.binding.ac_ids.every((id) => scope.ac_ids.includes(id)),
-        'debug correction must carry unfinished predecessor acceptance',
-      );
-      requireAdmission(
-        hasAcceptanceContracts(oldAcceptanceValue) &&
-          hasAcceptanceContracts(newAcceptanceValue) &&
-          oldAcceptanceValue.contracts.every((old) =>
-            newAcceptanceValue.contracts.some(
-              (current) => current.id === old.id && current.definition === old.definition && current.sr === old.sr,
-            ),
-          ) &&
-          work.binding.implementation_paths.every((item) => scope.implementation_paths.includes(item)),
-        'debug correction must preserve unfinished predecessor intent and scope',
-      );
-    }
-  };
-
   const workspace = store.readWorkspaceSnapshot();
   requireAdmission(
     canonicalJsonDigest(workspace.ledger_version) === canonicalJsonDigest(before.ledgerVersion),
@@ -725,44 +907,14 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
   for (const prior of workspace.work) {
     const work = prior.work!;
 
-    if (
-      work.binding.lifecycle_work_id === context.work_id ||
-      work.binding.repository_id !== identity.repository_id ||
-      canonicalJsonDigest(work.binding.project_ids) !== canonicalJsonDigest(identity.project_ids) ||
-      work.binding.integrations_digest !== identity.integrations_digest ||
-      work.execution.status === 'complete' ||
-      work.lifecycle.phase === 'COMPLETE' ||
-      work.request_transition?.successor_work_id != null
-    )
-      continue;
-
-    const owners =
-      workspace.ledger?.tickets.filter(
-        (ticket) =>
-          ticket.work_id === work.binding.lifecycle_work_id &&
-          ticket.repository_id === identity.repository_id &&
-          sameCoordinationStrings(ticket.project_ids, identity.project_ids) &&
-          ticket.integrations_digest === identity.integrations_digest &&
-          ['active', 'queued', 'blocked'].includes(ticket.status),
-      ) ?? [];
-
-    if (owners.length === 0 || owners.some((ticket) => ticket.thread_id !== nativeSessionHandle)) continue;
-    const priorScopeBytes = access.readBytes(work.contracts.scope.path, 'predecessor request group');
-    requireAdmission(digest(priorScopeBytes) === work.contracts.scope.sha256, 'predecessor scope artifact changed');
-    const priorScopeValue: unknown = JSON.parse(priorScopeBytes.toString('utf8'));
-
-    if (!isImplementationScopeArtifact(priorScopeValue)) throw new Error('predecessor request group invalid');
-    const priorScope = priorScopeValue;
-    requireAdmission(
-      priorScope.attribution.thread_id === nativeSessionHandle && priorScope.attribution.pointer.length > 0,
-      'predecessor request group invalid',
-    );
+    if (!eligiblePredecessor(prepared, work) || !ownedPredecessor(prepared, work, workspace.ledger)) continue;
+    const priorScope = predecessorScope(access, work, nativeSessionHandle);
 
     if (priorScope.attribution.pointer === scope.attribution.pointer) continue;
     const priorIdentity = { ...identity, work_id: work.binding.lifecycle_work_id };
     const journal = store.readWorkSessionJournal(priorIdentity);
     requireAdmission(journal && prior.workVersion, 'predecessor bound journal unavailable');
-    verifyPredecessor(work, journal.state, priorScope.attribution.pointer);
+    verifyPredecessor(prepared, work, journal.state, priorScope.attribution.pointer);
     predecessors.push({
       identity: priorIdentity,
       expectedWork: prior.workVersion,
@@ -772,6 +924,54 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
     });
   }
 
+  return predecessors;
+}
+
+function verifySuccessor(prepared: PreparedAdmission, initial: ReturnType<typeof initialWorkAndLedger>) {
+  const { input, access, scope, source, sourceAuthorization, canonicalIntakePath, intakeBytes } = prepared;
+  const { repositoryRoot } = input;
+  const { nextWork, binding } = initial;
+  verifyRetainedSource(prepared, nextWork);
+  requireAdmission(
+    digest(access.readBytes(input.scopePath, 'successor current scope')) === binding.scope_contract_digest &&
+      digest(access.readBytes(input.acceptancePath, 'successor current acceptance')) ===
+        binding.acceptance_manifest_digest &&
+      snapshotDeclaredSources(access, scope.allowed_paths).digest === source.digest,
+    'successor contracts or source changed before atomic admission',
+  );
+
+  if (sourceAuthorization !== null)
+    requireAdmission(
+      readLocalSourceWriteAuthorization(repositoryRoot, input.sourceAuthorizationPath!).sha256 ===
+        sourceAuthorization.sha256,
+      'successor source authorization changed before admission',
+    );
+
+  if (intakeBytes !== null && canonicalIntakePath !== null)
+    requireAdmission(
+      access.readBytes(canonicalIntakePath, 'canonical intake before admission').equals(intakeBytes),
+      'canonical intake changed before admission',
+    );
+}
+
+/** Admit a fresh task with same-work execution fencing, without reserving future files. */
+export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
+  const prepared = prepareAdmission(input);
+  const { identity, source, scope } = prepared;
+  const { store, nativeSessionHandle } = input;
+  const before = store.readHostStateSnapshot(identity);
+
+  if (before.work) {
+    verifyRetry(prepared, before.work);
+
+    return { host: before, source };
+  }
+
+  retainAdmission(prepared);
+  const initial = initialWorkAndLedger(prepared, before);
+  const { nextWork, nextLedger } = initial;
+  const predecessors = discoverPredecessors(prepared, before);
+
   const host = store.admitSuccessorWork({
     expectedLedger: before.ledgerVersion,
     expectedMaintenanceGeneration: before.maintenanceGeneration,
@@ -780,27 +980,11 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
     nativeSessionHandle,
     requestPointer: scope.attribution.pointer,
     predecessors,
-    verifySuccessor: () => {
-      verifyRetainedSource(nextWork);
-      requireAdmission(
-        digest(access.readBytes(input.scopePath, 'successor current scope')) === binding.scope_contract_digest &&
-          digest(access.readBytes(input.acceptancePath, 'successor current acceptance')) ===
-            binding.acceptance_manifest_digest &&
-          snapshotDeclaredSources(access, scope.allowed_paths).digest === source.digest,
-        'successor contracts or source changed before atomic admission',
-      );
-
-      if (sourceAuthorization !== null)
-        requireAdmission(
-          readLocalSourceWriteAuthorization(repositoryRoot, input.sourceAuthorizationPath!).sha256 ===
-            sourceAuthorization.sha256,
-          'successor source authorization changed before admission',
-        );
-    },
-    verifyCurrent: verifyPredecessor,
+    verifySuccessor: () => verifySuccessor(prepared, initial),
+    verifyCurrent: (work, journal, pointer) => verifyPredecessor(prepared, work, journal, pointer),
   });
 
-  verifyRetainedSource(host.work!);
+  verifyRetainedSource(prepared, host.work!);
 
   return { host, source };
 }
