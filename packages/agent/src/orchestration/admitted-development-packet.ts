@@ -28,8 +28,6 @@ import {
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import { isRecord as isPacketRecord } from '../contracts/forward-controller-values.js';
 
-const isArrayValue = (value: unknown): boolean => Array.isArray(value);
-
 import {
   projectConfiguredRuntimeCodeAncestor,
   type ConfiguredFrontierRecoveryView,
@@ -71,7 +69,7 @@ import {
 import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import { observedReceiptEvidenceReference } from './observed-receipt-evidence.js';
 import { historicalCorrectiveFreshSuccessorJoin } from './historical-corrective-rebind.js';
-import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 const validScope = sharedValidator<Scope>(scopeSchema, { strict: true, allErrors: true });
@@ -230,6 +228,14 @@ export function isInitialSourceContinuationReceipt(value: unknown): value is Ini
   return isPacketRecord(value) && value.schema === 'InitialSourceContinuationReceipt/v1';
 }
 
+function validLineageContinuations(view: AcceptedSourceContinuation) {
+  return (
+    !('runtimeCodeContinuations' in view) ||
+    view.runtimeCodeContinuations === undefined ||
+    Array.isArray(view.runtimeCodeContinuations)
+  );
+}
+
 export function isInitialSourceContinuationLineageView(
   value: AcceptedSourceContinuation | null | undefined,
 ): value is InitialSourceContinuationLineageView {
@@ -241,7 +247,7 @@ export function isInitialSourceContinuationLineageView(
       'bindingCheckpoint,completedSourceReportRecovery,frontierCodeRebind,receipt',
       'bindingCheckpoint,completedSourceReportRecovery,frontierCodeRebind,receipt,runtimeCodeContinuations',
     ].includes(Object.keys(value).sort().join(',')) &&
-    (value.runtimeCodeContinuations === undefined || Array.isArray(value.runtimeCodeContinuations)) &&
+    validLineageContinuations(value) &&
     isInitialSourceContinuationReceipt(value.receipt) &&
     (value.frontierCodeRebind === null ||
       (isPacketRecord(value.frontierCodeRebind) &&
@@ -333,69 +339,143 @@ function initialFrontierCodeRebindWorkCore(work: WorkState) {
   };
 }
 
+type FrontierRecord = InitialSourceFrontierCodeRebindReceipt['record'];
+
+function matchesFrontierAdmission(
+  { request, prior_work: work, prior_journal: journal }: FrontierRecord,
+  initial: InitialSourceContinuationReceipt,
+) {
+  return (
+    request.nativeSessionHandle === initial.request.nativeSessionHandle &&
+    work.lease?.thread_id === request.nativeSessionHandle &&
+    work.lease.generation === request.leaseGeneration &&
+    request.configDigest === work.binding.config_digest &&
+    request.sourceScopeDigest === initial.request.currentSourceScope.digest &&
+    request.sourceScopeDigest === journal.source_scope?.digest &&
+    journal.workspace_id === work.workspace_id &&
+    journal.work_id === request.identity.work_id &&
+    journal.attempt === request.attempt
+  );
+}
+
+function matchesFrontierAction({ request, prior_journal: journal }: FrontierRecord) {
+  const item = journal.items[0];
+
+  return (
+    journal.items.length === 1 &&
+    item?.request.action_id === request.actionId &&
+    item.request.config_digest === request.configDigest &&
+    item.request.scope_digest === request.sourceScopeDigest &&
+    item.issue_id === null &&
+    item.observation === null &&
+    item.research_activation === undefined &&
+    item.research_normalization === undefined &&
+    item.host_reservation === undefined
+  );
+}
+
+function matchesFrontierReceipt(
+  receipt: InitialSourceFrontierCodeRebindReceipt,
+  initial: InitialSourceContinuationReceipt,
+) {
+  const { record } = receipt;
+  const currentDigest = record.request.newRuntimeCodeDigest;
+
+  return (
+    receipt.original_receipt_id === initial.continuation_id &&
+    receipt.current_runtime_code_digest === currentDigest &&
+    receipt.rights_granted === false &&
+    receipt.accepted_result === false &&
+    receipt.runtime_acceptance === false &&
+    receipt.status === 'rebound'
+  );
+}
+
+function matchesFrontierOrigin(record: FrontierRecord, initial: InitialSourceContinuationReceipt) {
+  return (
+    record.original_receipt_id === initial.continuation_id &&
+    record.attempt === initial.request.attempt &&
+    samePacket(record.identity, initial.request.identity) &&
+    record.request.attempt === initial.request.attempt &&
+    samePacket(record.request.identity, initial.request.identity) &&
+    record.request.initialContinuationId === initial.continuation_id &&
+    record.request.initialContinuationRequestDigest === initial.request_digest &&
+    record.request.oldRuntimeCodeDigest === initial.request.currentRuntimeCodeDigest
+  );
+}
+
+function matchesFrontierVersions(record: FrontierRecord, initial: InitialSourceContinuationReceipt) {
+  return (
+    record.prior_work_version.revision === initial.work_version.revision &&
+    samePacket(record.prior_work_version, initial.work_version) &&
+    record.prior_ledger_version.revision === initial.ledger_version.revision &&
+    samePacket(record.prior_ledger_version, initial.ledger_version) &&
+    record.prior_journal_version.revision > initial.journal_version.revision &&
+    samePacket(record.prior_work, initial.successor_work) &&
+    samePacket(record.prior_ledger, initial.successor_ledger, coordinationLedgerDigest) &&
+    record.prior_journal.run_id === initial.successor_journal.run_id
+  );
+}
+
+function completedInitialRequest(record: FrontierRecord, initial: InitialSourceContinuationReceipt) {
+  return record.prior_journal.completed.some((wave) =>
+    wave.items.some(
+      (item) =>
+        samePacket(item.request, initial.request.currentInitialRequest) &&
+        item.issue_id !== null &&
+        item.observation?.status === 'reported_complete' &&
+        item.observation.issue_id === item.issue_id &&
+        item.observation.action_id === item.request.action_id &&
+        item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
+    ),
+  );
+}
+
+function matchesFrontierSuccessor(record: FrontierRecord, work: WorkState) {
+  const currentDigest = record.request.newRuntimeCodeDigest;
+
+  return (
+    samePacket(record.successor_work.binding, work.binding) &&
+    record.successor_work.binding.runtime_code_digest === currentDigest &&
+    record.successor_work.binding.runtime_source_revision === currentDigest &&
+    record.work_version.revision <= work.revision &&
+    record.rights_granted === false &&
+    record.accepted_result === false &&
+    record.runtime_acceptance === false &&
+    record.status === 'rebound'
+  );
+}
+
+function matchesRuntimeDigest(work: WorkState, digest: string) {
+  return (
+    work.binding.runtime_code_digest === digest &&
+    work.binding.runtime_source_revision === digest &&
+    work.lifecycle.config_binding.runtime_code_digest === digest
+  );
+}
+
 function validateInitialSourceFrontierCodeRebindJoin(
   work: WorkState,
   initial: InitialSourceContinuationReceipt,
-  value: unknown,
-): InitialSourceFrontierCodeRebindReceipt | null {
-  if (value === null || value === undefined) return null;
-  const receipt = validateInitialSourceFrontierCodeRebindReceipt(value);
+  receipt: InitialSourceFrontierCodeRebindReceipt | null,
+): void {
+  if (!receipt) return;
   const record = receipt.record;
-  const currentDigest = record.request.newRuntimeCodeDigest;
   requirePacket(
-    receipt.original_receipt_id === initial.continuation_id &&
-      receipt.current_runtime_code_digest === currentDigest &&
-      receipt.rights_granted === false &&
-      receipt.accepted_result === false &&
-      receipt.runtime_acceptance === false &&
-      receipt.status === 'rebound' &&
-      record.original_receipt_id === initial.continuation_id &&
-      record.attempt === initial.request.attempt &&
-      samePacket(record.identity, initial.request.identity) &&
-      record.request.attempt === initial.request.attempt &&
-      samePacket(record.request.identity, initial.request.identity) &&
-      record.request.initialContinuationId === initial.continuation_id &&
-      record.request.initialContinuationRequestDigest === initial.request_digest &&
-      record.request.oldRuntimeCodeDigest === initial.request.currentRuntimeCodeDigest &&
-      record.request.newRuntimeCodeDigest === currentDigest &&
-      record.prior_work_version.revision === initial.work_version.revision &&
-      samePacket(record.prior_work_version, initial.work_version) &&
-      record.prior_ledger_version.revision === initial.ledger_version.revision &&
-      samePacket(record.prior_ledger_version, initial.ledger_version) &&
-      record.prior_journal_version.revision > initial.journal_version.revision &&
-      samePacket(record.prior_work, initial.successor_work) &&
-      samePacket(record.prior_ledger, initial.successor_ledger, coordinationLedgerDigest) &&
-      record.prior_journal.run_id === initial.successor_journal.run_id &&
-      record.prior_journal.completed.some((wave) =>
-        wave.items.some(
-          (item) =>
-            samePacket(item.request, initial.request.currentInitialRequest) &&
-            item.issue_id !== null &&
-            item.observation?.status === 'reported_complete' &&
-            item.observation.issue_id === item.issue_id &&
-            item.observation.action_id === item.request.action_id &&
-            item.observation.output_digest === canonicalJsonDigest(item.observation.summary),
-        ),
-      ) &&
-      samePacket(record.successor_work.binding, work.binding) &&
-      record.successor_work.binding.runtime_code_digest === currentDigest &&
-      record.successor_work.binding.runtime_source_revision === currentDigest &&
-      record.work_version.revision <= work.revision &&
-      record.rights_granted === false &&
-      record.accepted_result === false &&
-      record.runtime_acceptance === false &&
-      record.status === 'rebound' &&
-      work.binding.runtime_code_digest === currentDigest &&
-      work.binding.runtime_source_revision === currentDigest &&
-      work.lifecycle.config_binding.runtime_code_digest === currentDigest &&
+    matchesFrontierReceipt(receipt, initial) &&
+      matchesFrontierOrigin(record, initial) &&
+      matchesFrontierVersions(record, initial) &&
+      matchesFrontierAdmission(record, initial) &&
+      matchesFrontierAction(record) &&
+      completedInitialRequest(record, initial) &&
+      matchesFrontierSuccessor(record, work) &&
+      matchesRuntimeDigest(work, record.request.newRuntimeCodeDigest) &&
       samePacket(
         initialFrontierCodeRebindWorkCore(record.prior_work),
         initialFrontierCodeRebindWorkCore(record.successor_work),
       ),
     'Host code rebind does not prove the exact initial-receipt descendant or code-only Work projection',
   );
-
-  return receipt;
 }
 
 /** A Host-validated read checkpoint proves only this exact current-to-initial resource join. */
@@ -429,6 +509,316 @@ function initialSourceCurrentBindingMatches(
     }),
   );
 }
+
+type InitialLineage = {
+  work: WorkState;
+  receipt: InitialSourceContinuationReceipt;
+  frontierCodeRebind: InitialSourceFrontierCodeRebindReceipt | null;
+  completedSourceReportRecovery: CompletedSourceReportRecoveryReceipt | null;
+};
+
+function matchesInitialIdentity({ work, receipt }: InitialLineage) {
+  const { request, prior_work: original, successor_work: successor } = receipt;
+  const identity = work.binding;
+
+  return (
+    original.schema === 'WorkState/v1' &&
+    successor.schema === 'WorkState/v1' &&
+    request.identity.repository_id === identity.repository_id &&
+    samePacket(request.identity.project_ids, identity.project_ids) &&
+    request.identity.integrations_digest === identity.integrations_digest &&
+    request.identity.work_id === identity.lifecycle_work_id
+  );
+}
+
+function matchesInitialVersions({ receipt }: InitialLineage) {
+  const { request } = receipt;
+
+  return (
+    request.attempt === receipt.prior_journal.attempt &&
+    request.attempt === receipt.successor_journal.attempt &&
+    samePacket(receipt.prior_work_version, request.expectedWork) &&
+    samePacket(receipt.prior_ledger_version, request.expectedLedger) &&
+    samePacket(receipt.prior_journal_version, request.expectedJournal)
+  );
+}
+
+function unissuedInitialItem(journal: MastraSessionLedgerState) {
+  const item = journal.items[0];
+
+  if (journal.step_id !== 'wave-0' || journal.completed.length !== 0 || journal.items.length !== 1 || !item)
+    return null;
+
+  return item.issue_id === null && item.observation === null && item.host_reservation === undefined ? item : null;
+}
+
+function matchesInitialJournals({ receipt }: InitialLineage) {
+  const { request } = receipt;
+  const prior = unissuedInitialItem(receipt.prior_journal);
+  const successor = unissuedInitialItem(receipt.successor_journal);
+
+  return (
+    prior !== null &&
+    successor !== null &&
+    prior.research_activation === undefined &&
+    prior.research_normalization === undefined &&
+    prior.request.action_id === request.priorEngineSnapshot.requests[0]!.action_id &&
+    samePacket(successor.request, request.currentInitialRequest)
+  );
+}
+
+function matchesInitialExecution({ work, receipt }: InitialLineage) {
+  const { prior_work: original, successor_work: successor } = receipt;
+
+  return (
+    original.workspace_id === work.workspace_id &&
+    successor.workspace_id === work.workspace_id &&
+    original.execution.run_id !== null &&
+    original.execution.run_id === successor.execution.run_id &&
+    original.execution.run_id === work.execution.run_id &&
+    original.execution.input_digest === successor.execution.input_digest &&
+    original.execution.input_digest === work.execution.input_digest
+  );
+}
+
+function matchesInitialLease({ work, receipt }: InitialLineage) {
+  const { request, prior_work: original, successor_work: successor } = receipt;
+
+  return (
+    request.nativeSessionHandle === original.lease?.thread_id &&
+    request.nativeSessionHandle === successor.lease?.thread_id &&
+    request.nativeSessionHandle === work.lease?.thread_id &&
+    samePacket(initialContinuationBindingCore(original.binding), initialContinuationBindingCore(successor.binding))
+  );
+}
+
+function matchesInitialRuntime({ work, receipt, frontierCodeRebind, completedSourceReportRecovery }: InitialLineage) {
+  const { request, prior_work: original, successor_work: successor } = receipt;
+  const recoveryRequest = completedSourceReportRecovery?.record.request;
+
+  const currentRuntimeCodeDigest =
+    recoveryRequest?.currentRuntimeCodeDigest ??
+    frontierCodeRebind?.current_runtime_code_digest ??
+    request.currentRuntimeCodeDigest;
+
+  const initialDigest = request.currentRuntimeCodeDigest;
+
+  if (
+    request.priorRuntimeCodeDigest !== original.binding.runtime_code_digest ||
+    !matchesRuntimeDigest(successor, initialDigest) ||
+    !matchesRuntimeDigest(work, currentRuntimeCodeDigest)
+  )
+    return false;
+
+  if (frontierCodeRebind) return matchesRuntimeDigest(frontierCodeRebind.record.prior_work, initialDigest);
+
+  if (recoveryRequest) return initialDigest === recoveryRequest.oldRuntimeCodeDigest;
+
+  return matchesRuntimeDigest(work, initialDigest);
+}
+
+function matchesInitialSource({ work, receipt }: InitialLineage) {
+  const { request, prior_work: original, successor_work: successor } = receipt;
+
+  return (
+    original.lifecycle.source_revision === original.binding.work_source_revision &&
+    request.currentSourceScope.digest === successor.binding.work_source_revision &&
+    request.currentSourceScope.digest === successor.lifecycle.source_revision &&
+    request.currentSourceScope.digest === work.binding.work_source_revision &&
+    request.currentSourceScope.digest === work.lifecycle.source_revision &&
+    request.currentSourceScope.digest !== original.binding.work_source_revision &&
+    original.lifecycle.config_binding.config_digest === work.lifecycle.config_binding.config_digest &&
+    original.lifecycle.config_binding.schema_digest === work.lifecycle.config_binding.schema_digest
+  );
+}
+
+function matchesInitialRequest({ work, receipt }: InitialLineage) {
+  const { request } = receipt;
+
+  return (
+    request.currentInitialRequest.workflow_id === work.binding.workflow_id &&
+    request.currentInitialRequest.run_id === work.execution.run_id &&
+    request.currentInitialRequest.config_digest === work.binding.config_digest &&
+    request.currentInitialRequest.scope_digest === work.binding.work_source_revision &&
+    request.currentInitialRequest.wave_index === 0
+  );
+}
+
+function matchesInitialContracts({ work, receipt }: InitialLineage) {
+  const { prior_work: original, successor_work: successor } = receipt;
+
+  return (
+    samePacket(original.contracts, successor.contracts) &&
+    samePacket(original.contracts, work.contracts) &&
+    samePacket(original.lifecycle.scope, successor.lifecycle.scope) &&
+    samePacket(original.lifecycle.scope, work.lifecycle.scope) &&
+    samePacket(original.binding.scope_contract_digest, work.binding.scope_contract_digest) &&
+    samePacket(original.binding.acceptance_manifest_digest, work.binding.acceptance_manifest_digest) &&
+    samePacket(original.binding.ac_ids, work.binding.ac_ids) &&
+    samePacket(original.binding.implementation_paths, work.binding.implementation_paths)
+  );
+}
+
+function matchesInitialPermission({ work, receipt }: InitialLineage) {
+  const { request, prior_work: original, successor_work: successor } = receipt;
+  const permission = request.sourceAuthorizationReference;
+  const originalPermission = sourceAuthorizationReferences(original);
+  const successorPermission = sourceAuthorizationReferences(successor);
+  const currentPermission = sourceAuthorizationReferences(work);
+
+  return (
+    originalPermission.length === 1 &&
+    successorPermission.length === 1 &&
+    currentPermission.length === 1 &&
+    samePacket(originalPermission[0], permission) &&
+    samePacket(successorPermission[0], permission) &&
+    samePacket(currentPermission[0], permission) &&
+    permission.scope_id === original.binding.scope_id &&
+    permission.source_revision === original.binding.work_source_revision &&
+    permission.sha256 === request.sourceAuthorizationSha256
+  );
+}
+
+function matchesInitialIntake({ work, receipt }: InitialLineage) {
+  const { prior_work: original, successor_work: successor } = receipt;
+  const originalIntake = intakeReference(original);
+  const successorIntake = intakeReference(successor);
+  const currentIntake = intakeReference(work);
+
+  return (
+    originalIntake !== null &&
+    successorIntake !== null &&
+    currentIntake !== null &&
+    samePacket(originalIntake, successorIntake) &&
+    samePacket(originalIntake, currentIntake)
+  );
+}
+
+function matchesInitialRecovery({ work, receipt, frontierCodeRebind, completedSourceReportRecovery }: InitialLineage) {
+  if (!completedSourceReportRecovery) return true;
+  const { request } = receipt;
+  const recoveryRequest = completedSourceReportRecovery.record.request;
+
+  return (
+    completedSourceReportRecovery.identity.work_id === request.identity.work_id &&
+    completedSourceReportRecovery.attempt === request.attempt &&
+    recoveryRequest.initialContinuationId === receipt.continuation_id &&
+    recoveryRequest.initialContinuationRequestDigest === receipt.request_digest &&
+    recoveryRequest.oldRuntimeCodeDigest ===
+      (frontierCodeRebind?.current_runtime_code_digest ?? request.currentRuntimeCodeDigest) &&
+    recoveryRequest.currentRuntimeCodeDigest === work.binding.runtime_code_digest
+  );
+}
+
+function matchesInitialOwner(
+  lineage: InitialLineage,
+  currentWork: WorkState,
+  bindingCheckpoint?: InitialSourceBindingCheckpoint,
+) {
+  return (
+    matchesInitialIdentity(lineage) &&
+    matchesInitialVersions(lineage) &&
+    matchesInitialJournals(lineage) &&
+    matchesInitialExecution(lineage) &&
+    matchesInitialLease(lineage) &&
+    initialSourceCurrentBindingMatches(currentWork, lineage.work, lineage.receipt, bindingCheckpoint)
+  );
+}
+
+function preservesInitialAuthority(lineage: InitialLineage) {
+  return (
+    matchesInitialRuntime(lineage) &&
+    matchesInitialSource(lineage) &&
+    matchesInitialRequest(lineage) &&
+    matchesInitialContracts(lineage) &&
+    matchesInitialPermission(lineage) &&
+    matchesInitialIntake(lineage) &&
+    matchesInitialRecovery(lineage)
+  );
+}
+
+type InitialRequest = InitialSourceContinuationReceipt['request'];
+
+type JournalItem = MastraSessionLedgerState['items'][number];
+
+function completedSourcePaths(
+  work: WorkState,
+  item: JournalItem,
+  request: InitialRequest,
+  changedPaths: readonly string[],
+  currentScopePaths: ReadonlySet<string>,
+) {
+  const canonicalPaths = [...new Set(changedPaths)].sort();
+  requirePacket(
+    completedSourceJournalObservationMatches(work, item) &&
+      item.observation?.action_id === item.request.action_id &&
+      item.request.run_id === work.execution.run_id &&
+      item.request.scope_digest === request.currentSourceScope.digest &&
+      item.request.config_digest === work.binding.config_digest &&
+      canonicalPaths.length === changedPaths.length &&
+      samePacket(changedPaths, canonicalPaths) &&
+      canonicalPaths.every((path) => currentScopePaths.has(path)),
+    'evolved Journal contains a Source result without its completed Host attempt proof',
+  );
+
+  return canonicalPaths;
+}
+
+function requireReportedChanges(
+  work: WorkState,
+  request: InitialRequest,
+  scope: NonNullable<MastraSessionLedgerState['source_scope']>,
+  currentItems: readonly JournalItem[],
+) {
+  const sourceChanges = compareScopedSourceSnapshots(request.currentSourceScope, scope);
+  const currentScopePaths = new Set(request.currentSourceScope.entries.map((entry) => entry.path));
+  const netChangedPaths = new Set(sourceChanges.map((change) => change.path));
+  const reportedPaths = new Set<string>();
+
+  for (const item of currentItems) {
+    const reservation = item.host_reservation,
+      observation = item.observation;
+
+    if (
+      reservation?.approvalAction !== 'source.write' ||
+      observation?.status !== 'reported_complete' ||
+      !Array.isArray(observation.changed_paths) ||
+      !observation.changed_paths.some((path) => netChangedPaths.has(path))
+    )
+      continue;
+    const changedPaths = observation.changed_paths;
+    const canonicalPaths = completedSourcePaths(work, item, request, changedPaths, currentScopePaths);
+
+    for (const changedPath of canonicalPaths) reportedPaths.add(changedPath);
+  }
+
+  requirePacket(
+    sourceChanges.every((change) => reportedPaths.has(change.path)),
+    'current Journal Source evolution is not covered by completed Host Source reports',
+  );
+}
+
+function requireInitialJournal(work: WorkState, request: InitialRequest, journal: MastraSessionLedgerState) {
+  requirePacket(
+    journal.workspace_id === work.workspace_id &&
+      journal.work_id === work.binding.lifecycle_work_id &&
+      journal.attempt === request.attempt &&
+      journal.run_id === work.execution.run_id &&
+      journal.source_scope !== undefined &&
+      journal.source_scope !== null,
+    'current Journal no longer binds the retained run or Source snapshot',
+  );
+  const currentItems = [...journal.completed.flatMap((wave) => wave.items), ...journal.items];
+  const reprojected = currentItems.filter((item) => item.request.action_id === request.currentInitialRequest.action_id);
+
+  requirePacket(
+    reprojected.length === 1 &&
+      samePacket(reprojected[0]!.request, request.currentInitialRequest) &&
+      (reprojected[0]!.issue_id !== null || reprojected[0]!.observation === null),
+    'current Journal does not retain the exact reprojected initial request',
+  );
+  requireReportedChanges(work, request, journal.source_scope, currentItems);
+}
 /** Validate the receipt lineage while retaining the original contract, intake and permission bytes. */
 
 export function validateInitialSourceContinuationLineage(
@@ -442,162 +832,32 @@ export function validateInitialSourceContinuationLineage(
 ): InitialSourceContinuationReceipt {
   const currentWork = work;
   const receipt = validateInitialSourceContinuationReceipt(value);
-  const { request, prior_work: original, successor_work: successor } = receipt;
 
   const completedSourceReportRecovery =
     completedSourceReportRecoveryValue === undefined || completedSourceReportRecoveryValue === null
       ? null
       : validateCompletedSourceReportRecoveryReceipt(completedSourceReportRecoveryValue);
 
-  const retainedFrontier =
+  const frontierCodeRebind =
     frontierCodeRebindValue === undefined || frontierCodeRebindValue === null
       ? null
       : validateInitialSourceFrontierCodeRebindReceipt(frontierCodeRebindValue);
-
-  const frontierCodeRebind = validateInitialSourceFrontierCodeRebindJoin(
-    completedSourceReportRecovery?.record.prior_work ??
-      projectQualifiedRuntimeCodeAncestor(
-        currentWork,
-        runtimeCodeContinuations,
-        retainedFrontier?.record.work_version.revision ?? receipt.work_version.revision,
-      ),
-    receipt,
-    frontierCodeRebindValue,
-  );
 
   work = projectQualifiedRuntimeCodeAncestor(
     currentWork,
     runtimeCodeContinuations,
     completedSourceReportRecovery?.record.work_version.revision ??
-      retainedFrontier?.record.work_version.revision ??
+      frontierCodeRebind?.record.work_version.revision ??
       receipt.work_version.revision,
   );
-  const recoveryRequest = completedSourceReportRecovery?.record.request;
-
-  const currentRuntimeCodeDigest =
-    recoveryRequest?.currentRuntimeCodeDigest ??
-    frontierCodeRebind?.current_runtime_code_digest ??
-    request.currentRuntimeCodeDigest;
-
-  const permission = request.sourceAuthorizationReference;
-  const originalPermission = sourceAuthorizationReferences(original);
-  const successorPermission = sourceAuthorizationReferences(successor);
-  const currentPermission = sourceAuthorizationReferences(work);
-  const originalIntake = intakeReference(original);
-  const successorIntake = intakeReference(successor);
-  const currentIntake = intakeReference(work);
-
-  const bindingIdentity = (candidate: WorkState) => ({
-    repository_id: candidate.binding.repository_id,
-    project_ids: candidate.binding.project_ids,
-    integrations_digest: candidate.binding.integrations_digest,
-    work_id: candidate.binding.lifecycle_work_id,
-  });
-
-  const identity = bindingIdentity(work);
-
+  validateInitialSourceFrontierCodeRebindJoin(
+    completedSourceReportRecovery?.record.prior_work ?? work,
+    receipt,
+    frontierCodeRebind,
+  );
+  const lineage = { work, receipt, frontierCodeRebind, completedSourceReportRecovery };
   requirePacket(
-    original.schema === 'WorkState/v1' &&
-      successor.schema === 'WorkState/v1' &&
-      request.identity.repository_id === identity.repository_id &&
-      samePacket(request.identity.project_ids, identity.project_ids) &&
-      request.identity.integrations_digest === identity.integrations_digest &&
-      request.identity.work_id === identity.work_id &&
-      request.attempt === receipt.prior_journal.attempt &&
-      request.attempt === receipt.successor_journal.attempt &&
-      samePacket(receipt.prior_work_version, request.expectedWork) &&
-      samePacket(receipt.prior_ledger_version, request.expectedLedger) &&
-      samePacket(receipt.prior_journal_version, request.expectedJournal) &&
-      receipt.prior_journal.step_id === 'wave-0' &&
-      receipt.prior_journal.completed.length === 0 &&
-      receipt.prior_journal.items.length === 1 &&
-      receipt.prior_journal.items[0]!.issue_id === null &&
-      receipt.prior_journal.items[0]!.observation === null &&
-      receipt.prior_journal.items[0]!.host_reservation === undefined &&
-      receipt.prior_journal.items[0]!.research_activation === undefined &&
-      receipt.prior_journal.items[0]!.research_normalization === undefined &&
-      receipt.prior_journal.items[0]!.request.action_id === request.priorEngineSnapshot.requests[0]!.action_id &&
-      receipt.successor_journal.step_id === 'wave-0' &&
-      receipt.successor_journal.completed.length === 0 &&
-      receipt.successor_journal.items.length === 1 &&
-      receipt.successor_journal.items[0]!.issue_id === null &&
-      receipt.successor_journal.items[0]!.observation === null &&
-      receipt.successor_journal.items[0]!.host_reservation === undefined &&
-      samePacket(receipt.successor_journal.items[0]!.request, request.currentInitialRequest) &&
-      original.workspace_id === work.workspace_id &&
-      successor.workspace_id === work.workspace_id &&
-      original.execution.run_id !== null &&
-      original.execution.run_id === successor.execution.run_id &&
-      original.execution.run_id === work.execution.run_id &&
-      original.execution.input_digest === successor.execution.input_digest &&
-      original.execution.input_digest === work.execution.input_digest &&
-      request.nativeSessionHandle === original.lease?.thread_id &&
-      request.nativeSessionHandle === successor.lease?.thread_id &&
-      request.nativeSessionHandle === work.lease?.thread_id &&
-      samePacket(initialContinuationBindingCore(original.binding), initialContinuationBindingCore(successor.binding)) &&
-      initialSourceCurrentBindingMatches(currentWork, work, receipt, bindingCheckpoint) &&
-      request.priorRuntimeCodeDigest === original.binding.runtime_code_digest &&
-      request.currentRuntimeCodeDigest === successor.binding.runtime_code_digest &&
-      request.currentRuntimeCodeDigest === successor.binding.runtime_source_revision &&
-      request.currentRuntimeCodeDigest ===
-        (frontierCodeRebind?.record.prior_work.binding.runtime_code_digest ??
-          recoveryRequest?.oldRuntimeCodeDigest ??
-          work.binding.runtime_code_digest) &&
-      request.currentRuntimeCodeDigest ===
-        (frontierCodeRebind?.record.prior_work.binding.runtime_source_revision ??
-          recoveryRequest?.oldRuntimeCodeDigest ??
-          work.binding.runtime_source_revision) &&
-      request.currentRuntimeCodeDigest ===
-        (frontierCodeRebind?.record.prior_work.lifecycle.config_binding.runtime_code_digest ??
-          recoveryRequest?.oldRuntimeCodeDigest ??
-          work.lifecycle.config_binding.runtime_code_digest) &&
-      request.currentRuntimeCodeDigest === successor.lifecycle.config_binding.runtime_code_digest &&
-      currentRuntimeCodeDigest === work.binding.runtime_code_digest &&
-      currentRuntimeCodeDigest === work.binding.runtime_source_revision &&
-      currentRuntimeCodeDigest === work.lifecycle.config_binding.runtime_code_digest &&
-      original.lifecycle.source_revision === original.binding.work_source_revision &&
-      request.currentSourceScope.digest === successor.binding.work_source_revision &&
-      request.currentSourceScope.digest === successor.lifecycle.source_revision &&
-      request.currentSourceScope.digest === work.binding.work_source_revision &&
-      request.currentSourceScope.digest === work.lifecycle.source_revision &&
-      request.currentSourceScope.digest !== original.binding.work_source_revision &&
-      original.lifecycle.config_binding.config_digest === work.lifecycle.config_binding.config_digest &&
-      original.lifecycle.config_binding.schema_digest === work.lifecycle.config_binding.schema_digest &&
-      request.currentInitialRequest.workflow_id === work.binding.workflow_id &&
-      request.currentInitialRequest.run_id === work.execution.run_id &&
-      request.currentInitialRequest.config_digest === work.binding.config_digest &&
-      request.currentInitialRequest.scope_digest === work.binding.work_source_revision &&
-      request.currentInitialRequest.wave_index === 0 &&
-      samePacket(original.contracts, successor.contracts) &&
-      samePacket(original.contracts, work.contracts) &&
-      samePacket(original.lifecycle.scope, successor.lifecycle.scope) &&
-      samePacket(original.lifecycle.scope, work.lifecycle.scope) &&
-      samePacket(original.binding.scope_contract_digest, work.binding.scope_contract_digest) &&
-      samePacket(original.binding.acceptance_manifest_digest, work.binding.acceptance_manifest_digest) &&
-      samePacket(original.binding.ac_ids, work.binding.ac_ids) &&
-      samePacket(original.binding.implementation_paths, work.binding.implementation_paths) &&
-      originalPermission.length === 1 &&
-      successorPermission.length === 1 &&
-      currentPermission.length === 1 &&
-      samePacket(originalPermission[0], permission) &&
-      samePacket(successorPermission[0], permission) &&
-      samePacket(currentPermission[0], permission) &&
-      permission.scope_id === original.binding.scope_id &&
-      permission.source_revision === original.binding.work_source_revision &&
-      permission.sha256 === request.sourceAuthorizationSha256 &&
-      originalIntake !== null &&
-      successorIntake !== null &&
-      currentIntake !== null &&
-      samePacket(originalIntake, successorIntake) &&
-      samePacket(originalIntake, currentIntake) &&
-      (!completedSourceReportRecovery ||
-        (completedSourceReportRecovery.identity.work_id === request.identity.work_id &&
-          completedSourceReportRecovery.attempt === request.attempt &&
-          recoveryRequest?.initialContinuationId === receipt.continuation_id &&
-          recoveryRequest.initialContinuationRequestDigest === receipt.request_digest &&
-          recoveryRequest.oldRuntimeCodeDigest ===
-            (frontierCodeRebind?.current_runtime_code_digest ?? request.currentRuntimeCodeDigest) &&
-          recoveryRequest.currentRuntimeCodeDigest === work.binding.runtime_code_digest)),
+    matchesInitialOwner(lineage, currentWork, bindingCheckpoint) && preservesInitialAuthority(lineage),
     'initial continuation does not preserve the original Work, contracts, intake, permission or endpoint',
   );
 
@@ -607,69 +867,7 @@ export function validateInitialSourceContinuationLineage(
       isMastraSessionLedgerState(journalValue),
       'current Journal no longer binds the retained run or Source snapshot',
     );
-    const journal = journalValue;
-    const currentItems = [...journal.completed.flatMap((wave) => wave.items), ...journal.items];
-    requirePacket(
-      journal.schema === 'MastraSessionLedger/v1' &&
-        journal.workspace_id === work.workspace_id &&
-        journal.work_id === work.binding.lifecycle_work_id &&
-        journal.attempt === request.attempt &&
-        journal.run_id === work.execution.run_id &&
-        journal.source_scope !== undefined &&
-        journal.source_scope !== null &&
-        isArrayValue(journal.completed) &&
-        isArrayValue(journal.items) &&
-        journal.completed.every((wave) => wave !== null && isObjectValue(wave) && isArrayValue(wave.items)),
-      'current Journal no longer binds the retained run or Source snapshot',
-    );
-
-    const reprojected = currentItems.filter(
-      (item) => item.request.action_id === request.currentInitialRequest.action_id,
-    );
-
-    requirePacket(
-      reprojected.length === 1 &&
-        samePacket(reprojected[0]!.request, request.currentInitialRequest) &&
-        (reprojected[0]!.issue_id !== null || reprojected[0]!.observation === null),
-      'current Journal does not retain the exact reprojected initial request',
-    );
-    const sourceChanges = compareScopedSourceSnapshots(request.currentSourceScope, journal.source_scope);
-    const currentScopePaths = new Set(request.currentSourceScope.entries.map((entry) => entry.path));
-    const netChangedPaths = new Set(sourceChanges.map((change) => change.path));
-    const reportedPaths = new Set<string>();
-
-    for (const item of currentItems) {
-      const reservation = item.host_reservation,
-        observation = item.observation;
-
-      if (
-        reservation?.approvalAction !== 'source.write' ||
-        observation?.status !== 'reported_complete' ||
-        !Array.isArray(observation.changed_paths) ||
-        !observation.changed_paths.some((path) => netChangedPaths.has(path))
-      )
-        continue;
-      const changedPaths = observation.changed_paths;
-      const canonicalPaths = [...new Set(changedPaths)].sort();
-      requirePacket(
-        completedSourceJournalObservationMatches(work, item) &&
-          observation.action_id === item.request.action_id &&
-          item.request.run_id === work.execution.run_id &&
-          item.request.scope_digest === request.currentSourceScope.digest &&
-          item.request.config_digest === work.binding.config_digest &&
-          canonicalPaths.length === changedPaths.length &&
-          samePacket(changedPaths, canonicalPaths) &&
-          canonicalPaths.every((path) => currentScopePaths.has(path)),
-        'evolved Journal contains a Source result without its completed Host attempt proof',
-      );
-
-      for (const changedPath of canonicalPaths) reportedPaths.add(changedPath);
-    }
-
-    requirePacket(
-      sourceChanges.every((change) => reportedPaths.has(change.path)),
-      'current Journal Source evolution is not covered by completed Host Source reports',
-    );
+    requireInitialJournal(work, receipt.request, journalValue);
   }
 
   return receipt;
@@ -713,6 +911,22 @@ export function acceptedSourceAuthorizationRevision(
   return sourceRevision;
 }
 
+function matchesConfiguredRun(
+  work: WorkState,
+  ledger: Pick<MastraSessionLedgerSnapshot, 'state'>,
+  original: ConfiguredFrontierReceipt,
+) {
+  return (
+    original.attempt === ledger.state.attempt &&
+    original.request.identity.work_id === work.binding.lifecycle_work_id &&
+    original.prior_work.workspace_id === work.workspace_id &&
+    ledger.state.workspace_id === work.workspace_id &&
+    ledger.state.work_id === work.binding.lifecycle_work_id &&
+    ledger.state.run_id === work.execution.run_id &&
+    original.prior_work.execution.run_id === work.execution.run_id
+  );
+}
+
 /** Resolve immutable accepted contracts against a trusted current Host/journal and continuation view. */
 export function acceptedContractSourceRevision(
   work: WorkState,
@@ -742,13 +956,7 @@ export function acceptedContractSourceRevision(
 
   work = projectConfiguredRuntimeCodeAncestor(work, view.runtimeCodeContinuations, original);
   requirePacket(
-    original.attempt === ledger.state.attempt &&
-      original.request.identity.work_id === work.binding.lifecycle_work_id &&
-      original.prior_work.workspace_id === work.workspace_id &&
-      ledger.state.workspace_id === work.workspace_id &&
-      ledger.state.work_id === work.binding.lifecycle_work_id &&
-      ledger.state.run_id === work.execution.run_id &&
-      original.prior_work.execution.run_id === work.execution.run_id &&
+    matchesConfiguredRun(work, ledger, original) &&
       canonicalJsonDigest(original.successor_binding) === canonicalJsonDigest(work.binding) &&
       canonicalJsonDigest(original.prior_work.contracts) === canonicalJsonDigest(work.contracts) &&
       canonicalJsonDigest(ledger.state.completed.slice(0, original.prior_journal.completed.length)) ===

@@ -1,4 +1,8 @@
-import { nativeTarget, verifyFrontierCli } from './helpers/initial-source-frontier-cli.ts';
+import {
+  expectFrontierBindingDenials,
+  nativeTarget,
+  verifyFrontierCli,
+} from './helpers/initial-source-frontier-cli.ts';
 import { qualifiedRuntimeCodeEndpointFixture } from './helpers/qualified-runtime-code-fixture.ts';
 import * as fixture from './helpers/initial-source-work-fixture.ts';
 import {
@@ -137,6 +141,7 @@ function checkSession(f: Fixture, after: State, receipt: Receipt, scopeDigest: s
   };
 
   expect(after.journal.source_scope?.digest).toBe(initialReceipt.request.currentSourceScope.digest);
+  expectFrontierBindingDenials(after, initialReceipt, receipt);
   const engineJournal = fixture.currentJournal(f);
   const engineHost = fixture.hostStore(f).readHostStateSnapshot(f.identity);
 

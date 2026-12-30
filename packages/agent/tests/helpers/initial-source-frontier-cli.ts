@@ -1,3 +1,12 @@
+import { validateInitialSourceContinuationLineage } from '../../src/orchestration/admitted-development-packet.ts';
+import {
+  initialSourceFrontierCodeRebindRecord,
+  type InitialSourceFrontierCodeRebindReceipt,
+} from '../../src/orchestration/initial-source-frontier-code-rebind.ts';
+import type {
+  InitialSourceContinuationReceipt,
+  InitialSourceContinuationState,
+} from '../../src/orchestration/initial-source-continuation.ts';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { expect, spyOn } from 'bun:test';
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
@@ -235,4 +244,25 @@ export function nativeTarget(name: string, currentRuntimeCodePaths: readonly str
     systemUpdateOperationId: 'fixture-' + name,
     nativeSelfAttestationDigest: canonicalJsonDigest(name + '-self'),
   };
+}
+
+export function expectFrontierBindingDenials(
+  after: InitialSourceContinuationState,
+  initialReceipt: InitialSourceContinuationReceipt,
+  receipt: InitialSourceFrontierCodeRebindReceipt,
+) {
+  for (const mismatch of [
+    { sourceScopeDigest: canonicalJsonDigest('other-scope') },
+    { configDigest: canonicalJsonDigest('other-config') },
+    { nativeSessionHandle: 'other-owner' },
+    { leaseGeneration: receipt.record.request.leaseGeneration + 1 },
+    { actionId: canonicalJsonDigest('other-action') },
+  ]) {
+    const request = { ...receipt.record.request, ...mismatch };
+    const record = { ...receipt.record, request, request_digest: canonicalJsonDigest(request) };
+    const changed = { ...receipt, record, record_digest: initialSourceFrontierCodeRebindRecord(record).digest };
+    expect(() => validateInitialSourceContinuationLineage(after.work, initialReceipt, after.journal, changed)).toThrow(
+      /Host code rebind does not prove/,
+    );
+  }
 }

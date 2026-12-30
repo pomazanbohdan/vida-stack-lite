@@ -652,7 +652,7 @@
       "count": 1
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 10
+      "count": 8
     }
   },
   "src/orchestration/bun-sqlite-client.ts": {
