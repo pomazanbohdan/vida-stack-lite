@@ -15,6 +15,8 @@ import { parseSessionBridgeObservation } from '../../src/orchestration/mastra-se
 import {
   parseTestRunPayload,
   requireIssuedActions,
+  requireNextActions,
+  type TestRunAction,
   requireRecord,
   requireStateVersion,
 } from './run-entrypoint-test-support.ts';
@@ -147,7 +149,19 @@ const checkTerminalSynthesis = async () => {
     const researchActions = requireIssuedActions(parseTestRunPayload(researchRaw));
     expect(researchActions).toHaveLength(3);
 
+    const planned = requireNextActions(prepared);
+    expect(planned).toHaveLength(researchActions.length);
+
     for (const item of researchActions) {
+      const next: TestRunAction | undefined = planned.find(
+        (entry) => entry.request.action_id === item.request.action_id,
+      );
+
+      assert.ok(next);
+      expect(item.research_output_contract).toMatchObject({ schema: 'VidaResearchObservationOutputContract/v1' });
+      expect(next.research_output_contract).toEqual(item.research_output_contract);
+      expect(next.configured_context).toEqual(item.configured_context);
+      expect(item.synthesis_output_contract).toBeUndefined();
       expect(item.request.stage_id).toBe('research_parallel');
       await report(item, researchFixtureSummary(item.action.action_order, admitted.sourceEntry.sha256), [
         `fixture-source-${item.action.action_order}`,
@@ -161,6 +175,10 @@ const checkTerminalSynthesis = async () => {
     const synthesisAction = synthesisActions[0]!;
     assert.ok(isStringValue(synthesisAction.issue_id));
     expect(synthesisAction.request.stage_id).toBe('synthesize_research');
+    expect(synthesisAction.synthesis_output_contract).toMatchObject({
+      schema: 'VidaSynthesisObservationOutputContract/v1',
+    });
+    expect(synthesisAction.research_output_contract).toBeUndefined();
 
     const issuedActionsValue: unknown = synthesisRaw.issued_actions;
 

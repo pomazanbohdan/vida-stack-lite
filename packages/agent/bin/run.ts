@@ -11046,6 +11046,22 @@ export async function run(args: string[] = process.argv.slice(2)) {
         ]),
       );
 
+      const describeAction = (request: ReportItem['request']) => {
+        const action = actionById.get(request.action_id);
+        const details = { action, configured_context: contextByAction.get(request.action_id) };
+
+        if (action?.stage_kind === 'research')
+          Object.assign(details, { research_output_contract: researchObservationOutputContract });
+
+        if (synthesisStageIds.has(request.stage_id))
+          Object.assign(details, {
+            synthesis_output_contract: synthesisObservationOutputContract,
+            synthesis_source_catalog: synthesisCatalog,
+          });
+
+        return details;
+      };
+
       const result = {
         schema: 'VidaAgentRunResult/v1',
         status,
@@ -11069,48 +11085,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
         state_version: journal.version,
         next_actions:
           journal.resume_status === 'ready' && !reconciliationRequired
-            ? journal.state.items.map((item) => {
-                const nextAction = {
-                  request: item.request,
-                  action: actionById.get(item.request.action_id),
-                  configured_context: contextByAction.get(item.request.action_id),
-                };
-
-                if (actionById.get(item.request.action_id)?.stage_kind === 'research')
-                  Object.assign(nextAction, { research_output_contract: researchObservationOutputContract });
-
-                if (
-                  activeWorkflow.stages
-                    .find((stage) => stage.id === item.request.stage_id)
-                    ?.produces.includes('ResearchSynthesis/v1')
-                )
-                  Object.assign(nextAction, {
-                    synthesis_output_contract: synthesisObservationOutputContract,
-                    synthesis_source_catalog: synthesisCatalog,
-                  });
-
-                return nextAction;
-              })
+            ? journal.state.items.map(({ request }) => ({ request, ...describeAction(request) }))
             : [],
         issued_actions: issuedActions.map((item) => {
-          const issuedAction = {
-            ...item,
-            action: actionById.get(item.request.action_id),
-            configured_context: contextByAction.get(item.request.action_id),
-          };
-
-          if (actionById.get(item.request.action_id)?.stage_kind === 'research')
-            Object.assign(issuedAction, { research_output_contract: researchObservationOutputContract });
-
-          if (
-            activeWorkflow.stages
-              .find((stage) => stage.id === item.request.stage_id)
-              ?.produces.includes('ResearchSynthesis/v1')
-          )
-            Object.assign(issuedAction, {
-              synthesis_output_contract: synthesisObservationOutputContract,
-              synthesis_source_catalog: synthesisCatalog,
-            });
+          const issuedAction = { ...item, ...describeAction(item.request) };
 
           if (issuedEvidence) {
             const issuedEvidenceProperties = { development_packet: issuedEvidence.packet };
