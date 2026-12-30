@@ -514,8 +514,7 @@ function remainingLedgerRecords(ledger: CoordinationLedger | CoordinationLedgerS
   );
 }
 
-/** Admission only. Historical receipts remain readable even at the record limit. */
-export function requireReleaseRecordCapacity(ledger: CoordinationLedger): void {
+function releaseRecordHeadroom(ledger: CoordinationLedger): number {
   let remaining = remainingLedgerRecords(ledger);
 
   for (const ticket of ledger.tickets) {
@@ -525,7 +524,27 @@ export function requireReleaseRecordCapacity(ledger: CoordinationLedger): void {
     remaining -= ticket.status === 'queued' ? 2 : 1;
   }
 
-  if (remaining < 0) throw new Error('coordination ledger lacks release record capacity');
+  return remaining;
+}
+
+/** Check live writes only. Allow an existing deficit to drain without admitting another owner. */
+export function requireReleaseRecordCapacity(
+  ledger: CoordinationLedger,
+  prior: CoordinationLedger | null = null,
+): void {
+  const available = releaseRecordHeadroom(ledger);
+
+  if (available >= 0) return;
+
+  if (
+    prior &&
+    ledger.tickets.length <= prior.tickets.length &&
+    ledger.claims.length <= prior.claims.length &&
+    available >= releaseRecordHeadroom(prior)
+  )
+    return;
+
+  throw new Error('coordination ledger lacks release record capacity');
 }
 
 function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, currentTimeMs: number | null): void {

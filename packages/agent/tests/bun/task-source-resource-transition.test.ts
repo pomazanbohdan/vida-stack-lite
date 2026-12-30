@@ -342,25 +342,26 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
 
   const promoted = reserve(waiting, target);
 
-  const used = waiting.tickets.length + waiting.claims.length + waiting.operations.length;
-  const atLimit = withReleasedTicketHistory(waiting, 4096 - used - 3);
-  const tooFull = withReleasedTicketHistory(waiting, 4096 - used - 2);
+  const history = 4096 - waiting.tickets.length - waiting.claims.length - waiting.operations.length - 3;
+  const atLimit = withReleasedTicketHistory(waiting, history);
+  const tooFull = withReleasedTicketHistory(waiting, history + 1);
+  const denial = 'coordination ledger lacks release record capacity';
 
-  for (const candidate of [
-    atLimit,
-    reserve(atLimit, target),
-    withReleasedTicketHistory(input.nextLedger, 4096 - used - 3),
-  ]) {
+  for (const candidate of [atLimit, reserve(atLimit, target), withReleasedTicketHistory(input.nextLedger, history)]) {
     expect(() => requireReleaseRecordCapacity(candidate)).not.toThrow();
   }
 
-  for (const candidate of [
-    tooFull,
-    reserve(tooFull, target),
-    withReleasedTicketHistory(input.nextLedger, 4096 - used - 2),
-  ]) {
-    expect(() => requireReleaseRecordCapacity(candidate)).toThrow('coordination ledger lacks release record capacity');
-  }
+  const check = (next: typeof ledger) => requireReleaseRecordCapacity(next, tooFull);
+  const release = { kind: 'release', ticket_id: queued.ticket_id };
+  const operations = [...tooFull.operations, release];
+  const cancelled = { ...queued, status: 'released' as const, blocked_resources: [] };
+  const tickets = tooFull.tickets.map((ticket) => (ticket === queued ? cancelled : ticket));
+  expect(() => requireReleaseRecordCapacity(tooFull)).toThrow(denial);
+  expect(() => requireReleaseRecordCapacity(withReleasedTicketHistory(input.nextLedger, history + 1))).toThrow(denial);
+  expect(() => check(reserve(tooFull, target))).toThrow(denial);
+  expect(() => check({ ...tooFull, operations })).toThrow(denial);
+  expect(() => check({ ...tooFull, revision: tooFull.revision + 1 })).not.toThrow();
+  expect(() => check({ ...tooFull, tickets, operations })).not.toThrow();
 
   expect(promoted.next_sequence).toBe(waiting.next_sequence);
   expect(promoted.tickets.filter((ticket) => ticket.ticket_id === target.ticket_id)).toEqual([target]);

@@ -4856,6 +4856,16 @@ function stateRecord(kind: string, value: unknown) {
   return { payload, digest: sha256Hex(payload) };
 }
 
+function ledgerWrite<V extends StateVersion | null>(
+  prior: CoordinationLedger | null,
+  next: CoordinationLedger,
+  expected: V,
+) {
+  requireReleaseRecordCapacity(next, prior);
+
+  return ['ledger', 'shared', next, expected] as const;
+}
+
 function stateValues(kind: string, value: unknown): readonly [string, string] {
   const record = stateRecord(kind, value);
 
@@ -17753,8 +17763,6 @@ export class HostStateStore {
         taskSourceReservationLedger(current.ledger!, prior, sourceTicket, claimId, request.source_root!, now),
       );
 
-      requireReleaseRecordCapacity(nextLedger);
-
       this.#commitHostState(
         {
           expectedWork: current.workVersion,
@@ -19628,6 +19636,8 @@ export class HostStateStore {
       updates: readonly WorkUpdate[],
       ledger: CoordinationLedger,
     ): void => {
+      requireReleaseRecordCapacity(ledger, before.ledger);
+
       for (const entry of [...updates, { before, next: nextSuccessor }]) {
         const id = identityKey(workIdentity(entry.next));
         const priorVersion = entry.before.workVersion;
@@ -20485,7 +20495,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         ['work', identityKey(input.identity), successorWork, input.expectedWork],
-        ['ledger', 'shared', nextLedger, input.expectedLedger],
+        ledgerWrite(ledger, nextLedger, input.expectedLedger),
       ] as const) {
         casUpdate(
           this.#database,
@@ -20908,7 +20918,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         ['work', identityKey(input.identity), nextWork, priorWorkVersion],
-        ['ledger', 'shared', nextLedger, priorLedgerVersion],
+        ledgerWrite(ledger, nextLedger, priorLedgerVersion),
       ] as const) {
         casUpdate(
           this.#database,
@@ -22710,14 +22720,14 @@ export class HostStateStore {
 
       for (const [kind, id, target, expected] of [
         ['work', identityKey(input.identity), next, host.workVersion],
-        ['ledger', 'shared', nextLedger, host.ledgerVersion],
+        ledgerWrite(ledger, nextLedger, host.ledgerVersion),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
           [
             target.revision,
-            ...payloadAndDigest(target),
+            ...stateValues(kind, target),
             this.#workspaceId,
             kind,
             id,
@@ -22982,14 +22992,14 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         ['work', identityKey(identity), nextWork, host.workVersion],
-        ['ledger', 'shared', nextLedger, host.ledgerVersion],
+        ledgerWrite(ledger, nextLedger, host.ledgerVersion),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
           [
             value.revision,
-            ...payloadAndDigest(value),
+            ...stateValues(kind, value),
             this.#workspaceId,
             kind,
             id,
@@ -23216,12 +23226,20 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         ['work', identityKey(request.identity), nextWork, host.workVersion!],
-        ['ledger', 'shared', nextLedger, host.ledgerVersion!],
+        ledgerWrite(ledger, nextLedger, host.ledgerVersion!),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [value.revision, ...payloadAndDigest(value), this.#workspaceId, kind, id, expected.revision, expected.digest],
+          [
+            value.revision,
+            ...stateValues(kind, value),
+            this.#workspaceId,
+            kind,
+            id,
+            expected.revision,
+            expected.digest,
+          ],
           'historical corrective successor Host CAS conflict',
         );
       }
@@ -25034,7 +25052,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         ['work', identityKey(input.identity), nextWork, before.workVersion!],
-        ['ledger', 'shared', nextLedger, before.ledgerVersion!],
+        ledgerWrite(ledger, nextLedger, before.ledgerVersion!),
       ] as const) {
         casUpdate(
           this.#database,
@@ -25172,7 +25190,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         ['work', identityKey(request.identity), nextWork, request.expectedWork],
-        ['ledger', 'shared', nextLedger, request.expectedLedger],
+        ledgerWrite(ledger, nextLedger, request.expectedLedger),
       ] as const) {
         casUpdate(
           this.#database,
@@ -25367,7 +25385,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         ['work', identityKey(input.identity), nextWork, input.expectedWork],
-        ['ledger', 'shared', nextLedger, input.expectedLedger],
+        ledgerWrite(ledger, nextLedger, input.expectedLedger),
       ] as const) {
         casUpdate(
           this.#database,
@@ -25700,7 +25718,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         ['work', identityKey(input.identity), nextWork, before.workVersion!],
-        ['ledger', 'shared', nextLedger, before.ledgerVersion!],
+        ledgerWrite(ledger, nextLedger, before.ledgerVersion!),
       ] as const) {
         casUpdate(
           this.#database,
@@ -27786,7 +27804,7 @@ export class HostStateStore {
   #writeHostPair(before: HostStateSnapshot, work: WorkState, ledger: CoordinationLedger, message: string) {
     for (const [kind, id, value, expected] of [
       ['work', identityKey(workIdentity(work)), work, before.workVersion],
-      ['ledger', 'shared', ledger, before.ledgerVersion],
+      ledgerWrite(before.ledger, ledger, before.ledgerVersion),
     ] as const) {
       const values = [value.revision, ...stateValues(kind, value), this.#workspaceId, kind, id] as const;
 
