@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { inspectDevelopmentController } from '../bin/development-controller.ts';
+import { runSpecialModeOptions } from '../bin/run-cli-options.ts';
 import { main } from '../bin/run.ts';
 import { rejectionReason } from './helpers/expect-rejection.ts';
 
@@ -224,6 +225,10 @@ describe('vida-agent run CLI main', () => {
   test('uses the real default run parser for an unsupported option', async () => {
     const result = await invokeMain(['--invalid-ci-option']);
     expectBlocked(result, 'GAP-VIDA-RUN-CLI-001', invalidArguments);
+
+    for (const { selector } of runSpecialModeOptions) {
+      expectBlocked(await invokeMain([selector, 'false']), 'GAP-VIDA-RUN-CLI-001', invalidArguments);
+    }
   });
 
   test('recognized CLI codes take precedence over misleading lifecycle wording', async () => {
@@ -250,6 +255,11 @@ describe('vida-agent run CLI main', () => {
 
   test('retains exact runtime lease, CAS and source diagnostics', async () => {
     const controls = [
+      {
+        message: 'Replacement lease belongs to another native owner.',
+        expected:
+          'Phase: ownership validation. Reason: current ownership boundary rejected the operation. Next action: Inspect the exact work and conflicting resource ownership; do not repeat a source action.',
+      },
       {
         message: 'Expired lease recovery admitted work or selection differs.',
         code: 'GAP-VIDA-RUN-CONTEXT-001',

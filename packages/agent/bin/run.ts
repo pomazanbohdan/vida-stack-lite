@@ -7153,7 +7153,13 @@ function selectSpecialRun(args: string[]) {
   return {
     unpinned: mode.selector === '--continue-initial-source' || mode.selector === '--recover-unprepared-work',
     execute() {
-      command.guard(args, mode.selector, mode.conflicts ?? []);
+      try {
+        command.guard(args, mode.selector, mode.conflicts ?? []);
+      } catch (error) {
+        if (!(error instanceof Error) || error.constructor !== Error) throw error;
+
+        fail('GAP-VIDA-RUN-CLI-001', error.message);
+      }
 
       return command.execute(args.slice(2));
     },
