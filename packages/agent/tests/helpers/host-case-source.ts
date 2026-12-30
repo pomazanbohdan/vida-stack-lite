@@ -97,7 +97,10 @@ const staleReport = async () => {
   });
 };
 
-const corruptHistory = async (corruption: 'jump' | 'ambiguous-parent' | 'duplicate-parent') => {
+const corruptHistory = async (
+  corruption: 'jump' | 'ambiguous-parent' | 'duplicate-parent',
+  proofField: 'work_binding_digest' | 'request_digest' | 'attempt_id',
+) => {
   const deadline = performance.now() + failedFinalHostCaseTimeoutMs;
   await createFailedFinalCorrectionFixture('failed', {
     noEffectRetry: corruption === 'jump' ? 'next-writer' : 'two-slots',
@@ -115,6 +118,19 @@ const corruptHistory = async (corruption: 'jump' | 'ambiguous-parent' | 'duplica
       expect(second.lease).toEqual(requiredValue(first.reconciliation?.retry_lease, 'first exact retry lease'));
       expect(retryLease.generation).toBe(first.lease.generation + 2);
       expect(requiredLease(original.work)).toEqual(retryLease);
+
+      const invalid = clone(original.work);
+
+      const retained = requiredValue(
+        invalid.execution.assignment_attempts.find((attempt) => attempt.attempt_id === second.attempt_id),
+        'retained second attempt',
+      );
+
+      const proof = requiredValue(retained.reconciliation, 'retained second proof');
+      proof[proofField] = canonicalJsonDigest({ proofField });
+      withCorruptedFixtureWorkRow(database, host, owner, original.work, invalid, () => {
+        expect(() => host.readHostStateSnapshot(owner)).toThrow('reconciliation authority binding invalid');
+      });
 
       const writer = requiredValue(
         original.work.execution.assignment_attempts.find(

@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 import { failedFinalHostCaseTimeoutMs, nativeHostWorkflowCaseTimeoutMs } from '../helpers/host-state-test-shared.ts';
 import { instructionBytes, transactionClose, trustedSource, absentWork } from '../helpers/host-case-base.ts';
-import { staleReport, corruptHistory, reportRetry } from '../helpers/host-case-source.ts';
+import { staleReport, corruptHistory as checkCorruptHistory, reportRetry } from '../helpers/host-case-source.ts';
 import { correctiveAuthorization } from '../helpers/host-case-corrective.ts';
 import { finalAssurance } from '../helpers/host-case-assurance.ts';
 import { focusedRuntime } from '../helpers/host-case-runtime.ts';
@@ -42,6 +42,16 @@ test(
   'completed Source report rejects a stale retry root even when its current fence equals the admission epoch',
   staleReport,
 );
+
+function corruptHistory(corruption: Parameters<typeof checkCorruptHistory>[0]) {
+  const proofFields = {
+    jump: 'work_binding_digest',
+    'ambiguous-parent': 'request_digest',
+    'duplicate-parent': 'attempt_id',
+  } as const;
+
+  return checkCorruptHistory(corruption, proofFields[corruption]);
+}
 
 test.each(['jump', 'ambiguous-parent', 'duplicate-parent'] as const)(
   'corrupted no-effect %s history cannot authorize a completed Source report',

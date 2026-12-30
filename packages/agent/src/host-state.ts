@@ -5934,16 +5934,8 @@ function validateMigrationLineage(work: WorkState, migration: WorkMigrationLinea
     );
 }
 
-function checkedWork(
-  value: unknown,
-  historicalBindings: ReadonlyMap<string, WorkState['binding']>,
-  admissionHistory: ContinuationAdmissionHistory,
-): WorkState {
-  requireState(validateWork(value), 'work record must match current WorkState/v1');
-
-  const work = value,
-    binding = work.binding;
-
+function validateWorkIdentity(work: WorkState) {
+  const binding = work.binding;
   requireState(
     binding.project_ids.every((id, index) => index === 0 || binding.project_ids[index - 1]! < id),
     'work project identity must be an exact sorted set',
@@ -5961,19 +5953,19 @@ function checkedWork(
       'request transition identity invalid',
     );
   }
+}
 
-  validateLifecycleAggregate(work, admissionHistory.references);
-
-  if (work.migration) validateMigrationLineage(work, work.migration);
-  else requireState(isStringValue(work.execution.run_id) && work.execution.run_id.length > 0, 'run identity required');
+function validateWorkScope(work: WorkState, admissionHistory: ContinuationAdmissionHistory) {
+  const binding = work.binding;
   requireState(binding.implementation_paths.every(safeWorkflowOwnedPath), 'implementation path is unsafe');
   unique(
     binding.implementation_paths.map((path) => path.toLowerCase()),
     'implementation paths',
   );
   unique(binding.allowed_resources.map(resourceKey), 'allowed resources');
+  const allowed = new Set(binding.allowed_resources);
   requireState(
-    binding.implementation_paths.every((path) => binding.allowed_resources.includes('file:' + path)),
+    binding.implementation_paths.every((path) => allowed.has('file:' + path)),
     'implementation path is outside resource scope',
   );
   requireState(
@@ -5995,6 +5987,117 @@ function checkedWork(
         ref.ac_ids.every((id) => binding.ac_ids.includes(id)),
       'artifact reference has foreign authority binding',
     );
+}
+
+function validateAttemptPredecessor(attempt: AssignmentAttempt, previous: AssignmentAttempt | undefined) {
+  requireState(attempt.previous_attempt_id === (previous?.attempt_id ?? null), 'attempt chain invalid');
+
+  if (previous)
+    requireState(
+      (previous.correction_generation === attempt.correction_generation &&
+        previous.status === 'no_effect' &&
+        previous.request_digest === attempt.request_digest &&
+        canonicalJsonDigest(previous.reconciliation!.retry_lease) === canonicalJsonDigest(attempt.lease)) ||
+        (previous.status === 'completed' &&
+          attempt.correction_generation > previous.correction_generation &&
+          attempt.correction_authorization !== null),
+      'retry lacks exact predecessor authorization',
+    );
+}
+
+function validateCorrectiveAssignment(work: WorkState, attempt: AssignmentAttempt) {
+  requireState(
+    attempt.correction_generation <= work.lifecycle.assurance.correction_count &&
+      (attempt.correction_generation === 0
+        ? attempt.correction_authorization === null
+        : attempt.correction_authorization !== null &&
+          work.lifecycle.references.some(
+            (ref) =>
+              ref.kind === 'correction_authorization' &&
+              ref.decision === 'approved' &&
+              ref.artifact_schema === attempt.correction_authorization!.schema &&
+              ref.path === attempt.correction_authorization!.path &&
+              ref.sha256 === attempt.correction_authorization!.sha256,
+          )),
+    'corrective assignment authority missing',
+  );
+}
+
+function validateAttemptBinding(assignmentWork: WorkState, attempt: AssignmentAttempt) {
+  requireState(
+    attempt.assignment_id ===
+      assignmentIdentity(
+        assignmentWork,
+        attempt.stage_id,
+        attempt.assignment_index,
+        attempt.correction_generation,
+        attempt.correction_authorization,
+      ),
+    'attempt assignment binding invalid',
+  );
+  requireState(
+    attempt.attempt_id ===
+      canonicalJsonDigest({
+        assignment_id: attempt.assignment_id,
+        request_digest: attempt.request_digest,
+        lease: attempt.lease,
+        previous_attempt_id: attempt.previous_attempt_id,
+      }),
+    'attempt identity invalid',
+  );
+  requireState(
+    attempt.status === 'completed'
+      ? attempt.result_digest === canonicalJsonDigest(attempt.result)
+      : attempt.result === null && attempt.result_digest === null,
+    'attempt result binding invalid',
+  );
+}
+
+function validateRetryFence(
+  attempt: AssignmentAttempt,
+  authorization: NonNullable<AssignmentAttempt['reconciliation']>,
+) {
+  if (attempt.status === 'no_effect') {
+    if (
+      !(
+        authorization.decision &&
+        authorization.retry_lease &&
+        authorization.retry_lease.ticket_id === attempt.lease.ticket_id &&
+        authorization.retry_lease.generation > attempt.lease.generation
+      )
+    )
+      throw new HostStateError('retry requires a decision and newer same-ticket fence');
+  } else requireState(authorization.retry_lease === null, 'completed reconciliation cannot authorize retry');
+}
+
+function validateAttemptReconciliation(work: WorkState, attempt: AssignmentAttempt) {
+  const authorization = attempt.reconciliation;
+  requireState(attempt.status !== 'no_effect' || authorization !== null, 'no-effect proof required');
+
+  if (!authorization) return;
+  requireState(
+    authorization.outcome === attempt.status &&
+      authorization.attempt_id === attempt.attempt_id &&
+      authorization.request_digest === attempt.request_digest &&
+      authorization.work_binding_digest === canonicalJsonDigest(work.binding) &&
+      authorization.work_version.revision < work.revision &&
+      authorization.result_digest === attempt.result_digest,
+    'reconciliation authority binding invalid',
+  );
+  validateReferences([authorization.provider_evidence, ...(authorization.decision ? [authorization.decision] : [])]);
+
+  if (authorization.decision) {
+    const decisionDigest = canonicalJsonDigest(authorization.decision);
+    requireState(
+      work.contracts.decisions.some((ref) => canonicalJsonDigest(ref) === decisionDigest),
+      'reconciliation decision is not bound to work',
+    );
+  }
+
+  validateRetryFence(attempt, authorization);
+}
+
+function validateWorkAttempts(work: WorkState, historicalBindings: ReadonlyMap<string, WorkState['binding']>) {
   unique(
     work.execution.assignment_attempts.map((attempt) => attempt.attempt_id),
     'attempt identifiers',
@@ -6004,107 +6107,38 @@ function checkedWork(
   for (const attempt of work.execution.assignment_attempts) {
     const slot = canonicalJson({ stage_id: attempt.stage_id, assignment_index: attempt.assignment_index });
     const previous = latest.get(slot);
-    requireState(attempt.previous_attempt_id === (previous?.attempt_id ?? null), 'attempt chain invalid');
 
-    if (previous)
-      requireState(
-        (previous.correction_generation === attempt.correction_generation &&
-          previous.status === 'no_effect' &&
-          previous.request_digest === attempt.request_digest &&
-          canonicalJsonDigest(previous.reconciliation!.retry_lease) === canonicalJsonDigest(attempt.lease)) ||
-          (previous.status === 'completed' &&
-            attempt.correction_generation > previous.correction_generation &&
-            attempt.correction_authorization !== null),
-        'retry lacks exact predecessor authorization',
-      );
+    validateAttemptPredecessor(attempt, previous);
     latest.set(slot, attempt);
-    requireState(
-      attempt.correction_generation <= work.lifecycle.assurance.correction_count &&
-        (attempt.correction_generation === 0
-          ? attempt.correction_authorization === null
-          : attempt.correction_authorization !== null &&
-            work.lifecycle.references.some(
-              (ref) =>
-                ref.kind === 'correction_authorization' &&
-                ref.decision === 'approved' &&
-                ref.artifact_schema === attempt.correction_authorization!.schema &&
-                ref.path === attempt.correction_authorization!.path &&
-                ref.sha256 === attempt.correction_authorization!.sha256,
-            )),
-      'corrective assignment authority missing',
-    );
+    validateCorrectiveAssignment(work, attempt);
     const historicalBinding = historicalBindings.get(attempt.attempt_id);
     requireState(
       !historicalBinding || ['completed', 'no_effect'].includes(attempt.status),
       'historical runtime binding cannot authorize active attempt',
     );
     const assignmentWork = historicalBinding ? { ...work, binding: historicalBinding } : work;
-    requireState(
-      attempt.assignment_id ===
-        assignmentIdentity(
-          assignmentWork,
-          attempt.stage_id,
-          attempt.assignment_index,
-          attempt.correction_generation,
-          attempt.correction_authorization,
-        ),
-      'attempt assignment binding invalid',
-    );
-    requireState(
-      attempt.attempt_id ===
-        canonicalJsonDigest({
-          assignment_id: attempt.assignment_id,
-          request_digest: attempt.request_digest,
-          lease: attempt.lease,
-          previous_attempt_id: attempt.previous_attempt_id,
-        }),
-      'attempt identity invalid',
-    );
-    requireState(
-      attempt.status === 'completed'
-        ? attempt.result_digest === canonicalJsonDigest(attempt.result)
-        : attempt.result === null && attempt.result_digest === null,
-      'attempt result binding invalid',
-    );
-    const authorization = attempt.reconciliation;
-    requireState(attempt.status !== 'no_effect' || authorization !== null, 'no-effect proof required');
 
-    if (authorization) {
-      requireState(
-        authorization.outcome === attempt.status &&
-          authorization.attempt_id === attempt.attempt_id &&
-          authorization.request_digest === attempt.request_digest &&
-          authorization.work_binding_digest === canonicalJsonDigest(assignmentWork.binding) &&
-          authorization.work_version.revision < work.revision &&
-          authorization.result_digest === attempt.result_digest,
-        'reconciliation authority binding invalid',
-      );
-      validateReferences([
-        authorization.provider_evidence,
-        ...(authorization.decision ? [authorization.decision] : []),
-      ]);
-
-      if (authorization.decision)
-        requireState(
-          work.contracts.decisions.some(
-            (ref) => canonicalJsonDigest(ref) === canonicalJsonDigest(authorization.decision),
-          ),
-          'reconciliation decision is not bound to work',
-        );
-
-      if (attempt.status === 'no_effect') {
-        if (
-          !(
-            authorization.decision &&
-            authorization.retry_lease &&
-            authorization.retry_lease.ticket_id === attempt.lease.ticket_id &&
-            authorization.retry_lease.generation > attempt.lease.generation
-          )
-        )
-          throw new HostStateError('retry requires a decision and newer same-ticket fence');
-      } else requireState(authorization.retry_lease === null, 'completed reconciliation cannot authorize retry');
-    }
+    validateAttemptBinding(assignmentWork, attempt);
+    validateAttemptReconciliation(assignmentWork, attempt);
   }
+}
+
+function checkedWork(
+  value: unknown,
+  historicalBindings: ReadonlyMap<string, WorkState['binding']>,
+  admissionHistory: ContinuationAdmissionHistory,
+): WorkState {
+  requireState(validateWork(value), 'work record must match current WorkState/v1');
+
+  const work = value;
+  validateWorkIdentity(work);
+  validateLifecycleAggregate(work, admissionHistory.references);
+
+  if (work.migration) validateMigrationLineage(work, work.migration);
+  else requireState(isStringValue(work.execution.run_id) && work.execution.run_id.length > 0, 'run identity required');
+
+  validateWorkScope(work, admissionHistory);
+  validateWorkAttempts(work, historicalBindings);
 
   return work;
 }
