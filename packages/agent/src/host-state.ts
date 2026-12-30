@@ -167,7 +167,13 @@ import {
   type FinalAssuranceState,
   type FinalAssuranceSnapshot,
 } from './orchestration/final-assurance.js';
-import { matchingCorrectiveLineage } from './orchestration/work-session-binding.js';
+import {
+  expectedAttemptReconciliation,
+  matchesCorrectiveAssignment,
+  matchesReconciliationReplay,
+  previousWorkflowAttempt,
+  workflowAttemptId,
+} from './orchestration/host-workflow-attempt.js';
 import { ordinaryTerminalBinding, requireOrdinaryTerminalSuccess } from './orchestration/ordinary-terminal-engine.js';
 import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './orchestration/observed-verdicts.js';
 import {
@@ -9302,6 +9308,16 @@ function checkedStoredWork(
   return checked;
 }
 
+function assertActiveAttemptLease(before: HostStateSnapshot, work: WorkState, input: WorkflowAttemptRequest) {
+  requireState(!!(before.ledger && work.execution.status === 'active' && work.lease), 'active leased work required');
+  requireState(canonicalJsonDigest(work.lease) === canonicalJsonDigest(input.lease), 'attempt lease binding invalid');
+  const ticket = before.ledger!.tickets.find((entry) => entry.ticket_id === work.lease!.ticket_id)!;
+  requireState(
+    ticket.expires_at !== null && timestamp(ticket.expires_at) > Date.now(),
+    'attempt lease expired before start',
+  );
+}
+
 function assignmentIdentity(
   work: WorkState,
   stageId: string,
@@ -10728,28 +10744,6 @@ function requireLiveLocalRetryOwner(current: HostStateSnapshot) {
   const denial = 'local retry lease changed or expired before commit';
   requireState(!!lease && !!ticket && claims.length === 1, denial);
   assertLeaseExpiry(ticket, claims[0]!, lease, 'lease renewal', Date.now(), denial);
-}
-
-function expectedAttemptReconciliation(
-  input: WorkflowAttemptReconciliationRequest,
-  work: WorkState,
-  attempt: AssignmentAttempt,
-  principal: string,
-): WorkflowAttemptReconciliationAuthorization {
-  return {
-    schema: 'WorkflowAttemptReconciliationAuthorization/v1',
-    principal,
-    work_binding_digest: canonicalJsonDigest(work.binding),
-    work_version: input.expectedWork,
-    ledger_version: input.expectedLedger,
-    attempt_id: attempt.attempt_id,
-    request_digest: attempt.request_digest,
-    outcome: input.outcome,
-    result_digest: input.outcome === 'completed' ? canonicalJsonDigest(input.result) : null,
-    provider_evidence: input.providerEvidence,
-    decision: input.decision,
-    retry_lease: input.retryLease,
-  };
 }
 
 const workspaceInspectionTables = [
@@ -14326,7 +14320,7 @@ export class HostStateStore {
     );
   }
 
-  async #withGuardedArtifactMutation<T>(input: GuardedArtifactMutation<T>): Promise<T> {
+  #prepareArtifactMutation<T>(input: GuardedArtifactMutation<T>) {
     const guard = snapshot({
       repositoryRoot: input.repositoryRoot,
       identity: input.identity,
@@ -14349,6 +14343,12 @@ export class HostStateStore {
         isFunctionValue(rollback),
       'historical normalization mutation input invalid',
     );
+
+    return { guard, action, rollback };
+  }
+
+  async #withGuardedArtifactMutation<T>(input: GuardedArtifactMutation<T>): Promise<T> {
+    const { guard, action, rollback } = this.#prepareArtifactMutation(input);
     requireState(
       !this.#historicalNormalizationMutationActive,
       'historical normalization mutation already active on this Host connection',
@@ -23313,19 +23313,7 @@ export class HostStateStore {
       if (authority.correction_generation !== generation) continue;
       const lineage = this.#historicalCorrectiveLineage(work);
       requireState(
-        authority.work_id === work.binding.lifecycle_work_id &&
-          authority.run_id === work.execution.run_id &&
-          authority.source_revision === work.binding.work_source_revision &&
-          authority.scope_id === work.binding.scope_id &&
-          (authority.config_digest === work.binding.config_digest ||
-            matchingCorrectiveLineage(work, authority, lineage) !== undefined) &&
-          sameJson(authority.ac_ids, work.binding.ac_ids) &&
-          authority.stage_ids.includes(stageId) &&
-          authority.predecessor_attempt_ids.every((id) =>
-            work.execution.assignment_attempts.some(
-              (attempt) => attempt.attempt_id === id && attempt.status === 'completed',
-            ),
-          ),
+        matchesCorrectiveAssignment(work, stageId, authority, lineage),
         'corrective assignment authority binding differs',
       );
       correctiveImplementationPaths(work, authority.allowed_paths);
@@ -23343,6 +23331,32 @@ export class HostStateStore {
       'retry fence differs from authorization',
     );
   }
+  #completedWorkflowReplay(
+    before: HostStateSnapshot,
+    input: WorkflowAttemptRequest,
+    existing: AssignmentAttempt | undefined,
+    generation: number,
+  ): WorkflowAttemptApprovalAuthorization | null {
+    if (existing?.correction_generation !== generation) return null;
+    requireState(existing.request_digest === input.requestDigest, 'attempt request changed');
+
+    if (existing.status !== 'completed') return null;
+    requireState(
+      canonicalJsonDigest(existing.lease) === canonicalJsonDigest(input.lease),
+      'completed replay lease binding invalid',
+    );
+
+    return {
+      receipt: snapshot({
+        identity: input.identity,
+        workVersion: before.workVersion!,
+        attempt: existing,
+        maintenanceGeneration: before.maintenanceGeneration,
+      }),
+      approval: null,
+    };
+  }
+
   #claimWorkflowAttemptInTransaction(
     input: WorkflowAttemptRequest,
     reserve?: (before: HostStateSnapshot, attempt: AssignmentAttempt) => WorkflowApprovalConsumptionRecord,
@@ -23365,61 +23379,28 @@ export class HostStateStore {
       authority.reference,
     );
 
-    const existing = work.execution.assignment_attempts.findLast(
-      (entry) => entry.stage_id === input.stageId && entry.assignment_index === input.assignmentIndex,
-    );
+    const existing = previousWorkflowAttempt(work, input);
 
-    const sameGeneration = existing?.correction_generation === authority.generation;
+    const replay = this.#completedWorkflowReplay(before, input, existing, authority.generation);
 
-    if (existing && sameGeneration) {
-      requireState(existing.request_digest === input.requestDigest, 'attempt request changed');
+    if (replay) return replay;
 
-      if (existing.status === 'completed') {
+    assertActiveAttemptLease(before, work, input);
+
+    if (existing) {
+      if (existing.correction_generation === authority.generation) this.#assertWorkflowRetry(existing, input);
+      else
         requireState(
-          canonicalJsonDigest(existing.lease) === canonicalJsonDigest(input.lease),
-          'completed replay lease binding invalid',
+          existing.status === 'completed' &&
+            existing.correction_generation < authority.generation &&
+            authority.reference !== null,
+          'corrective predecessor is not terminal',
         );
-
-        return {
-          receipt: snapshot({
-            identity: input.identity,
-            workVersion: before.workVersion!,
-            attempt: existing,
-            maintenanceGeneration: before.maintenanceGeneration,
-          }),
-          approval: null,
-        };
-      }
     }
-
-    requireState(!!(before.ledger && work.execution.status === 'active' && work.lease), 'active leased work required');
-    requireState(canonicalJsonDigest(work.lease) === canonicalJsonDigest(input.lease), 'attempt lease binding invalid');
-    const ticket = before.ledger!.tickets.find((entry) => entry.ticket_id === work.lease!.ticket_id)!;
-    requireState(
-      ticket.expires_at !== null && timestamp(ticket.expires_at) > Date.now(),
-      'attempt lease expired before start',
-    );
-
-    if (existing && sameGeneration) {
-      this.#assertWorkflowRetry(existing, input);
-    }
-
-    if (existing && !sameGeneration)
-      requireState(
-        existing.status === 'completed' &&
-          existing.correction_generation < authority.generation &&
-          authority.reference !== null,
-        'corrective predecessor is not terminal',
-      );
 
     const attempt: AssignmentAttempt = {
       assignment_id: assignmentId,
-      attempt_id: canonicalJsonDigest({
-        assignment_id: assignmentId,
-        request_digest: input.requestDigest,
-        lease: input.lease,
-        previous_attempt_id: existing?.attempt_id ?? null,
-      }),
+      attempt_id: workflowAttemptId(assignmentId, input, existing),
       previous_attempt_id: existing?.attempt_id ?? null,
       request_digest: input.requestDigest,
       stage_id: input.stageId,
@@ -23568,9 +23549,7 @@ export class HostStateStore {
       authority.reference,
     );
 
-    const previous = before.work!.execution.assignment_attempts.findLast(
-      (entry) => entry.stage_id === input.stageId && entry.assignment_index === input.assignmentIndex,
-    );
+    const previous = previousWorkflowAttempt(before.work!, input);
 
     if (previous?.status === 'completed' && previous.correction_generation === authority.generation)
       return { receipt: this.claimWorkflowAttempt(input), approval: null };
@@ -23582,12 +23561,7 @@ export class HostStateStore {
 
     requireState(!!this.#verifyWorkflowApproval, 'trusted workflow approval verifier required');
 
-    const attemptId = canonicalJsonDigest({
-      assignment_id: assignmentId,
-      request_digest: requestDigest,
-      lease: input.lease,
-      previous_attempt_id: previous?.attempt_id ?? null,
-    });
+    const attemptId = workflowAttemptId(assignmentId, input, previous);
 
     const fields = {
       store_id: storeId,
@@ -23968,11 +23942,7 @@ export class HostStateStore {
       requireState(
         validGateVersion(input.expectedWork) &&
           validGateVersion(input.expectedLedger) &&
-          before.workVersion?.revision === input.expectedWork.revision + 1 &&
-          canonicalJsonDigest(before.ledgerVersion) === canonicalJsonDigest(input.expectedLedger) &&
-          recorded.status === input.outcome &&
-          canonicalJsonDigest(recorded.result) === canonicalJsonDigest(input.result) &&
-          canonicalJsonDigest(recorded.reconciliation) === canonicalJsonDigest(expected),
+          matchesReconciliationReplay(input, before, recorded, expected),
         'reconciliation replay binding invalid',
       );
 
@@ -23986,13 +23956,11 @@ export class HostStateStore {
 
     matchesExpected(before.workVersion, input.expectedWork);
     matchesExpected(before.ledgerVersion, input.expectedLedger);
-    const attempt = before.work?.execution.assignment_attempts.find((entry) => entry.attempt_id === input.attemptId);
-
     requireState(
-      !!(attempt && ['started', 'uncertain'].includes(attempt.status)),
+      !!(recorded && ['started', 'uncertain'].includes(recorded.status)),
       'reconciliation requires unresolved attempt',
     );
-    const expected = expectedAttemptReconciliation(input, before.work!, attempt, this.reconciliationPrincipal!);
+    const expected = expectedAttemptReconciliation(input, before.work!, recorded, this.reconciliationPrincipal!);
     const proposed = localRetryWork(before.work!, input, this.reconciliationPrincipal!);
     this.#checkedWork({
       ...proposed,
@@ -24001,7 +23969,7 @@ export class HostStateStore {
       execution: {
         ...before.work!.execution,
         assignment_attempts: before.work!.execution.assignment_attempts.map((entry) =>
-          entry.attempt_id === attempt.attempt_id
+          entry.attempt_id === recorded.attempt_id
             ? {
                 ...entry,
                 status: input.outcome,
@@ -24022,7 +23990,7 @@ export class HostStateStore {
     );
 
     const terminal: AssignmentAttempt = {
-      ...attempt,
+      ...recorded,
       status: input.outcome,
       result: input.result,
       result_digest: expected.result_digest,
