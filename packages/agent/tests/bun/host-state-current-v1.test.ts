@@ -293,7 +293,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
 
   test.each(['accepted', 'feedback', 'rejected'] as const)(
     'requires contour assurance before batching and commits an attributable %s batch decision',
-    checkBatchDecision,
+    (decision) => checkBatchDecision(decision, decision === 'feedback' ? 'missing' : 'empty'),
   );
   test.each(['payload', 'digest', 'revision'] as const)(
     'detects stored %s corruption before any mutation',

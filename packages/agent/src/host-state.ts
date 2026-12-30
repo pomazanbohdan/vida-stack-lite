@@ -8762,6 +8762,527 @@ function rebindResourceLists(rebind: CoordinationLedger['rebinds'][number]) {
   return { resources, claimedResources: claimed ?? [], retiredClaimIds };
 }
 
+type ProgressTickets = ReadonlyMap<unknown, CoordinationTicket>;
+
+interface LedgerProgress {
+  readonly previous: CoordinationLedger;
+  readonly ledger: CoordinationLedger;
+  readonly nextTickets: ProgressTickets;
+  readonly ownership: HistoryOwnership;
+  readonly work: WorkState;
+  readonly beforeRevision: number | undefined;
+}
+
+function retainsFileClaims(
+  resources: readonly string[],
+  priorClaims: readonly CoordinationClaim[],
+  ledger: CoordinationLedger,
+) {
+  return (
+    priorClaims.length > 0 &&
+    resources.every((resource) => priorClaims.some((claim) => claim.resources.includes(resource))) &&
+    priorClaims.every((claim) =>
+      ledger.claims.some(
+        (next) =>
+          next.claim_id === claim.claim_id &&
+          next.status === 'active' &&
+          next.ticket_id === claim.ticket_id &&
+          next.thread_id === claim.thread_id &&
+          next.generation === claim.generation &&
+          claim.resources.every((resource) => next.resources.includes(resource)),
+      ),
+    )
+  );
+}
+
+function retainsAttemptTicket(
+  ticket: CoordinationTicket,
+  nextTicket: CoordinationTicket | undefined,
+  lease: NonNullable<WorkState['lease']>,
+  resources: readonly string[],
+) {
+  return (
+    ticket.status === 'active' &&
+    nextTicket?.status === 'active' &&
+    nextTicket.thread_id === lease.thread_id &&
+    nextTicket.generation === lease.generation &&
+    resources.every(
+      (resource) => ticket.active_resources.includes(resource) && nextTicket.active_resources.includes(resource),
+    )
+  );
+}
+
+function validateAttemptOwnership(
+  old: WorkState,
+  before: HostStateSnapshot,
+  work: WorkState,
+  ledger: CoordinationLedger,
+  nextTickets: ProgressTickets,
+) {
+  for (const attempt of old.execution.assignment_attempts) {
+    if (attempt.status !== 'started' && attempt.status !== 'uncertain') continue;
+    const ticket = before.ledger?.tickets.find((entry) => entry.ticket_id === attempt.lease.ticket_id);
+
+    if (!ticket) throw new HostStateError('unresolved attempt has no retained ownership ticket');
+    const resources = ticket.exclusive_resources.filter((resource) => resource.startsWith('file:'));
+
+    if (resources.length === 0) continue;
+    const nextTicket = nextTickets.get(ticket.ticket_id);
+
+    const priorClaims = before.ledger!.claims.filter(
+      (claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active',
+    );
+
+    requireState(
+      sameJson(work.lease, attempt.lease) &&
+        retainsAttemptTicket(ticket, nextTicket, attempt.lease, resources) &&
+        retainsFileClaims(resources, priorClaims, ledger),
+      'unresolved Source attempt must retain its original file ownership',
+    );
+  }
+}
+
+function progressBindingMatches(old: WorkState, work: WorkState, taskSourceResourceAdditions: readonly string[]) {
+  if (taskSourceResourceAdditions.length === 0) return sameJson(old.binding, work.binding);
+  const additions = [...taskSourceResourceAdditions].sort();
+
+  return (
+    new Set(additions).size === additions.length &&
+    additions.every(
+      (resource) =>
+        (resource.startsWith('branch:') || resource.startsWith('worktree:')) &&
+        !old.binding.allowed_resources.includes(resource) &&
+        work.binding.allowed_resources.includes(resource),
+    ) &&
+    sameJson(old.binding, {
+      ...work.binding,
+      allowed_resources: work.binding.allowed_resources.filter((resource) => !additions.includes(resource)),
+    })
+  );
+}
+
+function validateWorkReferences(old: WorkState, work: WorkState) {
+  requireState(
+    sameJson(old.contracts.scope, work.contracts.scope) &&
+      sameJson(old.contracts.acceptance, work.contracts.acceptance),
+    'work contract reference changed',
+  );
+  requireState(
+    old.execution.run_id === work.execution.run_id && old.execution.input_digest === work.execution.input_digest,
+    'workflow resume identity changed',
+  );
+  requireState(
+    sameJson(old.migration ?? null, work.migration ?? null),
+    'migration lineage requires a dedicated rebind transaction',
+  );
+  requireState(
+    sameJson(old.request_transition ?? null, work.request_transition ?? null),
+    'request transition requires its dedicated admission transaction',
+  );
+  appendOnly(old.contracts.decisions, work.contracts.decisions, (ref) => ref.path, 'decision references');
+  appendOnly(old.artifacts, work.artifacts, (ref) => ref.artifact_id, 'artifact references');
+}
+
+function matchesFrozenComponent(
+  contour: CoordinationLedger['contours'][number],
+  ledger: CoordinationLedger,
+  nextTickets: ProgressTickets,
+) {
+  const ticketIdsValue: unknown = contour.ticket_ids;
+  const workIdsValue: unknown = contour.work_ids;
+
+  if (!isStringArray(ticketIdsValue) || !isStringArray(workIdsValue)) return false;
+
+  const ticketIds = ticketIdsValue,
+    workIds = workIdsValue,
+    seed = nextTickets.get(ticketIds[0]);
+
+  if (!seed) return false;
+  const component = contourComponent(ledger, seed);
+
+  return (
+    component.every((ticket) => ticket.status === 'ready_for_handoff') &&
+    sameCoordinationStrings(
+      ticketIds,
+      component.map((ticket) => ticket.ticket_id),
+    ) &&
+    sameCoordinationStrings(
+      workIds,
+      component.map((ticket) => ticket.work_id),
+    )
+  );
+}
+
+function validateGenerationProgress({ previous, ledger, nextTickets }: LedgerProgress) {
+  const generationDelta = ledger.open_generation - previous.open_generation;
+  requireState(generationDelta === 0 || generationDelta === 1, 'open generation transition invalid');
+  const oldContourIds = new Set(previous.contours.map((entry) => recordId(entry, 'contour_id', 'contours')));
+
+  const newContours = ledger.contours.filter((entry) => !oldContourIds.has(recordId(entry, 'contour_id', 'contours')));
+  requireState(
+    generationDelta === newContours.length &&
+      (newContours.length === 0 ||
+        (newContours[0]?.generation === previous.open_generation &&
+          newContours[0]?.frozen === true &&
+          matchesFrozenComponent(newContours[0], ledger, nextTickets))),
+    'open generation requires one frozen prior-generation contour',
+  );
+  const newTickets = ledger.tickets.slice(previous.tickets.length);
+  requireState(
+    newTickets.every((ticket, index) => ticket.sequence === previous.next_sequence + index) &&
+      ledger.next_sequence === previous.next_sequence + newTickets.length,
+    'new tickets must consume the FIFO sequence exactly',
+  );
+}
+
+function validateClaimAuthority(old: CoordinationClaim, claim: CoordinationClaim) {
+  requireState(
+    old.ticket_id === claim.ticket_id &&
+      old.work_id === claim.work_id &&
+      (old.status === 'active' || old.thread_id === claim.thread_id) &&
+      old.created_at === claim.created_at &&
+      (old.status === 'active' || sameCoordinationStrings(old.resources, claim.resources)),
+    'claim authority changed',
+  );
+  requireState(
+    old.status === claim.status || (old.status === 'active' && ['released', 'recovered'].includes(claim.status)),
+    'claim status transition invalid',
+  );
+}
+
+function validateClaimRenewal(old: CoordinationClaim, claim: CoordinationClaim) {
+  const remainsActive = old.status === 'active' && claim.status === 'active';
+
+  if (remainsActive)
+    requireState(
+      claim.resources.every((resource) => old.resources.includes(resource)),
+      'active claim resources cannot expand',
+    );
+  requireState(timestamp(claim.renewed_at) >= timestamp(old.renewed_at), 'claim renewal time regressed');
+  requireState(
+    remainsActive ? claim.generation >= old.generation : claim.generation === old.generation,
+    'claim generation transition invalid',
+  );
+
+  if (old.thread_id !== claim.thread_id)
+    requireState(
+      remainsActive && claim.generation > old.generation,
+      'claim thread transition requires a new active fence',
+    );
+
+  if (old.status === 'active' && claim.status !== 'active')
+    requireState(
+      claim.resources.every((resource) => old.resources.includes(resource)),
+      'closed claim resources cannot expand',
+    );
+
+  if (remainsActive) validateActiveClaimExpiry(old, claim);
+}
+
+function validateActiveClaimExpiry(old: CoordinationClaim, claim: CoordinationClaim) {
+  const expires = timestamp(claim.lease_expires_at);
+  const prior = timestamp(old.lease_expires_at);
+  requireState(expires >= prior, 'claim lease expiry cannot regress');
+
+  if (prior <= Date.now() && expires > prior)
+    requireState(claim.generation > old.generation, 'expired claim renewal requires a new fencing generation');
+}
+
+function validateClaimHistory({ previous, ledger, ownership: { ownsTicket } }: LedgerProgress) {
+  const oldClaims = new Map(previous.claims.map((claim) => [claim.claim_id, claim]));
+  requireState(
+    [...oldClaims.keys()].every((id, index) => ledger.claims[index]?.claim_id === id),
+    'existing claim order cannot change',
+  );
+
+  for (const claim of ledger.claims) {
+    const owned = ownsTicket(claim.ticket_id);
+    const old = oldClaims.get(claim.claim_id);
+
+    if (!old) {
+      requireState(owned, 'new claim ownership invalid');
+      continue;
+    }
+
+    if (!owned) {
+      requireState(sameJson(old, claim, coordinationComponentJson), 'foreign claim mutation forbidden');
+      continue;
+    }
+
+    validateClaimAuthority(old, claim);
+    validateClaimRenewal(old, claim);
+  }
+}
+
+function validateOperationHistory({ previous, ledger, nextTickets }: LedgerProgress) {
+  const newOperations = ledger.operations.slice(previous.operations.length);
+  requireState(
+    newOperations.every(
+      (operation) =>
+        operation.from_ledger_revision === previous.revision && operation.to_ledger_revision === ledger.revision,
+    ),
+    'new coordination operation revision binding invalid',
+  );
+  requireState(
+    newOperations.every((operation) => {
+      if (operation.kind !== 'release') return true;
+      const ticket = nextTickets.get(operation.ticket_id);
+      const resourcesValue: unknown = operation.resources;
+
+      if (!isStringArray(resourcesValue)) return false;
+      const resources = resourcesValue;
+
+      return Boolean(
+        ticket &&
+        matchesHistoryTicket(ticket, operation) &&
+        resources.length > 0 &&
+        resources.every(
+          (resource) =>
+            (resource.startsWith('file:')
+              ? safeWorkflowOwnedPath(resource.slice(5))
+              : resourceKey(resource) === resource) && ticket.exclusive_resources.includes(resource),
+        ),
+      );
+    }),
+    'new release operation ticket binding invalid',
+  );
+}
+
+function validateRetirementHistory({ previous, ledger, nextTickets }: LedgerProgress) {
+  const newRetirements = ledger.retirements.slice(previous.retirements.length);
+  requireState(
+    newRetirements.every((retirement) => {
+      const target = nextTickets.get(retirement.ticket_id);
+      const superseding = nextTickets.get(retirement.superseding_ticket_id);
+      const resourcesValue: unknown = retirement.resources;
+
+      if (!isStringArray(resourcesValue)) return false;
+      const resources = resourcesValue;
+
+      return Boolean(
+        target &&
+        superseding &&
+        retiredTicketMatches(target, retirement, ledger.claims) &&
+        superseding.generation === target.generation &&
+        ['queued', 'active', 'ready_for_handoff'].includes(superseding.status) &&
+        superseding.source_revision === retirement.source_revision &&
+        superseding.source_revision === retirement.superseding_source_revision &&
+        resources.every(
+          (resource) =>
+            resource.startsWith('file:') &&
+            safeWorkflowOwnedPath(resource.slice(5)) &&
+            target.exclusive_resources.includes(resource),
+        ) &&
+        superseding.contour_keys.some((key) =>
+          target.contour_keys.map(coordinationResourceKey).includes(coordinationResourceKey(key)),
+        ),
+      );
+    }),
+    'new retirement ticket binding invalid',
+  );
+}
+
+function validateRebindHistory({ previous, ledger, nextTickets }: LedgerProgress) {
+  const newRebinds = ledger.rebinds.slice(previous.rebinds.length);
+  requireState(
+    newRebinds.every((rebind) => {
+      const ticket = nextTickets.get(rebind.ticket_id);
+      const lists = rebindResourceLists(rebind);
+
+      if (!lists) return false;
+      const { resources, claimedResources, retiredClaimIds } = lists;
+
+      return Boolean(
+        ticket &&
+        matchesHistoryTicket(ticket, rebind) &&
+        resources.every(
+          (resource) =>
+            ((resource.startsWith('file:') && safeWorkflowOwnedPath(resource.slice(5))) ||
+              resource === 'execution:' + String(rebind.work_id)) &&
+            ticket.exclusive_resources.includes(resource),
+        ) &&
+        claimedResources.every(
+          (resource) => resources.includes(resource) && ticket.active_resources.includes(resource),
+        ) &&
+        retiredClaimIds.every((id) => {
+          const claim = ledger.claims.find((entry) => entry.claim_id === id);
+
+          return Boolean(claim && claim.status !== 'active');
+        }) &&
+        (rebind.previous_ticket_id === null || nextTickets.has(rebind.previous_ticket_id)),
+      );
+    }),
+    'new coordination rebind binding invalid',
+  );
+}
+
+function validateNewHistory({ previous, ledger, work, beforeRevision }: LedgerProgress) {
+  requireState(
+    ledger.notices
+      .slice(previous.notices.length)
+      .every(
+        (notice) =>
+          notice.status === 'open' &&
+          isActorRecordArray(notice.acknowledgements) &&
+          notice.acknowledgements.length === 0,
+      ) &&
+      ledger.batches.slice(previous.batches.length).every((batch) => batch.status === 'ready_for_user_testing') &&
+      ledger.rebinds
+        .slice(previous.rebinds.length)
+        .every(
+          (rebind) =>
+            rebind.from_ledger_revision === previous.revision && rebind.to_ledger_revision === ledger.revision,
+        ) &&
+      ledger.retirements
+        .slice(previous.retirements.length)
+        .every(
+          (retirement) =>
+            retirement.from_ledger_revision === previous.revision &&
+            retirement.to_ledger_revision === ledger.revision &&
+            retirement.from_revision === beforeRevision &&
+            retirement.to_revision === work.revision,
+        ),
+    'new coordination history transition invalid',
+  );
+}
+
+function validateHistoryOwnership({ previous, ledger, work, ownership: { ownsTicket, ownsContour } }: LedgerProgress) {
+  requireState(
+    ledger.dispositions.slice(previous.dispositions.length).every((entry) => {
+      if (entry.subject_kind === 'claim') {
+        const claim = ledger.claims.find((claim) => claim.claim_id === entry.subject_id);
+
+        return Boolean(claim && ownsTicket(claim.ticket_id));
+      }
+
+      const notice = ledger.notices.find((notice) => notice.notice_id === entry.subject_id);
+
+      return Boolean(notice && (ownsTicket(notice.owner_ticket_id) || ownsTicket(notice.contender_ticket_id)));
+    }) &&
+      ledger.rebinds.slice(previous.rebinds.length).every((entry) => ownsTicket(entry.ticket_id)) &&
+      ledger.operations
+        .slice(previous.operations.length)
+        .every((entry) =>
+          entry.kind === 'release'
+            ? ownsTicket(entry.ticket_id)
+            : entry.integration_work_id === work.binding.lifecycle_work_id && ownsContour(entry.contour_id),
+        ) &&
+      ledger.retirements.slice(previous.retirements.length).every((entry) => ownsTicket(entry.ticket_id)) &&
+      ledger.contours.slice(previous.contours.length).every((entry) => ownsContour(entry.contour_id)) &&
+      ledger.batches.slice(previous.batches.length).every((entry) => ownsContour(entry.contour_id)),
+    'new coordination history ownership invalid',
+  );
+}
+
+function validateLedgerHistory(progress: LedgerProgress) {
+  const {
+    previous,
+    ledger,
+    ownership: { ownsTicket, ownsContour },
+  } = progress;
+
+  validateClaimHistory(progress);
+  validateNoticeHistory(previous, ledger, ownsTicket);
+  validateBatchHistory(previous, ledger, ownsContour);
+  validateOperationHistory(progress);
+  validateRetirementHistory(progress);
+  validateRebindHistory(progress);
+  validateNewHistory(progress);
+  validateHistoryOwnership(progress);
+
+  for (const [field, id] of [
+    ['dispositions', 'disposition_id'],
+    ['contours', 'contour_id'],
+    ['rebinds', 'rebind_id'],
+    ['operations', 'operation_id'],
+    ['retirements', 'retirement_id'],
+  ] as const)
+    appendOnly(previous[field], ledger[field], (entry) => recordId(entry, id, field), field, coordinationComponentJson);
+}
+
+function validateRetainedTicket(old: CoordinationTicket, next: CoordinationTicket | undefined, ownerKey: string) {
+  if (!next) throw new HostStateError('tickets cannot be deleted; revoke with a new generation');
+  requireState(identityKey(ticketIdentity(next)) === identityKey(ticketIdentity(old)), 'ticket work identity changed');
+  requireState(
+    old.source_revision === next.source_revision &&
+      old.sequence === next.sequence &&
+      sameCoordinationStrings(old.contour_keys, next.contour_keys) &&
+      sameCoordinationStrings(old.exclusive_resources, next.exclusive_resources),
+    'ticket authority changed',
+  );
+
+  if (identityKey(ticketIdentity(old)) !== ownerKey)
+    requireState(sameJson(old, next, coordinationComponentJson), 'foreign ticket mutation forbidden');
+
+  if (['released', 'read_only'].includes(old.status))
+    requireState(sameJson(old, next, coordinationComponentJson), 'terminal ticket mutation forbidden');
+}
+
+function ticketAuthorityChanged(old: CoordinationTicket, ticket: CoordinationTicket) {
+  return (
+    old.thread_id !== ticket.thread_id ||
+    old.status !== ticket.status ||
+    (old.expires_at !== null && old.expires_at !== ticket.expires_at && timestamp(old.expires_at) <= Date.now()) ||
+    !sameCoordinationStrings(old.claim_ids, ticket.claim_ids) ||
+    !sameCoordinationStrings([...old.active_resources].sort(), [...ticket.active_resources].sort()) ||
+    !sameCoordinationStrings([...old.blocked_resources].sort(), [...ticket.blocked_resources].sort())
+  );
+}
+
+function matchesNoEffectRetry(ticket: CoordinationTicket, work: WorkState) {
+  return (
+    work.lease?.ticket_id === ticket.ticket_id &&
+    work.lease.thread_id === ticket.thread_id &&
+    work.lease.generation === ticket.generation &&
+    work.execution.assignment_attempts.some(
+      (attempt) =>
+        attempt.status === 'no_effect' &&
+        attempt.lease.ticket_id === ticket.ticket_id &&
+        canonicalJsonDigest(attempt.reconciliation?.retry_lease) === canonicalJsonDigest(work.lease),
+    )
+  );
+}
+
+function validateTicketFence(old: CoordinationTicket, ticket: CoordinationTicket, work: WorkState) {
+  const authorityChanged = ticketAuthorityChanged(old, ticket);
+  const generationDelta = ticket.generation - old.generation;
+  requireState(
+    (generationDelta === 0 || generationDelta === 1) &&
+      (old.thread_id === ticket.thread_id || generationDelta === 1) &&
+      (authorityChanged || generationDelta === 0 || matchesNoEffectRetry(ticket, work)),
+    'ticket fencing generation invalid',
+  );
+}
+
+function validateTicketProgress(
+  before: HostStateSnapshot,
+  ledger: CoordinationLedger,
+  nextTickets: ProgressTickets,
+  work: WorkState,
+  ownerKey: string,
+) {
+  const oldTickets = new Map((before.ledger?.tickets ?? []).map((ticket) => [ticket.ticket_id, ticket]));
+  requireState(
+    [...oldTickets.keys()].every((id, index) => ledger.tickets[index]?.ticket_id === id),
+    'existing ticket order cannot change',
+  );
+
+  for (const old of oldTickets.values()) {
+    validateRetainedTicket(old, nextTickets.get(old.ticket_id), ownerKey);
+  }
+
+  for (const ticket of ledger.tickets) {
+    const old = oldTickets.get(ticket.ticket_id);
+
+    if (!old)
+      requireState(
+        identityKey(ticketIdentity(ticket)) === ownerKey && ticket.generation === ledger.open_generation,
+        'new ticket ownership or generation invalid',
+      );
+    else validateTicketFence(old, ticket, work);
+  }
+}
+
 function validateProgress(
   before: HostStateSnapshot,
   work: WorkState,
@@ -8792,91 +9313,13 @@ function validateProgress(
       sameJson(old.execution.assignment_attempts, work.execution.assignment_attempts),
       'attempt history requires its dedicated transaction',
     );
-
-    for (const attempt of old.execution.assignment_attempts) {
-      if (attempt.status !== 'started' && attempt.status !== 'uncertain') continue;
-      const ticket = before.ledger?.tickets.find((entry) => entry.ticket_id === attempt.lease.ticket_id);
-
-      if (!ticket) throw new HostStateError('unresolved attempt has no retained ownership ticket');
-      const resources = ticket.exclusive_resources.filter((resource) => resource.startsWith('file:'));
-
-      if (resources.length === 0) continue;
-      const nextTicket = nextTickets.get(ticket.ticket_id);
-
-      const priorClaims = before.ledger!.claims.filter(
-        (claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active',
-      );
-
-      requireState(
-        sameJson(work.lease, attempt.lease) &&
-          ticket.status === 'active' &&
-          nextTicket?.status === 'active' &&
-          nextTicket.thread_id === attempt.lease.thread_id &&
-          nextTicket.generation === attempt.lease.generation &&
-          resources.every(
-            (resource) => ticket.active_resources.includes(resource) && nextTicket.active_resources.includes(resource),
-          ) &&
-          priorClaims.length > 0 &&
-          resources.every((resource) => priorClaims.some((claim) => claim.resources.includes(resource))) &&
-          priorClaims.every((claim) =>
-            ledger.claims.some(
-              (next) =>
-                next.claim_id === claim.claim_id &&
-                next.status === 'active' &&
-                next.ticket_id === claim.ticket_id &&
-                next.thread_id === claim.thread_id &&
-                next.generation === claim.generation &&
-                claim.resources.every((resource) => next.resources.includes(resource)),
-            ),
-          ),
-        'unresolved Source attempt must retain its original file ownership',
-      );
-    }
-
-    const bindingMatches =
-      taskSourceResourceAdditions.length === 0
-        ? sameJson(old.binding, work.binding)
-        : (() => {
-            const additions = [...taskSourceResourceAdditions].sort();
-
-            return (
-              new Set(additions).size === additions.length &&
-              additions.every(
-                (resource) =>
-                  (resource.startsWith('branch:') || resource.startsWith('worktree:')) &&
-                  !old.binding.allowed_resources.includes(resource) &&
-                  work.binding.allowed_resources.includes(resource),
-              ) &&
-              sameJson(old.binding, {
-                ...work.binding,
-                allowed_resources: work.binding.allowed_resources.filter((resource) => !additions.includes(resource)),
-              })
-            );
-          })();
-
-    requireState(bindingMatches, 'work authority changed; explicit rebind required');
+    validateAttemptOwnership(old, before, work, ledger, nextTickets);
     requireState(
-      sameJson(old.contracts.scope, work.contracts.scope) &&
-        sameJson(old.contracts.acceptance, work.contracts.acceptance),
-      'work contract reference changed',
+      progressBindingMatches(old, work, taskSourceResourceAdditions),
+      'work authority changed; explicit rebind required',
     );
-    requireState(
-      old.execution.run_id === work.execution.run_id && old.execution.input_digest === work.execution.input_digest,
-      'workflow resume identity changed',
-    );
-    requireState(
-      sameJson(old.migration ?? null, work.migration ?? null),
-      'migration lineage requires a dedicated rebind transaction',
-    );
-    requireState(
-      sameJson(old.request_transition ?? null, work.request_transition ?? null),
-      'request transition requires its dedicated admission transaction',
-    );
-    appendOnly(old.contracts.decisions, work.contracts.decisions, (ref) => ref.path, 'decision references');
-    appendOnly(old.artifacts, work.artifacts, (ref) => ref.artifact_id, 'artifact references');
-  }
-
-  if (!before.work) {
+    validateWorkReferences(old, work);
+  } else {
     requireState(work.request_transition == null, 'new request lineage requires dedicated successor admission');
     requireState(work.execution.assignment_attempts.length === 0, 'new work cannot import attempt authority');
     requireState(
@@ -8888,293 +9331,18 @@ function validateProgress(
   const ownerKey = identityKey(workIdentity(work));
 
   if (before.ledger) {
-    const generationDelta = ledger.open_generation - before.ledger.open_generation;
-    requireState(generationDelta === 0 || generationDelta === 1, 'open generation transition invalid');
-    const oldContourIds = new Set(before.ledger.contours.map((entry) => recordId(entry, 'contour_id', 'contours')));
+    const progress = {
+      previous: before.ledger,
+      ledger,
+      nextTickets,
+      work,
+      beforeRevision: before.work?.revision,
+      ownership: historyOwnership(ledger, nextTickets, ownerKey),
+    };
 
-    const newContours = ledger.contours.filter(
-      (entry) => !oldContourIds.has(recordId(entry, 'contour_id', 'contours')),
-    );
-
-    requireState(
-      generationDelta === Number(newContours.length === 1) &&
-        (newContours.length === 0 ||
-          (newContours[0]?.generation === before.ledger.open_generation &&
-            newContours[0]?.frozen === true &&
-            (() => {
-              const ticketIdsValue: unknown = newContours[0]?.ticket_ids;
-              const workIdsValue: unknown = newContours[0]?.work_ids;
-
-              if (!isStringArray(ticketIdsValue) || !isStringArray(workIdsValue)) return false;
-
-              const ticketIds = ticketIdsValue,
-                workIds = workIdsValue,
-                seed = nextTickets.get(ticketIds[0]);
-
-              if (!seed) return false;
-              const component = contourComponent(ledger, seed);
-
-              return (
-                component.every((ticket) => ticket.status === 'ready_for_handoff') &&
-                sameCoordinationStrings(
-                  ticketIds,
-                  component.map((ticket) => ticket.ticket_id),
-                ) &&
-                sameCoordinationStrings(
-                  workIds,
-                  component.map((ticket) => ticket.work_id),
-                )
-              );
-            })())),
-      'open generation requires one frozen prior-generation contour',
-    );
-    const newTickets = ledger.tickets.slice(before.ledger.tickets.length);
-    requireState(
-      newTickets.every((ticket, index) => ticket.sequence === before.ledger!.next_sequence + index) &&
-        ledger.next_sequence === before.ledger.next_sequence + newTickets.length,
-      'new tickets must consume the FIFO sequence exactly',
-    );
-    const oldClaims = new Map(before.ledger.claims.map((claim) => [claim.claim_id, claim]));
-    requireState(
-      [...oldClaims.keys()].every((id, index) => ledger.claims[index]?.claim_id === id),
-      'existing claim order cannot change',
-    );
-
-    const { ownsTicket, ownsContour } = historyOwnership(ledger, nextTickets, ownerKey);
-
-    for (const claim of ledger.claims) {
-      const owned = ownsTicket(claim.ticket_id);
-      const old = oldClaims.get(claim.claim_id);
-
-      if (!old) {
-        requireState(owned, 'new claim ownership invalid');
-        continue;
-      }
-
-      if (!owned) {
-        requireState(sameJson(old, claim, coordinationComponentJson), 'foreign claim mutation forbidden');
-        continue;
-      }
-
-      requireState(
-        old.ticket_id === claim.ticket_id &&
-          old.work_id === claim.work_id &&
-          (old.status === 'active' || old.thread_id === claim.thread_id) &&
-          old.created_at === claim.created_at &&
-          (old.status === 'active' || sameCoordinationStrings(old.resources, claim.resources)),
-        'claim authority changed',
-      );
-      requireState(
-        old.status === claim.status || (old.status === 'active' && ['released', 'recovered'].includes(claim.status)),
-        'claim status transition invalid',
-      );
-
-      const remainsActive = old.status === 'active' && claim.status === 'active';
-
-      if (remainsActive)
-        requireState(
-          claim.resources.every((resource) => old.resources.includes(resource)),
-          'active claim resources cannot expand',
-        );
-      requireState(timestamp(claim.renewed_at) >= timestamp(old.renewed_at), 'claim renewal time regressed');
-      requireState(
-        remainsActive ? claim.generation >= old.generation : claim.generation === old.generation,
-        'claim generation transition invalid',
-      );
-
-      if (old.thread_id !== claim.thread_id)
-        requireState(
-          remainsActive && claim.generation > old.generation,
-          'claim thread transition requires a new active fence',
-        );
-
-      if (old.status === 'active' && claim.status !== 'active')
-        requireState(
-          claim.resources.every((resource) => old.resources.includes(resource)),
-          'closed claim resources cannot expand',
-        );
-
-      if (remainsActive)
-        requireState(
-          timestamp(claim.lease_expires_at) >= timestamp(old.lease_expires_at),
-          'claim lease expiry cannot regress',
-        );
-
-      if (
-        remainsActive &&
-        timestamp(old.lease_expires_at) <= Date.now() &&
-        timestamp(claim.lease_expires_at) > timestamp(old.lease_expires_at)
-      )
-        requireState(claim.generation > old.generation, 'expired claim renewal requires a new fencing generation');
-    }
-
-    validateNoticeHistory(before.ledger, ledger, ownsTicket);
-    validateBatchHistory(before.ledger, ledger, ownsContour);
-    const newOperations = ledger.operations.slice(before.ledger.operations.length);
-    requireState(
-      newOperations.every(
-        (operation) =>
-          operation.from_ledger_revision === before.ledger!.revision &&
-          operation.to_ledger_revision === ledger.revision,
-      ),
-      'new coordination operation revision binding invalid',
-    );
-    requireState(
-      newOperations.every((operation) => {
-        if (operation.kind !== 'release') return true;
-        const ticket = nextTickets.get(operation.ticket_id);
-        const resourcesValue: unknown = operation.resources;
-
-        if (!isStringArray(resourcesValue)) return false;
-        const resources = resourcesValue;
-
-        return Boolean(
-          ticket &&
-          matchesHistoryTicket(ticket, operation) &&
-          resources.length > 0 &&
-          resources.every(
-            (resource) =>
-              (resource.startsWith('file:')
-                ? safeWorkflowOwnedPath(resource.slice(5))
-                : resourceKey(resource) === resource) && ticket.exclusive_resources.includes(resource),
-          ),
-        );
-      }),
-      'new release operation ticket binding invalid',
-    );
-    const newRetirements = ledger.retirements.slice(before.ledger.retirements.length);
-    requireState(
-      newRetirements.every((retirement) => {
-        const target = nextTickets.get(retirement.ticket_id);
-        const superseding = nextTickets.get(retirement.superseding_ticket_id);
-        const resourcesValue: unknown = retirement.resources;
-
-        if (!isStringArray(resourcesValue)) return false;
-        const resources = resourcesValue;
-
-        return Boolean(
-          target &&
-          superseding &&
-          retiredTicketMatches(target, retirement, ledger.claims) &&
-          superseding.generation === target.generation &&
-          ['queued', 'active', 'ready_for_handoff'].includes(superseding.status) &&
-          superseding.source_revision === retirement.source_revision &&
-          superseding.source_revision === retirement.superseding_source_revision &&
-          resources.every(
-            (resource) =>
-              resource.startsWith('file:') &&
-              safeWorkflowOwnedPath(resource.slice(5)) &&
-              target.exclusive_resources.includes(resource),
-          ) &&
-          superseding.contour_keys.some((key) =>
-            target.contour_keys.map(coordinationResourceKey).includes(coordinationResourceKey(key)),
-          ),
-        );
-      }),
-      'new retirement ticket binding invalid',
-    );
-    const newRebinds = ledger.rebinds.slice(before.ledger.rebinds.length);
-    requireState(
-      newRebinds.every((rebind) => {
-        const ticket = nextTickets.get(rebind.ticket_id);
-        const lists = rebindResourceLists(rebind);
-
-        if (!lists) return false;
-        const { resources, claimedResources, retiredClaimIds } = lists;
-
-        return Boolean(
-          ticket &&
-          matchesHistoryTicket(ticket, rebind) &&
-          resources.every(
-            (resource) =>
-              ((resource.startsWith('file:') && safeWorkflowOwnedPath(resource.slice(5))) ||
-                resource === 'execution:' + String(rebind.work_id)) &&
-              ticket.exclusive_resources.includes(resource),
-          ) &&
-          claimedResources.every(
-            (resource) => resources.includes(resource) && ticket.active_resources.includes(resource),
-          ) &&
-          retiredClaimIds.every((id) => {
-            const claim = ledger.claims.find((entry) => entry.claim_id === id);
-
-            return Boolean(claim && claim.status !== 'active');
-          }) &&
-          (rebind.previous_ticket_id === null || nextTickets.has(rebind.previous_ticket_id)),
-        );
-      }),
-      'new coordination rebind binding invalid',
-    );
-    requireState(
-      ledger.notices
-        .slice(before.ledger.notices.length)
-        .every(
-          (notice) =>
-            notice.status === 'open' &&
-            isActorRecordArray(notice.acknowledgements) &&
-            notice.acknowledgements.length === 0,
-        ) &&
-        ledger.batches
-          .slice(before.ledger.batches.length)
-          .every((batch) => batch.status === 'ready_for_user_testing') &&
-        ledger.rebinds
-          .slice(before.ledger.rebinds.length)
-          .every(
-            (rebind) =>
-              rebind.from_ledger_revision === before.ledger!.revision && rebind.to_ledger_revision === ledger.revision,
-          ) &&
-        ledger.retirements
-          .slice(before.ledger.retirements.length)
-          .every(
-            (retirement) =>
-              retirement.from_ledger_revision === before.ledger!.revision &&
-              retirement.to_ledger_revision === ledger.revision &&
-              retirement.from_revision === before.work?.revision &&
-              retirement.to_revision === work.revision,
-          ),
-      'new coordination history transition invalid',
-    );
-
-    requireState(
-      ledger.dispositions.slice(before.ledger.dispositions.length).every((entry) => {
-        if (entry.subject_kind === 'claim') {
-          const claim = ledger.claims.find((claim) => claim.claim_id === entry.subject_id);
-
-          return Boolean(claim && ownsTicket(claim.ticket_id));
-        }
-
-        const notice = ledger.notices.find((notice) => notice.notice_id === entry.subject_id);
-
-        return Boolean(notice && (ownsTicket(notice.owner_ticket_id) || ownsTicket(notice.contender_ticket_id)));
-      }) &&
-        ledger.rebinds.slice(before.ledger.rebinds.length).every((entry) => ownsTicket(entry.ticket_id)) &&
-        newOperations.every((entry) =>
-          entry.kind === 'release'
-            ? ownsTicket(entry.ticket_id)
-            : entry.integration_work_id === work.binding.lifecycle_work_id && ownsContour(entry.contour_id),
-        ) &&
-        ledger.retirements.slice(before.ledger.retirements.length).every((entry) => ownsTicket(entry.ticket_id)) &&
-        ledger.contours.slice(before.ledger.contours.length).every((entry) => ownsContour(entry.contour_id)) &&
-        ledger.batches.slice(before.ledger.batches.length).every((entry) => ownsContour(entry.contour_id)),
-      'new coordination history ownership invalid',
-    );
-
-    for (const [field, id] of [
-      ['dispositions', 'disposition_id'],
-      ['contours', 'contour_id'],
-      ['rebinds', 'rebind_id'],
-      ['operations', 'operation_id'],
-      ['retirements', 'retirement_id'],
-    ] as const)
-      appendOnly(
-        before.ledger[field],
-        ledger[field],
-        (entry) => recordId(entry, id, field),
-        field,
-        coordinationComponentJson,
-      );
-  }
-
-  if (!before.ledger)
+    validateGenerationProgress(progress);
+    validateLedgerHistory(progress);
+  } else {
     requireState(
       ledger.tickets.every((ticket, index) => ticket.sequence === index + 1) &&
         ledger.next_sequence === ledger.tickets.length + 1 &&
@@ -9189,75 +9357,9 @@ function validateProgress(
         ].every((history) => history.length === 0),
       'initial ledger must contain only exactly sequenced tickets and claims',
     );
-  const oldTickets = new Map((before.ledger?.tickets ?? []).map((ticket) => [ticket.ticket_id, ticket]));
-  requireState(
-    [...oldTickets.keys()].every((id, index) => ledger.tickets[index]?.ticket_id === id),
-    'existing ticket order cannot change',
-  );
-
-  for (const old of oldTickets.values()) {
-    const next = nextTickets.get(old.ticket_id);
-
-    if (!next) throw new HostStateError('tickets cannot be deleted; revoke with a new generation');
-    requireState(
-      identityKey(ticketIdentity(next)) === identityKey(ticketIdentity(old)),
-      'ticket work identity changed',
-    );
-    requireState(
-      old.source_revision === next.source_revision &&
-        old.sequence === next.sequence &&
-        sameCoordinationStrings(old.contour_keys, next.contour_keys) &&
-        sameCoordinationStrings(old.exclusive_resources, next.exclusive_resources),
-      'ticket authority changed',
-    );
-
-    if (identityKey(ticketIdentity(old)) !== ownerKey)
-      requireState(sameJson(old, next, coordinationComponentJson), 'foreign ticket mutation forbidden');
-
-    if (['released', 'read_only'].includes(old.status))
-      requireState(sameJson(old, next, coordinationComponentJson), 'terminal ticket mutation forbidden');
   }
 
-  for (const ticket of ledger.tickets) {
-    const old = oldTickets.get(ticket.ticket_id);
-
-    if (!old)
-      requireState(
-        identityKey(ticketIdentity(ticket)) === ownerKey && ticket.generation === ledger.open_generation,
-        'new ticket ownership or generation invalid',
-      );
-    else {
-      const authorityChanged =
-        old.thread_id !== ticket.thread_id ||
-        old.status !== ticket.status ||
-        (old.expires_at !== null && old.expires_at !== ticket.expires_at && timestamp(old.expires_at) <= Date.now()) ||
-        !sameCoordinationStrings(old.claim_ids, ticket.claim_ids) ||
-        !sameCoordinationStrings([...old.active_resources].sort(), [...ticket.active_resources].sort()) ||
-        !sameCoordinationStrings([...old.blocked_resources].sort(), [...ticket.blocked_resources].sort());
-
-      const generationDelta = ticket.generation - old.generation;
-
-      const noEffectRetryFence =
-        generationDelta === 1 &&
-        !authorityChanged &&
-        work.lease?.ticket_id === ticket.ticket_id &&
-        work.lease.thread_id === ticket.thread_id &&
-        work.lease.generation === ticket.generation &&
-        work.execution.assignment_attempts.some(
-          (attempt) =>
-            attempt.status === 'no_effect' &&
-            attempt.lease.ticket_id === ticket.ticket_id &&
-            canonicalJsonDigest(attempt.reconciliation?.retry_lease) === canonicalJsonDigest(work.lease),
-        );
-
-      requireState(
-        (generationDelta === 0 || generationDelta === 1) &&
-          (old.thread_id === ticket.thread_id || generationDelta === 1) &&
-          (authorityChanged || generationDelta === 0 || noEffectRetryFence),
-        'ticket fencing generation invalid',
-      );
-    }
-  }
+  validateTicketProgress(before, ledger, nextTickets, work, ownerKey);
 
   return nextTickets;
 }

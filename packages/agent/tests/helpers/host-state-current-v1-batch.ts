@@ -21,7 +21,10 @@ import {
 } from './host-state-test-shared.ts';
 import { hostFixture, database, store } from './host-state-current-v1-context.ts';
 
-export function checkBatchDecision(decision: 'accepted' | 'feedback' | 'rejected') {
+export function checkBatchDecision(
+  decision: 'accepted' | 'feedback' | 'rejected',
+  invalidContour: 'empty' | 'missing',
+) {
   hostFixture.setPreserveHostFixtureRoot('case failed or timed out');
   const deadline = performance.now() + 5_000;
 
@@ -42,7 +45,9 @@ export function checkBatchDecision(decision: 'accepted' | 'feedback' | 'rejected
   const { contour_digest: _emptyDigest, ...emptyContour } = frozenContour(emptyFreeze.nextLedger);
   emptyContour.ticket_ids = [];
   emptyContour.work_ids = [];
-  emptyFreeze.nextLedger.contours.push({ ...emptyContour, contour_digest: canonicalJsonDigest(emptyContour) });
+
+  if (invalidContour === 'empty')
+    emptyFreeze.nextLedger.contours.push({ ...emptyContour, contour_digest: canonicalJsonDigest(emptyContour) });
   emptyFreeze.nextLedger.open_generation++;
   const readyRows = rows();
   expect(readyRows.journalSchema).toEqual([]);
