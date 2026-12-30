@@ -56,6 +56,26 @@ test('runtime-code rebind rejects malformed public arguments before reading proj
     ]),
     'arguments invalid',
   );
+
+  const frontier = [
+    '--kind',
+    'runtime-code',
+    '--basis',
+    'initial-source-frontier',
+    '--project-root',
+    root,
+    '--repair-id',
+    'argument-check',
+  ];
+
+  await expectRejection(
+    runRuntimeCodeRebind([...frontier, '--mode', 'refresh']),
+    'kind, mode, root or repair ID invalid',
+  );
+  await expectRejection(
+    runRuntimeCodeRebind([...frontier, '--mode', 'apply', '--action-id', 'a'.repeat(64)]),
+    'missing or unexpected arguments',
+  );
   expect(existsSync(path.join(root, 'agent-runtime.config.v1.yaml'))).toBe(false);
 });
 
