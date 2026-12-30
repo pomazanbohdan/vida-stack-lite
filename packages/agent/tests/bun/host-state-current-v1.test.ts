@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setSystemTime, test } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -86,6 +86,37 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
   ]) {
     for (const [title, check] of Object.entries(cases)) test(title, check);
   }
+
+  test.each(['before', 'after'])('expiry %s authorization leaves local retry state unchanged', async (phase) => {
+    let expiry: Date;
+    const expire = () => setSystemTime(expiry);
+    const prepared = await prepareLocalNoEffectRetryFixture(phase === 'after' ? { afterVerification: expire } : {});
+    const before = prepared.hostStore.readHostStateSnapshot(identity);
+    const expires = before.ledger?.tickets[0]?.expires_at;
+
+    if (!expires) throw new Error('Missing lease expiry');
+
+    expiry = new Date(Date.parse(expires) + 1);
+    const reconcile = prepared.operationStore.reconcileWorkflowAttempt.bind(prepared.operationStore);
+    prepared.operationStore.reconcileWorkflowAttempt = (request) => {
+      if (phase === 'before') expire();
+
+      return reconcile(request);
+    };
+
+    try {
+      await Promise.resolve(
+        expect(reconcileUnissuedLocalSessionAction(prepared.input)).rejects.toThrow(
+          phase === 'before' ? 'reconciliation authority denied' : 'local retry lease changed or expired before commit',
+        ),
+      );
+    } finally {
+      setSystemTime();
+    }
+
+    expect(prepared.calls.verify).toBe(1);
+    expect(prepared.hostStore.readHostStateSnapshot(identity)).toEqual(before);
+  });
 
   test.each(['proof', 'decision', 'successor', 'current lease'])(
     'local no-effect helper rejects changed %s metadata without mutation',

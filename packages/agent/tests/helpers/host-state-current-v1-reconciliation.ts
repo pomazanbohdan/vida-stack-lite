@@ -257,7 +257,7 @@ export const reconciliationCases = {
     const journalBeforeReplay = clone(prepared.journal);
     const callsBeforeReplay = { ...prepared.calls };
     expect(prepared.calls).toEqual({
-      compareAndSwapHostState: 2,
+      compareAndSwapHostState: 1,
       reconcileWorkflowAttempt: 1,
       verify: 1,
     });

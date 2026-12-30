@@ -1585,7 +1585,8 @@ export function reconciliationRequest(
 
 export async function prepareLocalNoEffectRetryFixture({
   loseFinalAcknowledgement = false,
-}: { loseFinalAcknowledgement?: boolean } = {}) {
+  afterVerification,
+}: { loseFinalAcknowledgement?: boolean; afterVerification?: () => void } = {}) {
   const evidenceRoot = path.join(root, 'local-no-effect-retry');
   mkdirSync(path.join(evidenceRoot, 'src'), { recursive: true });
   mkdirSync(path.join(evidenceRoot, '.agent'), { recursive: true });
@@ -1606,7 +1607,10 @@ export async function prepareLocalNoEffectRetryFixture({
     verify: (request, state) => {
       calls.verify++;
 
-      return verifier.verify(request, state);
+      const authorization = verifier.verify(request, state);
+      afterVerification?.();
+
+      return authorization;
     },
   };
 

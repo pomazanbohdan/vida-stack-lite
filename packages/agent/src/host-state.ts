@@ -9975,6 +9975,35 @@ function matchesExpected(actual: StateVersion | null | undefined, expected: Stat
   );
 }
 
+function localRetryWork(work: WorkState, input: WorkflowAttemptReconciliationRequest, principal: string): WorkState {
+  const decision = input.decision;
+
+  if (
+    principal !== 'trusted-local-session-no-effect' ||
+    input.outcome !== 'no_effect' ||
+    decision?.schema !== 'WorkflowAttemptRecoveryDecision/v1'
+  )
+    return work;
+
+  const existing = work.contracts.decisions.find((entry) => entry.path === decision.path);
+
+  if (existing) {
+    requireState(sameJson(existing, decision), 'local reconciliation decision path already binds different evidence');
+
+    return work;
+  }
+
+  return { ...work, contracts: { ...work.contracts, decisions: [...work.contracts.decisions, decision] } };
+}
+
+function requireLiveLocalRetryOwner(current: HostStateSnapshot) {
+  const lease = current.work?.lease;
+  const { ticket, claims } = leaseTicketAndClaims(current.ledger, lease);
+  const denial = 'local retry lease changed or expired before commit';
+  requireState(!!lease && !!ticket && claims.length === 1, denial);
+  assertLeaseExpiry(ticket, claims[0]!, lease, 'lease renewal', Date.now(), denial);
+}
+
 function expectedAttemptReconciliation(
   input: WorkflowAttemptReconciliationRequest,
   work: WorkState,
@@ -23357,8 +23386,9 @@ export class HostStateStore {
       'reconciliation requires unresolved attempt',
     );
     const expected = expectedAttemptReconciliation(input, before.work!, attempt, this.reconciliationPrincipal!);
+    const proposed = localRetryWork(before.work!, input, this.reconciliationPrincipal!);
     this.#checkedWork({
-      ...before.work!,
+      ...proposed,
       revision: before.work!.revision + 1,
       lifecycle: { ...before.work!.lifecycle, revision: before.work!.revision + 1 },
       execution: {
@@ -23400,8 +23430,10 @@ export class HostStateStore {
       matchesExpected(current.workVersion, input.expectedWork);
       matchesExpected(current.ledgerVersion, input.expectedLedger);
 
+      if (this.reconciliationPrincipal === 'trusted-local-session-no-effect') requireLiveLocalRetryOwner(current);
+
       const saved = this.#writeAttempts(
-        current,
+        { ...current, work: proposed },
         current.work!.execution.assignment_attempts.map((entry) =>
           entry.attempt_id === terminal.attempt_id ? terminal : entry,
         ),
