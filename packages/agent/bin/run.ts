@@ -9806,8 +9806,23 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
   assertStandardRunOptions(values);
 
-  const { pathProject, requestedIntake, selectionBase, activeWorkflow, workflowWorkItemSchema } =
-    await selectRunWorkflow(values, config);
+  return runStandardWorkflow({
+    values,
+    config,
+    configDigest,
+    initialization,
+    selector,
+    assertAdmittedRuntimeCodeCurrent,
+  });
+}
+
+type StandardRun = Omit<Awaited<ReturnType<typeof initializeRun>>, 'values'> &
+  Pick<AdmittedRun, 'values' | 'assertAdmittedRuntimeCodeCurrent'>;
+
+async function runStandardWorkflow(input: StandardRun) {
+  const { values, config, configDigest, initialization, selector } = input;
+  const workflow = await selectRunWorkflow(values, config);
+  const { pathProject, requestedIntake, selectionBase } = workflow;
 
   const continuation = values.continuation ? await readLocalContinuation(values.continuation) : null;
 
@@ -9849,144 +9864,119 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (shouldAdvanceCutoff(values)) await advanceCutoff(selector, values);
-  {
-    const { parseSessionBridgeObservation, sessionBridgeRunId } =
-      await import('../src/orchestration/mastra-session-bridge-contract.ts');
 
-    const { configuredContextForStage } = await import('../src/orchestration/configured-context.ts');
-    const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
-    const { sessionActionsForWave } = await import('../src/orchestration/session-handoff.ts');
-    const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+  return runSelectedSession(input, workflow, continuation);
+}
 
-    const { snapshotAdmittedTaskSources, snapshotDeclaredSources } =
-      await import('../src/orchestration/scoped-source-snapshot.ts');
+async function runSelectedSession(
+  input: StandardRun,
+  workflow: Awaited<ReturnType<typeof selectRunWorkflow>>,
+  continuation: Awaited<ReturnType<typeof readLocalContinuation>> | null,
+) {
+  const { values, config, configDigest, initialization, selector, assertAdmittedRuntimeCodeCurrent } = input;
+  const { pathProject, selectionBase, activeWorkflow, workflowWorkItemSchema } = workflow;
 
-    const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
+  const { parseSessionBridgeObservation, sessionBridgeRunId } =
+    await import('../src/orchestration/mastra-session-bridge-contract.ts');
 
-    const scopeDigest = requireOption(values.scope_digest, '--scope-digest');
-    /** @type {import('../src/orchestration/session-handoff.ts').SessionHandoffContext} */
+  const { configuredContextForStage } = await import('../src/orchestration/configured-context.ts');
+  const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
+  const { sessionActionsForWave } = await import('../src/orchestration/session-handoff.ts');
+  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
 
-    const context: import('../src/orchestration/session-handoff.ts').SessionHandoffContext = {
-      work_id: values.work_id,
-      attempt: Number(values.attempt),
-      scope_digest: scopeDigest,
-    };
+  const { snapshotAdmittedTaskSources, snapshotDeclaredSources } =
+    await import('../src/orchestration/scoped-source-snapshot.ts');
 
-    const selection = { ...selectionBase, project: pathProject.project_id };
-    const reportValue = values.report ? readBoundedReport(values.report) : undefined;
+  const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
 
-    const ledger = values.inspect
-      ? openConfiguredMastraSessionLedger(values.project_root, { config })
-      : openConfiguredMastraSessionLedger(values.project_root);
+  const scopeDigest = requireOption(values.scope_digest, '--scope-digest');
+  /** @type {import('../src/orchestration/session-handoff.ts').SessionHandoffContext} */
 
-    if (!ledger) {
-      const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-      const { inspectLocalSessionSnapshot } = await import('../src/orchestration/inspect-local-session.ts');
+  const context: import('../src/orchestration/session-handoff.ts').SessionHandoffContext = {
+    work_id: values.work_id,
+    attempt: Number(values.attempt),
+    scope_digest: scopeDigest,
+  };
 
-      const project = loadProjectSetContext(
-        values.project_root,
+  const selection = { ...selectionBase, project: pathProject.project_id };
+  const reportValue = values.report ? readBoundedReport(values.report) : undefined;
+
+  const ledger = values.inspect
+    ? openConfiguredMastraSessionLedger(values.project_root, { config })
+    : openConfiguredMastraSessionLedger(values.project_root);
+
+  if (!ledger) {
+    const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+    const { inspectLocalSessionSnapshot } = await import('../src/orchestration/inspect-local-session.ts');
+
+    const project = loadProjectSetContext(
+      values.project_root,
+      config,
+      config.repository.repository_id,
+      values.projects,
+    );
+
+    return inspectLocalSessionSnapshot(
+      {
+        repositoryRoot: values.project_root,
         config,
-        config.repository.repository_id,
-        values.projects,
-      );
+        projectIds: project.project_ids,
+        integrationsDigest: project.integrations_digest,
+        workId: context.work_id,
+        attempt: context.attempt,
+      },
+      initialization.workspace_id,
+      null,
+    );
+  }
 
-      return inspectLocalSessionSnapshot(
-        {
-          repositoryRoot: values.project_root,
-          config,
-          projectIds: project.project_ids,
-          integrationsDigest: project.integrations_digest,
-          workId: context.work_id,
-          attempt: context.attempt,
-        },
-        initialization.workspace_id,
-        null,
-      );
-    }
-
-    if (isRecord(reportValue) && reportValue.schema === 'VidaSessionObservation/v1') {
-      let response;
-
-      try {
-        const observation = parseSessionBridgeObservation(reportValue);
-        const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-        const retrieved = retrieveRunReport(ledger, context, observation);
-
-        if (retrieved) {
-          const { snapshot: recorded } = retrieved;
-
-          const project = loadProjectSetContext(
-            values.project_root,
-            config,
-            config.repository.repository_id,
-            values.projects,
-          );
-
-          const host = ledger.hostState.readHostStateSnapshot({
-            repository_id: project.repository_id,
-            project_ids: project.project_ids,
-            integrations_digest: project.integrations_digest,
-            work_id: context.work_id,
-          });
-
-          assertReportBinding(host.work, retrieved, values.workflow, context.scope_digest, configDigest);
-          const correctiveExecution = recorded.state.corrective_execution ?? undefined;
-
-          const researchSynthesis = await recoverTerminalSynthesisForReport(
-            {
-              repositoryRoot: values.project_root,
-              config,
-              selection,
-              context,
-              workflowId: values.workflow,
-              runId:
-                correctiveExecution?.engine_run_id ??
-                sessionBridgeRunId(initialization.workspace_id, context, values.workflow),
-              correctiveExecution,
-            },
-            recorded,
-            host.work,
-          );
-
-          response = retrievedReportResponse(recorded, observation, values.workflow, initialization, researchSynthesis);
-        }
-      } catch (error) {
-        return finishWorkspaceDatabaseClose(
-          ledger,
-          { ok: false, error: error },
-          (owner) => owner.close(),
-          'Run operation and owned ledger close both failed',
-        );
-      }
-
-      if (response) {
-        ledger.close();
-
-        return response;
-      }
-    }
-
-    let admissionProject;
-    let admissionHost;
-    let admissionIdentity;
-    let continuationLookup;
+  const retrieveExistingReport = async () => {
+    if (!isRecord(reportValue) || reportValue.schema !== 'VidaSessionObservation/v1') return null;
+    let response;
 
     try {
+      const observation = parseSessionBridgeObservation(reportValue);
       const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-      admissionProject = loadProjectSetContext(
-        values.project_root,
-        config,
-        config.repository.repository_id,
-        values.projects,
-      );
-      admissionIdentity = {
-        repository_id: admissionProject.repository_id,
-        project_ids: admissionProject.project_ids,
-        integrations_digest: admissionProject.integrations_digest,
-        work_id: context.work_id,
-      };
-      admissionHost = ledger.hostState.readHostStateSnapshot(admissionIdentity);
-      continuationLookup = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
+      const retrieved = retrieveRunReport(ledger, context, observation);
+
+      if (retrieved) {
+        const { snapshot: recorded } = retrieved;
+
+        const project = loadProjectSetContext(
+          values.project_root,
+          config,
+          config.repository.repository_id,
+          values.projects,
+        );
+
+        const host = ledger.hostState.readHostStateSnapshot({
+          repository_id: project.repository_id,
+          project_ids: project.project_ids,
+          integrations_digest: project.integrations_digest,
+          work_id: context.work_id,
+        });
+
+        assertReportBinding(host.work, retrieved, values.workflow, context.scope_digest, configDigest);
+        const correctiveExecution = recorded.state.corrective_execution ?? undefined;
+
+        const researchSynthesis = await recoverTerminalSynthesisForReport(
+          {
+            repositoryRoot: values.project_root,
+            config,
+            selection,
+            context,
+            workflowId: values.workflow,
+            runId:
+              correctiveExecution?.engine_run_id ??
+              sessionBridgeRunId(initialization.workspace_id, context, values.workflow),
+            correctiveExecution,
+          },
+          recorded,
+          host.work,
+        );
+
+        response = retrievedReportResponse(recorded, observation, values.workflow, initialization, researchSynthesis);
+      }
     } catch (error) {
       return finishWorkspaceDatabaseClose(
         ledger,
@@ -9996,304 +9986,352 @@ export async function run(args: string[] = process.argv.slice(2)) {
       );
     }
 
-    if (continuationLookup?.receipt.request.action.kind === 'configured_frontier') {
-      const runPrewriter = async () => {
-        let prewriterCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+    if (response) {
+      ledger.close();
 
-        try {
-          const admissionWork = requireHostWork(
-            admissionHost,
-            'Delivered prewriter continuation has no current Host work.',
+      return response;
+    }
+
+    return null;
+  };
+
+  const existingReport = await retrieveExistingReport();
+
+  if (existingReport) return existingReport;
+
+  const readAdmission = async () => {
+    try {
+      const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
+      const admissionProject = loadProjectSetContext(
+        values.project_root,
+        config,
+        config.repository.repository_id,
+        values.projects,
+      );
+
+      const admissionIdentity = {
+        repository_id: admissionProject.repository_id,
+        project_ids: admissionProject.project_ids,
+        integrations_digest: admissionProject.integrations_digest,
+        work_id: context.work_id,
+      };
+
+      const admissionHost = ledger.hostState.readHostStateSnapshot(admissionIdentity);
+      const continuationLookup = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
+
+      return { admissionProject, admissionIdentity, admissionHost, continuationLookup };
+    } catch (error) {
+      return finishWorkspaceDatabaseClose(
+        ledger,
+        { ok: false, error: error },
+        (owner) => owner.close(),
+        'Run operation and owned ledger close both failed',
+      );
+    }
+  };
+
+  const { admissionProject, admissionIdentity, admissionHost, continuationLookup } = await readAdmission();
+
+  if (continuationLookup?.receipt.request.action.kind === 'configured_frontier') {
+    const runPrewriter = async () => {
+      let prewriterCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
+      try {
+        const admissionWork = requireHostWork(
+          admissionHost,
+          'Delivered prewriter continuation has no current Host work.',
+        );
+
+        const intake = assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
+
+        if (values.prepare_assurance || values.correct || values.reconcile)
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'The current prewriter wave must finish before dependent execution.');
+        let current = continuationLookup;
+        const expected = expectedDeliveryVersion(values, current, 'Delivered prewriter Journal version is stale.');
+
+        const snapshotSource = () => {
+          const effectiveScope = current.receipt.request.currentSourceScope;
+
+          const sourcePaths = effectiveScope.entries.map((entry) => entry.path);
+          const owner = admissionWork.lease?.thread_id;
+
+          if (!owner) fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter has no original owner lease.');
+
+          const source = ledger.hostState.snapshotCurrentTaskSourceSources(
+            admissionIdentity,
+            owner,
+            sourcePaths,
+            context.attempt,
           );
 
-          const intake = assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
+          if (source.digest !== effectiveScope.digest || source.digest !== context.scope_digest)
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter current Source differs.');
 
-          if (values.prepare_assurance || values.correct || values.reconcile)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'The current prewriter wave must finish before dependent execution.');
-          let current = continuationLookup;
-          const expected = expectedDeliveryVersion(values, current, 'Delivered prewriter Journal version is stale.');
+          return source;
+        };
 
-          const snapshotSource = () => {
-            const effectiveScope = current.receipt.request.currentSourceScope;
+        const source = snapshotSource();
 
-            const sourcePaths = effectiveScope.entries.map((entry) => entry.path);
-            const owner = admissionWork.lease?.thread_id;
+        const preparePacket = async () => {
+          const { buildAdmittedDevelopmentPacket } =
+            await import('../src/orchestration/admitted-development-packet.ts');
 
-            if (!owner) fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter has no original owner lease.');
+          const currentLedger = ledger.resume(context.work_id, context.attempt);
 
-            const source = ledger.hostState.snapshotCurrentTaskSourceSources(
-              admissionIdentity,
-              owner,
-              sourcePaths,
-              context.attempt,
-            );
+          if (
+            !currentLedger ||
+            currentLedger.version.revision !== current.journal.version.revision ||
+            currentLedger.version.digest !== current.journal.version.digest
+          )
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter Journal changed before packet construction.');
+          const continuedWorkItem = workflowWorkItemSchema.parse(intake.work_item);
 
-            if (source.digest !== effectiveScope.digest || source.digest !== context.scope_digest)
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter current Source differs.');
-
-            return source;
-          };
-
-          const source = snapshotSource();
-
-          const preparePacket = async () => {
-            const { buildAdmittedDevelopmentPacket } =
-              await import('../src/orchestration/admitted-development-packet.ts');
-
-            const currentLedger = ledger.resume(context.work_id, context.attempt);
-
-            if (
-              !currentLedger ||
-              currentLedger.version.revision !== current.journal.version.revision ||
-              currentLedger.version.digest !== current.journal.version.digest
-            )
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter Journal changed before packet construction.');
-            const continuedWorkItem = workflowWorkItemSchema.parse(intake.work_item);
-
-            return buildAdmittedDevelopmentPacket({
-              repositoryRoot: values.project_root,
+          return buildAdmittedDevelopmentPacket({
+            repositoryRoot: values.project_root,
+            config,
+            host: admissionHost,
+            sourceStore: ledger.hostState,
+            ledger: currentLedger,
+            workItem: continuedWorkItem,
+            selection,
+            configuredContext: configuredContextForStage(
+              values.project_root,
               config,
-              host: admissionHost,
-              sourceStore: ledger.hostState,
-              ledger: currentLedger,
-              workItem: continuedWorkItem,
-              selection,
-              configuredContext: configuredContextForStage(
-                values.project_root,
-                config,
-                values.workflow,
-                current.item.request.stage_id,
-                context,
-              ),
-            });
-          };
+              values.workflow,
+              current.item.request.stage_id,
+              context,
+            ),
+          });
+        };
 
-          const packet = await preparePacket();
-          let status = 'continuation_prewrite_ready';
-          let issuedNow = false;
+        const packet = await preparePacket();
+        let status = 'continuation_prewrite_ready';
+        let issuedNow = false;
 
-          const reportPrewriter = () => {
-            const observed = parseSessionBridgeObservation(reportValue);
-            const issued = current.items.find((item) => item.request.action_id === observed.action_id);
+        const reportPrewriter = () => {
+          const observed = parseSessionBridgeObservation(reportValue);
+          const issued = current.items.find((item) => item.request.action_id === observed.action_id);
 
-            if (!issued && ledger.hostState.findArchivedReportedObservation(context.work_id, context.attempt, observed))
-              return {
-                schema: 'VidaAgentRunResult/v1',
-                status: 'archived_report_retained',
-                state_version: current.journal.version,
-                accepted_result: false,
-                runtime_accepted: false,
-                issued_actions: [],
-                next_actions: [],
-              };
+          if (!issued && ledger.hostState.findArchivedReportedObservation(context.work_id, context.attempt, observed))
+            return {
+              schema: 'VidaAgentRunResult/v1',
+              status: 'archived_report_retained',
+              state_version: current.journal.version,
+              accepted_result: false,
+              runtime_accepted: false,
+              issued_actions: [],
+              next_actions: [],
+            };
 
-            if (!issued?.issue_id || issued.issue_id !== observed.issue_id)
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Prewriter report has no matching retained issuance.');
-            requireRunValue(expected, 'Prewriter report has no expected Journal version.');
-            ledger.report(context.work_id, context.attempt, expected, observed, source);
+          if (!issued?.issue_id || issued.issue_id !== observed.issue_id)
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Prewriter report has no matching retained issuance.');
+          requireRunValue(expected, 'Prewriter report has no expected Journal version.');
+          ledger.report(context.work_id, context.attempt, expected, observed, source);
+          const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
+          requireRunValue(updated, 'Delivered prewriter continuation disappeared after report.');
+          current = updated;
+          status = 'continuation_prewrite_reported';
+
+          return undefined;
+        };
+
+        const advancePrewriter = () => {
+          if (values.report) return reportPrewriter();
+
+          if (values.issue_wave && current.action_status === 'unissued') {
+            requireRunValue(expected, 'Prewriter issue has no expected Journal version.');
+            ledger.issueWave(context.work_id, context.attempt, expected);
             const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
-            requireRunValue(updated, 'Delivered prewriter continuation disappeared after report.');
+            requireRunValue(updated, 'Delivered prewriter continuation disappeared after issue.');
             current = updated;
-            status = 'continuation_prewrite_reported';
+            status = 'issued';
+            issuedNow = true;
+          } else if (current.action_status === 'issued') status = 'wave_retrieved';
+          else if (current.action_status === 'reported') status = 'continuation_prewrite_reported';
 
-            return undefined;
+          return undefined;
+        };
+
+        const archived = advancePrewriter();
+
+        if (archived) return archived;
+        const wave = current.items[0]?.request.wave_index;
+
+        const actions =
+          wave === undefined
+            ? []
+            : sessionActionsForWave(
+                config,
+                selection,
+                context,
+                values.workflow,
+                wave,
+                [],
+                undefined,
+                admissionWork.lifecycle.risk,
+              );
+        /** @param {import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]} item */
+
+        const describe = (item: import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]) => {
+          const action = actions.find((candidate) => candidate.action_id === item.request.action_id);
+
+          if (
+            !action ||
+            action.stage_id !== 'review_source_prewrite' ||
+            action.resolved_profile.tools_policy.source_write
+          )
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter is not a current read-only configured action.');
+
+          const described = {
+            request: item.request,
+            action,
+            development_packet: packet,
+            configured_context: configuredContextForStage(
+              values.project_root,
+              config,
+              values.workflow,
+              item.request.stage_id,
+              context,
+            ),
           };
 
-          const advancePrewriter = () => {
-            if (values.report) return reportPrewriter();
+          if (item.issue_id)
+            Object.assign(described, { issue_id: item.issue_id, logical_action_id: item.request.action_id });
 
-            if (values.issue_wave && current.action_status === 'unissued') {
-              requireRunValue(expected, 'Prewriter issue has no expected Journal version.');
-              ledger.issueWave(context.work_id, context.attempt, expected);
-              const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
-              requireRunValue(updated, 'Delivered prewriter continuation disappeared after issue.');
-              current = updated;
-              status = 'issued';
-              issuedNow = true;
-            } else if (current.action_status === 'issued') status = 'wave_retrieved';
-            else if (current.action_status === 'reported') status = 'continuation_prewrite_reported';
+          return described;
+        };
 
-            return undefined;
-          };
+        const resumePrewriter = async () => {
+          const observations = current.items.map((item) => {
+            const observation = item.observation;
+            requireReportedCompleteObservation(observation);
 
-          const archived = advancePrewriter();
+            return observation;
+          });
 
-          if (archived) return archived;
-          const wave = current.items[0]?.request.wave_index;
+          const { MastraSessionBridge } = await import('../src/orchestration/mastra-session-bridge.ts');
 
-          const actions =
-            wave === undefined
+          const bridge = await MastraSessionBridge.open({
+            repositoryRoot: values.project_root,
+            config,
+            selection,
+            context,
+            workflowId: values.workflow,
+            workspaceId: initialization.workspace_id,
+            ledger,
+            projectIds: admissionProject.project_ids,
+            lifecycleRisk: admissionWork.lifecycle.risk,
+            configuredFrontier: { identity: admissionIdentity, attempt: context.attempt },
+          });
+
+          const resumed = await withWorkspaceDatabaseCloseAsync(
+            bridge,
+            () => {
+              const prewriterStepId = current.journal.state.step_id;
+              requireRunValue(prewriterStepId, 'Reported delivered prewriter has no retained step identifier.');
+
+              return bridge.resume(prewriterStepId, observations, source);
+            },
+            (owner) => owner.close(),
+            'Prewriter resume and owned bridge close both failed',
+          );
+
+          const resumedLedger = ledger.resume(context.work_id, context.attempt);
+          requireRunValue(resumedLedger, 'Delivered prewriter Journal disappeared after resume.');
+          const nextWave = resumed.requests[0]?.wave_index;
+
+          const nextActions =
+            nextWave === undefined
               ? []
               : sessionActionsForWave(
                   config,
                   selection,
                   context,
                   values.workflow,
-                  wave,
+                  nextWave,
                   [],
                   undefined,
                   admissionWork.lifecycle.risk,
                 );
-          /** @param {import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]} item */
 
-          const describe = (item: import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]) => {
-            const action = actions.find((candidate) => candidate.action_id === item.request.action_id);
-
-            if (
-              !action ||
-              action.stage_id !== 'review_source_prewrite' ||
-              action.resolved_profile.tools_policy.source_write
-            )
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter is not a current read-only configured action.');
-
-            const described = {
-              request: item.request,
-              action,
+          return {
+            schema: 'VidaAgentRunResult/v1',
+            status: 'continuation_resumed',
+            workflow: values.workflow,
+            mastra_run_id: resumed.run_id,
+            mastra_step_id: resumed.step_id,
+            execution_status: resumed.status,
+            state_version: resumedLedger.version,
+            next_actions: resumed.requests.map((request) => ({
+              request,
+              action: nextActions.find((action) => action.action_id === request.action_id),
               development_packet: packet,
               configured_context: configuredContextForStage(
                 values.project_root,
                 config,
                 values.workflow,
-                item.request.stage_id,
+                request.stage_id,
                 context,
               ),
-            };
-
-            if (item.issue_id)
-              Object.assign(described, { issue_id: item.issue_id, logical_action_id: item.request.action_id });
-
-            return described;
-          };
-
-          const resumePrewriter = async () => {
-            const observations = current.items.map((item) => {
-              const observation = item.observation;
-              requireReportedCompleteObservation(observation);
-
-              return observation;
-            });
-
-            const { MastraSessionBridge } = await import('../src/orchestration/mastra-session-bridge.ts');
-
-            const bridge = await MastraSessionBridge.open({
-              repositoryRoot: values.project_root,
-              config,
-              selection,
-              context,
-              workflowId: values.workflow,
-              workspaceId: initialization.workspace_id,
-              ledger,
-              projectIds: admissionProject.project_ids,
-              lifecycleRisk: admissionWork.lifecycle.risk,
-              configuredFrontier: { identity: admissionIdentity, attempt: context.attempt },
-            });
-
-            const resumed = await withWorkspaceDatabaseCloseAsync(
-              bridge,
-              () => {
-                const prewriterStepId = current.journal.state.step_id;
-                requireRunValue(prewriterStepId, 'Reported delivered prewriter has no retained step identifier.');
-
-                return bridge.resume(prewriterStepId, observations, source);
-              },
-              (owner) => owner.close(),
-              'Prewriter resume and owned bridge close both failed',
-            );
-
-            const resumedLedger = ledger.resume(context.work_id, context.attempt);
-            requireRunValue(resumedLedger, 'Delivered prewriter Journal disappeared after resume.');
-            const nextWave = resumed.requests[0]?.wave_index;
-
-            const nextActions =
-              nextWave === undefined
-                ? []
-                : sessionActionsForWave(
-                    config,
-                    selection,
-                    context,
-                    values.workflow,
-                    nextWave,
-                    [],
-                    undefined,
-                    admissionWork.lifecycle.risk,
-                  );
-
-            return {
-              schema: 'VidaAgentRunResult/v1',
-              status: 'continuation_resumed',
-              workflow: values.workflow,
-              mastra_run_id: resumed.run_id,
-              mastra_step_id: resumed.step_id,
-              execution_status: resumed.status,
-              state_version: resumedLedger.version,
-              next_actions: resumed.requests.map((request) => ({
-                request,
-                action: nextActions.find((action) => action.action_id === request.action_id),
-                development_packet: packet,
-                configured_context: configuredContextForStage(
-                  values.project_root,
-                  config,
-                  values.workflow,
-                  request.stage_id,
-                  context,
-                ),
-              })),
-              issued_actions: [],
-              completed_observations: resumed.observations,
-              accepted_result: false,
-              runtime_accepted: false,
-            };
-          };
-
-          if (!values.inspect && current.action_status === 'reported') return await resumePrewriter();
-          const responseLedger = ledger.resume(context.work_id, context.attempt);
-          requireRunValue(responseLedger, 'Delivered prewriter Journal is unavailable for response construction.');
-
-          return {
-            schema: 'VidaAgentRunResult/v1',
-            status,
-            workflow: values.workflow,
-            mastra_run_id: current.journal.state.run_id,
-            mastra_step_id: current.journal.state.step_id,
-            execution_status: 'configured_prewrite',
-            resume_status: responseLedger.resume_status,
-            state_version: current.journal.version,
-            continuation_id: current.receipt.continuation_id,
-            source_snapshot_digest: source.digest,
-            reconciliation_required: false,
-            next_actions: current.items.filter((item) => item.issue_id === null).map(describe),
-            issued_actions: current.items
-              .filter(isIssuedWithoutObservation)
-              .map((item) => describeUncertainIssuedAction(item, issuedNow, describe)),
-            action_statuses: current.items.map((item, index) => ({
-              action_id: item.request.action_id,
-              status:
-                current.item_statuses[index] === 'issued' ? 'issued_outcome_uncertain' : current.item_statuses[index],
             })),
-            completed_observations: [
-              ...current.journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
-              ...current.items.flatMap(observationList),
-            ],
+            issued_actions: [],
+            completed_observations: resumed.observations,
             accepted_result: false,
             runtime_accepted: false,
-            initialization_status: initialization.workspace_binding_status,
           };
-        } catch (error) {
-          prewriterCloseOutcome = { ok: false, error };
-          throw error;
-        } finally {
-          finishWorkspaceDatabaseClose(
-            ledger,
-            prewriterCloseOutcome,
-            (owner) => owner.close(),
-            'Run operation and owned ledger close both failed',
-          );
-        }
-      };
+        };
 
-      return runPrewriter();
-    }
+        if (!values.inspect && current.action_status === 'reported') return await resumePrewriter();
+        const responseLedger = ledger.resume(context.work_id, context.attempt);
+        requireRunValue(responseLedger, 'Delivered prewriter Journal is unavailable for response construction.');
 
+        return {
+          schema: 'VidaAgentRunResult/v1',
+          status,
+          workflow: values.workflow,
+          mastra_run_id: current.journal.state.run_id,
+          mastra_step_id: current.journal.state.step_id,
+          execution_status: 'configured_prewrite',
+          resume_status: responseLedger.resume_status,
+          state_version: current.journal.version,
+          continuation_id: current.receipt.continuation_id,
+          source_snapshot_digest: source.digest,
+          reconciliation_required: false,
+          next_actions: current.items.filter((item) => item.issue_id === null).map(describe),
+          issued_actions: current.items
+            .filter(isIssuedWithoutObservation)
+            .map((item) => describeUncertainIssuedAction(item, issuedNow, describe)),
+          action_statuses: current.items.map((item, index) => ({
+            action_id: item.request.action_id,
+            status:
+              current.item_statuses[index] === 'issued' ? 'issued_outcome_uncertain' : current.item_statuses[index],
+          })),
+          completed_observations: [
+            ...current.journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
+            ...current.items.flatMap(observationList),
+          ],
+          accepted_result: false,
+          runtime_accepted: false,
+          initialization_status: initialization.workspace_binding_status,
+        };
+      } catch (error) {
+        prewriterCloseOutcome = { ok: false, error };
+        throw error;
+      } finally {
+        finishWorkspaceDatabaseClose(
+          ledger,
+          prewriterCloseOutcome,
+          (owner) => owner.close(),
+          'Run operation and owned ledger close both failed',
+        );
+      }
+    };
+
+    return runPrewriter();
+  }
+
+  const reviewContinuation = () => {
     if (continuationLookup) {
       const input = {
         continuationLookup,
@@ -10327,48 +10365,69 @@ export async function run(args: string[] = process.argv.slice(2)) {
         );
     }
 
-    if (values.inspect) {
-      return withWorkspaceDatabaseClose(
-        ledger,
-        () =>
-          ledger.inspectSession({
-            projectIds: admissionProject.project_ids,
-            integrationsDigest: admissionProject.integrations_digest,
-            workId: context.work_id,
-            attempt: context.attempt,
-          }),
-        (owner) => owner.close(),
-        'Run inspection and owned ledger close both failed',
-      );
-    }
+    return null;
+  };
 
+  const review = reviewContinuation();
+
+  if (review) return review;
+
+  if (values.inspect) {
+    return withWorkspaceDatabaseClose(
+      ledger,
+      () =>
+        ledger.inspectSession({
+          projectIds: admissionProject.project_ids,
+          integrationsDigest: admissionProject.integrations_digest,
+          workId: context.work_id,
+          attempt: context.attempt,
+        }),
+      (owner) => owner.close(),
+      'Run inspection and owned ledger close both failed',
+    );
+  }
+
+  const routeAdmission = async () => {
     const finalJournal = readRunLedger(ledger, () =>
       ledger.hostState.readFinalAssurance(admissionIdentity, context.attempt),
     );
 
     if (values.prepare_assurance || (finalJournal && !values.correct)) {
-      return runFinalAssurance(
-        { values, config, context, ledger, admissionIdentity, initialization, assertAdmittedRuntimeCodeCurrent },
-        finalJournal,
-        reportValue,
-        pathProject.project_id,
-      );
+      return {
+        response: runFinalAssurance(
+          { values, config, context, ledger, admissionIdentity, initialization, assertAdmittedRuntimeCodeCurrent },
+          finalJournal,
+          reportValue,
+          pathProject.project_id,
+        ),
+      };
     }
 
     const admissionIntake = await recordRunAdmissionAttempt({ ledger, context, values }, selection, continuation);
 
     if (values.correct)
-      return runCorrection({
-        values,
-        config,
-        context,
-        ledger,
-        admissionIdentity,
-        initialization,
-        assertAdmittedRuntimeCodeCurrent,
-        correctionPath: values.correct,
-      });
+      return {
+        response: runCorrection({
+          values,
+          config,
+          context,
+          ledger,
+          admissionIdentity,
+          initialization,
+          assertAdmittedRuntimeCodeCurrent,
+          correctionPath: values.correct,
+        }),
+      };
 
+    return { admissionIntake };
+  };
+
+  const admission = await routeAdmission();
+
+  if ('response' in admission) return admission.response;
+  const { admissionIntake } = admission;
+
+  const reconcileOwner = async () => {
     try {
       if (admissionHost.work?.lease && !ledger.resume(context.work_id, context.attempt)?.state.corrective_execution) {
         const { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts');
@@ -10403,765 +10462,648 @@ export async function run(args: string[] = process.argv.slice(2)) {
         'Run operation and owned ledger close both failed',
       );
     }
-    /** @type {RunSessionBridge | null} */
-
-    let bridge: RunSessionBridge | null = null;
-    /**
-     * @param {import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest} request
-     * @param {readonly string[]} [allowedChangedPaths]
-     */
-
-    const requireConfiguredContext = (
-      request: import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest,
-      allowedChangedPaths: readonly string[] = [],
-    ) => {
-      const current = configuredContextForStage(
-        values.project_root,
-        config,
-        values.workflow,
-        request.stage_id,
-        context,
-      );
-
-      if ((current?.digest ?? undefined) === request.configured_context_digest) return current;
-      const previous = request.configured_context_files;
-
-      if (!current || !previous || allowedChangedPaths.length === 0)
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured context changed before native action use.');
-      const priorFiles = new Map(previous.map((entry) => [entry.path, entry.sha256]));
-
-      const currentFiles = new Map(
-        current.entries.filter((entry) => entry.sha256 !== null).map((entry) => [entry.location, entry.sha256]),
-      );
-
-      const changed = [...new Set([...priorFiles.keys(), ...currentFiles.keys()])].filter(
-        (entry) => priorFiles.get(entry) !== currentFiles.get(entry),
-      );
-
-      if (changed.length === 0 || changed.some((entry) => !allowedChangedPaths.includes(entry)))
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured context changed outside the admitted native output.');
-
-      return current;
-    };
-    /**
-     * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal
-     * @param {boolean} [requireImplementation]
-     * @param {import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest | null} [pendingDeveloper]
-     */
-
-    const admittedEvidence = async (
-      currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
-      requireImplementation: boolean = true,
-      pendingDeveloper: import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest | null = null,
-    ) => {
-      const { openAdmittedSessionExecution, readAdmittedSessionExecutionContext } =
-        await import('../src/orchestration/admitted-session-execution.ts');
-
-      const { buildAdmittedDevelopmentPacket } = await import('../src/orchestration/admitted-development-packet.ts');
-
-      const { buildAdmittedImplementationResult } =
-        await import('../src/orchestration/admitted-implementation-result.ts');
-
-      const execution = requireImplementation
-        ? await openAdmittedSessionExecution(
-            values.project_root,
-            ledger.hostState,
-            pathProject.project_id,
-            context.work_id,
-          )
-        : readAdmittedSessionExecutionContext(
-            values.project_root,
-            ledger.hostState,
-            pathProject.project_id,
-            context.work_id,
-          );
-
-      const host = ledger.hostState.readHostStateSnapshot(execution.identity);
-      const work = host.work;
-      requireRunValue(work, 'Admitted work is missing for evidence.');
-      const selectedWorkflow = activeWorkflow;
-      requireRunValue(selectedWorkflow, 'Configured workflow is unavailable for evidence.');
-
-      const developer = currentJournal.state.completed
-        .flatMap((entry) => entry.items)
-        .find((item) =>
-          selectedWorkflow.stages.some((stage) => stage.id === item.request.stage_id && stage.kind === 'develop'),
-        );
-
-      const configuredContext = pendingDeveloper
-        ? requireConfiguredContext(pendingDeveloper)
-        : developer
-          ? requireConfiguredContext(developer.request, developer.observation?.changed_paths ?? [])
-          : null;
-
-      const workItem = workflowWorkItemSchema.parse(execution.workItem);
-
-      const captured = buildAdmittedDevelopmentPacket(
-        {
-          repositoryRoot: values.project_root,
-          config,
-          host,
-          sourceStore: ledger.hostState,
-          ledger: currentJournal,
-          workItem,
-          selection,
-          configuredContext,
-        },
-        'capture',
-      );
-
-      const { packet, retained } = captured;
-
-      let implementationResult: ReturnType<typeof buildAdmittedImplementationResult> | undefined;
-
-      if (requireImplementation) {
-        const implementationResultArguments = {
-          repositoryRoot: values.project_root,
-          config,
-          packet,
-          host,
-          sourceStore: ledger.hostState,
-          ledger: currentJournal,
-        };
-
-        if (retained) Object.assign(implementationResultArguments, { retainedWriter: retained.writer });
-
-        implementationResult = buildAdmittedImplementationResult(implementationResultArguments);
-      }
-
-      const authority = requireImplementation
-        ? 'composition' in execution
-          ? execution.composition.deliveryEvidenceAuthority
-          : fail('GAP-VIDA-RUN-EXECUTION-001', 'Admitted execution has no trusted delivery authority.')
-        : undefined;
-
-      return {
-        packet,
-        implementationResult,
-        authority,
-        host,
-        retained,
-      };
-    };
-    /**
-     * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal
-     * @param {Awaited<ReturnType<typeof admittedEvidence>>} evidence
-     */
-
-    const completedValidationReceipts = async (
-      currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
-      evidence: Awaited<ReturnType<typeof admittedEvidence>>,
-    ) => {
-      const { issueObservedValidationReceipt } = await import('../src/orchestration/observed-validation.ts');
-      const { createSessionActionProjector } = await import('../src/orchestration/session-handoff.ts');
-      const currentWork = evidence.host.work;
-      const implementationResult = evidence.implementationResult;
-      const authority = evidence.authority;
-      requireRunValue(currentWork, 'Completed validation requires admitted implementation and authority.');
-      requireRunValue(implementationResult, 'Completed validation requires admitted implementation and authority.');
-      requireRunValue(authority, 'Completed validation requires admitted implementation and authority.');
-      const projector = createSessionActionProjector(config, selection, values.workflow, currentWork.lifecycle.risk);
-      const correctiveExecution = optionalCorrectiveExecution(currentJournal.state.corrective_execution);
-      const retained = evidence.retained;
-
-      const expected = projector
-        .executableWaveIndices(retained ? undefined : correctiveExecution?.stage_ids)
-        .filter((index) => projector.waveHasStageKind(index, 'validate'))
-        .flatMap((index) => {
-          const focused = (action: ReturnType<typeof projector.actionsForWave>[number]) =>
-            action.stage_kind === 'validate' && action.produces.includes('ValidationReceipt/v1');
-
-          const current = projector.actionsForWave(context, index, [], correctiveExecution).filter(focused);
-
-          if (!retained || !correctiveExecution) return current.map(({ action_id }) => ({ actionId: action_id }));
-
-          return projector
-            .actionsForWave(context, index, [])
-            .filter(focused)
-            .map((action) => {
-              if (correctiveExecution.stage_ids.includes(action.stage_id)) {
-                const selected = requireRunData(
-                  current.find(
-                    ({ stage_id, assignment_index }) =>
-                      stage_id === action.stage_id && assignment_index === action.assignment_index,
-                  ),
-                  'Current corrective validator is missing.',
-                );
-
-                return { actionId: selected.action_id };
-              }
-
-              const retainedValidation = requireRunData(
-                retained.validations.find(
-                  ({ item }) =>
-                    item.request.stage_id === action.stage_id &&
-                    item.request.assignment_index === action.assignment_index,
-                ),
-                'Retained corrective validator is missing.',
-              );
-
-              return { actionId: retainedValidation.item.request.action_id, retainedValidation };
-            });
-        });
-
-      const receipts = expected.map((entry) =>
-        issueObservedValidationReceipt({
-          repositoryRoot: values.project_root,
-          config,
-          packet: evidence.packet,
-          implementationResult,
-          journal: currentJournal,
-          ...entry,
-          authority,
-          host: evidence.host,
-          sourceStore: ledger.hostState,
-        }),
-      );
-
-      if (
-        new Set(receipts.map((receipt) => receipt.validator_role)).size !== expected.length ||
-        receipts.some((receipt) => receipt.verdict !== 'pass')
-      )
-        fail('GAP-VIDA-RUN-EXECUTION-001', 'Configured validator receipts are incomplete or failed.');
-
-      return receipts;
-    };
-
-    type TesterInput = Parameters<
-      typeof import('../src/orchestration/observed-testing.ts').issueObservedTestReceipt
-    >[0];
-
-    const testerReceiptFor = async (
-      journal: SourceJournal,
-      evidence: Awaited<ReturnType<typeof admittedEvidence>>,
-      implementationResult: TesterInput['implementationResult'],
-      authority: TesterInput['authority'],
-    ) => {
-      const { issueObservedTestReceipt } = await import('../src/orchestration/observed-testing.ts');
-
-      return issueObservedTestReceipt({
-        repositoryRoot: values.project_root,
-        config,
-        packet: evidence.packet,
-        implementationResult,
-        journal,
-        authority,
-        host: evidence.host,
-        sourceStore: ledger.hostState,
-      });
-    };
-
-    /**
-     * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal
-     * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} [evidenceJournal]
-     */
-
-    const preparedDelivery = async (
-      currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
-      evidenceJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot = currentJournal,
-    ) => {
-      const evidence = await admittedEvidence(evidenceJournal);
-      const implementationResult = evidence.implementationResult;
-      const authority = evidence.authority;
-      requireRunValue(implementationResult, 'Prepared delivery requires current admitted implementation authority.');
-      requireRunValue(authority, 'Prepared delivery requires current admitted implementation authority.');
-      requireRunValue(evidence.host.work, 'Prepared delivery requires current admitted implementation authority.');
-      const receipts = await completedValidationReceipts(evidenceJournal, evidence);
-
-      const {
-        instruction: testerInstruction,
-        receipt: testReceipt,
-        evidence: testerEvidence,
-      } = await testerReceiptFor(evidenceJournal, evidence, implementationResult, authority);
-
-      const { prepareObservedDeliveryInstruction } = await import('../src/orchestration/observed-delivery.ts');
-
-      const instruction = prepareObservedDeliveryInstruction({
-        repositoryRoot: values.project_root,
-        config,
-        packet: evidence.packet,
-        implementationResult,
-        journal: currentJournal,
-        validationReceipts: receipts,
-        testerInstruction,
-        testReceipt,
-        authority,
-        host: evidence.host,
-        sourceStore: ledger.hostState,
-      });
-
-      return { instruction, evidence: testerEvidence, validationReceipts: receipts, testReceipt };
-    };
-    /** @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal */
-
-    const normalizeObservedResearch = async (
-      currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
-    ) => {
-      const selectedWorkflow = activeWorkflow;
-      requireRunValue(selectedWorkflow, 'Configured workflow is unavailable for research.');
-
-      const researchItems = currentJournal.state.items.filter(
-        (item) =>
-          item.observation?.status === 'reported_complete' &&
-          selectedWorkflow.stages.some(
-            (stage) =>
-              stage.id === item.request.stage_id &&
-              (stage.produces.includes('ResearchResult/v1') || stage.produces.includes('ResearchSynthesis/v1')),
-          ),
-      );
-
-      if (researchItems.length === 0) return currentJournal;
-      const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-
-      const capturedProject = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
-        pathProject.project_id,
-      ]);
-
-      const capturedOwner = ledger.hostState.readHostStateSnapshot({
-        repository_id: capturedProject.repository_id,
-        project_ids: capturedProject.project_ids,
-        integrations_digest: capturedProject.integrations_digest,
-        work_id: context.work_id,
-      });
-
-      requireNoCompletedReadonlyRelease(capturedOwner.ledger?.operations, context.work_id);
-
-      const { readAdmittedSessionExecutionContext } =
-        await import('../src/orchestration/admitted-session-execution.ts');
-
-      const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
-
-      const { admittedResearchResultsForSynthesis, buildObservedSynthesisResult } =
-        await import('../src/orchestration/observed-synthesis-result.ts');
-
-      const { currentObservedResearchBinding } = await import('../src/orchestration/observed-research-binding.ts');
-      const { commitObservedResearchArtifact } = await import('../src/orchestration/observed-research-artifact.ts');
-
-      const {
-        prepareObservedResearchRecord,
-        recordObservedResearchResultAsync,
-        validateResearchResult,
-        validateResearchSynthesis,
-      } = await import('../src/research-decision.ts');
-
-      const validators = { validateResearchResult, validateResearchSynthesis };
-
-      const execution = readAdmittedSessionExecutionContext(
-        values.project_root,
-        ledger.hostState,
-        pathProject.project_id,
-        context.work_id,
-      );
-
-      const researchWorkItem = workflowWorkItemSchema.parse(execution.workItem);
-      const access = requireSafeRepositoryAccess(values.project_root);
-
-      for (const original of researchItems) {
-        const { item, observation, issueId, activationUse } = requireObservedResearchItem(
-          currentJournal,
-          original.request.action_id,
-        );
-
-        const host = ledger.hostState.readHostStateSnapshot(execution.identity);
-        requireRunValue(host.work, 'Observed research work is missing.');
-        const researchWork = host.work;
-        const selectedStage = selectedWorkflow.stages.find((stage) => stage.id === item.request.stage_id);
-
-        const artifactSchema = selectedStage?.produces.includes('ResearchSynthesis/v1')
-          ? 'ResearchSynthesis/v1'
-          : 'ResearchResult/v1';
-
-        if (verifiedResearchReplay(item, researchWork, artifactSchema, access, validators)) continue;
-
-        const base = {
-          config,
-          observation,
-          request: item.request,
-          issueId,
-          activationUse,
-          work: researchWork,
-          scopeBytes: access.readBytes(researchWork.contracts.scope.path, 'research accepted scope'),
-          acceptanceBytes: access.readBytes(researchWork.contracts.acceptance.path, 'research accepted acceptance'),
-          workItem: researchWorkItem,
-        };
-
-        const result =
-          artifactSchema === 'ResearchSynthesis/v1'
-            ? buildObservedSynthesisResult({
-                ...base,
-                researchResults: admittedResearchResultsForSynthesis({
-                  repositoryRoot: values.project_root,
-                  config,
-                  journal: currentJournal,
-                  work: researchWork,
-                  workflowId: values.workflow,
-                }),
-              })
-            : buildObservedResearchResult(base);
-
-        const current = () =>
-          currentObservedResearchBinding({
-            repositoryRoot: values.project_root,
-            ledger,
-            identity: execution.identity,
-            workId: context.work_id,
-            attempt: context.attempt,
-            actionId: item.request.action_id,
-          });
-
-        const binding = current();
-        let plan = item.research_normalization;
-
-        if (!plan) {
-          plan = await prepareObservedResearchRecord({
-            root: values.project_root,
-            result,
-            observation,
-            binding,
-            host_state: ledger.hostState,
-            readCurrent: current,
-          });
-          currentJournal = ledger.reserveResearchNormalization(
-            context.work_id,
-            context.attempt,
-            currentJournal.version,
-            item.request.action_id,
-            plan,
-          );
-          plan = currentJournal.state.items.find(
-            (entry) => entry.request.action_id === item.request.action_id,
-          )?.research_normalization;
-        }
-
-        if (!plan) fail('GAP-VIDA-RUN-EXECUTION-001', 'Research normalization reservation is missing.');
-        await recordObservedResearchResultAsync({
-          root: values.project_root,
-          result,
-          observation,
-          binding,
-          host_state: ledger.hostState,
-          readCurrent: current,
-          plan,
-        });
-        await commitObservedResearchArtifact({
-          repositoryRoot: values.project_root,
-          ledger,
-          identity: execution.identity,
-          workId: context.work_id,
-          attempt: context.attempt,
-          actionId: item.request.action_id,
-          result,
-        });
-      }
-
-      return currentJournal;
-    };
-    /** @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal */
-
-    const unresolvedHostEffect = async (
-      currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
-    ) => {
-      if (currentJournal.resume_status !== 'ready') return null;
-      const selectedWorkflow = activeWorkflow;
-      requireRunValue(selectedWorkflow, 'Configured workflow is unavailable for Host reconciliation.');
-
-      const writers = currentJournal.state.items.filter((item) => {
-        if (item.issue_id !== null) return false;
-
-        return selectedWorkflow.stages.some((stage) => {
-          const assignment = stage.assignments[item.request.assignment_index];
-
-          return (
-            stage.id === item.request.stage_id &&
-            assignment?.profile !== undefined &&
-            config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source'
-          );
-        });
-      });
-
-      if (writers.length === 0) return null;
-
-      const { readAdmittedSessionExecutionContext } =
-        await import('../src/orchestration/admitted-session-execution.ts');
-
-      const execution = readAdmittedSessionExecutionContext(
-        values.project_root,
-        ledger.hostState,
-        pathProject.project_id,
-        context.work_id,
-      );
-
-      const host = ledger.hostState.readHostStateSnapshot(execution.identity);
-
-      for (const item of writers) {
-        const previous = host.work?.execution.assignment_attempts.findLast(
-          (attempt) =>
-            attempt.stage_id === item.request.stage_id &&
-            attempt.assignment_index === item.request.assignment_index &&
-            attempt.correction_generation === (currentJournal.state.corrective_execution?.correction_generation ?? 0),
-        );
-
-        if (
-          previous &&
-          (previous.status !== 'no_effect' ||
-            canonicalJsonDigest(previous.reconciliation?.retry_lease) !== canonicalJsonDigest(host.work?.lease))
+  };
+
+  await reconcileOwner();
+  const resources: RunResources = { bridge: null };
+  /**
+   * @param {import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest} request
+   * @param {readonly string[]} [allowedChangedPaths]
+   */
+
+  const requireConfiguredContext = (
+    request: import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest,
+    allowedChangedPaths: readonly string[] = [],
+  ) => {
+    const current = configuredContextForStage(values.project_root, config, values.workflow, request.stage_id, context);
+
+    if ((current?.digest ?? undefined) === request.configured_context_digest) return current;
+    const previous = request.configured_context_files;
+
+    if (!current || !previous || allowedChangedPaths.length === 0)
+      fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured context changed before native action use.');
+    const priorFiles = new Map(previous.map((entry) => [entry.path, entry.sha256]));
+
+    const currentFiles = new Map(
+      current.entries.filter((entry) => entry.sha256 !== null).map((entry) => [entry.location, entry.sha256]),
+    );
+
+    const changed = [...new Set([...priorFiles.keys(), ...currentFiles.keys()])].filter(
+      (entry) => priorFiles.get(entry) !== currentFiles.get(entry),
+    );
+
+    if (changed.length === 0 || changed.some((entry) => !allowedChangedPaths.includes(entry)))
+      fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured context changed outside the admitted native output.');
+
+    return current;
+  };
+  /**
+   * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal
+   * @param {boolean} [requireImplementation]
+   * @param {import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest | null} [pendingDeveloper]
+   */
+
+  const admittedEvidence = async (
+    currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
+    requireImplementation: boolean = true,
+    pendingDeveloper: import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeRequest | null = null,
+  ) => {
+    const { openAdmittedSessionExecution, readAdmittedSessionExecutionContext } =
+      await import('../src/orchestration/admitted-session-execution.ts');
+
+    const { buildAdmittedDevelopmentPacket } = await import('../src/orchestration/admitted-development-packet.ts');
+
+    const { buildAdmittedImplementationResult } =
+      await import('../src/orchestration/admitted-implementation-result.ts');
+
+    const execution = requireImplementation
+      ? await openAdmittedSessionExecution(
+          values.project_root,
+          ledger.hostState,
+          pathProject.project_id,
+          context.work_id,
         )
-          return {
-            action_id: item.request.action_id,
-            stage_id: item.request.stage_id,
-            attempt_id: previous.attempt_id,
-            attempt_status: previous.status,
-            reason:
-              previous.status === 'no_effect'
-                ? 'no-effect was recorded but the exact retry lease has not been installed'
-                : 'host attempt exists without a session issue; inspect native dispatch and reconcile before retry',
-          };
-      }
-
-      return null;
-    };
-
-    let runCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
-
-    let committedReport: { observation: RunSessionObservation; snapshot?: RunSessionJournal } | null = null;
-
-    const runPausedReplacement = async () => {
-      const findReplacement = () => {
-        const paused = ledger.resume(context.work_id, context.attempt);
-
-        const replacement = paused?.state.items.find((item) =>
-          ledger.preparedReadOnlyReplacement(context.work_id, context.attempt, item.request.action_id),
-        );
-
-        const replacementPlan =
-          replacement &&
-          ledger.preparedReadOnlyReplacement(context.work_id, context.attempt, replacement.request.action_id);
-
-        const replacementReport = values.report ? parseSessionBridgeObservation(reportValue) : null;
-
-        const activeReplacement =
-          replacementReport &&
-          paused?.state.items.find(
-            (item) =>
-              ledger.replacementDispatch(context.work_id, context.attempt, item.request.action_id)
-                ?.dispatch_action_id === replacementReport.action_id,
-          );
-
-        const issuedReplacement = values.issue_wave
-          ? paused?.state.items.find(
-              (item) =>
-                ledger.replacementDispatch(context.work_id, context.attempt, item.request.action_id) &&
-                item.observation === null,
-            )
-          : undefined;
-
-        if (!paused || !(replacement || activeReplacement || issuedReplacement)) return null;
-
-        return { paused, replacement, replacementPlan, replacementReport, activeReplacement, issuedReplacement };
-      };
-
-      const match = findReplacement();
-
-      if (!match) return null;
-
-      const { paused, replacement, replacementPlan, replacementReport, activeReplacement, issuedReplacement } = match;
-
-      assertRunJournalVersion(paused, values, 'Replacement research journal version is stale.');
-      const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-
-      const project = loadProjectSetContext(
-        values.project_root,
-        config,
-        config.repository.repository_id,
-        values.projects,
-      );
-
-      const identity = {
-        repository_id: project.repository_id,
-        project_ids: project.project_ids,
-        integrations_digest: project.integrations_digest,
-        work_id: context.work_id,
-      };
-
-      const ownerSnapshot = ledger.hostState.readHostStateSnapshot(identity);
-      const owner = ownerSnapshot.work;
-
-      const readReplacementScope = () => {
-        const currentReplacement = replacement ?? activeReplacement ?? issuedReplacement;
-
-        if (!currentReplacement) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement action is missing.');
-        const currentRequest = currentReplacement.request;
-        const stored = paused.state.source_scope;
-
-        const fresh =
-          stored &&
-          snapshotDeclaredSources(
-            requireSafeRepositoryAccess(values.project_root),
-            stored.entries.map((entry) => entry.path),
-          );
-
-        return { currentReplacement, currentRequest, stored, fresh };
-      };
-
-      const { currentReplacement, currentRequest, stored, fresh } = readReplacementScope();
-
-      const ownerAllowsReplacement = (work: import('../src/host-state.ts').WorkState) => {
-        if (activeReplacement) return work.lease && work.execution.status === 'active';
-
-        return (
-          (work.lease === null && work.execution.status === 'suspended') ||
-          (issuedReplacement && work.lease && work.execution.status === 'active')
-        );
-      };
-
-      const requireReplacementOwner = () => {
-        if (
-          !owner ||
-          !ownerAllowsReplacement(owner) ||
-          owner.binding.workflow_id !== values.workflow ||
-          owner.binding.team_id !== values.team ||
-          owner.binding.work_source_revision !== stored?.digest ||
-          stored?.digest !== fresh?.digest ||
-          currentRequest.scope_digest !== values.scope_digest ||
-          currentRequest.config_digest !== configDigest
-        )
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement research binding changed.');
-
-        return { boundWork: owner, boundSource: stored };
-      };
-
-      const { boundWork, boundSource } = requireReplacementOwner();
-
-      const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
-
-      try {
-        assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, identity);
-      } catch {
-        fail(
-          'GAP-VIDA-RUN-CONTEXT-001',
-          'Admitted runtime code changed; an exact forward-bound rebind is required before issue.',
-        );
-      }
-
-      requireConfiguredContext(currentRequest);
-
-      const reportReplacement = async (replacementReport: RunSessionObservation, actionId: string) => {
-        const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
-
-        assertReplacementOutput(replacementReport, boundWork, researchObservationOutputContract);
-
-        const { readAdmittedSessionExecutionContext } =
-          await import('../src/orchestration/admitted-session-execution.ts');
-
-        const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
-
-        const execution = readAdmittedSessionExecutionContext(
+      : readAdmittedSessionExecutionContext(
           values.project_root,
           ledger.hostState,
           pathProject.project_id,
           context.work_id,
         );
 
-        const currentItem = paused.state.items.find((item) => item.request.action_id === actionId);
+    const host = ledger.hostState.readHostStateSnapshot(execution.identity);
+    const work = host.work;
+    requireRunValue(work, 'Admitted work is missing for evidence.');
+    const selectedWorkflow = activeWorkflow;
 
-        if (!currentItem?.research_activation || !currentItem.issue_id)
-          fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research activation is missing.');
-        const access = requireSafeRepositoryAccess(values.project_root);
-        const replacementWorkItem = workflowWorkItemSchema.parse(execution.workItem);
-        buildObservedResearchResult({
-          config,
-          observation: { ...replacementReport, action_id: currentItem.request.action_id },
-          request: currentItem.request,
-          issueId: currentItem.issue_id,
-          activationUse: currentItem.research_activation.use,
-          work: boundWork,
-          scopeBytes: access.readBytes(boundWork.contracts.scope.path, 'research accepted scope'),
-          acceptanceBytes: access.readBytes(boundWork.contracts.acceptance.path, 'research accepted acceptance'),
-          workItem: replacementWorkItem,
+    if (!selectedWorkflow) fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured workflow is unavailable for evidence.');
+
+    const developer = currentJournal.state.completed
+      .flatMap((entry) => entry.items)
+      .find((item) =>
+        selectedWorkflow.stages.some((stage) => stage.id === item.request.stage_id && stage.kind === 'develop'),
+      );
+
+    const configuredContext = pendingDeveloper
+      ? requireConfiguredContext(pendingDeveloper)
+      : developer
+        ? requireConfiguredContext(developer.request, developer.observation?.changed_paths ?? [])
+        : null;
+
+    const workItem = workflowWorkItemSchema.parse(execution.workItem);
+
+    const captured = buildAdmittedDevelopmentPacket(
+      {
+        repositoryRoot: values.project_root,
+        config,
+        host,
+        sourceStore: ledger.hostState,
+        ledger: currentJournal,
+        workItem,
+        selection,
+        configuredContext,
+      },
+      'capture',
+    );
+
+    const { packet, retained } = captured;
+
+    let implementationResult: ReturnType<typeof buildAdmittedImplementationResult> | undefined;
+
+    if (requireImplementation) {
+      const implementationResultArguments = {
+        repositoryRoot: values.project_root,
+        config,
+        packet,
+        host,
+        sourceStore: ledger.hostState,
+        ledger: currentJournal,
+      };
+
+      if (retained) Object.assign(implementationResultArguments, { retainedWriter: retained.writer });
+
+      implementationResult = buildAdmittedImplementationResult(implementationResultArguments);
+    }
+
+    const authority = requireImplementation
+      ? 'composition' in execution
+        ? execution.composition.deliveryEvidenceAuthority
+        : fail('GAP-VIDA-RUN-EXECUTION-001', 'Admitted execution has no trusted delivery authority.')
+      : undefined;
+
+    return {
+      packet,
+      implementationResult,
+      authority,
+      host,
+      retained,
+    };
+  };
+  /**
+   * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal
+   * @param {Awaited<ReturnType<typeof admittedEvidence>>} evidence
+   */
+
+  const completedValidationReceipts = async (
+    currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
+    evidence: Awaited<ReturnType<typeof admittedEvidence>>,
+  ) => {
+    const { issueObservedValidationReceipt } = await import('../src/orchestration/observed-validation.ts');
+    const { createSessionActionProjector } = await import('../src/orchestration/session-handoff.ts');
+    const currentWork = evidence.host.work;
+    const implementationResult = evidence.implementationResult;
+    const authority = evidence.authority;
+    requireRunValue(currentWork, 'Completed validation requires admitted implementation and authority.');
+    requireRunValue(implementationResult, 'Completed validation requires admitted implementation and authority.');
+    requireRunValue(authority, 'Completed validation requires admitted implementation and authority.');
+    const projector = createSessionActionProjector(config, selection, values.workflow, currentWork.lifecycle.risk);
+    const correctiveExecution = optionalCorrectiveExecution(currentJournal.state.corrective_execution);
+    const retained = evidence.retained;
+
+    const expected = projector
+      .executableWaveIndices(retained ? undefined : correctiveExecution?.stage_ids)
+      .filter((index) => projector.waveHasStageKind(index, 'validate'))
+      .flatMap((index) => {
+        const focused = (action: ReturnType<typeof projector.actionsForWave>[number]) =>
+          action.stage_kind === 'validate' && action.produces.includes('ValidationReceipt/v1');
+
+        const current = projector.actionsForWave(context, index, [], correctiveExecution).filter(focused);
+
+        if (!retained || !correctiveExecution) return current.map(({ action_id }) => ({ actionId: action_id }));
+
+        return projector
+          .actionsForWave(context, index, [])
+          .filter(focused)
+          .map((action) => {
+            if (correctiveExecution.stage_ids.includes(action.stage_id)) {
+              const selected = requireRunData(
+                current.find(
+                  ({ stage_id, assignment_index }) =>
+                    stage_id === action.stage_id && assignment_index === action.assignment_index,
+                ),
+                'Current corrective validator is missing.',
+              );
+
+              return { actionId: selected.action_id };
+            }
+
+            const retainedValidation = requireRunData(
+              retained.validations.find(
+                ({ item }) =>
+                  item.request.stage_id === action.stage_id &&
+                  item.request.assignment_index === action.assignment_index,
+              ),
+              'Retained corrective validator is missing.',
+            );
+
+            return { actionId: retainedValidation.item.request.action_id, retainedValidation };
+          });
+      });
+
+    const receipts = expected.map((entry) =>
+      issueObservedValidationReceipt({
+        repositoryRoot: values.project_root,
+        config,
+        packet: evidence.packet,
+        implementationResult,
+        journal: currentJournal,
+        ...entry,
+        authority,
+        host: evidence.host,
+        sourceStore: ledger.hostState,
+      }),
+    );
+
+    if (
+      new Set(receipts.map((receipt) => receipt.validator_role)).size !== expected.length ||
+      receipts.some((receipt) => receipt.verdict !== 'pass')
+    )
+      fail('GAP-VIDA-RUN-EXECUTION-001', 'Configured validator receipts are incomplete or failed.');
+
+    return receipts;
+  };
+
+  type TesterInput = Parameters<typeof import('../src/orchestration/observed-testing.ts').issueObservedTestReceipt>[0];
+
+  const testerReceiptFor = async (
+    journal: SourceJournal,
+    evidence: Awaited<ReturnType<typeof admittedEvidence>>,
+    implementationResult: TesterInput['implementationResult'],
+    authority: TesterInput['authority'],
+  ) => {
+    const { issueObservedTestReceipt } = await import('../src/orchestration/observed-testing.ts');
+
+    return issueObservedTestReceipt({
+      repositoryRoot: values.project_root,
+      config,
+      packet: evidence.packet,
+      implementationResult,
+      journal,
+      authority,
+      host: evidence.host,
+      sourceStore: ledger.hostState,
+    });
+  };
+
+  /**
+   * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal
+   * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} [evidenceJournal]
+   */
+
+  const preparedDelivery = async (
+    currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
+    evidenceJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot = currentJournal,
+  ) => {
+    const evidence = await admittedEvidence(evidenceJournal);
+    const implementationResult = evidence.implementationResult;
+    const authority = evidence.authority;
+    requireRunValue(implementationResult, 'Prepared delivery requires current admitted implementation authority.');
+    requireRunValue(authority, 'Prepared delivery requires current admitted implementation authority.');
+    requireRunValue(evidence.host.work, 'Prepared delivery requires current admitted implementation authority.');
+    const receipts = await completedValidationReceipts(evidenceJournal, evidence);
+
+    const {
+      instruction: testerInstruction,
+      receipt: testReceipt,
+      evidence: testerEvidence,
+    } = await testerReceiptFor(evidenceJournal, evidence, implementationResult, authority);
+
+    const { prepareObservedDeliveryInstruction } = await import('../src/orchestration/observed-delivery.ts');
+
+    const instruction = prepareObservedDeliveryInstruction({
+      repositoryRoot: values.project_root,
+      config,
+      packet: evidence.packet,
+      implementationResult,
+      journal: currentJournal,
+      validationReceipts: receipts,
+      testerInstruction,
+      testReceipt,
+      authority,
+      host: evidence.host,
+      sourceStore: ledger.hostState,
+    });
+
+    return { instruction, evidence: testerEvidence, validationReceipts: receipts, testReceipt };
+  };
+  /** @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal */
+
+  const normalizeObservedResearch = async (
+    currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
+  ) => {
+    const selectedWorkflow = activeWorkflow;
+
+    if (!selectedWorkflow) fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured workflow is unavailable for research.');
+
+    const researchItems = currentJournal.state.items.filter(
+      (item) =>
+        item.observation?.status === 'reported_complete' &&
+        selectedWorkflow.stages.some(
+          (stage) =>
+            stage.id === item.request.stage_id &&
+            (stage.produces.includes('ResearchResult/v1') || stage.produces.includes('ResearchSynthesis/v1')),
+        ),
+    );
+
+    if (researchItems.length === 0) return currentJournal;
+    const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
+    const capturedProject = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
+      pathProject.project_id,
+    ]);
+
+    const capturedOwner = ledger.hostState.readHostStateSnapshot({
+      repository_id: capturedProject.repository_id,
+      project_ids: capturedProject.project_ids,
+      integrations_digest: capturedProject.integrations_digest,
+      work_id: context.work_id,
+    });
+
+    requireNoCompletedReadonlyRelease(capturedOwner.ledger?.operations, context.work_id);
+
+    const { readAdmittedSessionExecutionContext } = await import('../src/orchestration/admitted-session-execution.ts');
+
+    const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
+
+    const { admittedResearchResultsForSynthesis, buildObservedSynthesisResult } =
+      await import('../src/orchestration/observed-synthesis-result.ts');
+
+    const { currentObservedResearchBinding } = await import('../src/orchestration/observed-research-binding.ts');
+    const { commitObservedResearchArtifact } = await import('../src/orchestration/observed-research-artifact.ts');
+
+    const {
+      prepareObservedResearchRecord,
+      recordObservedResearchResultAsync,
+      validateResearchResult,
+      validateResearchSynthesis,
+    } = await import('../src/research-decision.ts');
+
+    const validators = { validateResearchResult, validateResearchSynthesis };
+
+    const execution = readAdmittedSessionExecutionContext(
+      values.project_root,
+      ledger.hostState,
+      pathProject.project_id,
+      context.work_id,
+    );
+
+    const researchWorkItem = workflowWorkItemSchema.parse(execution.workItem);
+    const access = requireSafeRepositoryAccess(values.project_root);
+
+    for (const original of researchItems) {
+      const { item, observation, issueId, activationUse } = requireObservedResearchItem(
+        currentJournal,
+        original.request.action_id,
+      );
+
+      const host = ledger.hostState.readHostStateSnapshot(execution.identity);
+      requireRunValue(host.work, 'Observed research work is missing.');
+      const researchWork = host.work;
+      const selectedStage = selectedWorkflow.stages.find((stage) => stage.id === item.request.stage_id);
+
+      const artifactSchema = selectedStage?.produces.includes('ResearchSynthesis/v1')
+        ? 'ResearchSynthesis/v1'
+        : 'ResearchResult/v1';
+
+      if (verifiedResearchReplay(item, researchWork, artifactSchema, access, validators)) continue;
+
+      const base = {
+        config,
+        observation,
+        request: item.request,
+        issueId,
+        activationUse,
+        work: researchWork,
+        scopeBytes: access.readBytes(researchWork.contracts.scope.path, 'research accepted scope'),
+        acceptanceBytes: access.readBytes(researchWork.contracts.acceptance.path, 'research accepted acceptance'),
+        workItem: researchWorkItem,
+      };
+
+      const result =
+        artifactSchema === 'ResearchSynthesis/v1'
+          ? buildObservedSynthesisResult({
+              ...base,
+              researchResults: admittedResearchResultsForSynthesis({
+                repositoryRoot: values.project_root,
+                config,
+                journal: currentJournal,
+                work: researchWork,
+                workflowId: values.workflow,
+              }),
+            })
+          : buildObservedResearchResult(base);
+
+      const current = () =>
+        currentObservedResearchBinding({
+          repositoryRoot: values.project_root,
+          ledger,
+          identity: execution.identity,
+          workId: context.work_id,
+          attempt: context.attempt,
+          actionId: item.request.action_id,
         });
 
-        const observed = ledger.reportReadOnlyReplacement(
+      const binding = current();
+      let plan = item.research_normalization;
+
+      if (!plan) {
+        plan = await prepareObservedResearchRecord({
+          root: values.project_root,
+          result,
+          observation,
+          binding,
+          host_state: ledger.hostState,
+          readCurrent: current,
+        });
+        currentJournal = ledger.reserveResearchNormalization(
           context.work_id,
           context.attempt,
-          paused.version,
-          replacementReport,
-          boundSource,
+          currentJournal.version,
+          item.request.action_id,
+          plan,
+        );
+        plan = currentJournal.state.items.find(
+          (entry) => entry.request.action_id === item.request.action_id,
+        )?.research_normalization;
+      }
+
+      if (!plan) fail('GAP-VIDA-RUN-EXECUTION-001', 'Research normalization reservation is missing.');
+      await recordObservedResearchResultAsync({
+        root: values.project_root,
+        result,
+        observation,
+        binding,
+        host_state: ledger.hostState,
+        readCurrent: current,
+        plan,
+      });
+      await commitObservedResearchArtifact({
+        repositoryRoot: values.project_root,
+        ledger,
+        identity: execution.identity,
+        workId: context.work_id,
+        attempt: context.attempt,
+        actionId: item.request.action_id,
+        result,
+      });
+    }
+
+    return currentJournal;
+  };
+  /** @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal */
+
+  const unresolvedHostEffect = async (
+    currentJournal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
+  ) => {
+    if (currentJournal.resume_status !== 'ready') return null;
+    const selectedWorkflow = activeWorkflow;
+
+    if (!selectedWorkflow)
+      fail('GAP-VIDA-RUN-CONTEXT-001', 'Configured workflow is unavailable for Host reconciliation.');
+
+    const writers = currentJournal.state.items.filter((item) => {
+      if (item.issue_id !== null) return false;
+
+      return selectedWorkflow.stages.some((stage) => {
+        const assignment = stage.assignments[item.request.assignment_index];
+
+        return (
+          stage.id === item.request.stage_id &&
+          assignment?.profile !== undefined &&
+          config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source'
+        );
+      });
+    });
+
+    if (writers.length === 0) return null;
+
+    const { readAdmittedSessionExecutionContext } = await import('../src/orchestration/admitted-session-execution.ts');
+
+    const execution = readAdmittedSessionExecutionContext(
+      values.project_root,
+      ledger.hostState,
+      pathProject.project_id,
+      context.work_id,
+    );
+
+    const host = ledger.hostState.readHostStateSnapshot(execution.identity);
+
+    for (const item of writers) {
+      const previous = host.work?.execution.assignment_attempts.findLast(
+        (attempt) =>
+          attempt.stage_id === item.request.stage_id &&
+          attempt.assignment_index === item.request.assignment_index &&
+          attempt.correction_generation === (currentJournal.state.corrective_execution?.correction_generation ?? 0),
+      );
+
+      if (
+        previous &&
+        (previous.status !== 'no_effect' ||
+          canonicalJsonDigest(previous.reconciliation?.retry_lease) !== canonicalJsonDigest(host.work?.lease))
+      )
+        return {
+          action_id: item.request.action_id,
+          stage_id: item.request.stage_id,
+          attempt_id: previous.attempt_id,
+          attempt_status: previous.status,
+          reason:
+            previous.status === 'no_effect'
+              ? 'no-effect was recorded but the exact retry lease has not been installed'
+              : 'host attempt exists without a session issue; inspect native dispatch and reconcile before retry',
+        };
+    }
+
+    return null;
+  };
+
+  const runPausedReplacement = async () => {
+    const findReplacement = () => {
+      const paused = ledger.resume(context.work_id, context.attempt);
+
+      const replacement = paused?.state.items.find((item) =>
+        ledger.preparedReadOnlyReplacement(context.work_id, context.attempt, item.request.action_id),
+      );
+
+      const replacementPlan =
+        replacement &&
+        ledger.preparedReadOnlyReplacement(context.work_id, context.attempt, replacement.request.action_id);
+
+      const replacementReport = values.report ? parseSessionBridgeObservation(reportValue) : null;
+
+      const activeReplacement =
+        replacementReport &&
+        paused?.state.items.find(
+          (item) =>
+            ledger.replacementDispatch(context.work_id, context.attempt, item.request.action_id)?.dispatch_action_id ===
+            replacementReport.action_id,
         );
 
-        const normalized = await normalizeObservedResearch(observed);
-
-        return {
-          schema: 'VidaAgentRunResult/v1',
-          status: 'replacement_observed',
-          workflow: values.workflow,
-          mastra_run_id: normalized.state.run_id,
-          mastra_step_id: normalized.state.step_id,
-          resume_status: normalized.resume_status,
-          state_version: normalized.version,
-          prior_issue_outcome: 'unknown',
-          issued_actions: [],
-          next_actions: [],
-        };
-      };
-
-      if (activeReplacement && replacementReport)
-        return reportReplacement(replacementReport, activeReplacement.request.action_id);
-
-      const activated = replacement
-        ? ledger.activateReadOnlyReplacement(
-            context.work_id,
-            context.attempt,
-            paused.version,
-            replacement.request.action_id,
+      const issuedReplacement = values.issue_wave
+        ? paused?.state.items.find(
+            (item) =>
+              ledger.replacementDispatch(context.work_id, context.attempt, item.request.action_id) &&
+              item.observation === null,
           )
-        : {
-            snapshot: paused,
-            dispatch: ledger.replacementDispatch(
-              context.work_id,
-              context.attempt,
-              currentReplacement.request.action_id,
-            ),
-          };
+        : undefined;
 
-      const { resumePausedLocalWork } = await import('../src/orchestration/resume-paused-local-work.ts');
+      if (!paused || !(replacement || activeReplacement || issuedReplacement)) return null;
 
-      const ensureLease = () => {
-        const nativeHandle =
-          replacementPlan?.native_session_handle ??
-          ledger.replacementNativeHandle(context.work_id, context.attempt, currentReplacement.request.action_id);
+      return { paused, replacement, replacementPlan, replacementReport, activeReplacement, issuedReplacement };
+    };
 
-        if (!nativeHandle || !ownerSnapshot.workVersion || !ownerSnapshot.ledgerVersion || !stored || !owner)
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease context is incomplete.');
+    const match = findReplacement();
 
-        if (owner.lease === null) {
-          const resumed = resumePausedLocalWork({
-            store: ledger.hostState,
-            ledger,
-            identity,
-            attempt: context.attempt,
-            expectedWork: ownerSnapshot.workVersion,
-            expectedLedger: ownerSnapshot.ledgerVersion,
-            expectedJournal: activated.snapshot.version,
-            nativeSessionHandle: nativeHandle,
-            configDigest,
-            sourceDigest: stored.digest,
-          });
+    if (!match) return null;
 
-          if (resumed.status !== 'resumed')
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease needs current-state inspection.');
-        } else if (owner.lease.thread_id !== nativeHandle) {
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Replacement lease belongs to another native owner.');
-        }
-      };
+    const { paused, replacement, replacementPlan, replacementReport, activeReplacement, issuedReplacement } = match;
 
-      ensureLease();
+    assertRunJournalVersion(paused, values, 'Replacement research journal version is stale.');
+    const { loadProjectSetContext } = await import('../src/config/project-context.ts');
 
-      if (!activated.dispatch) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement dispatch is missing.');
+    const project = loadProjectSetContext(
+      values.project_root,
+      config,
+      config.repository.repository_id,
+      values.projects,
+    );
+
+    const identity = {
+      repository_id: project.repository_id,
+      project_ids: project.project_ids,
+      integrations_digest: project.integrations_digest,
+      work_id: context.work_id,
+    };
+
+    const ownerSnapshot = ledger.hostState.readHostStateSnapshot(identity);
+    const owner = ownerSnapshot.work;
+
+    const readReplacementScope = () => {
+      const currentReplacement = replacement ?? activeReplacement ?? issuedReplacement;
+
+      if (!currentReplacement) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement action is missing.');
+      const currentRequest = currentReplacement.request;
+      const stored = paused.state.source_scope;
+
+      const fresh =
+        stored &&
+        snapshotDeclaredSources(
+          requireSafeRepositoryAccess(values.project_root),
+          stored.entries.map((entry) => entry.path),
+        );
+
+      return { currentReplacement, currentRequest, stored, fresh };
+    };
+
+    const { currentReplacement, currentRequest, stored, fresh } = readReplacementScope();
+
+    const ownerAllowsReplacement = (work: import('../src/host-state.ts').WorkState) => {
+      if (activeReplacement) return work.lease && work.execution.status === 'active';
+
+      return (
+        (work.lease === null && work.execution.status === 'suspended') ||
+        (issuedReplacement && work.lease && work.execution.status === 'active')
+      );
+    };
+
+    const requireReplacementOwner = () => {
+      if (
+        !owner ||
+        !ownerAllowsReplacement(owner) ||
+        owner.binding.workflow_id !== values.workflow ||
+        owner.binding.team_id !== values.team ||
+        owner.binding.work_source_revision !== stored?.digest ||
+        stored?.digest !== fresh?.digest ||
+        currentRequest.scope_digest !== values.scope_digest ||
+        currentRequest.config_digest !== configDigest
+      )
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement research binding changed.');
+
+      return { boundWork: owner, boundSource: stored };
+    };
+
+    const { boundWork, boundSource } = requireReplacementOwner();
+
+    const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
+
+    try {
+      assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, identity);
+    } catch {
+      fail(
+        'GAP-VIDA-RUN-CONTEXT-001',
+        'Admitted runtime code changed; an exact forward-bound rebind is required before issue.',
+      );
+    }
+
+    requireConfiguredContext(currentRequest);
+
+    const reportReplacement = async (replacementReport: RunSessionObservation, actionId: string) => {
+      const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
+
+      assertReplacementOutput(replacementReport, boundWork, researchObservationOutputContract);
 
       const { readAdmittedSessionExecutionContext } =
         await import('../src/orchestration/admitted-session-execution.ts');
 
-      const { issueObservedResearchActivation } = await import('../src/orchestration/observed-research-activation.ts');
+      const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
 
       const execution = readAdmittedSessionExecutionContext(
         values.project_root,
@@ -11170,49 +11112,153 @@ export async function run(args: string[] = process.argv.slice(2)) {
         context.work_id,
       );
 
-      const research = await issueObservedResearchActivation({
-        repositoryRoot: values.project_root,
+      const currentItem = paused.state.items.find((item) => item.request.action_id === actionId);
+
+      if (!currentItem?.research_activation || !currentItem.issue_id)
+        fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research activation is missing.');
+      const access = requireSafeRepositoryAccess(values.project_root);
+      const replacementWorkItem = workflowWorkItemSchema.parse(execution.workItem);
+      buildObservedResearchResult({
         config,
-        ledger,
-        identity: execution.identity,
-        journal: activated.snapshot,
-        actionId: currentRequest.action_id,
+        observation: { ...replacementReport, action_id: currentItem.request.action_id },
+        request: currentItem.request,
+        issueId: currentItem.issue_id,
+        activationUse: currentItem.research_activation.use,
+        work: boundWork,
+        scopeBytes: access.readBytes(boundWork.contracts.scope.path, 'research accepted scope'),
+        acceptanceBytes: access.readBytes(boundWork.contracts.acceptance.path, 'research accepted acceptance'),
+        workItem: replacementWorkItem,
       });
 
-      const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
+      const observed = ledger.reportReadOnlyReplacement(
+        context.work_id,
+        context.attempt,
+        paused.version,
+        replacementReport,
+        boundSource,
+      );
+
+      const normalized = await normalizeObservedResearch(observed);
 
       return {
         schema: 'VidaAgentRunResult/v1',
-        status: issuedReplacement ? 'wave_retrieved' : 'wave_issued',
+        status: 'replacement_observed',
         workflow: values.workflow,
-        mastra_run_id: research.journal.state.run_id,
-        mastra_step_id: research.journal.state.step_id,
-        resume_status: research.journal.resume_status,
-        state_version: research.journal.version,
+        mastra_run_id: normalized.state.run_id,
+        mastra_step_id: normalized.state.step_id,
+        resume_status: normalized.resume_status,
+        state_version: normalized.version,
         prior_issue_outcome: 'unknown',
-        issued_actions: [
-          {
-            request: { ...currentRequest, action_id: activated.dispatch.dispatch_action_id },
-            issue_id: activated.dispatch.issue_id,
-            logical_action_id: currentRequest.action_id,
-            instruction_activation: research.journal.state.items.find(
-              (item) => item.request.action_id === currentRequest.action_id,
-            )?.research_activation?.use,
-            instruction_bindings: research.bindings,
-            research_output_contract: researchObservationOutputContract,
-          },
-        ],
+        issued_actions: [],
         next_actions: [],
       };
     };
 
-    try {
-      if ((values.issue_wave || values.report) && !values.intake) {
-        const replacementResult = await runPausedReplacement();
+    if (activeReplacement && replacementReport)
+      return reportReplacement(replacementReport, activeReplacement.request.action_id);
 
-        if (replacementResult) return replacementResult;
+    const activated = replacement
+      ? ledger.activateReadOnlyReplacement(
+          context.work_id,
+          context.attempt,
+          paused.version,
+          replacement.request.action_id,
+        )
+      : {
+          snapshot: paused,
+          dispatch: ledger.replacementDispatch(context.work_id, context.attempt, currentReplacement.request.action_id),
+        };
+
+    const { resumePausedLocalWork } = await import('../src/orchestration/resume-paused-local-work.ts');
+
+    const ensureLease = () => {
+      const nativeHandle =
+        replacementPlan?.native_session_handle ??
+        ledger.replacementNativeHandle(context.work_id, context.attempt, currentReplacement.request.action_id);
+
+      if (!nativeHandle || !ownerSnapshot.workVersion || !ownerSnapshot.ledgerVersion || !stored || !owner)
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease context is incomplete.');
+
+      if (owner.lease === null) {
+        const resumed = resumePausedLocalWork({
+          store: ledger.hostState,
+          ledger,
+          identity,
+          attempt: context.attempt,
+          expectedWork: ownerSnapshot.workVersion,
+          expectedLedger: ownerSnapshot.ledgerVersion,
+          expectedJournal: activated.snapshot.version,
+          nativeSessionHandle: nativeHandle,
+          configDigest,
+          sourceDigest: stored.digest,
+        });
+
+        if (resumed.status !== 'resumed')
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease needs current-state inspection.');
+      } else if (owner.lease.thread_id !== nativeHandle) {
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Replacement lease belongs to another native owner.');
       }
+    };
 
+    ensureLease();
+
+    if (!activated.dispatch) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement dispatch is missing.');
+
+    const { readAdmittedSessionExecutionContext } = await import('../src/orchestration/admitted-session-execution.ts');
+
+    const { issueObservedResearchActivation } = await import('../src/orchestration/observed-research-activation.ts');
+
+    const execution = readAdmittedSessionExecutionContext(
+      values.project_root,
+      ledger.hostState,
+      pathProject.project_id,
+      context.work_id,
+    );
+
+    const research = await issueObservedResearchActivation({
+      repositoryRoot: values.project_root,
+      config,
+      ledger,
+      identity: execution.identity,
+      journal: activated.snapshot,
+      actionId: currentRequest.action_id,
+    });
+
+    const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
+
+    return {
+      schema: 'VidaAgentRunResult/v1',
+      status: issuedReplacement ? 'wave_retrieved' : 'wave_issued',
+      workflow: values.workflow,
+      mastra_run_id: research.journal.state.run_id,
+      mastra_step_id: research.journal.state.step_id,
+      resume_status: research.journal.resume_status,
+      state_version: research.journal.version,
+      prior_issue_outcome: 'unknown',
+      issued_actions: [
+        {
+          request: { ...currentRequest, action_id: activated.dispatch.dispatch_action_id },
+          issue_id: activated.dispatch.issue_id,
+          logical_action_id: currentRequest.action_id,
+          instruction_activation: research.journal.state.items.find(
+            (item) => item.request.action_id === currentRequest.action_id,
+          )?.research_activation?.use,
+          instruction_bindings: research.bindings,
+          research_output_contract: researchObservationOutputContract,
+        },
+      ],
+      next_actions: [],
+    };
+  };
+
+  const executeWorkflow = async () => {
+    if ((values.issue_wave || values.report) && !values.intake) {
+      const replacementResult = await runPausedReplacement();
+
+      if (replacementResult) return replacementResult;
+    }
+
+    const resolveSourceIntake = async () => {
       let admittedSource = null;
 
       if (values.intake) {
@@ -11232,6 +11278,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
         admittedSource = await admitRunIntake({ values, config, ledger, context }, intake, values.intake, selection);
       }
 
+      return admittedSource;
+    };
+
+    const admittedSource = await resolveSourceIntake();
+
+    const prepareWorkflowSource = () => {
       const currentJournal = ledger.resume(context.work_id, context.attempt);
       const storedScope = currentJournal?.state.source_scope;
 
@@ -11288,346 +11340,372 @@ export async function run(args: string[] = process.argv.slice(2)) {
         sessionBridgeRunId,
       );
 
-      /** @returns {Promise<RunSessionBridge>} */
-
-      const openBridge = async () =>
-        (bridge ??= await (
-          await import('../src/orchestration/mastra-session-bridge.ts')
-        ).MastraSessionBridge.open(bridgeArgs));
-
-      const retainedSnapshot = await readWorkflowEngine(
-        { ...bridgeArgs, runId: expectedRunId },
-        recovery,
-        workflowHost,
+      return {
         currentJournal,
+        storedScope,
+        workflowHost,
+        lifecycleRisk,
+        reportObservation,
+        writerReport,
+        capturedWriterSource,
+        sourceSnapshot,
+        recovery,
+        initialSourceContinuation,
+        bridgeArgs,
+        expectedRunId,
+      };
+    };
+
+    const {
+      currentJournal,
+      storedScope,
+      workflowHost,
+      lifecycleRisk,
+      reportObservation,
+      writerReport,
+      capturedWriterSource,
+      sourceSnapshot,
+      recovery,
+      initialSourceContinuation,
+      bridgeArgs,
+      expectedRunId,
+    } = prepareWorkflowSource();
+
+    /** @returns {Promise<RunSessionBridge>} */
+
+    const openBridge = async () =>
+      (resources.bridge ??= await (
+        await import('../src/orchestration/mastra-session-bridge.ts')
+      ).MastraSessionBridge.open(bridgeArgs));
+
+    const retainedSnapshot = await readWorkflowEngine(
+      { ...bridgeArgs, runId: expectedRunId },
+      recovery,
+      workflowHost,
+      currentJournal,
+    );
+
+    const requiresPrepared = requiresPreparedWave(values);
+
+    let workflowSnapshot =
+      retainedSnapshot ?? (await prepareWorkflowSnapshot(requiresPrepared, openBridge, sourceSnapshot));
+
+    let journal = readProducerJournal(ledger, context, storedScope, sourceSnapshot);
+    let reconciliationRequired = await unresolvedHostEffect(journal);
+    let status = retainedSnapshot ? 'resumed' : 'prepared';
+    /** @type {RunIssuedAction[]} */
+    let issuedActions: RunIssuedAction[] = [];
+    let issuedEvidence: Awaited<ReturnType<typeof admittedEvidence>> | null = null;
+    let validationReceipts: Awaited<ReturnType<typeof completedValidationReceipts>> = [];
+
+    type IssuedTesting = Awaited<ReturnType<typeof testerReceiptFor>>;
+
+    let testerInstruction: IssuedTesting['instruction'] | null = null;
+    let testReceipt: IssuedTesting['receipt'] | null = null;
+    let testEvidence: IssuedTesting['evidence'] | null = null;
+
+    const actionsForSnapshot = (snapshot: RunSessionSnapshot, current: SourceJournal): WaveActions => {
+      const actionWave = snapshot.requests[0]?.wave_index;
+
+      return actionWave === undefined
+        ? []
+        : sessionActionsForWave(
+            config,
+            selection,
+            context,
+            values.workflow,
+            actionWave,
+            [],
+            current.state.corrective_execution ?? undefined,
+            lifecycleRisk,
+          );
+    };
+
+    const waveRun = { values, config, ledger, context, projectId: pathProject.project_id, configDigest };
+
+    const describeWaveActions = async (journal: SourceJournal, actions: WaveActions, hasIssuedActions: boolean) => {
+      const actionById = new Map(actions.map((action) => [action.action_id, action]));
+      const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
+
+      const { synthesisObservationOutputContract } = await import('../src/orchestration/observed-synthesis-result.ts');
+
+      const synthesisStageIds = new Set(
+        activeWorkflow.stages
+          .filter((stage) => stage.produces.includes('ResearchSynthesis/v1'))
+          .map((stage) => stage.id),
       );
 
-      const requiresPrepared = Boolean(values.issue_wave || values.report || values.reconcile);
+      const exposeContext = journal.resume_status === 'ready' || hasIssuedActions;
 
-      let workflowSnapshot =
-        retainedSnapshot ?? (await prepareWorkflowSnapshot(requiresPrepared, openBridge, sourceSnapshot));
+      const synthesisCatalog =
+        exposeContext && journal.state.items.some(({ request }) => synthesisStageIds.has(request.stage_id))
+          ? await waveSynthesisCatalog(waveRun, journal)
+          : null;
 
-      let journal = readProducerJournal(ledger, context, storedScope, sourceSnapshot);
-      let reconciliationRequired = await unresolvedHostEffect(journal);
-      let status = retainedSnapshot ? 'resumed' : 'prepared';
-      /** @type {RunIssuedAction[]} */
-      let issuedActions: RunIssuedAction[] = [];
-      let issuedEvidence: Awaited<ReturnType<typeof admittedEvidence>> | null = null;
+      const contextByAction = new Map(
+        (exposeContext ? journal.state.items : []).map((item) => [
+          item.request.action_id,
+          requireConfiguredContext(item.request),
+        ]),
+      );
+
+      return (request: ReportItem['request']) => {
+        const action = actionById.get(request.action_id);
+        const details = { action, configured_context: contextByAction.get(request.action_id) };
+
+        if (action?.stage_kind === 'research')
+          Object.assign(details, { research_output_contract: researchObservationOutputContract });
+
+        if (synthesisStageIds.has(request.stage_id))
+          Object.assign(details, {
+            synthesis_output_contract: synthesisObservationOutputContract,
+            synthesis_source_catalog: synthesisCatalog,
+          });
+
+        return details;
+      };
+    };
+
+    const evidenceForIssue = async (
+      journal: SourceJournal,
+      requests: RunSessionSnapshot['requests'],
+      issuedStages: (ReportStage | undefined)[],
+    ) => {
+      let issuedEvidence = null;
       let validationReceipts: Awaited<ReturnType<typeof completedValidationReceipts>> = [];
-
       let testerInstruction = null;
       let testReceipt = null;
       let testEvidence = null;
 
-      const actionsForSnapshot = (snapshot: RunSessionSnapshot, current: SourceJournal): WaveActions => {
-        const actionWave = snapshot.requests[0]?.wave_index;
+      const issueKinds = new Set(issuedStages.map((stage) => stage?.kind));
 
-        return actionWave === undefined
-          ? []
-          : sessionActionsForWave(
-              config,
-              selection,
-              context,
-              values.workflow,
-              actionWave,
-              [],
-              current.state.corrective_execution ?? undefined,
-              lifecycleRisk,
-            );
-      };
+      if (issueKinds.has('develop')) {
+        const developerRequest = requests.find((_, index) => issuedStages[index]?.kind === 'develop');
 
-      const waveRun = { values, config, ledger, context, projectId: pathProject.project_id, configDigest };
+        issuedEvidence = await admittedEvidence(journal, false, developerRequest);
+      }
 
-      const describeWaveActions = async (journal: SourceJournal, actions: WaveActions, hasIssuedActions: boolean) => {
-        const actionById = new Map(actions.map((action) => [action.action_id, action]));
-        const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
+      if (!issuedEvidence && issuedStages.some(isPacketOnlyDevelopmentStage))
+        issuedEvidence = await admittedEvidence(journal, false);
 
-        const { synthesisObservationOutputContract } =
-          await import('../src/orchestration/observed-synthesis-result.ts');
+      if (issuedStages.some((stage) => stage?.consumes.includes('ImplementationResult/v1'))) {
+        const implementationEvidence = await admittedEvidence(journal);
+        requireRunValue(implementationEvidence.implementationResult, 'Implementation authority is unavailable.');
+        requireRunValue(implementationEvidence.authority, 'Delivery evidence authority is unavailable.');
+        issuedEvidence = implementationEvidence;
 
-        const synthesisStageIds = new Set(
-          activeWorkflow.stages
-            .filter((stage) => stage.produces.includes('ResearchSynthesis/v1'))
-            .map((stage) => stage.id),
-        );
+        if (
+          issueKinds.has('deliver') ||
+          issuedStages.some((stage) => stage?.kind === 'test' && stage.consumes.includes('ValidationReceipt/v1'))
+        )
+          validationReceipts = await completedValidationReceipts(journal, issuedEvidence);
 
-        const exposeContext = journal.resume_status === 'ready' || hasIssuedActions;
-
-        const synthesisCatalog =
-          exposeContext && journal.state.items.some(({ request }) => synthesisStageIds.has(request.stage_id))
-            ? await waveSynthesisCatalog(waveRun, journal)
-            : null;
-
-        const contextByAction = new Map(
-          (exposeContext ? journal.state.items : []).map((item) => [
-            item.request.action_id,
-            requireConfiguredContext(item.request),
-          ]),
-        );
-
-        return (request: ReportItem['request']) => {
-          const action = actionById.get(request.action_id);
-          const details = { action, configured_context: contextByAction.get(request.action_id) };
-
-          if (action?.stage_kind === 'research')
-            Object.assign(details, { research_output_contract: researchObservationOutputContract });
-
-          if (synthesisStageIds.has(request.stage_id))
-            Object.assign(details, {
-              synthesis_output_contract: synthesisObservationOutputContract,
-              synthesis_source_catalog: synthesisCatalog,
-            });
-
-          return details;
-        };
-      };
-
-      const evidenceForIssue = async (
-        journal: SourceJournal,
-        requests: RunSessionSnapshot['requests'],
-        issuedStages: (ReportStage | undefined)[],
-      ) => {
-        let issuedEvidence = null;
-        let validationReceipts: Awaited<ReturnType<typeof completedValidationReceipts>> = [];
-        let testerInstruction = null;
-        let testReceipt = null;
-        let testEvidence = null;
-
-        const issueKinds = new Set(issuedStages.map((stage) => stage?.kind));
-
-        if (issueKinds.has('develop')) {
-          const developerRequest = requests.find((_, index) => issuedStages[index]?.kind === 'develop');
-
-          issuedEvidence = await admittedEvidence(journal, false, developerRequest);
-        }
-
-        if (!issuedEvidence && issuedStages.some(isPacketOnlyDevelopmentStage))
-          issuedEvidence = await admittedEvidence(journal, false);
-
-        if (issuedStages.some((stage) => stage?.consumes.includes('ImplementationResult/v1'))) {
-          const implementationEvidence = await admittedEvidence(journal);
-          requireRunValue(implementationEvidence.implementationResult, 'Implementation authority is unavailable.');
-          requireRunValue(implementationEvidence.authority, 'Delivery evidence authority is unavailable.');
-          issuedEvidence = implementationEvidence;
-
-          if (
-            issueKinds.has('deliver') ||
-            issuedStages.some((stage) => stage?.kind === 'test' && stage.consumes.includes('ValidationReceipt/v1'))
-          )
-            validationReceipts = await completedValidationReceipts(journal, issuedEvidence);
-
-          if (issueKinds.has('test')) {
-            const { buildObservedTesterInstruction } = await import('../src/orchestration/observed-testing.ts');
-            testerInstruction = buildObservedTesterInstruction(
-              issuedEvidence.packet,
-              implementationEvidence.implementationResult,
-            );
-          }
-
-          if (issueKinds.has('deliver')) {
-            ({
-              instruction: testerInstruction,
-              receipt: testReceipt,
-              evidence: testEvidence,
-            } = await testerReceiptFor(
-              journal,
-              implementationEvidence,
-              implementationEvidence.implementationResult,
-              implementationEvidence.authority,
-            ));
-
-            if (testReceipt.status !== 'pass')
-              fail('GAP-VIDA-RUN-EXECUTION-001', 'Configured tester receipt is not passing.');
-          }
-        }
-
-        return { issuedEvidence, validationReceipts, testerInstruction, testReceipt, testEvidence };
-      };
-
-      const issuePreparedWave = async (journal: SourceJournal, workflowSnapshot: RunSessionSnapshot) => {
-        await assertWaveIssueAllowed(
-          waveRun,
-          journal,
-          Boolean(initialSourceContinuation),
-          Boolean(reconciliationRequired),
-        );
-
-        for (const request of workflowSnapshot.requests) requireConfiguredContext(request);
-
-        const issuedStages = workflowSnapshot.requests.map((request) =>
-          activeWorkflow.stages.find((stage) => stage.id === request.stage_id),
-        );
-
-        const recoveryIds = researchRecoveryIds(config, journal);
-
-        const evidence = await evidenceForIssue(journal, workflowSnapshot.requests, issuedStages);
-
-        const researchBindings: ResearchBindings = new Map();
-
-        let status: string;
-
-        if (recoveryIds) {
-          journal = recoverResearchJournal(waveRun, journal);
-          journal = await activateResearchWave(waveRun, journal, researchBindings, {
-            kind: 'recover',
-            ids: recoveryIds,
-          });
-          status = 'wave_recovered';
-        } else {
-          const writers = actionsForSnapshot(workflowSnapshot, journal).filter(
-            (action) => action.mutation_scope === 'repository_source',
+        if (issueKinds.has('test')) {
+          const { buildObservedTesterInstruction } = await import('../src/orchestration/observed-testing.ts');
+          testerInstruction = buildObservedTesterInstruction(
+            issuedEvidence.packet,
+            implementationEvidence.implementationResult,
           );
-
-          const reservations = writers.length
-            ? await reserveSourceWriter(waveRun, journal, writers, sourceSnapshot)
-            : {};
-
-          journal = ledger.issueWave(context.work_id, context.attempt, journal.version, reservations);
-
-          if (issuedStages.some(isResearchOutputStage))
-            journal = await activateResearchWave(waveRun, journal, researchBindings, {
-              kind: 'issue',
-              stages: activeWorkflow.stages,
-            });
-          status = 'wave_issued';
         }
 
-        const issuedActions = journal.state.items.map((item) =>
-          describeIssuedAction(item, researchBindings, activeWorkflow.stages),
-        );
-
-        return { journal, status, issuedActions, ...evidence };
-      };
-
-      const validatePreparedReport = async (journal: SourceJournal) => {
-        const observation = requireRunData(reportObservation, 'Current report is unavailable.');
-        const issued = journal.state.items.find((item) => item.request.action_id === observation.action_id);
-
-        const executionInput = {
-          root: values.project_root,
-          ledger,
-          projectId: pathProject.project_id,
-          workId: context.work_id,
-          observation,
-        };
-
-        const reportedStage = issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id);
-
-        if (issued && reportedStage)
-          await validateReportedStage(reportedStage, {
-            ...executionInput,
-            config,
-            workflow: values.workflow,
-            workflowWorkItemSchema,
+        if (issueKinds.has('deliver')) {
+          ({
+            instruction: testerInstruction,
+            receipt: testReceipt,
+            evidence: testEvidence,
+          } = await testerReceiptFor(
             journal,
-            issued,
-            preparedDelivery,
-          });
-
-        if (issued?.host_reservation) {
-          const { changedPaths, reportedPaths } = validateReservationChanges(
-            issued.host_reservation,
-            observation,
-            storedScope,
-            sourceSnapshot,
-            compareScopedSourceSnapshots,
-          );
-
-          requireConfiguredContext(issued.request, reportedPaths);
-
-          if (writerReport && capturedWriterSource) {
-            const { completeAdmittedTaskSourceWriterReport } =
-              await import('../src/orchestration/admitted-session-execution.ts');
-
-            await completeAdmittedTaskSourceWriterReport(
-              values.project_root,
-              ledger.hostState,
-              pathProject.project_id,
-              issued.host_reservation,
-              writerReport,
-              capturedWriterSource,
-            );
-          } else await settleLiveAssignment(executionInput, issued.host_reservation, changedPaths);
-        } else if (issued) requireConfiguredContext(issued.request);
-
-        return observation;
-      };
-
-      const resolveWaveOutcome = async (
-        journal: SourceJournal,
-        workflowSnapshot: RunSessionSnapshot,
-        status: string,
-      ) => {
-        let delivery = null;
-
-        if (journal.resume_status === 'ready_to_resume') {
-          if (hasDeliveryRequest(journal.state.items, activeWorkflow.stages))
-            delivery = await preparedDelivery(journal);
-          ({ journal, workflowSnapshot, status } = await resumeReportedWave(
-            journal,
-            openBridge,
-            sourceSnapshot,
-            ledger,
-            context,
+            implementationEvidence,
+            implementationEvidence.implementationResult,
+            implementationEvidence.authority,
           ));
+
+          if (testReceipt.status !== 'pass')
+            fail('GAP-VIDA-RUN-EXECUTION-001', 'Configured tester receipt is not passing.');
         }
+      }
 
-        const terminalDeliveryStages = activeWorkflow.stages.filter(
-          (stage) => activeWorkflow.terminal_stages.includes(stage.id) && stage.kind === 'deliver',
+      return { issuedEvidence, validationReceipts, testerInstruction, testReceipt, testEvidence };
+    };
+
+    const issuePreparedWave = async (journal: SourceJournal, workflowSnapshot: RunSessionSnapshot) => {
+      await assertWaveIssueAllowed(
+        waveRun,
+        journal,
+        Boolean(initialSourceContinuation),
+        Boolean(reconciliationRequired),
+      );
+
+      for (const request of workflowSnapshot.requests) requireConfiguredContext(request);
+
+      const issuedStages = workflowSnapshot.requests.map((request) =>
+        activeWorkflow.stages.find((stage) => stage.id === request.stage_id),
+      );
+
+      const recoveryIds = researchRecoveryIds(config, journal);
+
+      const evidence = await evidenceForIssue(journal, workflowSnapshot.requests, issuedStages);
+
+      const researchBindings: ResearchBindings = new Map();
+
+      let status: string;
+
+      if (recoveryIds) {
+        journal = recoverResearchJournal(waveRun, journal);
+        journal = await activateResearchWave(waveRun, journal, researchBindings, {
+          kind: 'recover',
+          ids: recoveryIds,
+        });
+        status = 'wave_recovered';
+      } else {
+        const writers = actionsForSnapshot(workflowSnapshot, journal).filter(
+          (action) => action.mutation_scope === 'repository_source',
         );
 
-        const terminalDeliveryComplete = hasCompletedTerminalStage(
+        const reservations = writers.length ? await reserveSourceWriter(waveRun, journal, writers, sourceSnapshot) : {};
+
+        journal = ledger.issueWave(context.work_id, context.attempt, journal.version, reservations);
+
+        if (issuedStages.some(isResearchOutputStage))
+          journal = await activateResearchWave(waveRun, journal, researchBindings, {
+            kind: 'issue',
+            stages: activeWorkflow.stages,
+          });
+        status = 'wave_issued';
+      }
+
+      const issuedActions = journal.state.items.map((item) =>
+        describeIssuedAction(item, researchBindings, activeWorkflow.stages),
+      );
+
+      return { journal, status, issuedActions, ...evidence };
+    };
+
+    const validatePreparedReport = async (journal: SourceJournal) => {
+      const observation = requireRunData(reportObservation, 'Current report is unavailable.');
+      const issued = journal.state.items.find((item) => item.request.action_id === observation.action_id);
+
+      const executionInput = {
+        root: values.project_root,
+        ledger,
+        projectId: pathProject.project_id,
+        workId: context.work_id,
+        observation,
+      };
+
+      const reportedStage = issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id);
+
+      if (issued && reportedStage)
+        await validateReportedStage(reportedStage, {
+          ...executionInput,
+          config,
+          workflow: values.workflow,
+          workflowWorkItemSchema,
           journal,
-          workflowSnapshot,
-          terminalDeliveryStages.length === 1 ? terminalDeliveryStages[0] : undefined,
-          expectedRunId,
-          Boolean(reconciliationRequired),
+          issued,
+          preparedDelivery,
+        });
+
+      if (issued?.host_reservation) {
+        const { changedPaths, reportedPaths } = validateReservationChanges(
+          issued.host_reservation,
+          observation,
+          storedScope,
+          sourceSnapshot,
+          compareScopedSourceSnapshots,
         );
 
-        if (!delivery?.instruction && needsTerminalDelivery(journal, terminalDeliveryComplete, activeWorkflow.stages))
-          delivery = await preparedDelivery(journal);
-        let researchSynthesis = null;
-        const terminalStage = terminalSynthesisStage(activeWorkflow);
+        requireConfiguredContext(issued.request, reportedPaths);
 
-        const terminalSynthesisComplete = hasCompletedTerminalStage(
-          journal,
-          workflowSnapshot,
-          terminalStage,
-          expectedRunId,
-          Boolean(reconciliationRequired),
-        );
-
-        if (terminalSynthesisComplete && terminalStage) {
-          const { readAdmittedSessionExecutionContext } =
+        if (writerReport && capturedWriterSource) {
+          const { completeAdmittedTaskSourceWriterReport } =
             await import('../src/orchestration/admitted-session-execution.ts');
 
-          const execution = readAdmittedSessionExecutionContext(
+          await completeAdmittedTaskSourceWriterReport(
             values.project_root,
             ledger.hostState,
             pathProject.project_id,
-            context.work_id,
+            issued.host_reservation,
+            writerReport,
+            capturedWriterSource,
           );
+        } else await settleLiveAssignment(executionInput, issued.host_reservation, changedPaths);
+      } else if (issued) requireConfiguredContext(issued.request);
 
-          const host = ledger.hostState.readHostStateSnapshot(execution.identity);
-          researchSynthesis = await readTerminalSynthesisArtifact(
-            values.project_root,
-            journal,
-            host.work,
-            values.workflow,
-            terminalStage.id,
-          );
-        }
+      return observation;
+    };
 
-        return {
+    const resolveWaveOutcome = async (journal: SourceJournal, workflowSnapshot: RunSessionSnapshot, status: string) => {
+      let delivery = null;
+
+      if (journal.resume_status === 'ready_to_resume') {
+        if (hasDeliveryRequest(journal.state.items, activeWorkflow.stages)) delivery = await preparedDelivery(journal);
+        ({ journal, workflowSnapshot, status } = await resumeReportedWave(
           journal,
-          workflowSnapshot,
-          status,
-          delivery,
-          researchSynthesis,
-          complete: terminalSynthesisComplete || terminalDeliveryComplete,
-        };
-      };
+          openBridge,
+          sourceSnapshot,
+          ledger,
+          context,
+        ));
+      }
 
+      const terminalDeliveryStages = activeWorkflow.stages.filter(
+        (stage) => activeWorkflow.terminal_stages.includes(stage.id) && stage.kind === 'deliver',
+      );
+
+      const terminalDeliveryComplete = hasCompletedTerminalStage(
+        journal,
+        workflowSnapshot,
+        terminalDeliveryStages.length === 1 ? terminalDeliveryStages[0] : undefined,
+        expectedRunId,
+        Boolean(reconciliationRequired),
+      );
+
+      if (!delivery?.instruction && needsTerminalDelivery(journal, terminalDeliveryComplete, activeWorkflow.stages))
+        delivery = await preparedDelivery(journal);
+      let researchSynthesis = null;
+      const terminalStage = terminalSynthesisStage(activeWorkflow);
+
+      const terminalSynthesisComplete = hasCompletedTerminalStage(
+        journal,
+        workflowSnapshot,
+        terminalStage,
+        expectedRunId,
+        Boolean(reconciliationRequired),
+      );
+
+      if (terminalSynthesisComplete && terminalStage) {
+        const { readAdmittedSessionExecutionContext } =
+          await import('../src/orchestration/admitted-session-execution.ts');
+
+        const execution = readAdmittedSessionExecutionContext(
+          values.project_root,
+          ledger.hostState,
+          pathProject.project_id,
+          context.work_id,
+        );
+
+        const host = ledger.hostState.readHostStateSnapshot(execution.identity);
+        researchSynthesis = await readTerminalSynthesisArtifact(
+          values.project_root,
+          journal,
+          host.work,
+          values.workflow,
+          terminalStage.id,
+        );
+      }
+
+      return {
+        journal,
+        workflowSnapshot,
+        status,
+        delivery,
+        researchSynthesis,
+        complete: terminalSynthesisComplete || terminalDeliveryComplete,
+      };
+    };
+
+    const applyPreparedAction = async () => {
       if (requiresPrepared) {
         assertRunJournalVersion(journal, values, 'The Mastra session ledger version is stale.');
 
@@ -11662,37 +11740,40 @@ export async function run(args: string[] = process.argv.slice(2)) {
             // Post-report processing may fail after the journal CAS. Keep the snapshot that proves the write.
             const snapshot = ledger.resume(context.work_id, context.attempt);
 
-            if (snapshot && findRecordedReport(snapshot, observation)) committedReport = { observation, snapshot };
+            if (snapshot && findRecordedReport(snapshot, observation)) resources.committed = { observation, snapshot };
 
             throw error;
           }
 
-          committedReport = { observation };
+          resources.committed = { observation };
 
           status = 'reported';
         }
       }
+    };
 
-      journal = await normalizeObservedResearch(journal);
+    await applyPreparedAction();
+    journal = await normalizeObservedResearch(journal);
 
-      const terminal = await resolveWaveOutcome(journal, workflowSnapshot, status);
-      ({ journal, workflowSnapshot, status } = terminal);
+    const terminal = await resolveWaveOutcome(journal, workflowSnapshot, status);
+    ({ journal, workflowSnapshot, status } = terminal);
 
-      if (terminal.delivery) {
-        ({ evidence: testEvidence, validationReceipts, testReceipt } = terminal.delivery);
-      }
+    if (terminal.delivery) {
+      ({ evidence: testEvidence, validationReceipts, testReceipt } = terminal.delivery);
+    }
 
-      const deliveryInstruction = terminal.delivery?.instruction ?? null;
+    const deliveryInstruction = terminal.delivery?.instruction ?? null;
 
-      reconciliationRequired = await unresolvedHostEffect(journal);
+    reconciliationRequired = await unresolvedHostEffect(journal);
 
-      const finalSnapshot = requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.');
-      const actions = actionsForSnapshot(finalSnapshot, journal);
+    const finalSnapshot = requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.');
+    const actions = actionsForSnapshot(finalSnapshot, journal);
 
-      const describeAction = await describeWaveActions(journal, actions, issuedActions.length > 0);
+    const describeAction = await describeWaveActions(journal, actions, issuedActions.length > 0);
 
-      const progress = waveProgress(journal, Boolean(reconciliationRequired), terminal.complete);
+    const progress = waveProgress(journal, Boolean(reconciliationRequired), terminal.complete);
 
+    const projectWaveResult = () => {
       const result = {
         schema: 'VidaAgentRunResult/v1',
         status,
@@ -11764,42 +11845,63 @@ export async function run(args: string[] = process.argv.slice(2)) {
       }
 
       return result;
-    } catch (error) {
-      if (committedReport) {
-        const persisted = committedReport.snapshot ?? ledger.resume(context.work_id, context.attempt);
+    };
 
-        if (persisted) {
-          const response = retrievedReportResponse(
-            persisted,
-            committedReport.observation,
-            values.workflow,
-            initialization,
-          );
+    return projectWaveResult();
+  };
 
-          runCloseOutcome = { ok: true, value: undefined };
+  return runWithReportRecovery(ledger, context, values.workflow, initialization, resources, executeWorkflow);
+}
 
-          return response;
-        }
+function requiresPreparedWave(values: StandardRunOptions) {
+  return Boolean(values.issue_wave || values.report || values.reconcile);
+}
+
+interface RunResources {
+  bridge: RunSessionBridge | null;
+  committed?: { observation: RunSessionObservation; snapshot?: RunSessionJournal };
+}
+
+async function runWithReportRecovery<T>(
+  ledger: RunLedger,
+  context: AdmittedRun['context'],
+  workflow: string,
+  initialization: AdmittedRun['initialization'],
+  resources: RunResources,
+  executeWorkflow: () => Promise<T>,
+) {
+  let runCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
+  try {
+    return await executeWorkflow();
+  } catch (error) {
+    const committedReport = resources.committed;
+
+    if (committedReport) {
+      const persisted = committedReport.snapshot ?? ledger.resume(context.work_id, context.attempt);
+
+      if (persisted) {
+        return retrievedReportResponse(persisted, committedReport.observation, workflow, initialization);
       }
-
-      runCloseOutcome = { ok: false, error };
-      throw error;
-    } finally {
-      await withWorkspaceDatabaseCloseAsync(
-        bridge,
-        () =>
-          finishWorkspaceDatabaseClose(
-            ledger,
-            runCloseOutcome,
-            (owner) => owner.close(),
-            'Run operation and owned ledger close both failed',
-          ),
-        async (owner) => {
-          if (owner) await closeRunSessionBridge(owner);
-        },
-        'Run operation or ledger close and owned bridge close both failed',
-      );
     }
+
+    runCloseOutcome = { ok: false, error };
+    throw error;
+  } finally {
+    await withWorkspaceDatabaseCloseAsync(
+      resources.bridge,
+      () =>
+        finishWorkspaceDatabaseClose(
+          ledger,
+          runCloseOutcome,
+          (owner) => owner.close(),
+          'Run operation and owned ledger close both failed',
+        ),
+      async (owner) => {
+        if (owner) await closeRunSessionBridge(owner);
+      },
+      'Run operation or ledger close and owned bridge close both failed',
+    );
   }
 }
 

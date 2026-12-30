@@ -501,7 +501,8 @@ const checkPublicContinuation = async () => {
           return JSON.stringify(observation);
         };
 
-      writeFileSync(reportPath, observationBody('Reviewed the retained synthesis without accepting it.'));
+      const originalReport = observationBody('Reviewed the retained synthesis without accepting it.');
+      writeFileSync(reportPath, originalReport);
 
       const reported = parseTestRunPayload(
         await runSuccessfully([...args, ...expected(issuedStateVersion), '--report', reportPath]),
@@ -511,24 +512,16 @@ const checkPublicContinuation = async () => {
       expect(reported.accepted_result).toBe(false);
       expect(reported.runtime_accepted).toBe(false);
 
-      const reportRetry = parseTestRunPayload(
-        await runSuccessfully([
-          ...args,
-          ...expected(requireStateVersion(reported.state_version)),
-          '--report',
-          reportPath,
-        ]),
-      );
+      const retryArgs = [...args, ...expected(requireStateVersion(reported.state_version)), '--report', reportPath];
+      const reportRetry = parseTestRunPayload(await runSuccessfully(retryArgs));
 
       expect(reportRetry.status).toBe('report_retrieved');
       expect(reportRetry.state_version).toEqual(reported.state_version);
       expect(reportRetry.recorded_observation).toEqual(reported.reported_observation);
       writeFileSync(reportPath, observationBody('Conflicting retry must be denied.'));
-      await Promise.resolve(
-        expect(
-          run([...args, ...expected(requireStateVersion(reported.state_version)), '--report', reportPath]),
-        ).rejects.toThrow(/retry differs/),
-      );
+      await Promise.resolve(expect(run(retryArgs)).rejects.toThrow(/retry differs/));
+      writeFileSync(reportPath, originalReport);
+      expect(parseTestRunPayload(await runSuccessfully(retryArgs))).toEqual(reportRetry);
       expect(snapshotSpy).not.toHaveBeenCalled();
       expect(bridgeSpy).not.toHaveBeenCalled();
     } finally {
