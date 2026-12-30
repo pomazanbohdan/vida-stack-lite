@@ -1235,6 +1235,109 @@ function assertCorrectiveRequests(state: MastraSessionLedgerState, requests: rea
   );
 }
 
+function matchesReservationTarget(
+  reservation: WorkflowSessionReservation,
+  item: MastraLedgerItem,
+  state: MastraSessionLedgerState,
+) {
+  return (
+    reservation.request.workItemId === state.work_id &&
+    reservation.request.stageId === item.request.stage_id &&
+    reservation.request.assignmentIndex === item.request.assignment_index
+  );
+}
+
+function matchesLedgerReservation(item: MastraLedgerItem, state: MastraSessionLedgerState) {
+  const reservation = item.host_reservation;
+
+  if (reservation === undefined) return true;
+
+  return (
+    reservation.schema === 'WorkflowSessionReservation/v1' &&
+    Boolean(reservation.receipt.attempt.attempt_id) &&
+    reservation.receipt.attempt.correction_generation === (state.corrective_execution?.correction_generation ?? 0) &&
+    sameJson(
+      reservation.receipt.attempt.correction_authorization ?? null,
+      state.corrective_execution?.authorization ?? null,
+    ) &&
+    matchesReservationTarget(reservation, item, state)
+  );
+}
+
+function matchesLedgerObservation(item: MastraLedgerItem) {
+  return (
+    item.observation === null ||
+    (item.observation.action_id === item.request.action_id &&
+      item.observation.issue_id === item.issue_id &&
+      item.observation.host_attempt_id === item.host_reservation?.receipt.attempt.attempt_id)
+  );
+}
+
+function matchesLedgerItem(item: MastraLedgerItem, state: MastraSessionLedgerState) {
+  return (
+    item.request?.run_id === state.run_id &&
+    sameJson(item.request.corrective_execution ?? null, state.corrective_execution ?? null) &&
+    item.request?.scope_digest &&
+    (item.issue_id === null || isStringValue(item.issue_id)) &&
+    matchesLedgerReservation(item, state) &&
+    matchesLedgerObservation(item) &&
+    validateResearchJournalItem(item, state)
+  );
+}
+
+function researchStage(config: AgentRuntimeConfig, item: MastraLedgerItem) {
+  const stage = config.workflows[item.request.workflow_id]?.stages.find(
+    (candidate) => candidate.id === item.request.stage_id,
+  );
+
+  return stage?.produces.includes('ResearchResult/v1') || stage?.produces.includes('ResearchSynthesis/v1');
+}
+
+function assertReportScope(
+  state: MastraSessionLedgerState,
+  item: MastraLedgerItem,
+  observation: SessionBridgeObservation,
+  sourceScope: ScopedSourceSnapshot | null,
+) {
+  if (item.host_reservation && observation.status === 'reported_complete') {
+    requireState(
+      state.source_scope !== undefined && sourceScope !== null && Array.isArray(observation.changed_paths),
+      'source-writing observation needs a scoped source change set',
+    );
+    const changed = compareScopedSourceSnapshots(state.source_scope!, sourceScope!).map((entry) => entry.path);
+    requireState(
+      canonicalJsonDigest(changed) === canonicalJsonDigest([...observation.changed_paths!].sort()),
+      'source-writing observation differs from actual scoped file changes',
+    );
+  } else if (!item.host_reservation && state.source_scope)
+    requireState(
+      sourceScope?.digest === state.source_scope.digest,
+      'read-only observation cannot rebase changed source',
+    );
+}
+
+function assertSyncScope(prior: MastraSessionLedgerState['source_scope'], next: ScopedSourceSnapshot | null) {
+  if (prior)
+    requireState(
+      next?.digest === prior.digest,
+      'Mastra session scoped source changed; affected evidence must be revalidated',
+    );
+}
+
+function awaitingCorrectiveSuspension(state: MastraSessionLedgerState) {
+  return (
+    state.corrective_execution && state.step_id === null && state.items.length === 0 && state.completed.length === 0
+  );
+}
+
+function nextWave(
+  { research_wave_exposure: _exposure, ...state }: MastraSessionLedgerState,
+  stepId: string | null,
+  requests: readonly SessionBridgeRequest[],
+) {
+  return { ...state, step_id: stepId, items: pendingWaveItems(requests) };
+}
+
 function pendingWaveItems(requests: readonly SessionBridgeRequest[]): MastraLedgerItem[] {
   return requests.map((request) => ({ request, issue_id: null, observation: null }));
 }
@@ -1469,30 +1572,8 @@ export class MastraSessionLedger {
     }
 
     requireState(
-      [...state.items, ...state.completed.flatMap((wave) => wave.items)].every(
-        (item) =>
-          item.request?.run_id === state.run_id &&
-          sameJson(item.request.corrective_execution ?? null, state.corrective_execution ?? null) &&
-          item.request?.scope_digest &&
-          (item.issue_id === null || isStringValue(item.issue_id)) &&
-          (item.host_reservation === undefined ||
-            (item.host_reservation.schema === 'WorkflowSessionReservation/v1' &&
-              item.host_reservation.receipt.attempt.attempt_id &&
-              item.host_reservation.receipt.attempt.correction_generation ===
-                (state.corrective_execution?.correction_generation ?? 0) &&
-              sameJson(
-                item.host_reservation.receipt.attempt.correction_authorization ?? null,
-                state.corrective_execution?.authorization ?? null,
-              ) &&
-              item.host_reservation.request.workItemId === state.work_id &&
-              item.host_reservation.request.stageId === item.request.stage_id &&
-              item.host_reservation.request.assignmentIndex === item.request.assignment_index)) &&
-          (item.observation === null ||
-            (item.observation.action_id === item.request.action_id &&
-              item.observation.issue_id === item.issue_id &&
-              item.observation.host_attempt_id === item.host_reservation?.receipt.attempt.attempt_id)) &&
-          validateResearchJournalItem(item, state),
-      ),
+      state.items.every((item) => matchesLedgerItem(item, state)) &&
+        state.completed.every((wave) => wave.items.every((item) => matchesLedgerItem(item, state))),
       'Mastra session ledger item binding is invalid',
     );
 
@@ -2136,10 +2217,7 @@ export class MastraSessionLedger {
         'Mastra preparation must reach its first suspended wave',
       );
       requireState(current.state.run_id === runId, 'Mastra session run id differs from ledger');
-      requireState(
-        sourceScope !== null && sourceScope.digest === preparedSource.digest,
-        'Mastra session scoped source changed; affected evidence must be revalidated',
-      );
+      assertSyncScope(preparedSource, sourceScope);
       assertCorrectiveRequests(current.state, requests);
 
       return this.#change(
@@ -2193,11 +2271,7 @@ export class MastraSessionLedger {
     requireState(current.state.run_id === runId, 'Mastra session run id differs from ledger');
     assertCorrectiveRequests(current.state, requests);
 
-    if (current.state.source_scope)
-      requireState(
-        sourceScope?.digest === current.state.source_scope.digest,
-        'Mastra session scoped source changed; affected evidence must be revalidated',
-      );
+    assertSyncScope(current.state.source_scope, sourceScope);
 
     if (current.state.step_id === stepId) {
       requireState(
@@ -2211,19 +2285,10 @@ export class MastraSessionLedger {
       return project(current);
     }
 
-    if (
-      current.state.corrective_execution &&
-      current.state.step_id === null &&
-      current.state.items.length === 0 &&
-      current.state.completed.length === 0
-    ) {
+    if (awaitingCorrectiveSuspension(current.state)) {
       requireState(stepId !== null, 'corrective engine has not reached its first configured suspension');
 
-      return this.#change(workId, attempt, current.version, (state) => ({
-        ...(({ research_wave_exposure: _exposure, ...retained }) => retained)(state),
-        step_id: stepId,
-        items: pendingWaveItems(requests),
-      }));
+      return this.#change(workId, attempt, current.version, (state) => nextWave(state, stepId, requests));
     }
 
     requireState(
@@ -2235,9 +2300,7 @@ export class MastraSessionLedger {
 
     return project(
       this.#change(workId, attempt, current.version, (state) => ({
-        ...(({ research_wave_exposure: _exposure, ...retained }) => retained)(state),
-        step_id: stepId,
-        items: pendingWaveItems(requests),
+        ...nextWave(state, stepId, requests),
         completed: [...state.completed, { step_id: state.step_id!, items: state.items }],
       })),
     );
@@ -2261,13 +2324,7 @@ export class MastraSessionLedger {
       );
       const config = loadRuntimeConfig(this.#repositoryRoot);
 
-      const containsResearch = state.items.some((item) => {
-        const stage = config.workflows[item.request.workflow_id]?.stages.find(
-          (candidate) => candidate.id === item.request.stage_id,
-        );
-
-        return stage?.produces.includes('ResearchResult/v1') || stage?.produces.includes('ResearchSynthesis/v1');
-      });
+      const containsResearch = state.items.some((item) => researchStage(config, item));
 
       const { research_wave_exposure: _priorExposure, ...retained } = state;
       const nextState = { ...retained };
@@ -2299,15 +2356,7 @@ export class MastraSessionLedger {
       requireState(state.research_wave_exposure === undefined, 'legacy research recovery requires an unmarked journal');
       const config = loadRuntimeConfig(this.#repositoryRoot);
 
-      const isResearch = (item: MastraLedgerItem) => {
-        const stage = config.workflows[item.request.workflow_id]?.stages.find(
-          (candidate) => candidate.id === item.request.stage_id,
-        );
-
-        return stage?.produces.includes('ResearchResult/v1') || stage?.produces.includes('ResearchSynthesis/v1');
-      };
-
-      const researchItems = state.items.filter(isResearch);
+      const researchItems = state.items.filter((item) => researchStage(config, item));
       requireState(researchItems.length > 0, 'legacy research recovery has no canonical research action');
       requireState(
         state.items.every((item) => item.issue_id !== null && item.observation === null && !item.host_reservation),
@@ -2332,13 +2381,7 @@ export class MastraSessionLedger {
       requireState(state.research_wave_exposure === 'preparing', 'research wave is not in preparation');
       const config = loadRuntimeConfig(this.#repositoryRoot);
 
-      const researchItems = state.items.filter((item) => {
-        const stage = config.workflows[item.request.workflow_id]?.stages.find(
-          (candidate) => candidate.id === item.request.stage_id,
-        );
-
-        return stage?.produces.includes('ResearchResult/v1') || stage?.produces.includes('ResearchSynthesis/v1');
-      });
+      const researchItems = state.items.filter((item) => researchStage(config, item));
 
       requireState(researchItems.length > 0, 'research exposure barrier has no canonical research action');
       requireState(
@@ -2482,7 +2525,8 @@ export class MastraSessionLedger {
     });
   }
 
-  #assertHostOutcome(reservation: WorkflowSessionReservation, observation: SessionBridgeObservation): void {
+  #assertHostOutcome(reservation: WorkflowSessionReservation | undefined, observation: SessionBridgeObservation): void {
+    if (!reservation) return;
     const host = this.hostState.readHostStateSnapshot(reservation.receipt.identity);
 
     const completed = host.work?.execution.assignment_attempts.find(
@@ -2516,7 +2560,7 @@ export class MastraSessionLedger {
     );
     const issued = current?.state.items.find((item) => item.request.action_id === observation.action_id);
 
-    if (issued?.host_reservation) this.#assertHostOutcome(issued.host_reservation, observation);
+    this.#assertHostOutcome(issued?.host_reservation, observation);
 
     const update = (state: MastraSessionLedgerState): MastraSessionLedgerState => {
       requireState(state.step_id !== null, 'Mastra session is terminal');
@@ -2530,21 +2574,7 @@ export class MastraSessionLedger {
         'Mastra session host attempt identity differs',
       );
 
-      if (item.host_reservation && observation.status === 'reported_complete') {
-        requireState(
-          state.source_scope !== undefined && sourceScope !== null && Array.isArray(observation.changed_paths),
-          'source-writing observation needs a scoped source change set',
-        );
-        const changed = compareScopedSourceSnapshots(state.source_scope!, sourceScope!).map((entry) => entry.path);
-        requireState(
-          canonicalJsonDigest(changed) === canonicalJsonDigest([...observation.changed_paths!].sort()),
-          'source-writing observation differs from actual scoped file changes',
-        );
-      } else if (!item.host_reservation && state.source_scope)
-        requireState(
-          sourceScope?.digest === state.source_scope.digest,
-          'read-only observation cannot rebase changed source',
-        );
+      assertReportScope(state, item, observation, sourceScope);
       requireState(
         observation.output_digest === canonicalJsonDigest(observation.summary),
         'Mastra session report output digest differs',

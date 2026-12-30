@@ -178,6 +178,23 @@ const checkLedgerDrift = async () => {
       .get(localWorkspaceId, 'mastra-config-drift', 1);
 
   const originalRow = row();
+
+  const replaceLedger = (state: typeof before.state) => {
+    database
+      .query(
+        'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=?',
+      )
+      .run(canonicalJson(state), canonicalJsonDigest(state), localWorkspaceId, 'mastra-config-drift', 1);
+  };
+
+  try {
+    replaceLedger({ ...before.state, run_id: 'foreign-run' });
+    expect(() => instance.resume('mastra-config-drift', 1)).toThrow('Mastra session ledger item binding is invalid');
+  } finally {
+    replaceLedger(before.state);
+  }
+
+  expect(row()).toEqual(originalRow);
   const configPath = path.join(sessionResources.scratch, 'agent-runtime.config.v1.yaml');
   const originalConfig = await readFile(configPath, 'utf8');
   const changedConfig = originalConfig.replace(/^  work_root: \.agent\/work$/mu, '  work_root: .agent/work-drift');
