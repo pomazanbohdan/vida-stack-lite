@@ -62,6 +62,12 @@ test('configured code adoption refuses retained Source ownership before endpoint
 test('configured continuation digest repair preserves linked state, fences native producers and resumes exact UNKNOWN', async () => {
   await withConfiguredContinuationStage((stage) => {
     const prefix = prepareDigestRepairPrefix(stage);
+    const { f, actionId, row, staleRow } = prefix;
+    expect(() => f.store.inspectDeliveredWorkContinuationRepair(f.identity, 2, actionId)).toThrow(
+      'repair row identity or digest invalid',
+    );
+    expect(row()).toEqual(staleRow);
+    expect(f.db.inTransaction).toBe(false);
     const planned = buildDigestRepairPlan(prefix);
 
     runInvalidRepairPlanBattery(planned);

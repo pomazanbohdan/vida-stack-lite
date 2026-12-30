@@ -386,6 +386,9 @@ export function runInvalidRepairPlanBattery(stage: DigestRepairPlan) {
     { ...body, inspection: { ...inspection, workspace_id: 'foreign-workspace' } },
     { ...body, inspection: { ...inspection, identity: { ...inspection.identity, extra: true } } },
     { ...body, inspection: { ...inspection, row: { ...inspection.row, extra: true } } },
+    { ...body, inspection: { ...inspection, row: { ...inspection.row, after_digest: 'f'.repeat(64) } } },
+    { ...body, inspection: { ...inspection, row: { ...inspection.row, before_digest: inspection.row.after_digest } } },
+    { ...body, inspection: { ...inspection, row: { ...inspection.row, before_digest: 'invalid' } } },
     { ...body, inspection: { ...inspection, work_version: { ...inspection.work_version, extra: true } } },
     { ...body, inspection: { ...inspection, ledger_version: { ...inspection.ledger_version, extra: true } } },
     { ...body, inspection: { ...inspection, journal: { ...inspection.journal, extra: true } } },
@@ -509,6 +512,9 @@ export function runAppliedRepairArc(stage: DigestRepairFence) {
     status: 'applied',
     digest: originalRow.digest,
   });
+  expect(() => f.store.inspectDeliveredWorkContinuationRepair(f.identity, 1, stage.actionId)).toThrow(
+    'limited to a stale stored digest',
+  );
   expect(row()).toEqual(originalRow);
   expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
   expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);

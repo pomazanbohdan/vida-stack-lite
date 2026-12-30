@@ -3864,6 +3864,145 @@ function matchesRepairJournal(row: { payload: string; digest: string }, journal:
   return row.payload === payload && row.digest === sha256Hex(payload);
 }
 
+function validRepairAttribution(plan: { repair_id?: unknown; actor?: unknown; timestamp?: unknown }) {
+  return (
+    isStringValue(plan.repair_id) &&
+    /^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.repair_id) &&
+    isStringValue(plan.actor) &&
+    plan.actor.trim().length > 0 &&
+    plan.actor === plan.actor.trim() &&
+    plan.actor.length <= 256 &&
+    !/\p{Cc}/u.test(plan.actor) &&
+    isStringValue(plan.timestamp) &&
+    rfc3339TimestampMilliseconds(plan.timestamp) !== null
+  );
+}
+
+function matchesRepairRow(
+  row: { payload?: unknown; before_digest?: unknown; after_digest?: unknown },
+  branch: DeliveredContinuationRepairPlan['branch'],
+) {
+  return (
+    exactJsonKeys(row, ['payload', 'before_digest', 'after_digest']) &&
+    isStringValue(row.payload) &&
+    isStringValue(row.before_digest) &&
+    hashPattern.test(row.before_digest) &&
+    row.before_digest !== row.after_digest &&
+    row.after_digest === sha256Hex(row.payload) &&
+    deliveredWorkRepairRetainedReceiptMatchesBranch(row.payload, branch)
+  );
+}
+
+function matchesRepairInspection(
+  inspection: {
+    schema?: unknown;
+    workspace_id?: unknown;
+    identity?: unknown;
+    work_version?: unknown;
+    ledger_version?: unknown;
+    journal?: unknown;
+    row?: unknown;
+  },
+  workspaceId: string,
+  branch: DeliveredContinuationRepairPlan['branch'],
+) {
+  return (
+    exactJsonKeys(inspection, [
+      'schema',
+      'workspace_id',
+      'identity',
+      'attempt',
+      'action_id',
+      'row',
+      'work',
+      'work_version',
+      'ledger',
+      'ledger_version',
+      'journal',
+      'maintenance_generation',
+      'transition_digest',
+    ]) &&
+    inspection.schema === 'DeliveredWorkContinuationRepairInspection/v1' &&
+    inspection.workspace_id === workspaceId &&
+    exactJsonKeys(inspection.identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
+    exactJsonKeys(inspection.work_version, ['revision', 'digest']) &&
+    exactJsonKeys(inspection.ledger_version, ['revision', 'digest']) &&
+    exactJsonKeys(inspection.journal, ['revision', 'payload', 'digest', 'state']) &&
+    isObjectRecord(inspection.row) &&
+    matchesRepairRow(inspection.row, branch)
+  );
+}
+
+function assertRepairPlan(plan: unknown, workspaceId: string): asserts plan is DeliveredContinuationRepairPlan {
+  requireState(isObjectRecord(plan), 'repair plan object required');
+  const { digest, ...body } = plan;
+  requireState(
+    exactJsonKeys(plan, ['schema', 'branch', 'repair_id', 'actor', 'timestamp', 'inspection', 'digest']) &&
+      plan.schema === 'DeliveredWorkContinuationIntegrityRepairPlan/v1' &&
+      (plan.branch === 'historical_terminal_review' || plan.branch === 'configured_frontier') &&
+      isObjectRecord(plan.inspection) &&
+      matchesRepairInspection(plan.inspection, workspaceId, plan.branch) &&
+      validRepairAttribution(plan) &&
+      isStringValue(digest) &&
+      hashPattern.test(digest) &&
+      canonicalJsonDigest(body) === digest,
+    'delivered-work continuation repair plan is malformed or changed',
+  );
+}
+
+function repairDependencies(
+  host: HostStateSnapshot,
+  row: WorkspaceMastraSqlRow,
+  journal: MastraSessionLedgerState,
+  message: string,
+) {
+  if (!(host.work && host.ledger && host.workVersion && host.ledgerVersion && matchesRepairJournal(row, journal)))
+    throw new HostStateError(message);
+
+  return {
+    work: host.work,
+    work_version: host.workVersion,
+    ledger: host.ledger,
+    ledger_version: host.ledgerVersion,
+    journal,
+    journal_version: { revision: row.revision, digest: row.digest },
+  };
+}
+
+function matchesRepairSuccessor(
+  current: ReturnType<typeof repairDependencies>,
+  receipt: DeliveredWorkContinuationReceipt,
+) {
+  return (
+    sameJson(current.work, receipt.successor_work) &&
+    coordinationLedgerDigest(current.ledger) === coordinationLedgerDigest(receipt.successor_ledger) &&
+    sameJson(current.work_version, receipt.work_version) &&
+    sameJson(current.ledger_version, receipt.ledger_version) &&
+    current.journal_version.revision === receipt.journal_version.revision &&
+    current.journal_version.digest === receipt.journal_version.digest &&
+    sameJson(current.journal, receipt.successor_journal)
+  );
+}
+
+function matchesHistoricalRepair(
+  current: ReturnType<typeof repairDependencies>,
+  receipt: DeliveredWorkContinuationReceipt,
+  actionId: string,
+) {
+  const transition = receipt.request.sourceTransition?.transition_digest;
+
+  return (
+    receipt.request.action.kind === 'historical_terminal_review' &&
+    receipt.request.action.capture.action_id === actionId &&
+    matchesRepairSuccessor(current, receipt) &&
+    matchesUnissuedRepairAction(current.journal, receipt) &&
+    current.work.execution.assignment_attempts.every((item) => !['started', 'uncertain'].includes(item.status)) &&
+    isStringValue(transition) &&
+    hashPattern.test(transition) &&
+    receipt.authorization.transition_digest === transition
+  );
+}
+
 function matchesUnissuedRepairAction(
   journal: MastraSessionLedgerState,
   receipt: DeliveredWorkContinuationReceipt,
@@ -20559,11 +20698,7 @@ export class HostStateStore {
       workflowId: original.binding.workflow_id,
     };
   }
-  #inspectDeliveredWorkContinuationRepairInTransaction(
-    identity: WorkIdentity,
-    attempt: number,
-    actionId: string,
-  ): DeliveredContinuationRepairInspection {
+  #readDeliveredRepairRow(identity: WorkIdentity, attempt: number, actionId: string) {
     requireState(
       Number.isSafeInteger(attempt) && attempt > 0 && hashPattern.test(actionId),
       'delivered-work continuation repair identity invalid',
@@ -20602,71 +20737,41 @@ export class HostStateStore {
       after_digest: afterDigest,
     };
 
-    const current = this.#read(identity, false, overlay);
+    return { receipt, row, overlay };
+  }
+
+  #inspectDeliveredWorkContinuationRepairInTransaction(
+    identity: WorkIdentity,
+    attempt: number,
+    actionId: string,
+  ): DeliveredContinuationRepairInspection {
+    const { receipt, row, overlay } = this.#readDeliveredRepairRow(identity, attempt, actionId);
+    const host = this.#read(identity, false, overlay);
     const journalRow = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id, attempt);
 
     if (!journalRow) throw new HostStateError('delivered-work continuation repair Journal is missing');
     const journal = parseMastraSessionLedgerState(journalRow.value);
     assertCanonicalJsonValue(journal, '$.continuationRepair.journal');
 
-    if (receipt.request.action.kind === 'configured_frontier') {
-      if (
-        !(
-          receipt.historical_capture === null &&
-          receipt.frontier_snapshot !== undefined &&
-          receipt.request.action.request.action_id === actionId &&
-          receipt.attempt === attempt &&
-          current.work &&
-          current.ledger &&
-          current.workVersion &&
-          current.ledgerVersion &&
-          matchesRepairJournal(journalRow, journal)
-        )
-      )
-        throw new HostStateError('configured-frontier repair dependency or action identity differs');
-      assertConfiguredFrontierReceipt(receipt, 'configured-frontier repair dependency or action identity differs');
+    const configured = receipt.request.action.kind === 'configured_frontier';
+
+    const message = configured
+      ? 'configured-frontier repair dependency or action identity differs'
+      : 'delivered-work continuation repair dependency, transition or unissued action differs';
+
+    requireState(receipt.attempt === attempt, message);
+    const current = repairDependencies(host, journalRow, journal, message);
+
+    if (configured) {
+      assertConfiguredFrontierReceipt(receipt, message);
+      requireState(receipt.request.action.request.action_id === actionId, message);
       validateConfiguredFrontierRepairReceipt({
         receipt,
-        current: {
-          work: current.work,
-          work_version: current.workVersion,
-          ledger: current.ledger,
-          ledger_version: current.ledgerVersion,
-          journal,
-          journal_version: { revision: journalRow.revision, digest: journalRow.digest },
-        },
+        current,
         prewriterBinding: this.#configuredFrontierRepairBinding(receipt),
       });
     } else {
-      if (
-        !(
-          matchesRepairJournal(journalRow, journal) &&
-          receipt.request.action.kind === 'historical_terminal_review' &&
-          receipt.request.action.capture.action_id === actionId &&
-          receipt.attempt === attempt &&
-          current.work &&
-          current.ledger &&
-          current.workVersion &&
-          current.ledgerVersion &&
-          sameJson(current.work, receipt.successor_work) &&
-          coordinationLedgerDigest(current.ledger) === coordinationLedgerDigest(receipt.successor_ledger) &&
-          sameJson(current.workVersion, receipt.work_version) &&
-          sameJson(current.ledgerVersion, receipt.ledger_version) &&
-          journalRow.revision === receipt.journal_version.revision &&
-          journalRow.digest === receipt.journal_version.digest &&
-          sameJson(journal, receipt.successor_journal) &&
-          matchesUnissuedRepairAction(journal, receipt) &&
-          current.work.execution.assignment_attempts.every(
-            (attempt) => !['started', 'uncertain'].includes(attempt.status),
-          ) &&
-          isStringValue(receipt.request.sourceTransition?.transition_digest) &&
-          hashPattern.test(receipt.request.sourceTransition.transition_digest) &&
-          receipt.authorization.transition_digest === receipt.request.sourceTransition.transition_digest
-        )
-      )
-        throw new HostStateError(
-          'delivered-work continuation repair dependency, transition or unissued action differs',
-        );
+      requireState(matchesHistoricalRepair(current, receipt, actionId), message);
     }
 
     return snapshot({
@@ -20675,18 +20780,18 @@ export class HostStateStore {
       identity,
       attempt,
       action_id: actionId,
-      row: { payload: row.payload, before_digest: row.digest, after_digest: afterDigest },
+      row: { payload: row.payload, before_digest: row.digest, after_digest: overlay.after_digest },
       work: current.work,
-      work_version: current.workVersion,
+      work_version: current.work_version,
       ledger: current.ledger,
-      ledger_version: current.ledgerVersion,
+      ledger_version: current.ledger_version,
       journal: {
         revision: journalRow.revision,
         payload: journalRow.payload,
         digest: journalRow.digest,
         state: journal,
       },
-      maintenance_generation: current.maintenanceGeneration,
+      maintenance_generation: host.maintenanceGeneration,
       transition_digest: receipt.request.sourceTransition.transition_digest,
     });
   }
@@ -20702,96 +20807,7 @@ export class HostStateStore {
       .deferred();
   }
   #validateDeliveredContinuationRepairPlan(value: unknown): DeliveredContinuationRepairPlan {
-    requireState(isObjectRecord(value), 'repair plan object required');
-    const plan = value;
-    const { digest, ...body } = plan;
-    const inspectionValue: unknown = plan.inspection;
-    const identityValue: unknown = recordField(inspectionValue, 'identity');
-    const rowValue: unknown = recordField(inspectionValue, 'row');
-    const workVersionValue: unknown = recordField(inspectionValue, 'work_version');
-    const ledgerVersionValue: unknown = recordField(inspectionValue, 'ledger_version');
-    const journalValue: unknown = recordField(inspectionValue, 'journal');
-
-    requireState(
-      isObjectRecord(inspectionValue) &&
-        isObjectRecord(identityValue) &&
-        isObjectRecord(rowValue) &&
-        isObjectRecord(workVersionValue) &&
-        isObjectRecord(ledgerVersionValue) &&
-        isObjectRecord(journalValue),
-      'delivered-work continuation repair plan is malformed or changed',
-    );
-
-    const inspection = inspectionValue,
-      identity = identityValue,
-      row = rowValue,
-      workVersion = workVersionValue,
-      ledgerVersion = ledgerVersionValue,
-      journal = journalValue;
-
-    const rowPayload: unknown = row.payload;
-
-    requireState(isStringValue(rowPayload), 'delivered-work continuation repair plan is malformed or changed');
-
-    const validRepairAttribution = () =>
-      isStringValue(plan.repair_id) &&
-      /^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.repair_id) &&
-      isStringValue(plan.actor) &&
-      plan.actor.trim().length > 0 &&
-      plan.actor === plan.actor.trim() &&
-      plan.actor.length <= 256 &&
-      !/\p{Cc}/u.test(plan.actor) &&
-      isStringValue(plan.timestamp) &&
-      rfc3339TimestampMilliseconds(plan.timestamp) !== null;
-
-    const matchesRetainedBranch = (): boolean =>
-      deliveredWorkRepairRetainedReceiptMatchesBranch(rowPayload, plan.branch);
-
-    requireState(
-      exactJsonKeys(plan, ['schema', 'branch', 'repair_id', 'actor', 'timestamp', 'inspection', 'digest']) &&
-        exactJsonKeys(inspection, [
-          'schema',
-          'workspace_id',
-          'identity',
-          'attempt',
-          'action_id',
-          'row',
-          'work',
-          'work_version',
-          'ledger',
-          'ledger_version',
-          'journal',
-          'maintenance_generation',
-          'transition_digest',
-        ]) &&
-        exactJsonKeys(identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
-        exactJsonKeys(row, ['payload', 'before_digest', 'after_digest']) &&
-        exactJsonKeys(workVersion, ['revision', 'digest']) &&
-        exactJsonKeys(ledgerVersion, ['revision', 'digest']) &&
-        exactJsonKeys(journal, ['revision', 'payload', 'digest', 'state']) &&
-        plan.schema === 'DeliveredWorkContinuationIntegrityRepairPlan/v1' &&
-        (plan.branch === 'historical_terminal_review' || plan.branch === 'configured_frontier') &&
-        matchesRetainedBranch() &&
-        validRepairAttribution() &&
-        inspection.schema === 'DeliveredWorkContinuationRepairInspection/v1' &&
-        inspection.workspace_id === this.#workspaceId &&
-        isStringValue(digest) &&
-        hashPattern.test(digest) &&
-        canonicalJsonDigest(body) === digest,
-      'delivered-work continuation repair plan is malformed or changed',
-    );
-
-    const assertPlan: (candidate: unknown) => asserts candidate is DeliveredContinuationRepairPlan = (candidate) => {
-      requireState(
-        isObjectRecord(candidate) &&
-          candidate.schema === 'DeliveredWorkContinuationIntegrityRepairPlan/v1' &&
-          isStringValue(candidate.digest) &&
-          isObjectRecord(candidate.inspection),
-        'delivered-work continuation repair plan is malformed or changed',
-      );
-    };
-
-    assertPlan(value);
+    assertRepairPlan(value, this.#workspaceId);
 
     return value;
   }
