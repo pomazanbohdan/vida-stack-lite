@@ -8487,6 +8487,58 @@ function hasDeliveryRequest(items: readonly ReportItem[], stages: readonly Repor
   return items.some((item) => stages.some((stage) => stage.id === item.request.stage_id && stage.kind === 'deliver'));
 }
 
+function verifiedResearchReplay(
+  item: ReportItem,
+  researchWork: SourceWork,
+  artifactSchema: 'ResearchResult/v1' | 'ResearchSynthesis/v1',
+  access: ReturnType<typeof import('../src/config/safe-repository-access.ts').requireSafeRepositoryAccess>,
+  validators: Pick<
+    typeof import('../src/research-decision.ts'),
+    'validateResearchResult' | 'validateResearchSynthesis'
+  >,
+) {
+  const admittedPlan = item.research_normalization;
+
+  const admittedArtifact =
+    admittedPlan &&
+    researchWork.artifacts.find(
+      (artifact) =>
+        artifact.schema === artifactSchema &&
+        artifact.path === admittedPlan.record_path &&
+        artifact.sha256 === admittedPlan.record_sha256 &&
+        artifact.stage_id === item.request.stage_id,
+    );
+
+  if (!admittedArtifact) return false;
+  const { validateResearchResult, validateResearchSynthesis } = validators;
+
+  const bytes = access.readBytes(admittedArtifact.path, 'admitted research replay');
+
+  const parseAdmitted = (): CanonicalJsonValue => {
+    // SAFETY: admitted artifact bytes are JSON text by construction; both validators recheck shape and canonical membership.
+    return JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
+  };
+
+  if (
+    sha256Hex(bytes) !== admittedArtifact.sha256 ||
+    (artifactSchema === 'ResearchResult/v1'
+      ? validateResearchResult(parseAdmitted()).digest
+      : validateResearchSynthesis(parseAdmitted()).digest) !== admittedPlan.result_digest
+  )
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Admitted research record changed after normalization.');
+
+  return true;
+}
+
+function requireObservedResearchItem(journal: RunSessionJournal, actionId: string) {
+  const item = journal.state.items.find((entry) => entry.request.action_id === actionId);
+
+  if (!item?.observation || !item.issue_id || !item.research_activation)
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed research action lacks issued activation.');
+
+  return { item, observation: item.observation, issueId: item.issue_id, activationUse: item.research_activation.use };
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -9699,8 +9751,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       const { currentObservedResearchBinding } = await import('../src/orchestration/observed-research-binding.ts');
       const { commitObservedResearchArtifact } = await import('../src/orchestration/observed-research-artifact.ts');
 
-      const { prepareObservedResearchRecord, recordObservedResearchResultAsync, validateResearchResult } =
-        await import('../src/research-decision.ts');
+      const researchDecision = await import('../src/research-decision.ts');
 
       const execution = readAdmittedSessionExecutionContext(
         values.project_root,
@@ -9713,55 +9764,28 @@ export async function run(args: string[] = process.argv.slice(2)) {
       const access = requireSafeRepositoryAccess(values.project_root);
 
       for (const original of researchItems) {
-        const item = currentJournal.state.items.find((entry) => entry.request.action_id === original.request.action_id);
+        const { item, observation, issueId, activationUse } = requireObservedResearchItem(
+          currentJournal,
+          original.request.action_id,
+        );
 
-        if (!item?.observation || !item.issue_id || !item.research_activation)
-          fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed research action lacks issued activation.');
         const host = ledger.hostState.readHostStateSnapshot(execution.identity);
         requireRunValue(host.work, 'Observed research work is missing.');
         const researchWork = host.work;
         const selectedStage = selectedWorkflow.stages.find((stage) => stage.id === item.request.stage_id);
-        const admittedPlan = item.research_normalization;
 
         const artifactSchema = selectedStage?.produces.includes('ResearchSynthesis/v1')
           ? 'ResearchSynthesis/v1'
           : 'ResearchResult/v1';
 
-        const admittedArtifact =
-          admittedPlan &&
-          researchWork.artifacts.find(
-            (artifact) =>
-              artifact.schema === artifactSchema &&
-              artifact.path === admittedPlan.record_path &&
-              artifact.sha256 === admittedPlan.record_sha256 &&
-              artifact.stage_id === item.request.stage_id,
-          );
-
-        if (admittedArtifact) {
-          const bytes = access.readBytes(admittedArtifact.path, 'admitted research replay');
-
-          const parseAdmitted = (): CanonicalJsonValue => {
-            // SAFETY: admitted artifact bytes are JSON text by construction; both validators recheck shape and canonical membership.
-            return JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
-          };
-
-          if (
-            sha256Hex(bytes) !== admittedArtifact.sha256 ||
-            (artifactSchema === 'ResearchResult/v1'
-              ? validateResearchResult(parseAdmitted()).digest
-              : (await import('../src/research-decision.ts')).validateResearchSynthesis(parseAdmitted()).digest) !==
-              admittedPlan.result_digest
-          )
-            fail('GAP-VIDA-RUN-EXECUTION-001', 'Admitted research record changed after normalization.');
-          continue;
-        }
+        if (verifiedResearchReplay(item, researchWork, artifactSchema, access, researchDecision)) continue;
 
         const base = {
           config,
-          observation: item.observation,
+          observation,
           request: item.request,
-          issueId: item.issue_id,
-          activationUse: item.research_activation.use,
+          issueId,
+          activationUse,
           work: researchWork,
           scopeBytes: access.readBytes(researchWork.contracts.scope.path, 'research accepted scope'),
           acceptanceBytes: access.readBytes(researchWork.contracts.acceptance.path, 'research accepted acceptance'),
@@ -9796,10 +9820,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
         let plan = item.research_normalization;
 
         if (!plan) {
-          plan = await prepareObservedResearchRecord({
+          plan = await researchDecision.prepareObservedResearchRecord({
             root: values.project_root,
             result,
-            observation: item.observation,
+            observation,
             binding,
             host_state: ledger.hostState,
             readCurrent: current,
@@ -9817,10 +9841,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
         }
 
         if (!plan) fail('GAP-VIDA-RUN-EXECUTION-001', 'Research normalization reservation is missing.');
-        await recordObservedResearchResultAsync({
+        await researchDecision.recordObservedResearchResultAsync({
           root: values.project_root,
           result,
-          observation: item.observation,
+          observation,
           binding,
           host_state: ledger.hostState,
           readCurrent: current,
