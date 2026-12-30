@@ -9905,21 +9905,25 @@ function interruptedSourceRetirementProgress(
         lease: null,
         execution: { ...priorWork.execution, status: 'suspended' },
       }) &&
-      sameJson(ledger, {
-        ...priorLedger,
-        revision: priorLedger.revision + 1,
-        tickets: priorLedger.tickets.map((entry) =>
-          entry.ticket_id === ticket.ticket_id
-            ? { ...entry, status: 'released', active_resources: [], blocked_resources: [], expires_at: null }
-            : entry,
-        ),
-        claims: priorLedger.claims.map((entry) =>
-          entry.claim_id === claim.claim_id
-            ? { ...entry, status: 'released', renewed_at: operation.created_at }
-            : entry,
-        ),
-        operations: [...priorLedger.operations, operation],
-      }),
+      sameJson(
+        ledger,
+        {
+          ...priorLedger,
+          revision: priorLedger.revision + 1,
+          tickets: priorLedger.tickets.map((entry) =>
+            entry.ticket_id === ticket.ticket_id
+              ? { ...entry, status: 'released', active_resources: [], blocked_resources: [], expires_at: null }
+              : entry,
+          ),
+          claims: priorLedger.claims.map((entry) =>
+            entry.claim_id === claim.claim_id
+              ? { ...entry, status: 'released', renewed_at: operation.created_at }
+              : entry,
+          ),
+          operations: [...priorLedger.operations, operation],
+        },
+        coordinationComponentJson,
+      ),
     'retirement progress differs from the authorized exact owner release',
   );
   // The exact dedicated release is checked above; ordinary validation retains its ownership preimage.
@@ -27919,7 +27923,7 @@ export class HostStateStore {
             version: assurance.version,
           }) &&
           sameJson({ ...work, revision: original.revision, lifecycle: original.lifecycle }, original) &&
-          sameJson({ ...ledger, revision: assurance.ledger.revision }, assurance.ledger) &&
+          sameJson({ ...ledger, revision: assurance.ledger.revision }, assurance.ledger, coordinationComponentJson) &&
           ['PLAN', 'EXECUTE', 'VERIFY'].includes(work.lifecycle.phase),
         'expired terminal assurance may only prepare the original attempt',
       );

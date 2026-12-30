@@ -25,6 +25,7 @@ import {
   workspace,
 } from '../helpers/host-state-test-shared.ts';
 import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
+import { withReleasedTicketHistory } from '../helpers/ledger-rollover-fixture.ts';
 import { hostStateRowsByWorkspace } from '../helpers/session-ledger-readers.ts';
 
 const suite = registerHostStateFixture();
@@ -33,18 +34,9 @@ const resultDigest = '8'.repeat(64);
 
 describe('host-owned reconciliation rollback gate', () => {
   test('reconciliation imports and replays a valid Ledger beyond the ordinary JSON node budget', async () => {
-    const { nextWork, nextLedger } = fixture();
-    quiesceImportedState([nextWork], nextLedger);
-    const ticket = firstTicket(nextLedger);
-
-    for (let i = 0; i < 512; i++) {
-      nextLedger.tickets.push({
-        ...ticket,
-        ticket_id: 'history-' + i,
-        sequence: nextLedger.next_sequence++,
-        claim_ids: [],
-      });
-    }
+    const { nextWork, nextLedger: seed } = fixture();
+    quiesceImportedState([nextWork], seed);
+    const nextLedger = withReleasedTicketHistory(seed);
 
     expect(() => canonicalJson(nextLedger)).toThrow(/node budget/);
 

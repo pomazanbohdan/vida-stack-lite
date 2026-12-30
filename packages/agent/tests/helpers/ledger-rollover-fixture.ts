@@ -306,6 +306,29 @@ export function acquireRolloverFence(
   return store.acquireLedgerRolloverFence(binding, randomUUID(), null);
 }
 
+export function withReleasedTicketHistory(ledger: CoordinationLedger): CoordinationLedger {
+  const owner = ledger.tickets[0];
+
+  if (!owner) throw new Error('Ticket history requires an existing owner');
+
+  const history = Array.from({ length: 512 }, (_, index) => ({
+    ...owner,
+    ticket_id: 'released-history-' + index,
+    sequence: ledger.next_sequence + index,
+    status: 'released' as const,
+    active_resources: [],
+    blocked_resources: [],
+    claim_ids: [],
+    expires_at: null,
+  }));
+
+  return {
+    ...ledger,
+    next_sequence: ledger.next_sequence + history.length,
+    tickets: [...ledger.tickets, ...history],
+  };
+}
+
 export function writeFixtureLedger(database: Database, ledger: CoordinationLedger) {
   const payload = coordinationLedgerJson(ledger);
   const digest = sha256Hex(payload);

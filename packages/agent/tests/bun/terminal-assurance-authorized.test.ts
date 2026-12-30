@@ -15,6 +15,7 @@ import {
   createFailedFinalCorrectionFixture,
   type FailedFinalCorrectionFixture,
 } from '../helpers/failed-final-correction-fixture.ts';
+import { withReleasedTicketHistory } from '../helpers/ledger-rollover-fixture.ts';
 import { nativeDatabaseSnapshotReader } from '../helpers/native-database-snapshot.ts';
 import { isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
@@ -34,19 +35,21 @@ function seedWaiter(f: FailedFinalCorrectionFixture) {
     ticket_id: 'later-terminal-assurance-waiter',
     thread_id: 'fixture-later-waiter',
     sequence: ledger.next_sequence,
-    status: 'queued',
+    status: 'queued' as const,
     active_resources: [],
     blocked_resources: [...activeTicket.exclusive_resources],
     claim_ids: [],
     expires_at: null,
   };
 
-  const withWaiter = {
+  const withWaiter = withReleasedTicketHistory({
     ...ledger,
     revision: ledger.revision + 1,
     next_sequence: ledger.next_sequence + 1,
     tickets: [...ledger.tickets, queued],
-  };
+  });
+
+  expect(() => canonicalJson(withWaiter)).toThrow(/node budget/);
 
   const seeded = f.database
     .query(

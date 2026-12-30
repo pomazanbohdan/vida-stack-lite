@@ -23,6 +23,7 @@ import {
 } from './helpers/interrupted-source-retirement-cases.ts';
 import { verifyProtectedAbort, verifyProtectedCommit } from './helpers/interrupted-source-retirement-protected.ts';
 import { verifyRepair } from './helpers/interrupted-source-retirement-repair.ts';
+import { withReleasedTicketHistory, writeFixtureLedger } from './helpers/ledger-rollover-fixture.ts';
 import { verifyAuthority } from './helpers/interrupted-source-retirement-authority.ts';
 
 function retirementRequest(f: Issued, before: HostStateSnapshot) {
@@ -251,7 +252,13 @@ test('admitted protected session commits an observed result and its approval exa
 }, 30000);
 
 test('interrupted Source retirement keeps the provider outcome unknown and fences stale completion', async () => {
-  await withIssued(async (f) => {
+  await withIssued(async (f, resources) => {
+    const original = requireValue(f.store.readHostStateSnapshot(f.identity).ledger, 'owner ledger');
+    const history = withReleasedTicketHistory(original);
+    resources.database = openHostStateDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.workspace);
+    writeFixtureLedger(resources.database, history);
+    expect(() => canonicalJsonDigest(history)).toThrow(/node budget/);
+
     const before = f.store.readHostStateSnapshot(f.identity),
       beforeWork = requireValue(before.work, 'retirement work'),
       beforeLease = requireValue(beforeWork.lease, 'retirement lease');
@@ -274,6 +281,7 @@ test('interrupted Source retirement keeps the provider outcome unknown and fence
       retiredLedger = requireValue(retired.snapshot.ledger, 'retired ledger');
 
     expect(retiredWork.execution.status).toBe('suspended');
+    expect(retiredLedger.tickets.slice(-512)).toEqual(history.tickets.slice(-512));
     expect(retiredWork.lease).toBeNull();
     expect(retired.attempt_receipt.attempt.status).toBe('uncertain');
     expect(retired.attempt_receipt.attempt.result).toBeNull();
