@@ -306,12 +306,12 @@ export function acquireRolloverFence(
   return store.acquireLedgerRolloverFence(binding, randomUUID(), null);
 }
 
-export function withReleasedTicketHistory(ledger: CoordinationLedger): CoordinationLedger {
+export function withReleasedTicketHistory(ledger: CoordinationLedger, count = 512): CoordinationLedger {
   const owner = ledger.tickets[0];
 
   if (!owner) throw new Error('Ticket history requires an existing owner');
 
-  const history = Array.from({ length: 512 }, (_, index) => ({
+  const history = Array.from({ length: count }, (_, index) => ({
     ...owner,
     ticket_id: 'released-history-' + index,
     sequence: ledger.next_sequence + index,

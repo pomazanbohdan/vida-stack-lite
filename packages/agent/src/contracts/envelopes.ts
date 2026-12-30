@@ -499,9 +499,10 @@ function indexTicketResources(tickets: readonly CoordinationTicket[]) {
   return { rows, checkFifo };
 }
 
-function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, currentTimeMs: number | null): void {
-  ledgerRequire(
-    ledger.tickets.length +
+function remainingLedgerRecords(ledger: CoordinationLedger | CoordinationLedgerSemanticView): number {
+  return (
+    4096 -
+    (ledger.tickets.length +
       ledger.claims.length +
       ledger.notices.length +
       ledger.dispositions.length +
@@ -509,8 +510,24 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
       ledger.batches.length +
       ledger.rebinds.length +
       ledger.operations.length +
-      ledger.retirements.length <=
-      4096,
+      ledger.retirements.length)
+  );
+}
+
+/** Admission only. Historical receipts remain readable even at the record limit. */
+export function requireReleaseRecordCapacity(ledger: CoordinationLedger): void {
+  let remaining = remainingLedgerRecords(ledger);
+
+  for (const ticket of ledger.tickets) {
+    if (participatesInFifo(ticket)) remaining--;
+  }
+
+  if (remaining < 0) throw new Error('coordination ledger lacks release record capacity');
+}
+
+function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, currentTimeMs: number | null): void {
+  ledgerRequire(
+    remainingLedgerRecords(ledger) >= 0,
     'AGGREGATE_RECORD_LIMIT',
     '$',
     'coordination ledger aggregate record limit exceeded',

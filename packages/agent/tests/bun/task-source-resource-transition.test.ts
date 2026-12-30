@@ -13,7 +13,8 @@ import {
 } from '../helpers/task-source-resource-transition-fixture.ts';
 import { withFixtureCleanup } from '../helpers/host-state-test-shared.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
-import { coordinationLedgerDigest } from '../../src/contracts/envelopes.ts';
+import { coordinationLedgerDigest, requireReleaseRecordCapacity } from '../../src/contracts/envelopes.ts';
+import { withReleasedTicketHistory } from '../helpers/ledger-rollover-fixture.ts';
 import { taskSourceResourcePair } from '../../src/orchestration/task-source-binding.ts';
 import {
   createTaskSourceResourceTransitionReceipt,
@@ -340,6 +341,19 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
   expect(waiting.next_sequence).toBe(ledger.next_sequence + 1);
 
   const promoted = reserve(waiting, target);
+
+  for (const [candidate, releaseSlots] of [
+    [waiting, 2],
+    [promoted, 1],
+    [input.nextLedger, 1],
+  ] as const) {
+    const used = candidate.tickets.length + candidate.claims.length + candidate.operations.length;
+    const atLimit = withReleasedTicketHistory(candidate, 4096 - used - releaseSlots);
+    expect(() => requireReleaseRecordCapacity(atLimit)).not.toThrow();
+    expect(() =>
+      requireReleaseRecordCapacity(withReleasedTicketHistory(candidate, 4097 - used - releaseSlots)),
+    ).toThrow('coordination ledger lacks release record capacity');
+  }
 
   expect(promoted.next_sequence).toBe(waiting.next_sequence);
   expect(promoted.tickets.filter((ticket) => ticket.ticket_id === target.ticket_id)).toEqual([target]);

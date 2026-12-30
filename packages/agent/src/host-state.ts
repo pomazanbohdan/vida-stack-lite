@@ -6,7 +6,12 @@ import {
   type StoppedSourceDriftCandidate,
 } from './orchestration/stopped-source-inventory.js';
 import { coordinationResourceOverlap, sameCoordinationStrings, type CoordinationClaim } from './contracts/envelopes.js';
-import { coordinationLedgerDigest, coordinationLedgerJson, coordinationComponentJson } from './contracts/envelopes.js';
+import {
+  coordinationLedgerDigest,
+  coordinationLedgerJson,
+  coordinationComponentJson,
+  requireReleaseRecordCapacity,
+} from './contracts/envelopes.js';
 import {
   canonicalJsonWithDigest,
   canonicalJsonAtDepth,
@@ -17747,6 +17752,8 @@ export class HostStateStore {
       const nextLedger = checkedLedger(
         taskSourceReservationLedger(current.ledger!, prior, sourceTicket, claimId, request.source_root!, now),
       );
+
+      requireReleaseRecordCapacity(nextLedger);
 
       this.#commitHostState(
         {
