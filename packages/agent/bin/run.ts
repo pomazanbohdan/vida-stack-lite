@@ -9751,7 +9751,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
       const { currentObservedResearchBinding } = await import('../src/orchestration/observed-research-binding.ts');
       const { commitObservedResearchArtifact } = await import('../src/orchestration/observed-research-artifact.ts');
 
-      const researchDecision = await import('../src/research-decision.ts');
+      const {
+        prepareObservedResearchRecord,
+        recordObservedResearchResultAsync,
+        validateResearchResult,
+        validateResearchSynthesis,
+      } = await import('../src/research-decision.ts');
+
+      const validators = { validateResearchResult, validateResearchSynthesis };
 
       const execution = readAdmittedSessionExecutionContext(
         values.project_root,
@@ -9778,7 +9785,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           ? 'ResearchSynthesis/v1'
           : 'ResearchResult/v1';
 
-        if (verifiedResearchReplay(item, researchWork, artifactSchema, access, researchDecision)) continue;
+        if (verifiedResearchReplay(item, researchWork, artifactSchema, access, validators)) continue;
 
         const base = {
           config,
@@ -9820,7 +9827,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         let plan = item.research_normalization;
 
         if (!plan) {
-          plan = await researchDecision.prepareObservedResearchRecord({
+          plan = await prepareObservedResearchRecord({
             root: values.project_root,
             result,
             observation,
@@ -9841,7 +9848,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         }
 
         if (!plan) fail('GAP-VIDA-RUN-EXECUTION-001', 'Research normalization reservation is missing.');
-        await researchDecision.recordObservedResearchResultAsync({
+        await recordObservedResearchResultAsync({
           root: values.project_root,
           result,
           observation,
