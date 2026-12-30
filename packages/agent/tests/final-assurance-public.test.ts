@@ -1,6 +1,6 @@
 import { test, expect, spyOn } from 'bun:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../src/contracts/public-ingress.ts';
@@ -192,6 +192,16 @@ function verifyInterruptedPublication(f: Awaited<ReturnType<typeof createFailedF
   assert.ok(interruptedPacket?.path);
   const retainedPacket = readFileSync(path.join(f.root, interruptedPacket.path));
   expect(createHash('sha256').update(retainedPacket).digest('hex')).toBe(interruptedPacket.sha256);
+  const packetPath = path.join(f.root, interruptedPacket.path);
+  withRestoration(
+    () => {
+      writeFileSync(packetPath, '{');
+      expect(() => prepareFinalAssurance(preparation)).toThrow('pending assurance publication differs');
+      expect(f.store.readFinalAssurance(f.identity, 1)).toBeNull();
+      expect(f.store.readHostStateSnapshot(f.identity)).toEqual(interruptedHost);
+    },
+    () => writeFileSync(packetPath, retainedPacket),
+  );
   const prepared = expectReturned(() => prepareFinalAssurance(preparation));
 
   const persisted = f.store.readFinalAssurance(f.identity, 1),

@@ -1516,17 +1516,7 @@ function focusedAssuranceEvidence(
   return { completed, stages, kinds };
 }
 
-function prepareLifecycleAssurance(
-  input: BoundAssurancePreparationInput,
-  goal: 'final',
-  verifyEngine?: (work: WorkState) => void,
-): FinalAssuranceSnapshot;
-function prepareLifecycleAssurance(input: BoundAssurancePreparationInput, goal: 'correction'): HostStateSnapshot;
-function prepareLifecycleAssurance(
-  input: BoundAssurancePreparationInput,
-  goal: 'final' | 'correction',
-  verifyEngine?: (work: WorkState) => void,
-): FinalAssuranceSnapshot | HostStateSnapshot {
+function readAssurancePreparation(input: BoundAssurancePreparationInput, goal: 'final' | 'correction') {
   const { root, config, store, identity, journal, preparationPath } = input,
     access = requireSafeRepositoryAccess(root);
 
@@ -1538,7 +1528,7 @@ function prepareLifecycleAssurance(
     return bytes;
   };
 
-  let host = store.readHostStateSnapshot(identity),
+  const host = store.readHostStateSnapshot(identity),
     work = host.work;
 
   const workflow = work ? config.workflows[work.binding.workflow_id] : undefined;
@@ -1556,7 +1546,7 @@ function prepareLifecycleAssurance(
     workflow &&
     resolveWriterCorrectionCapture(store, identity, journal.state, workflow, work)
   )
-    return host;
+    return { kind: 'writer' as const, host };
   const raw = readPreparationInput(preparationPath, 'final assurance preparation');
   requireAssurance(raw.length <= 64 * 1024, 'preparation is unbounded');
   const preparation = finalAssurancePreparationSchema.parse(JSON.parse(raw.toString('utf8')));
@@ -1564,6 +1554,19 @@ function prepareLifecycleAssurance(
     work && host.ledger && preparation.work_id === identity.work_id && preparation.attempt === journal.state.attempt,
     'preparation work/attempt differs',
   );
+
+  return { kind: 'configured' as const, host, work, workflow, readPreparationInput, access, preparation };
+}
+
+type ConfiguredPreparation = Extract<ReturnType<typeof readAssurancePreparation>, { kind: 'configured' }>;
+
+function resolvePreparationEvidence(
+  input: BoundAssurancePreparationInput,
+  ctx: ConfiguredPreparation,
+  goal: 'final' | 'correction',
+) {
+  const { root, store, identity, journal } = input;
+  const { host, work, workflow } = ctx;
   // Resolved from the Host's retained successor record when present; bound
   // preparation stores without the reader simply carry no lineage.
   const successorReceipt = store.readHistoricalCorrectiveSuccessor?.(identity, journal.state.attempt) ?? null;
@@ -1599,11 +1602,13 @@ function prepareLifecycleAssurance(
     source.digest === journal.state.source_scope?.digest,
     'current source differs from accepted focused evidence',
   );
-  const existing = goal === 'final' ? store.readFinalAssurance(identity, preparation.attempt) : null;
 
-  if (existing) return requireReusableFinalAssurance(existing, source.digest, preparationPath);
+  return { source, completed, stages, kinds, workflow, successorReceipt };
+}
 
-  verifyEngine?.(work);
+function preparationPrerequisites(input: BoundAssurancePreparationInput, ctx: ConfiguredPreparation) {
+  const { root, identity } = input;
+  const { readPreparationInput, work, preparation } = ctx;
 
   const precheckBytes = readPreparationInput(
       preparation.documentation_precheck_path,
@@ -1630,7 +1635,7 @@ function prepareLifecycleAssurance(
     'all five genuine prerequisites required',
   );
 
-  const prerequisites = preparation.prerequisites.map((item) => {
+  return preparation.prerequisites.map((item) => {
     const bytes = readPreparationInput(item.path, 'current prerequisite');
     requireAssurance(bytes.length <= 64 * 1024, 'current prerequisite is unbounded');
     const record = lifecyclePreparationObservationSchema.parse(JSON.parse(bytes.toString('utf8')));
@@ -1638,10 +1643,10 @@ function prepareLifecycleAssurance(
       record.kind === item.kind &&
         record.work_id === identity.work_id &&
         record.attempt === preparation.attempt &&
-        record.source_revision === work!.binding.work_source_revision &&
-        record.scope_id === work!.binding.scope_id &&
-        record.config_digest === work!.binding.config_digest &&
-        canonicalJson(record.ac_ids) === canonicalJson(work!.binding.ac_ids) &&
+        record.source_revision === work.binding.work_source_revision &&
+        record.scope_id === work.binding.scope_id &&
+        record.config_digest === work.binding.config_digest &&
+        canonicalJson(record.ac_ids) === canonicalJson(work.binding.ac_ids) &&
         record.status === 'pass' &&
         record.gaps.length === 0,
       'genuine current prerequisite has a GAP or foreign binding: ' + item.kind,
@@ -1666,7 +1671,7 @@ function prepareLifecycleAssurance(
     );
 
     return reference(
-      work!,
+      work,
       item.kind,
       item.path,
       bytes,
@@ -1675,6 +1680,20 @@ function prepareLifecycleAssurance(
       item.kind === 'documentation_validation' ? 'pass' : null,
     );
   });
+}
+
+type PreparationEvidence = ReturnType<typeof resolvePreparationEvidence>;
+
+function advanceToVerification(
+  input: BoundAssurancePreparationInput,
+  ctx: ConfiguredPreparation,
+  evidence: PreparationEvidence,
+) {
+  const { identity, store, journal, root } = input;
+  const { access, preparation } = ctx;
+  const { successorReceipt, completed, kinds, source } = evidence;
+  const prerequisites = preparationPrerequisites(input, ctx);
+  let { host, work } = ctx;
 
   const commit = (next: WorkState) => {
     host = store.compareAndSwapHostState({
@@ -1685,7 +1704,8 @@ function prepareLifecycleAssurance(
       nextWork: next,
       nextLedger: { ...host.ledger!, revision: host.ledger!.revision + 1 },
     });
-    work = host.work!;
+    requireAssurance(host.work, 'committed assurance work missing');
+    work = host.work;
   };
   // Successor-joined preparation supersedes A-derived current references:
   // a fresh B-bound prerequisite of a singleton kind retires the prior
@@ -1695,11 +1715,11 @@ function prepareLifecycleAssurance(
 
   const successorJoined =
     successorReceipt !== null &&
-    canonicalJsonDigest(successorReceipt.successor_binding) === canonicalJsonDigest(work!.binding);
+    canonicalJsonDigest(successorReceipt.successor_binding) === canonicalJsonDigest(work.binding);
 
   const append = (refs: LifecycleArtifactReference[], extra: Partial<WorkState['lifecycle']> = {}) => {
     const fresh = refs.filter((ref) => {
-      const old = work!.lifecycle.references.find(
+      const old = work.lifecycle.references.find(
         (old) => old.disposition === 'current' && old.kind === ref.kind && old.record_id === ref.record_id,
       );
 
@@ -1709,168 +1729,194 @@ function prepareLifecycleAssurance(
       return false;
     });
 
-    const retiring = successorJoined
-      ? work!.lifecycle.references.filter(
-          (old) =>
-            old.disposition === 'current' &&
-            fresh.some((ref) => ref.kind === old.kind && ref.record_id !== old.record_id),
-        )
-      : [];
+    if (!fresh.length && !Object.keys(extra).length) return host;
+    const retiringKinds = new Set(successorJoined ? fresh.map((ref) => ref.kind) : []);
 
-    if (fresh.length || retiring.length || Object.keys(extra).length)
-      commit({
-        ...work!,
-        revision: work!.revision + 1,
-        lifecycle: {
-          ...work!.lifecycle,
-          ...extra,
-          revision: work!.revision + 1,
-          references: [
-            ...work!.lifecycle.references.map((old) =>
-              retiring.includes(old) ? { ...old, disposition: 'retired' as const } : old,
-            ),
-            ...fresh,
-          ],
-        },
-      });
+    commit({
+      ...work,
+      revision: work.revision + 1,
+      lifecycle: {
+        ...work.lifecycle,
+        ...extra,
+        revision: work.revision + 1,
+        references: [
+          ...work.lifecycle.references.map((old) =>
+            old.disposition === 'current' && retiringKinds.has(old.kind)
+              ? { ...old, disposition: 'retired' as const }
+              : old,
+          ),
+          ...fresh,
+        ],
+      },
+    });
+
+    return host;
   };
 
   const transition = (phase: 'TRACE' | 'PLAN' | 'EXECUTE' | 'VERIFY') =>
     commit(
       store.projectLifecycleTransition(
-        work!,
+        work,
         phase,
         'Current explicit assurance preparation; preserve original execution observations.',
       ),
     );
 
-  if (work.lifecycle.phase === 'INTAKE') transition('TRACE');
+  const prepareExecution = () => {
+    if (work.lifecycle.phase === 'INTAKE') transition('TRACE');
 
-  if (work.lifecycle.phase === 'TRACE') {
-    append([
-      prerequisites[preparation.prerequisites.findIndex((item) => item.kind === 'source_plan')]!,
-      reference(
-        work,
-        'implementation_scope',
-        work.contracts.scope.path,
-        access.readBytes(work.contracts.scope.path, 'scope'),
-        work.contracts.scope.schema,
-        work.binding.scope_id,
-      ),
-      reference(
-        work,
-        'acceptance_manifest',
-        work.contracts.acceptance.path,
-        access.readBytes(work.contracts.acceptance.path, 'acceptance'),
-        work.contracts.acceptance.schema,
-        'acceptance-' + identity.work_id,
-      ),
-    ]);
-    transition('PLAN');
-  }
+    if (work.lifecycle.phase === 'TRACE') {
+      append([
+        prerequisites[preparation.prerequisites.findIndex((item) => item.kind === 'source_plan')]!,
+        reference(
+          work,
+          'implementation_scope',
+          work.contracts.scope.path,
+          access.readBytes(work.contracts.scope.path, 'scope'),
+          work.contracts.scope.schema,
+          work.binding.scope_id,
+        ),
+        reference(
+          work,
+          'acceptance_manifest',
+          work.contracts.acceptance.path,
+          access.readBytes(work.contracts.acceptance.path, 'acceptance'),
+          work.contracts.acceptance.schema,
+          'acceptance-' + identity.work_id,
+        ),
+      ]);
+      transition('PLAN');
+    }
 
-  if (work!.lifecycle.phase === 'PLAN') {
-    append(prerequisites.filter((ref) => ref.kind !== 'source_plan'));
-    transition('EXECUTE');
-  }
+    if (work.lifecycle.phase === 'PLAN') {
+      append(prerequisites.filter((ref) => ref.kind !== 'source_plan'));
+      transition('EXECUTE');
+    }
+  };
 
-  const base = `.agent/work/${identity.work_id}/final-assurance-${work!.lifecycle.assurance.correction_count + 1}`;
+  prepareExecution();
+  const base = `.agent/work/${identity.work_id}/final-assurance-${work.lifecycle.assurance.correction_count + 1}`;
 
-  if (work!.lifecycle.phase === 'EXECUTE') {
-    if (work!.lifecycle.seal) {
-      requireAssurance(
-        work!.lifecycle.seal.implementation_fingerprint === source.digest &&
-          work!.lifecycle.references.some(
-            (ref) =>
-              ref.kind === 'implementation_result' &&
-              ref.disposition === 'current' &&
-              ref.implementation_fingerprint === source.digest,
-          ),
-        'execution seal has no matching current implementation evidence',
-      );
-      transition('VERIFY');
-    } else {
-      const implementation = {
-        schema: 'FinalAssuranceImplementation/v1',
-        work_id: identity.work_id,
-        attempt: preparation.attempt,
-        source_revision: work!.binding.work_source_revision,
-        implementation_fingerprint: source.digest,
-        observations: completed.filter((_, index) => kinds[index] === 'develop').map((item) => item.observation),
-      };
+  const sealImplementation = () => {
+    const implementation = {
+      schema: 'FinalAssuranceImplementation/v1',
+      work_id: identity.work_id,
+      attempt: preparation.attempt,
+      source_revision: work.binding.work_source_revision,
+      implementation_fingerprint: source.digest,
+      observations: completed.filter((_, index) => kinds[index] === 'develop').map((item) => item.observation),
+    };
 
-      const file = base + '-implementation.json',
-        bytes = publish(root, file, implementation),
-        revision = work!.revision + 1;
+    const file = base + '-implementation.json',
+      bytes = publish(root, file, implementation),
+      revision = work.revision + 1;
 
-      const sealed = {
-        ...work!,
+    const sealed = {
+      ...work,
+      revision,
+      lifecycle: {
+        ...work.lifecycle,
         revision,
-        lifecycle: {
-          ...work!.lifecycle,
-          revision,
-          seal: {
-            sealed_revision: revision,
-            sealed_at: new Date().toISOString(),
-            implementation_fingerprint: source.digest,
-          },
+        seal: {
+          sealed_revision: revision,
+          sealed_at: new Date().toISOString(),
+          implementation_fingerprint: source.digest,
         },
-      };
+      },
+    };
 
-      commit({
-        ...sealed,
-        lifecycle: {
-          ...sealed.lifecycle,
-          references: [
-            ...sealed.lifecycle.references,
-            reference(
-              sealed,
-              'implementation_result',
-              file,
-              bytes,
-              implementation.schema,
-              'implementation-' + identity.work_id + '-' + work!.lifecycle.assurance.correction_count,
+    commit({
+      ...sealed,
+      lifecycle: {
+        ...sealed.lifecycle,
+        references: [
+          ...sealed.lifecycle.references,
+          reference(
+            sealed,
+            'implementation_result',
+            file,
+            bytes,
+            implementation.schema,
+            'implementation-' + identity.work_id + '-' + work.lifecycle.assurance.correction_count,
+          ),
+        ],
+      },
+    });
+  };
+
+  const verifyExecution = () => {
+    if (work.lifecycle.phase === 'EXECUTE') {
+      if (work.lifecycle.seal) {
+        requireAssurance(
+          work.lifecycle.seal.implementation_fingerprint === source.digest &&
+            work.lifecycle.references.some(
+              (ref) =>
+                ref.kind === 'implementation_result' &&
+                ref.disposition === 'current' &&
+                ref.implementation_fingerprint === source.digest,
             ),
-          ],
-        },
-      });
+          'execution seal has no matching current implementation evidence',
+        );
+      } else sealImplementation();
       transition('VERIFY');
     }
-  }
+  };
 
-  requireAssurance(work!.lifecycle.phase === 'VERIFY', 'work is not in verification');
+  verifyExecution();
+  requireAssurance(work.lifecycle.phase === 'VERIFY', 'work is not in verification');
 
-  if (goal === 'correction') return host;
-  const currentAssurance = store.readFinalAssurance(identity, preparation.attempt);
+  return { host, work, base, append };
+}
 
-  if (currentAssurance) return requireReusableFinalAssurance(currentAssurance, source.digest, preparationPath);
+function publishAssurance(
+  input: BoundAssurancePreparationInput,
+  ctx: ConfiguredPreparation,
+  evidence: PreparationEvidence,
+  verified: ReturnType<typeof advanceToVerification>,
+) {
+  const { identity, store, config, root, preparationPath } = input;
+  const { access, preparation } = ctx;
+  const { source, workflow, completed, kinds, stages } = evidence;
+  const { host, work, append, base } = verified;
 
-  const pendingPacket = work!.lifecycle.references.find(
-    (ref) => ref.kind === 'review_packet' && ref.disposition === 'current',
-  );
-
-  if (pendingPacket) {
-    const bytes = access.readBytes(pendingPacket.path, 'pending atomic assurance publication'),
-      packet = finalAssurancePacketSchema.parse(JSON.parse(bytes.toString('utf8')));
-
-    requireAssurance(
-      sha256(bytes) === pendingPacket.sha256 &&
-        packet.preparation_path === preparationPath &&
-        packet.implementation_fingerprint === source.digest,
-      'pending assurance publication differs',
-    );
-
+  const save = (packet: FinalAssurancePacket, current: HostStateSnapshot) => {
     return store.compareAndSwapFinalAssurance({
       identity,
       attempt: preparation.attempt,
       expected: null,
-      expectedWork: host.workVersion!,
-      expectedLedger: host.ledgerVersion!,
+      expectedWork: current.workVersion!,
+      expectedLedger: current.ledgerVersion!,
       next: createFinalAssuranceState(packet),
     });
+  };
+
+  const currentAssurance = store.readFinalAssurance(identity, preparation.attempt);
+
+  if (currentAssurance) return requireReusableFinalAssurance(currentAssurance, source.digest, preparationPath);
+
+  const pendingPacket = work.lifecycle.references.find(
+    (ref) => ref.kind === 'review_packet' && ref.disposition === 'current',
+  );
+
+  if (pendingPacket) {
+    const bytes = access.readBytes(pendingPacket.path, 'pending atomic assurance publication');
+    const mismatch = 'pending assurance publication differs';
+    requireAssurance(sha256(bytes) === pendingPacket.sha256, mismatch);
+    const packet = finalAssurancePacketSchema.parse(JSON.parse(bytes.toString('utf8')));
+    requireAssurance(
+      packet.packet_id === pendingPacket.record_id &&
+        packet.work_id === identity.work_id &&
+        packet.attempt === preparation.attempt &&
+        packet.generation === work.lifecycle.assurance.review_generation &&
+        packet.preparation_path === preparationPath &&
+        packet.implementation_fingerprint === source.digest,
+      mismatch,
+    );
+
+    return save(packet, host);
   }
 
-  const generation = work!.lifecycle.assurance.review_generation + 1;
+  const generation = work.lifecycle.assurance.review_generation + 1;
 
   const assignment = workflow.stages
     .filter((stage) => stage.kind === 'validate' && stage.produces.includes('ValidationReceipt/v1'))
@@ -1885,12 +1931,12 @@ function prepareLifecycleAssurance(
     packet_id: 'final-' + identity.work_id + '-' + generation,
     work_id: identity.work_id,
     attempt: preparation.attempt,
-    source_revision: work!.binding.work_source_revision,
-    scope_id: work!.binding.scope_id,
+    source_revision: work.binding.work_source_revision,
+    scope_id: work.binding.scope_id,
     config_digest: runtimeConfigDigest(config),
     implementation_fingerprint: source.digest,
     generation,
-    ac_ids: [...work!.binding.ac_ids],
+    ac_ids: [...work.binding.ac_ids],
     excluded_actor_ids: [...new Set(completed.map((item) => item.observation!.agent_id))],
     preparation_path: preparationPath,
     role: assignment.role,
@@ -1902,11 +1948,11 @@ function prepareLifecycleAssurance(
     packetBytes = publish(root, packetPath, packet);
 
   const packetWork = {
-    ...work!,
+    ...work,
     lifecycle: {
-      ...work!.lifecycle,
+      ...work.lifecycle,
       assurance: {
-        ...work!.lifecycle.assurance,
+        ...work.lifecycle.assurance,
         review_generation: generation,
         delivery_cycle_id: 'delivery-' + packet.packet_id,
       },
@@ -1936,19 +1982,42 @@ function prepareLifecycleAssurance(
     ];
   });
 
-  append(
+  const published = append(
     [reference(packetWork, 'review_packet', packetPath, packetBytes, packet.schema, packet.packet_id), ...receipts],
     { assurance: packetWork.lifecycle.assurance },
   );
 
-  return store.compareAndSwapFinalAssurance({
-    identity,
-    attempt: preparation.attempt,
-    expected: null,
-    expectedWork: host.workVersion!,
-    expectedLedger: host.ledgerVersion!,
-    next: createFinalAssuranceState(packet),
-  });
+  return save(packet, published);
+}
+
+function prepareLifecycleAssurance(
+  input: BoundAssurancePreparationInput,
+  goal: 'final',
+  verifyEngine?: (work: WorkState) => void,
+): FinalAssuranceSnapshot;
+function prepareLifecycleAssurance(input: BoundAssurancePreparationInput, goal: 'correction'): HostStateSnapshot;
+function prepareLifecycleAssurance(
+  input: BoundAssurancePreparationInput,
+  goal: 'final' | 'correction',
+  verifyEngine?: (work: WorkState) => void,
+): FinalAssuranceSnapshot | HostStateSnapshot {
+  const ctx = readAssurancePreparation(input, goal);
+
+  if (ctx.kind === 'writer') return ctx.host;
+  const evidence = resolvePreparationEvidence(input, ctx, goal);
+  const { store, identity, preparationPath } = input;
+  const { source } = evidence;
+  const { work, preparation } = ctx;
+  const existing = goal === 'final' ? store.readFinalAssurance(identity, preparation.attempt) : null;
+
+  if (existing) return requireReusableFinalAssurance(existing, source.digest, preparationPath);
+
+  verifyEngine?.(work);
+  const verified = advanceToVerification(input, ctx, evidence);
+
+  if (goal === 'correction') return verified.host;
+
+  return publishAssurance(input, ctx, evidence, verified);
 }
 
 export function finalAssuranceReceiptReferences(
