@@ -311,6 +311,7 @@ const isolatedConsumers = new Set([
   'tests/smoke.test.ts',
   'tests/source-preflight.test.ts',
   'tests/source-preflight-producer.test.ts',
+  'tests/bun/persistent-session-handoff.test.ts',
 ]);
 
 function supportsConsumerFixture(root: string): boolean {

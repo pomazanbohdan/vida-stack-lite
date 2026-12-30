@@ -16,6 +16,9 @@ const suites = [
   'tests/smoke.test.ts',
   'tests/source-preflight.test.ts',
   'tests/source-preflight-producer.test.ts',
+  // Both handoff shards import the configured fixture before filtering cases.
+  'tests/bun/persistent-session-handoff.test.ts',
+  'tests/bun/persistent-session-handoff.test.ts',
 ];
 
 test('concurrent config readers get independent consumer bytes until each process settles', async () => {
