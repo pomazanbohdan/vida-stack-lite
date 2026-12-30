@@ -519,7 +519,10 @@ export function requireReleaseRecordCapacity(ledger: CoordinationLedger): void {
   let remaining = remainingLedgerRecords(ledger);
 
   for (const ticket of ledger.tickets) {
-    if (participatesInFifo(ticket)) remaining--;
+    if (!participatesInFifo(ticket)) continue;
+
+    // Promotion replaces two pending releases with a predecessor release, a claim and a final release.
+    remaining -= ticket.status === 'queued' ? 2 : 1;
   }
 
   if (remaining < 0) throw new Error('coordination ledger lacks release record capacity');

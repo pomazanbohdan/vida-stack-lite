@@ -342,17 +342,24 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
 
   const promoted = reserve(waiting, target);
 
-  for (const [candidate, releaseSlots] of [
-    [waiting, 2],
-    [promoted, 1],
-    [input.nextLedger, 1],
-  ] as const) {
-    const used = candidate.tickets.length + candidate.claims.length + candidate.operations.length;
-    const atLimit = withReleasedTicketHistory(candidate, 4096 - used - releaseSlots);
-    expect(() => requireReleaseRecordCapacity(atLimit)).not.toThrow();
-    expect(() =>
-      requireReleaseRecordCapacity(withReleasedTicketHistory(candidate, 4097 - used - releaseSlots)),
-    ).toThrow('coordination ledger lacks release record capacity');
+  const used = waiting.tickets.length + waiting.claims.length + waiting.operations.length;
+  const atLimit = withReleasedTicketHistory(waiting, 4096 - used - 3);
+  const tooFull = withReleasedTicketHistory(waiting, 4096 - used - 2);
+
+  for (const candidate of [
+    atLimit,
+    reserve(atLimit, target),
+    withReleasedTicketHistory(input.nextLedger, 4096 - used - 3),
+  ]) {
+    expect(() => requireReleaseRecordCapacity(candidate)).not.toThrow();
+  }
+
+  for (const candidate of [
+    tooFull,
+    reserve(tooFull, target),
+    withReleasedTicketHistory(input.nextLedger, 4096 - used - 2),
+  ]) {
+    expect(() => requireReleaseRecordCapacity(candidate)).toThrow('coordination ledger lacks release record capacity');
   }
 
   expect(promoted.next_sequence).toBe(waiting.next_sequence);
