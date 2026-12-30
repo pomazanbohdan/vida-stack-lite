@@ -258,7 +258,7 @@ describe('runtime kernel boundary', () => {
   );
   test.each(['no_effect', 'completed'] as const)(
     'persisted %s receipt is handled at the public workflow boundary',
-    verifyReceipt,
+    (outcome) => verifyReceipt(outcome, /workflow attempt work binding invalid/),
   );
   test.each([
     ['local session without admitted work remains read and workflow only', local.readOnlySession],

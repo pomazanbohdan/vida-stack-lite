@@ -22,7 +22,7 @@ import {
   prepareAdmittedWorkflowAssignment,
 } from './runtime-kernel-boundary-session.ts';
 
-export function verifyReceipt(outcome: 'completed' | 'no_effect') {
+export function verifyReceipt(outcome: 'completed' | 'no_effect', foreignIdentityError: RegExp) {
   return withAdmitted(outcome + '-', async (admitted) => {
     const { fixture, identity, nativeSessionHandle } = admitted;
     const evidenceDirectory = path.join(fixture.root, '.agent', 'work', identity.work_id, 'reconciliation');
@@ -234,10 +234,16 @@ export function verifyReceipt(outcome: 'completed' | 'no_effect') {
     });
     expect(afterReconciliation.ledger).toEqual(afterStart.ledger);
     const deniedBefore = afterReconciliation;
+
     await assert.rejects(
       reserveWorkflowAssignmentForSession(capability, request),
       /workflow session action was already completed or requires reconciliation/,
     );
+    reconciledReceipt = {
+      ...reconciledReceipt,
+      identity: { ...reconciledReceipt.identity, integrations_digest: '0'.repeat(64) },
+    };
+    await assert.rejects(reserveWorkflowAssignmentForSession(capability, request), foreignIdentityError);
     expect(providerCalls).toBe(0);
     expect(reconciliationStore.readHostStateSnapshot(identity)).toEqual(deniedBefore);
   });

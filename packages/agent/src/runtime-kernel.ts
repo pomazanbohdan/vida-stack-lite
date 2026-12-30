@@ -1038,6 +1038,51 @@ export function createTestTrustedHostLauncherCapability(
   return issueTrustedHostLauncherCapability(input);
 }
 
+function matchesWorkflowIdentity(binding: WorkExecutionContext['binding'], identity: WorkIdentity) {
+  return (
+    binding.repository_id === identity.repository_id &&
+    canonicalJsonDigest(binding.project_ids) === canonicalJsonDigest(identity.project_ids) &&
+    binding.integrations_digest === identity.integrations_digest &&
+    binding.lifecycle_work_id === identity.work_id
+  );
+}
+
+type AdmissionLedger = NonNullable<HostStateSnapshot['ledger']>;
+
+type AdmissionTicket = AdmissionLedger['tickets'][number];
+
+type AdmissionClaim = AdmissionLedger['claims'][number];
+
+function holdsSessionResources(ticket: AdmissionTicket, claim: AdmissionClaim, workId: string) {
+  const resources = ticket.exclusive_resources.filter((resource) => resource.startsWith('file:'));
+  const held = (item: string) => ticket.active_resources.includes(item) && claim.resources.includes(item);
+
+  if (resources.length) return resources.every(held);
+  const execution = 'execution:' + workId;
+
+  return ticket.exclusive_resources.length === 1 && ticket.exclusive_resources[0] === execution && held(execution);
+}
+
+function matchesSessionTicket(
+  ticket: AdmissionTicket,
+  claim: AdmissionClaim,
+  lease: NonNullable<NonNullable<HostStateSnapshot['work']>['lease']>,
+  nativeSessionHandle: string,
+  identity: WorkIdentity,
+) {
+  return (
+    lease.thread_id === nativeSessionHandle &&
+    ticket.thread_id === nativeSessionHandle &&
+    lease.generation === ticket.generation &&
+    claim.generation === lease.generation &&
+    ticket.status === 'active' &&
+    ticket.work_id === identity.work_id &&
+    claim.work_id === identity.work_id &&
+    ticket.blocked_resources.length === 0 &&
+    holdsSessionResources(ticket, claim, identity.work_id)
+  );
+}
+
 /** Fresh readonly admission predicate shared with data-only consumers; issues no capability. */
 export function requireLiveLocalSessionAdmission(input: {
   readonly repositoryRoot: string;
@@ -1057,31 +1102,14 @@ export function requireLiveLocalSessionAdmission(input: {
       entry.ticket_id === lease?.ticket_id && entry.thread_id === nativeSessionHandle && entry.status === 'active',
   );
 
-  const resources = ticket?.exclusive_resources.filter((resource) => resource.startsWith('file:')) ?? [];
   requireCondition(
     Boolean(
       work &&
       lease &&
       ticket &&
       claim &&
-      work.binding.repository_id === identity.repository_id &&
-      canonicalJsonDigest(work.binding.project_ids) === canonicalJsonDigest(identity.project_ids) &&
-      work.binding.integrations_digest === identity.integrations_digest &&
-      work.binding.lifecycle_work_id === identity.work_id &&
-      lease.thread_id === nativeSessionHandle &&
-      ticket.thread_id === nativeSessionHandle &&
-      lease.generation === ticket.generation &&
-      claim.generation === lease.generation &&
-      ticket.status === 'active' &&
-      ticket.work_id === identity.work_id &&
-      claim.work_id === identity.work_id &&
-      ticket.blocked_resources.length === 0 &&
-      (ticket.exclusive_resources.some((resource) => resource.startsWith('file:'))
-        ? resources.every((item) => ticket.active_resources.includes(item) && claim.resources.includes(item))
-        : ticket.exclusive_resources.length === 1 &&
-          ticket.exclusive_resources[0] === 'execution:' + identity.work_id &&
-          claim.resources.includes(ticket.exclusive_resources[0]) &&
-          ticket.active_resources.includes(ticket.exclusive_resources[0])) &&
+      matchesWorkflowIdentity(work.binding, identity) &&
+      matchesSessionTicket(ticket, claim, lease, nativeSessionHandle, identity) &&
       Date.parse(ticket.expires_at ?? '') > Date.now() &&
       Date.parse(claim.lease_expires_at) > Date.now() &&
       work.binding.config_digest === runtimeConfigDigest(loadRuntimeConfig(repositoryRoot)),
@@ -1487,43 +1515,11 @@ function matchesCorrectiveLease(host: HostStateSnapshot, permit: WorkExecutionCo
   );
 }
 
-function validateWorkExecutionContext(
-  context: WorkExecutionContext,
-  authentication: TrustedHostAuthentication,
-  request: WorkflowPreparationRequest,
-  workItem: z.infer<typeof workflowWorkItemSchema>,
-  workflowId: string,
-  runtimeRevision: RuntimeEnvelopeRevisionBinding,
-  stageId: string | null,
-  assignmentIndex: number | null,
+function validateWorkflowScope(
+  { binding, permit }: WorkExecutionContext,
   sourceWriter: boolean,
   localCorrectiveHost?: HostStateSnapshot,
-): void {
-  const { binding, permit } = context;
-  requireCondition(
-    binding.repository_id === authentication.repositoryId &&
-      Array.isArray(binding.project_ids) &&
-      canonicalJsonDigest(binding.project_ids) === canonicalJsonDigest(authentication.projectIds) &&
-      binding.project_ids.every((id, index) => index === 0 || binding.project_ids![index - 1]! < id) &&
-      binding.team_id === request.teamId &&
-      binding.workflow_id === workflowId &&
-      binding.provider_work_item_id === workItem.id &&
-      binding.work_item_digest === canonicalJsonDigest(workItem) &&
-      binding.config_digest === request.configDigest,
-    'workflow work context identity binding is invalid',
-  );
-  requireCondition(
-    binding.runtime_source_revision === runtimeRevision.sourceRevision &&
-      permit.runtime_current_revision === runtimeRevision.currentRevision,
-    'workflow live runtime revision is stale',
-  );
-  requireCondition(
-    permit.context_digest === canonicalJsonDigest(binding) &&
-      permit.stage_id === stageId &&
-      permit.assignment_index === assignmentIndex &&
-      permit.dispatch_authorized,
-    'workflow live permit is not authorized',
-  );
+) {
   requireCondition(
     new Set(binding.ac_ids).size === binding.ac_ids.length &&
       new Set(binding.implementation_paths).size === binding.implementation_paths.length,
@@ -1556,6 +1552,55 @@ function validateWorkExecutionContext(
     );
 }
 
+function validateWorkflowPermit(
+  { binding, permit }: WorkExecutionContext,
+  runtimeRevision: RuntimeEnvelopeRevisionBinding,
+  stageId: string | null,
+  assignmentIndex: number | null,
+) {
+  requireCondition(
+    binding.runtime_source_revision === runtimeRevision.sourceRevision &&
+      permit.runtime_current_revision === runtimeRevision.currentRevision,
+    'workflow live runtime revision is stale',
+  );
+  requireCondition(
+    permit.context_digest === canonicalJsonDigest(binding) &&
+      permit.stage_id === stageId &&
+      permit.assignment_index === assignmentIndex &&
+      permit.dispatch_authorized,
+    'workflow live permit is not authorized',
+  );
+}
+
+function validateWorkExecutionContext(
+  context: WorkExecutionContext,
+  authentication: TrustedHostAuthentication,
+  request: WorkflowPreparationRequest,
+  workItem: z.infer<typeof workflowWorkItemSchema>,
+  workflowId: string,
+  runtimeRevision: RuntimeEnvelopeRevisionBinding,
+  stageId: string | null,
+  assignmentIndex: number | null,
+  sourceWriter: boolean,
+  localCorrectiveHost?: HostStateSnapshot,
+): void {
+  const { binding } = context;
+  requireCondition(
+    binding.repository_id === authentication.repositoryId &&
+      Array.isArray(binding.project_ids) &&
+      canonicalJsonDigest(binding.project_ids) === canonicalJsonDigest(authentication.projectIds) &&
+      binding.project_ids.every((id, index) => index === 0 || binding.project_ids![index - 1]! < id) &&
+      binding.team_id === request.teamId &&
+      binding.workflow_id === workflowId &&
+      binding.provider_work_item_id === workItem.id &&
+      binding.work_item_digest === canonicalJsonDigest(workItem) &&
+      binding.config_digest === request.configDigest,
+    'workflow work context identity binding is invalid',
+  );
+  validateWorkflowPermit(context, runtimeRevision, stageId, assignmentIndex);
+  validateWorkflowScope(context, sourceWriter, localCorrectiveHost);
+}
+
 function assertWorkContextProgress(previous: WorkExecutionContext, current: WorkExecutionContext): void {
   requireCondition(
     workContextAuthorityDigest(previous) === workContextAuthorityDigest(current),
@@ -1583,6 +1628,88 @@ function assertWorkContextProgress(previous: WorkExecutionContext, current: Work
   );
 }
 
+function validateAttemptWork(receipt: WorkflowAttemptReceipt, { binding, permit }: WorkExecutionContext) {
+  const permitVersionMatches =
+    receipt.workVersion.revision === permit.checkpoint_revision &&
+    receipt.workVersion.digest === permit.checkpoint_digest;
+
+  requireCondition(
+    matchesWorkflowIdentity(binding, receipt.identity) &&
+      receipt.workVersion.revision >= permit.checkpoint_revision &&
+      (receipt.workVersion.revision > permit.checkpoint_revision || permitVersionMatches),
+    'workflow attempt work binding invalid',
+  );
+}
+
+function validateAttemptOutcome(attempt: WorkflowAttemptReceipt['attempt'], permit: WorkExecutionContext['permit']) {
+  if (attempt.status !== 'completed')
+    requireCondition(
+      attempt.lease.ticket_id === permit.lease.ticket_id &&
+        attempt.lease.thread_id === permit.lease.thread_id &&
+        attempt.lease.generation === permit.lease.generation,
+      'workflow attempt fencing binding invalid',
+    );
+  requireCondition(
+    attempt.status === 'completed'
+      ? attempt.result_digest === canonicalJsonDigest(attempt.result)
+      : attempt.result === null && attempt.result_digest === null,
+    'workflow attempt result binding invalid',
+  );
+}
+
+type AttemptAuthorization = NonNullable<WorkflowAttemptReceipt['attempt']['reconciliation']>;
+
+function matchesReconciliationVersion(
+  authorization: AttemptAuthorization,
+  permit: WorkExecutionContext['permit'],
+  receipt: WorkflowAttemptReceipt,
+) {
+  return (
+    authorization.work_version.revision < receipt.workVersion.revision &&
+    authorization.work_version.revision <= permit.checkpoint_revision &&
+    authorization.ledger_version.revision <= permit.lease.ledger_revision &&
+    (authorization.work_version.revision !== permit.checkpoint_revision ||
+      authorization.work_version.digest === permit.checkpoint_digest)
+  );
+}
+
+function matchesReconciliationEvidence(
+  authorization: AttemptAuthorization,
+  attempt: WorkflowAttemptReceipt['attempt'],
+) {
+  return (
+    safeWorkflowOwnedPath(authorization.provider_evidence.path) &&
+    (authorization.decision === null || safeWorkflowOwnedPath(authorization.decision.path)) &&
+    (attempt.status === 'completed'
+      ? authorization.retry_lease === null
+      : authorization.decision !== null && authorization.retry_lease !== null)
+  );
+}
+
+function validateAttemptReconciliation(
+  receipt: WorkflowAttemptReceipt,
+  { binding, permit }: WorkExecutionContext,
+  requestDigest: string,
+  reconciliationPrincipal: string | undefined,
+) {
+  const { attempt } = receipt;
+
+  if (attempt.reconciliation) {
+    const authorization = attempt.reconciliation;
+    requireCondition(
+      authorization.outcome === attempt.status &&
+        authorization.principal === reconciliationPrincipal &&
+        authorization.attempt_id === attempt.attempt_id &&
+        authorization.request_digest === requestDigest &&
+        authorization.work_binding_digest === canonicalJsonDigest(binding) &&
+        authorization.result_digest === attempt.result_digest &&
+        matchesReconciliationVersion(authorization, permit, receipt) &&
+        matchesReconciliationEvidence(authorization, attempt),
+      'workflow reconciliation binding invalid',
+    );
+  } else requireCondition(attempt.status !== 'no_effect', 'workflow no-effect proof required');
+}
+
 function validateAttemptReceipt(
   value: unknown,
   invocation: TrustedWorkflowAssignment,
@@ -1591,21 +1718,8 @@ function validateAttemptReceipt(
 ): WorkflowAttemptReceipt {
   assertCanonicalJsonValue(value, '$');
   const receipt = workflowAttemptReceiptSchema.parse(value);
-  const { binding, permit } = invocation.workContext;
-  const attempt = receipt.attempt;
-
-  const permitVersionMatches =
-    receipt.workVersion.revision === permit.checkpoint_revision &&
-    receipt.workVersion.digest === permit.checkpoint_digest;
-
-  requireCondition(
-    receipt.identity.repository_id === binding.repository_id &&
-      canonicalJsonDigest(receipt.identity.project_ids) === canonicalJsonDigest(binding.project_ids) &&
-      receipt.identity.work_id === binding.lifecycle_work_id &&
-      receipt.workVersion.revision >= permit.checkpoint_revision &&
-      (receipt.workVersion.revision > permit.checkpoint_revision || permitVersionMatches),
-    'workflow attempt work binding invalid',
-  );
+  const { attempt } = receipt;
+  validateAttemptWork(receipt, invocation.workContext);
   requireCondition(
     attempt.request_digest === requestDigest &&
       attempt.stage_id === invocation.stage.id &&
@@ -1623,42 +1737,8 @@ function validateAttemptReceipt(
     'workflow attempt identity invalid',
   );
 
-  if (attempt.status !== 'completed')
-    requireCondition(
-      attempt.lease.ticket_id === permit.lease.ticket_id &&
-        attempt.lease.thread_id === permit.lease.thread_id &&
-        attempt.lease.generation === permit.lease.generation,
-      'workflow attempt fencing binding invalid',
-    );
-  requireCondition(
-    attempt.status === 'completed'
-      ? attempt.result_digest === canonicalJsonDigest(attempt.result)
-      : attempt.result === null && attempt.result_digest === null,
-    'workflow attempt result binding invalid',
-  );
-
-  if (attempt.reconciliation) {
-    const authorization = attempt.reconciliation;
-    requireCondition(
-      authorization.outcome === attempt.status &&
-        authorization.principal === reconciliationPrincipal &&
-        authorization.attempt_id === attempt.attempt_id &&
-        authorization.request_digest === requestDigest &&
-        authorization.work_binding_digest === canonicalJsonDigest(binding) &&
-        authorization.result_digest === attempt.result_digest &&
-        authorization.work_version.revision < receipt.workVersion.revision &&
-        authorization.work_version.revision <= permit.checkpoint_revision &&
-        authorization.ledger_version.revision <= permit.lease.ledger_revision &&
-        (authorization.work_version.revision !== permit.checkpoint_revision ||
-          authorization.work_version.digest === permit.checkpoint_digest) &&
-        safeWorkflowOwnedPath(authorization.provider_evidence.path) &&
-        (authorization.decision === null || safeWorkflowOwnedPath(authorization.decision.path)) &&
-        (attempt.status === 'completed'
-          ? authorization.retry_lease === null
-          : authorization.decision !== null && authorization.retry_lease !== null),
-      'workflow reconciliation binding invalid',
-    );
-  } else requireCondition(attempt.status !== 'no_effect', 'workflow no-effect proof required');
+  validateAttemptOutcome(attempt, invocation.workContext.permit);
+  validateAttemptReconciliation(receipt, invocation.workContext, requestDigest, reconciliationPrincipal);
 
   return freezeJsonValue(receipt);
 }
@@ -1904,15 +1984,89 @@ function issueWorkflowExecutionCapability(
     });
   });
 
+  function requireCurrentAttempt(
+    receipt: WorkflowAttemptReceipt,
+    permit: WorkExecutionContext['permit'],
+    message: string,
+  ) {
+    requireCondition(
+      receipt.attempt.reconciliation !== null ||
+        permit.checkpoint_revision > receipt.workVersion.revision ||
+        (permit.checkpoint_revision === receipt.workVersion.revision &&
+          permit.checkpoint_digest === receipt.workVersion.digest),
+      message,
+    );
+  }
+
+  function resolveAssignmentPolicy(
+    request: WorkflowAssignmentRequest,
+    { current, workItem }: Awaited<ReturnType<typeof resolve>>,
+  ) {
+    const team = current.teams[request.teamId];
+    const workflow = current.workflows[request.workflowId];
+    requireCondition(
+      Boolean(team?.enabled && workflow) &&
+        current.orchestration.mastra.workflow_allowlist.includes(request.workflowId),
+      'workflow is not permitted',
+    );
+    const stage = workflow!.stages.find((entry) => entry.id === request.stageId);
+    const assignment = stage?.assignments[request.assignmentIndex];
+    requireCondition(stage !== undefined && assignment !== undefined, 'workflow assignment is not configured');
+    requireCondition(
+      (team!.stage_overrides[stage!.id] ?? team!.roles[assignment!.role]) === assignment!.profile,
+      'workflow assignment profile binding is invalid',
+    );
+
+    for (const risks of [stage!.risk_flags, assignment!.risk_flags])
+      requireCondition(
+        !risks || risks.some((risk) => workItem.risk_flags.includes(risk)),
+        'workflow assignment risk binding is invalid',
+      );
+    const profile = current.agents.profiles[assignment!.profile]!;
+    const toolPolicy = current.agents.tool_policies[profile.tools_policy]!;
+
+    return { stage: stage!, assignment: assignment!, profile, toolPolicy };
+  }
+
+  const resolveApprovalAction = (
+    { stage, profile, toolPolicy }: ReturnType<typeof resolveAssignmentPolicy>,
+    current: Awaited<ReturnType<typeof resolve>>['current'],
+  ) => {
+    const protectedAction: WorkflowApprovalAction | null =
+      profile.mutation_scope === 'repository_source'
+        ? 'source.write'
+        : stage.kind === 'deliver' && toolPolicy.allowed_tools.includes('delivery.execute')
+          ? 'delivery.execute'
+          : null;
+
+    const approvalAction =
+      protectedAction !== null &&
+      current.orchestration.mastra.hitl.enabled &&
+      current.orchestration.mastra.hitl.approval_required_for.includes(protectedAction)
+        ? protectedAction
+        : null;
+
+    if (approvalAction !== null)
+      for (const method of [
+        'claimWorkflowAssignmentWithApproval',
+        'beginWorkflowAttemptEffect',
+        'completeWorkflowAttemptWithApproval',
+        'abortUnstartedWorkflowAttempt',
+      ] as const)
+        requireCondition(
+          isFunctionValue(attempts[method]),
+          'trusted host atomic workflow approval service is required',
+        );
+
+    return approvalAction;
+  };
+
   const reserveAssignment = async (request: WorkflowAssignmentRequest): Promise<WorkflowSessionReservation> =>
     serializeState(async () => {
       requireWorkflowAssignmentRequest(request);
 
-      const { current, currentProject, operation, workItem, workflowId, workContext } = await resolve(
-        request,
-        request.stageId,
-        request.assignmentIndex,
-      );
+      const resolved = await resolve(request, request.stageId, request.assignmentIndex);
+      const { current, currentProject, operation, workItem, workflowId, workContext } = resolved;
 
       requireCondition(workflowId === request.workflowId, 'workflow work item route binding is invalid');
       requireCondition(
@@ -1923,65 +2077,21 @@ function issueWorkflowExecutionCapability(
         workContextAuthorityDigest(workContext) === request.workContextDigest,
         'workflow work context binding is stale',
       );
-      const team = current.teams[request.teamId];
-      const workflow = current.workflows[request.workflowId];
-      requireCondition(
-        Boolean(team?.enabled && workflow) &&
-          current.orchestration.mastra.workflow_allowlist.includes(request.workflowId),
-        'workflow is not permitted',
-      );
-      const stage = workflow!.stages.find((entry) => entry.id === request.stageId);
-      const assignment = stage?.assignments[request.assignmentIndex];
-      requireCondition(stage !== undefined && assignment !== undefined, 'workflow assignment is not configured');
-      requireCondition(
-        (team!.stage_overrides[stage!.id] ?? team!.roles[assignment!.role]) === assignment!.profile,
-        'workflow assignment profile binding is invalid',
-      );
-
-      for (const risks of [stage!.risk_flags, assignment!.risk_flags])
-        requireCondition(
-          !risks || risks.some((risk) => workItem.risk_flags.includes(risk)),
-          'workflow assignment risk binding is invalid',
-        );
-      const profile = current.agents.profiles[assignment!.profile]!;
-      const toolPolicy = current.agents.tool_policies[profile.tools_policy]!;
-
-      const protectedAction: WorkflowApprovalAction | null =
-        profile.mutation_scope === 'repository_source'
-          ? 'source.write'
-          : stage!.kind === 'deliver' && toolPolicy.allowed_tools.includes('delivery.execute')
-            ? 'delivery.execute'
-            : null;
-
-      const approvalAction =
-        protectedAction !== null &&
-        current.orchestration.mastra.hitl.enabled &&
-        current.orchestration.mastra.hitl.approval_required_for.includes(protectedAction)
-          ? protectedAction
-          : null;
-
-      if (approvalAction !== null)
-        for (const method of [
-          'claimWorkflowAssignmentWithApproval',
-          'beginWorkflowAttemptEffect',
-          'completeWorkflowAttemptWithApproval',
-          'abortUnstartedWorkflowAttempt',
-        ] as const)
-          requireCondition(
-            isFunctionValue(attempts[method]),
-            'trusted host atomic workflow approval service is required',
-          );
+      const policy = resolveAssignmentPolicy(request, resolved);
+      const { stage, assignment, profile } = policy;
+      const approvalAction = resolveApprovalAction(policy, current);
       const roleInstruction = current.agents.role_instructions[assignment!.role];
       requireCondition(roleInstruction !== undefined, 'workflow role instruction is not configured');
       const roleInstructionDigest = canonicalJsonDigest(roleInstruction);
 
-      if (profile.mutation_scope === 'repository_source') requireTrustedHostOperation(authentication, 'runtime.write');
-
-      if (profile.mutation_scope === 'repository_source')
+      if (profile.mutation_scope === 'repository_source') {
+        requireTrustedHostOperation(authentication, 'runtime.write');
         requireCondition(
           workContext.binding.implementation_paths.length > 0,
           'source-writing assignment requires owned implementation paths',
         );
+      }
+
       pinContext(workContext);
 
       const invocation = freezeJsonValue({
@@ -2033,11 +2143,9 @@ function issueWorkflowExecutionCapability(
               'workflow approval reservation receipt invalid',
             );
           const currentContext = await resolve(request, request.stageId, request.assignmentIndex);
-          requireCondition(
-            receipt.attempt.reconciliation !== null ||
-              currentContext.workContext.permit.checkpoint_revision > receipt.workVersion.revision ||
-              (currentContext.workContext.permit.checkpoint_revision === receipt.workVersion.revision &&
-                currentContext.workContext.permit.checkpoint_digest === receipt.workVersion.digest),
+          requireCurrentAttempt(
+            receipt,
+            currentContext.workContext.permit,
             'workflow attempt work version is not current',
           );
 
@@ -2103,7 +2211,8 @@ function issueWorkflowExecutionCapability(
       'Workflow entry acknowledgement and uncertainty recording failed',
     );
   });
-  workflowSessionCompleters.set(capability, async (reservation, observed) => {
+
+  function requireStartedReservation(reservation: WorkflowSessionReservation) {
     requireCondition(
       reservation.schema === 'WorkflowSessionReservation/v1' &&
         reservation.receipt.attempt.status === 'started' &&
@@ -2113,6 +2222,10 @@ function issueWorkflowExecutionCapability(
         reservation.invocation.assignmentIndex === reservation.request.assignmentIndex,
       'workflow native reservation binding is invalid',
     );
+  }
+
+  workflowSessionCompleters.set(capability, async (reservation, observed) => {
+    requireStartedReservation(reservation);
     validateAttemptReceipt(
       reservation.receipt,
       reservation.invocation,
@@ -2245,13 +2358,7 @@ function issueWorkflowExecutionCapability(
       }
 
       const current = await serializeState(async () => resolve(request, request.stageId, request.assignmentIndex));
-      requireCondition(
-        completed.attempt.reconciliation !== null ||
-          current.workContext.permit.checkpoint_revision > completed.workVersion.revision ||
-          (current.workContext.permit.checkpoint_revision === completed.workVersion.revision &&
-            current.workContext.permit.checkpoint_digest === completed.workVersion.digest),
-        'workflow completion work version is not current',
-      );
+      requireCurrentAttempt(completed, current.workContext.permit, 'workflow completion work version is not current');
       requireMatchingTerminalAttempt(completed, receipt, 'completed', 'workflow completion receipt invalid');
       requireCondition(
         completed.attempt.result_digest === canonicalJsonDigest(snapshot),
