@@ -907,6 +907,42 @@ function reportInspectWriter(
   renewFromBoundSource();
 }
 
+function rejectForeignSourceJournal(ctx: InspectBinding) {
+  const { configuredDatabase, configuredStore, workIdentity, threadId, workspaceId } = ctx;
+  const key = [workspaceId, workIdentity.work_id, 1] as const;
+
+  const row = configuredDatabase
+    .query<{ payload: string; digest: string }, [string, string, number]>(
+      'SELECT payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
+    )
+    .get(...key);
+
+  assert.ok(row);
+  const journal: unknown = JSON.parse(row.payload);
+  assert.ok(isRecord(journal));
+
+  const update = configuredDatabase.query(
+    'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=?',
+  );
+
+  try {
+    const mismatchedIdentity = /task source binding Host journal or Source scope integrity differs/;
+
+    for (const [change, diagnostic] of [
+      [{ workspace_id: 'another-workspace' }, mismatchedIdentity],
+      [{ work_id: 'another-work' }, mismatchedIdentity],
+      [{ attempt: 2 }, mismatchedIdentity],
+      [{ run_id: 'another-run' }, /base session binding differs/],
+    ] as const) {
+      const foreign = { ...journal, ...change };
+      update.run(canonicalJson(foreign), canonicalJsonDigest(foreign), ...key);
+      expect(() => configuredStore.readCurrentTaskSourceBinding(workIdentity, threadId, 1)).toThrow(diagnostic);
+    }
+  } finally {
+    update.run(row.payload, row.digest, ...key);
+  }
+}
+
 function rejectMalformedInspectBinding(
   ctx: InspectBinding,
   renewFromBoundSource: ReturnType<typeof verifyInspectRenewal>,
@@ -984,6 +1020,7 @@ const inspectSource = async () => {
     const result = inspectDeveloperResult(packet);
     sessionLedger = openConfiguredMastraSessionLedger(hostRoot);
     reportInspectWriter(issueInspectWriter(result, sessionLedger), renew);
+    rejectForeignSourceJournal(binding);
     rejectMalformedInspectBinding(binding, renew);
   } catch (error) {
     bodyFailure = { error };

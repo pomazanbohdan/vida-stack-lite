@@ -4678,6 +4678,20 @@ type TaskSourceVerificationInput = {
   }) => { readonly source_authorization_sha256: string; readonly source_scope_digest: string };
 };
 
+type TaskSourceCapture = { readonly host: HostStateSnapshot } & (
+  | { readonly journal: MastraSessionLedgerState; readonly journalRow: WorkspaceMastraSqlRow }
+  | { readonly journal?: never; readonly journalRow?: never }
+);
+
+type CurrentTaskSourceOwner = {
+  readonly work: WorkState;
+  readonly identity: WorkIdentity;
+  readonly threadId: string;
+  readonly currentAttempt: number;
+  readonly repositoryRoot: string;
+  readonly projectContextDigest: string;
+};
+
 type TaskSourceOperation = {
   readonly row: TaskSourceOperationRow;
   readonly request: TaskSourceBindingRequest;
@@ -5398,6 +5412,96 @@ function taskSourcePathMatcher({ allowed_paths, implementation_paths }: WorkStat
 
     return false;
   };
+}
+
+function matchesWorkJournal(
+  state: MastraSessionLedgerState,
+  row: WorkspaceMastraSqlRow,
+  workspaceId: string,
+  workId: string,
+) {
+  return (
+    state.schema === 'MastraSessionLedger/v1' &&
+    state.workspace_id === workspaceId &&
+    state.work_id === workId &&
+    state.attempt === row.attempt &&
+    canonicalJsonDigest(state) === row.digest
+  );
+}
+
+function requireTaskSourceReadContext(
+  repositoryRoot: string | undefined,
+  threadId: string,
+  attempt: number | undefined,
+): asserts repositoryRoot is string {
+  requireState(
+    repositoryRoot !== undefined &&
+      (attempt === undefined || (Number.isSafeInteger(attempt) && attempt > 0)) &&
+      isStringValue(threadId) &&
+      threadId.length > 0,
+    'task source binding read context is invalid',
+  );
+}
+
+function requireTaskSourceOwner(
+  work: WorkState | null,
+  identity: WorkIdentity,
+  threadId: string,
+): asserts work is WorkState {
+  if (
+    !(
+      work &&
+      work.execution.status === 'active' &&
+      work.lease?.thread_id === threadId &&
+      work.binding.lifecycle_work_id === identity.work_id &&
+      work.binding.repository_id === identity.repository_id &&
+      sameJson(work.binding.project_ids, identity.project_ids)
+    )
+  )
+    throw new HostStateError('task source binding has no matching current Host owner');
+}
+
+function verifyTaskSourceBytes(sourceRoot: string, durableSourceScope: ScopedSourceSnapshot) {
+  const currentSource = snapshotDeclaredSources(
+    requireSafeRepositoryAccess(sourceRoot),
+    durableSourceScope.entries.map((entry) => entry.path),
+  );
+
+  requireState(
+    compareScopedSourceSnapshots(durableSourceScope, currentSource).length === 0,
+    'current task Source bytes differ from the durable Host journal scope',
+  );
+}
+
+function requireCurrentSourceBinding(
+  owner: CurrentTaskSourceOwner,
+  next: TaskSourceBinding,
+  pair: ReturnType<typeof validateTaskSourceActionPair>,
+) {
+  const { work, identity, currentAttempt, threadId, repositoryRoot, projectContextDigest } = owner;
+  const authority: unknown = pair.operation.authority;
+  const authoritySha256: unknown = recordField(authority, 'source_authorization_sha256');
+  const authorityScopeDigest: unknown = recordField(authority, 'source_scope_digest');
+
+  const matchesWork = () =>
+    next.work_id === identity.work_id &&
+    next.attempt === currentAttempt &&
+    next.thread_id === threadId &&
+    next.canonical_host_root === repositoryRoot &&
+    next.repository_id === identity.repository_id &&
+    sameJson(next.project_ids, identity.project_ids);
+
+  requireState(
+    matchesWork() &&
+      next.config_digest === work.binding.config_digest &&
+      next.source_scope.digest === work.binding.work_source_revision &&
+      authorityScopeDigest === work.binding.work_source_revision &&
+      isStringValue(authoritySha256) &&
+      hashPattern.test(authoritySha256) &&
+      next.project_context_digest === projectContextDigest &&
+      next.common_dir === next.canonical_host_common_dir,
+    'reported task source binding differs from current Host identity, configuration or scope',
+  );
 }
 
 function assertTaskSourceJournalScopeWithinWork(scope: ScopedSourceSnapshot, work: WorkState): void {
@@ -15735,11 +15839,7 @@ export class HostStateStore {
       this.#historicalCorrectiveLineage(work, attempt, tables),
     );
     requireState(
-      state.schema === 'MastraSessionLedger/v1' &&
-        state.workspace_id === this.#workspaceId &&
-        state.work_id === identity.work_id &&
-        state.attempt === row.attempt &&
-        canonicalJsonDigest(state) === row.digest,
+      matchesWorkJournal(state, row, this.#workspaceId, identity.work_id),
       'journal inspection identity differs',
     );
 
@@ -16410,24 +16510,102 @@ export class HostStateStore {
     return operations;
   }
 
+  #currentTaskSourceJournal(
+    identity: WorkIdentity,
+    work: WorkState,
+    attempt: number | undefined,
+    captured?: TaskSourceCapture,
+  ) {
+    const journalRow =
+      captured?.journalRow ?? readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id);
+
+    if (!(journalRow && (attempt === undefined || journalRow.attempt === attempt)))
+      throw new HostStateError('task source binding Host journal attempt differs');
+    const currentAttempt = journalRow.attempt;
+
+    const journal = captured?.journal ?? parseMastraSessionLedgerState(journalRow.value),
+      durableSourceScope = validateTaskSourceJournalScope(journal.source_scope);
+
+    assertTaskSourceJournalScopeWithinWork(durableSourceScope, work);
+    requireState(
+      matchesWorkJournal(journal, journalRow, this.#workspaceId, identity.work_id),
+      'task source binding Host journal or Source scope integrity differs',
+    );
+
+    return { currentAttempt, durableSourceScope, journal };
+  }
+
+  #currentSourceEffect(owner: CurrentTaskSourceOwner, entry: TaskSourceOperation) {
+    const { identity, currentAttempt, threadId } = owner;
+    const { row: operationRow, request, actionInput } = entry;
+    const operationValue: unknown = operationRow.value;
+
+    requireState(isObjectRecord(operationValue), 'task source prepared operation identity differs during binding read');
+    requireState(
+      sameJson(request.project_ids, identity.project_ids),
+      'task source prepared operation identity differs during binding read',
+    );
+
+    if (actionInput === null) return null;
+    const actionRow = decodeTaskSourceActionRow(this.#database, actionInput);
+
+    const pair = validateTaskSourceActionPair(operationRow, actionRow, taskSourceActionPairDiagnostics),
+      action = pair.action;
+
+    if (request.operation === 'inspect') return null;
+
+    if (action.status === 'issued' || action.status === 'unknown') return 'uncertain' as const;
+    requireState(action.status === 'reported', 'task source action status is invalid');
+    const report = pair.recoveryReport ?? pair.report;
+    requireState(
+      report?.status === 'observed' && report.binding !== null,
+      'reported task source binding has no valid retained observed result',
+    );
+
+    if (request.attempt !== currentAttempt || request.thread_id !== threadId) return null;
+    const next = report.binding;
+    requireCurrentSourceBinding(owner, next, pair);
+
+    return next;
+  }
+
+  #resolveSourceEffects(owner: CurrentTaskSourceOwner, workRows: readonly TaskSourceOperation[]) {
+    let binding: TaskSourceBinding | null = null;
+    let uncertain = false;
+
+    for (const entry of workRows) {
+      const next = this.#currentSourceEffect(owner, entry);
+
+      if (next === null) continue;
+
+      if (next === 'uncertain') {
+        uncertain = true;
+        continue;
+      }
+
+      requireState(binding === null, 'multiple current task source bindings are ambiguous');
+      const stats: Stats = lstatSync(next.source_root);
+      requireState(
+        stats.isDirectory() && !stats.isSymbolicLink() && realpathSync.native(next.source_root) === next.source_root,
+        'reported task source root is not a physical canonical directory',
+      );
+      binding = next;
+    }
+
+    requireState(!uncertain, 'task source action outcome remains unknown; Source root resolution is blocked');
+
+    return binding;
+  }
+
   #resolveTaskSource(
     identity: WorkIdentity,
     threadId: string,
     attempt: number | undefined,
     verifyBytes: boolean,
-    captured?: { readonly host: HostStateSnapshot } & (
-      | { readonly journal: MastraSessionLedgerState; readonly journalRow: WorkspaceMastraSqlRow }
-      | { readonly journal?: never; readonly journalRow?: never }
-    ),
+    captured?: TaskSourceCapture,
   ) {
     const repositoryRoot = this.#repositoryRoot;
-    requireState(
-      repositoryRoot !== undefined &&
-        (attempt === undefined || (Number.isSafeInteger(attempt) && attempt > 0)) &&
-        isStringValue(threadId) &&
-        threadId.length > 0,
-      'task source binding read context is invalid',
-    );
+    requireTaskSourceReadContext(repositoryRoot, threadId, attempt);
     requireState(this.#database.inTransaction, 'task source binding resolution requires a transaction');
     this.#assertMaintenanceAvailable();
     // A writer report already reads and verifies these rows inside this transaction.
@@ -16435,17 +16613,7 @@ export class HostStateStore {
     const current = captured?.host ?? this.#read(identity),
       work = current.work;
 
-    if (
-      !(
-        work &&
-        work.execution.status === 'active' &&
-        work.lease?.thread_id === threadId &&
-        work.binding.lifecycle_work_id === identity.work_id &&
-        work.binding.repository_id === identity.repository_id &&
-        sameJson(work.binding.project_ids, identity.project_ids)
-      )
-    )
-      throw new HostStateError('task source binding has no matching current Host owner');
+    requireTaskSourceOwner(work, identity, threadId);
 
     const config = loadRuntimeConfig(repositoryRoot),
       projectContext = loadProjectSetContext(repositoryRoot, config, identity.repository_id, identity.project_ids);
@@ -16459,105 +16627,29 @@ export class HostStateStore {
 
     if (!workRows.some((row) => row.actionInput !== null)) return { work, binding: null };
 
-    const journalRow =
-      captured?.journalRow ?? readLatestWorkspaceMastraSqlRow(this.#database, this.#workspaceId, identity.work_id);
-
-    if (!(journalRow && (attempt === undefined || journalRow.attempt === attempt)))
-      throw new HostStateError('task source binding Host journal attempt differs');
-    const currentAttempt = journalRow.attempt;
-
-    const journal = captured?.journal ?? parseMastraSessionLedgerState(journalRow.value),
-      durableSourceScope = validateTaskSourceJournalScope(journal.source_scope);
-
-    assertTaskSourceJournalScopeWithinWork(durableSourceScope, work);
-    requireState(
-      canonicalJsonDigest(journal) === journalRow.digest,
-      'task source binding Host journal or Source scope integrity differs',
+    const { currentAttempt, durableSourceScope, journal } = this.#currentTaskSourceJournal(
+      identity,
+      work,
+      attempt,
+      captured,
     );
-    let binding: TaskSourceBinding | null = null;
-    let uncertain = false;
 
-    for (const entry of workRows) {
-      const { row: operationRow, request, actionInput } = entry;
-      const operationValue: unknown = operationRow.value;
+    const binding = this.#resolveSourceEffects(
+      {
+        work,
+        identity,
+        threadId,
+        currentAttempt,
+        repositoryRoot,
+        projectContextDigest: projectContext.project_context_digest,
+      },
+      workRows,
+    );
 
-      requireState(
-        isObjectRecord(operationValue),
-        'task source prepared operation identity differs during binding read',
-      );
-      const operation = operationValue;
+    // A successor attempt without its own binding still uses the Host root.
+    if (binding) validateWorkSessionRunBinding(work, journal);
 
-      requireState(
-        sameJson(request.project_ids, identity.project_ids),
-        'task source prepared operation identity differs during binding read',
-      );
-
-      if (actionInput === null) continue;
-      const actionRow = decodeTaskSourceActionRow(this.#database, actionInput);
-
-      const pair = validateTaskSourceActionPair(operationRow, actionRow, taskSourceActionPairDiagnostics),
-        action = pair.action;
-
-      if (request.operation === 'inspect') continue;
-
-      if (action.status === 'issued' || action.status === 'unknown') {
-        uncertain = true;
-        continue;
-      }
-
-      requireState(action.status === 'reported', 'task source action status is invalid');
-      const report = pair.recoveryReport ?? pair.report;
-      requireState(
-        report?.status === 'observed' && report.binding !== null,
-        'reported task source binding has no valid retained observed result',
-      );
-
-      if (request.attempt !== currentAttempt || request.thread_id !== threadId) continue;
-      const next = report.binding;
-
-      const authority: unknown = operation.authority;
-      const authoritySha256: unknown = recordField(authority, 'source_authorization_sha256');
-      const authorityScopeDigest: unknown = recordField(authority, 'source_scope_digest');
-
-      requireState(
-        next.work_id === identity.work_id &&
-          next.attempt === currentAttempt &&
-          next.thread_id === threadId &&
-          next.canonical_host_root === this.#repositoryRoot &&
-          next.repository_id === identity.repository_id &&
-          sameJson(next.project_ids, identity.project_ids) &&
-          next.config_digest === work.binding.config_digest &&
-          next.source_scope.digest === work.binding.work_source_revision &&
-          authorityScopeDigest === work.binding.work_source_revision &&
-          isStringValue(authoritySha256) &&
-          hashPattern.test(authoritySha256) &&
-          next.project_context_digest === projectContext.project_context_digest &&
-          next.common_dir === next.canonical_host_common_dir,
-        'reported task source binding differs from current Host identity, configuration or scope',
-      );
-      requireState(binding === null, 'multiple current task source bindings are ambiguous');
-      const stats: Stats = lstatSync(next.source_root);
-      requireState(
-        stats.isDirectory() && !stats.isSymbolicLink() && realpathSync.native(next.source_root) === next.source_root,
-        'reported task source root is not a physical canonical directory',
-      );
-      binding = next;
-    }
-
-    requireState(!uncertain, 'task source action outcome remains unknown; Source root resolution is blocked');
-
-    if (verifyBytes) {
-      const sourceRoot = binding?.source_root ?? repositoryRoot,
-        currentSource = snapshotDeclaredSources(
-          requireSafeRepositoryAccess(sourceRoot),
-          durableSourceScope!.entries.map((entry) => entry.path),
-        );
-
-      requireState(
-        compareScopedSourceSnapshots(durableSourceScope!, currentSource).length === 0,
-        'current task Source bytes differ from the durable Host journal scope',
-      );
-    }
+    if (verifyBytes) verifyTaskSourceBytes(binding?.source_root ?? repositoryRoot, durableSourceScope);
 
     return { work, binding };
   }
@@ -16570,11 +16662,9 @@ export class HostStateStore {
     if (
       !(
         journal &&
-        journalState?.schema === 'MastraSessionLedger/v1' &&
-        journalState.workspace_id === this.#workspaceId &&
-        journalState.work_id === input.identity.work_id &&
-        journalState.attempt === input.attempt &&
-        canonicalJsonDigest(journalState) === journal.digest
+        journalState &&
+        journal.attempt === input.attempt &&
+        matchesWorkJournal(journalState, journal, this.#workspaceId, input.identity.work_id)
       )
     )
       throw new HostStateError('historical task source original journal is missing or changed');
