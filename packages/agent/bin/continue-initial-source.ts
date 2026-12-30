@@ -13,6 +13,7 @@ import type {
   InitialSourceContinuationRequest,
   InitialSourceContinuationReceipt,
   InitialSourceContinuationState,
+  InitialSourceContinuationVerifiedCurrent,
 } from '../src/orchestration/initial-source-continuation.ts';
 import type { MastraSessionLedgerState } from '../src/orchestration/persistent-session-handoff.ts';
 import type { ScopedSourceSnapshot } from '../src/orchestration/scoped-source-snapshot.ts';
@@ -148,6 +149,25 @@ function isTextList(value: unknown): value is string[] {
   );
 }
 
+type WorkItemMetadata = {
+  readonly schema?: unknown;
+  readonly id?: unknown;
+  readonly provider?: unknown;
+  readonly provider_type?: unknown;
+  readonly title?: unknown;
+  readonly description?: unknown;
+};
+
+function validWorkItemMetadata(value: WorkItemMetadata) {
+  return (
+    value.schema === 'WorkItem/v1' &&
+    [value.id, value.provider, value.provider_type, value.title].every(
+      (field) => isStringValue(field) && field.length > 0,
+    ) &&
+    isStringValue(value.description)
+  );
+}
+
 export function parseWorkItemSelection(value: unknown, team: string): WorkItemSelection {
   if (
     !exactKeys(value, [
@@ -172,26 +192,25 @@ export function parseWorkItemSelection(value: unknown, team: string): WorkItemSe
   const riskFlags = value.risk_flags;
 
   if (
-    value.schema !== 'WorkItem/v1' ||
-    !isStringValue(value.id) ||
-    value.id.length === 0 ||
-    !isStringValue(value.provider) ||
-    value.provider.length === 0 ||
-    !isStringValue(value.provider_type) ||
-    value.provider_type.length === 0 ||
+    !validWorkItemMetadata(value) ||
     !isWorkItemKind(canonicalKind) ||
     !isFlowIntent(intent) ||
     !isStringValue(project) ||
     project.length === 0 ||
-    !isStringValue(value.title) ||
-    value.title.length === 0 ||
-    !isStringValue(value.description) ||
     !isTextList(labels) ||
     !isTextList(riskFlags)
   )
     throw new Error('initial source continuation: protected work item fields are invalid');
 
   return { team, kind: canonicalKind, intent, project, labels, risk_flags: riskFlags };
+}
+
+function isOrderedProjectList(projectIds: readonly string[]) {
+  return (
+    projectIds.length > 0 &&
+    projectIds.every((item) => /^[a-z0-9][a-z0-9-]{0,127}$/.test(item)) &&
+    same(projectIds, [...new Set(projectIds)].sort(compareText))
+  );
 }
 
 function isWorkIdentity(value: unknown): value is WorkIdentity {
@@ -202,9 +221,7 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
     isStringValue(value.repository_id) &&
     /^[a-z0-9][a-z0-9-]{0,127}$/.test(value.repository_id) &&
     isStringArray(projectIds) &&
-    projectIds.length > 0 &&
-    projectIds.every((item) => /^[a-z0-9][a-z0-9-]{0,127}$/.test(item)) &&
-    same(projectIds, [...new Set(projectIds)].sort(compareText)) &&
+    isOrderedProjectList(projectIds) &&
     isStringValue(value.integrations_digest) &&
     SHA256_HEX.test(value.integrations_digest) &&
     isStringValue(value.work_id) &&
@@ -253,6 +270,25 @@ function loadBoundProject(root: string, identity: WorkIdentity) {
   return { config, project };
 }
 
+type UncheckedSourceEntry = {
+  readonly path?: unknown;
+  readonly exists?: unknown;
+  readonly bytes?: unknown;
+  readonly sha256?: unknown;
+};
+
+function validEntryContent(entry: UncheckedSourceEntry) {
+  if (!entry.exists) return entry.bytes === null && entry.sha256 === null;
+
+  return (
+    isNumberValue(entry.bytes) &&
+    Number.isSafeInteger(entry.bytes) &&
+    entry.bytes >= 0 &&
+    isStringValue(entry.sha256) &&
+    SHA256_HEX.test(entry.sha256)
+  );
+}
+
 function isScopedSourceEntries(value: unknown): value is ScopedSourceSnapshot['entries'] {
   if (!Array.isArray(value)) return false;
   let priorPath: string | null = null;
@@ -262,32 +298,25 @@ function isScopedSourceEntries(value: unknown): value is ScopedSourceSnapshot['e
 
     if (
       !exactKeys(entry, ['path', 'exists', 'bytes', 'sha256']) ||
-      !isStringValue(entry.path) ||
-      entry.path.includes('\\') ||
-      entry.path.startsWith('/') ||
-      !entry.path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') ||
+      !validEntryPath(entry) ||
       !isBooleanValue(entry.exists) ||
-      (priorPath !== null && priorPath >= entry.path)
+      (priorPath !== null && priorPath >= entry.path) ||
+      !validEntryContent(entry)
     )
       return false;
-
-    if (entry.exists) {
-      if (
-        !isNumberValue(entry.bytes) ||
-        !Number.isSafeInteger(entry.bytes) ||
-        entry.bytes < 0 ||
-        !isStringValue(entry.sha256) ||
-        !SHA256_HEX.test(entry.sha256)
-      )
-        return false;
-    } else if (entry.bytes !== null || entry.sha256 !== null) {
-      return false;
-    }
-
     priorPath = entry.path;
   }
 
   return true;
+}
+
+function validEntryPath(entry: UncheckedSourceEntry): entry is UncheckedSourceEntry & { path: string } {
+  return (
+    isStringValue(entry.path) &&
+    !entry.path.includes('\\') &&
+    !entry.path.startsWith('/') &&
+    entry.path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
+  );
 }
 
 function isScopedSourceSnapshot(value: unknown): value is ScopedSourceSnapshot {
@@ -303,33 +332,68 @@ function isScopedSourceSnapshot(value: unknown): value is ScopedSourceSnapshot {
   return value.digest === canonicalJsonDigest({ schema: value.schema, entries: value.entries });
 }
 
-function isInitialUnissuedJournal(value: unknown): value is MastraSessionLedgerState {
-  if (!isPlainRecord(value)) return false;
+type UncheckedJournal = {
+  readonly schema?: unknown;
+  readonly workspace_id?: unknown;
+  readonly work_id?: unknown;
+  readonly attempt?: unknown;
+  readonly run_id?: unknown;
+  readonly step_id?: unknown;
+  readonly items?: unknown;
+  readonly completed?: unknown;
+  readonly corrective_execution?: unknown;
+  readonly research_wave_exposure?: unknown;
+  readonly source_scope?: unknown;
+};
+
+function validJournalKeys(value: UncheckedJournal) {
   const required = ['schema', 'workspace_id', 'work_id', 'attempt', 'run_id', 'step_id', 'items', 'completed'];
   const allowed = [...required, 'corrective_execution', 'source_scope', 'research_wave_exposure'];
 
+  return required.every((key) => Object.hasOwn(value, key)) && Object.keys(value).every((key) => allowed.includes(key));
+}
+
+function validJournalRun(value: UncheckedJournal) {
+  return (
+    value.schema === 'MastraSessionLedger/v1' &&
+    isStringValue(value.workspace_id) &&
+    isStringValue(value.work_id) &&
+    isNumberValue(value.attempt) &&
+    Number.isSafeInteger(value.attempt) &&
+    value.attempt > 0 &&
+    isStringValue(value.run_id) &&
+    value.run_id.length > 0 &&
+    value.step_id === 'wave-0'
+  );
+}
+
+function hasNoJournalProgress(value: UncheckedJournal) {
+  return (
+    Array.isArray(value.completed) &&
+    value.completed.length === 0 &&
+    (value.corrective_execution === undefined || value.corrective_execution === null) &&
+    value.research_wave_exposure === undefined &&
+    (value.source_scope === undefined || value.source_scope === null || isScopedSourceSnapshot(value.source_scope))
+  );
+}
+
+function isInitialUnissuedJournal(value: unknown): value is MastraSessionLedgerState {
+  if (!isPlainRecord(value)) return false;
+
   if (
-    !required.every((key) => Object.hasOwn(value, key)) ||
-    !Object.keys(value).every((key) => allowed.includes(key)) ||
-    value.schema !== 'MastraSessionLedger/v1' ||
-    !isStringValue(value.workspace_id) ||
-    !isStringValue(value.work_id) ||
-    !isNumberValue(value.attempt) ||
-    !Number.isSafeInteger(value.attempt) ||
-    value.attempt <= 0 ||
-    !isStringValue(value.run_id) ||
-    value.run_id.length === 0 ||
-    value.step_id !== 'wave-0' ||
+    !validJournalKeys(value) ||
+    !validJournalRun(value) ||
     !Array.isArray(value.items) ||
     value.items.length !== 1 ||
-    !Array.isArray(value.completed) ||
-    value.completed.length !== 0 ||
-    (value.corrective_execution !== undefined && value.corrective_execution !== null) ||
-    value.research_wave_exposure !== undefined ||
-    (value.source_scope !== undefined && value.source_scope !== null && !isScopedSourceSnapshot(value.source_scope))
+    !hasNoJournalProgress(value)
   )
     return false;
-  const item: unknown = value.items[0];
+
+  return isUnissuedRequest(value.items);
+}
+
+function isUnissuedRequest(items: readonly unknown[]) {
+  const item = items[0];
 
   if (!exactKeys(item, ['request', 'issue_id', 'observation']) || item.issue_id !== null || item.observation !== null)
     return false;
@@ -369,17 +433,7 @@ function readCurrentState(store: HostStateStore, identity: WorkIdentity): Initia
   };
 }
 
-function observeVerifiedCurrent({
-  root,
-  access,
-  identity,
-  attempt,
-  nativeSessionHandle,
-  state,
-  requestPath,
-  requestBytes,
-  expectedRequest,
-}: {
+type CurrentInspection = {
   root: string;
   access: SafeRepositoryAccess;
   identity: WorkIdentity;
@@ -389,24 +443,21 @@ function observeVerifiedCurrent({
   requestPath: string;
   requestBytes: Buffer;
   expectedRequest?: InitialSourceContinuationRequest;
-}) {
-  const { work, ledger, journal } = state;
-  requireInitial(work && ledger && journal, 'current Host state is incomplete');
-  const { config } = loadBoundProject(root, identity);
-  const configDigest = runtimeConfigDigest(config);
-  requireInitial(
-    configDigest === work.binding.config_digest,
-    'current project configuration differs from the original Work',
-  );
+};
 
+type CurrentWork = InitialSourceContinuationState['work'];
+
+type BoundConfig = ReturnType<typeof loadRuntimeConfig>;
+
+function readRetainedIntake({ root, access, nativeSessionHandle }: CurrentInspection, work: CurrentWork) {
   const intakeReferences = work.artifacts.filter((reference) => reference.artifact_id === 'local-session-intake');
   const intakeReference = intakeReferences[0];
   requireInitial(
-    intakeReferences.length === 1 && intakeReference?.schema === 'VidaLocalSessionIntake/v1',
+    intakeReferences.length === 1 &&
+      intakeReference?.stage_id === 'intake' &&
+      intakeReference.schema === 'VidaLocalSessionIntake/v1',
     'the exact retained local session intake is unavailable',
   );
-
-  if (!intakeReference) throw new Error('initial source continuation: retained intake reference is unavailable');
   const intakeBytes = readBoundedBytes(access, intakeReference.path, 'protected local session intake', 32768);
   const intakeSha256 = sha256(intakeBytes);
   requireInitial(intakeSha256 === intakeReference.sha256, 'protected local session intake changed');
@@ -416,7 +467,8 @@ function observeVerifiedCurrent({
       intakeRecord.native_session_handle === nativeSessionHandle &&
       intakeRecord.scope_path === work.contracts.scope.path &&
       intakeRecord.acceptance_path === work.contracts.acceptance.path &&
-      intakeRecord.source_authorization_path,
+      isStringValue(intakeRecord.source_authorization_path) &&
+      intakeRecord.source_authorization_path.length > 0,
     'protected intake does not bind the original owner and accepted contracts',
   );
   const admittedIntake = readAdmittedSessionIntakeForWork(root, work);
@@ -427,6 +479,15 @@ function observeVerifiedCurrent({
     'retained intake identity or accepted work item differs',
   );
 
+  return {
+    intakeReference,
+    intakeSha256,
+    admittedIntake,
+    sourceAuthorizationPath: intakeRecord.source_authorization_path,
+  };
+}
+
+function requireAcceptedContracts(access: SafeRepositoryAccess, work: CurrentWork) {
   requireInitial(
     work.contracts.scope.schema === 'ImplementationScope/v1' &&
       work.contracts.acceptance.schema === 'AcceptanceManifest/v1',
@@ -451,7 +512,13 @@ function observeVerifiedCurrent({
     sha256(scopeBytes) === work.contracts.scope.sha256 && sha256(acceptanceBytes) === work.contracts.acceptance.sha256,
     'accepted Scope or Acceptance bytes changed',
   );
+}
 
+function readRetainedPermission(
+  { root, identity, attempt, nativeSessionHandle }: CurrentInspection,
+  work: CurrentWork,
+  sourceAuthorizationPath: string,
+) {
   const approvals = work.lifecycle.references.filter(
     (reference) =>
       reference.kind === 'execution_approval' &&
@@ -466,22 +533,24 @@ function observeVerifiedCurrent({
     'the original Source permission is missing or ambiguous',
   );
 
-  if (!sourceAuthorizationReference)
-    throw new Error('initial source continuation: retained Source permission is unavailable');
   requireInitial(
-    sourceAuthorizationReference.path === intakeRecord.source_authorization_path &&
+    sourceAuthorizationReference.path === sourceAuthorizationPath &&
       sourceAuthorizationReference.scope_id === work.binding.scope_id &&
       sourceAuthorizationReference.source_revision === work.binding.work_source_revision,
     'the retained Source permission does not bind the original intake and scope',
   );
   const sourceAuthorization = readLocalSourceWriteAuthorization(root, sourceAuthorizationReference.path);
   const authority = sourceAuthorization.authorization;
-  requireInitial(
+
+  const matchesOwner = () =>
     sourceAuthorization.sha256 === sourceAuthorizationReference.sha256 &&
-      authority.action === 'source.write' &&
-      authority.work_id === identity.work_id &&
-      authority.attempt === attempt &&
-      authority.native_session_handle === nativeSessionHandle &&
+    authority.action === 'source.write' &&
+    authority.work_id === identity.work_id &&
+    authority.attempt === attempt &&
+    authority.native_session_handle === nativeSessionHandle;
+
+  requireInitial(
+    matchesOwner() &&
       authority.scope_digest === work.binding.work_source_revision &&
       authority.config_digest === work.binding.config_digest &&
       authority.workflow_id === work.binding.workflow_id &&
@@ -494,8 +563,11 @@ function observeVerifiedCurrent({
     'the original attributable Source permission or its binding changed',
   );
 
-  const runtimePaths = runtimePackageCodePaths(config.runtime.bundle);
-  const runtimeSnapshot = snapshotRuntimePackageSources(runtimePackageAccess(), config.runtime.bundle, runtimePaths);
+  return { sourceAuthorizationReference, sourceAuthorizationSha256: sourceAuthorization.sha256 };
+}
+
+function observeSourceBridge({ access, expectedRequest, state }: CurrentInspection, work: CurrentWork) {
+  const { journal } = state;
   const sourcePaths = [...work.lifecycle.scope.allowed_paths].sort(compareText);
   const currentSourceScope = snapshotDeclaredSources(access, sourcePaths);
   requireInitial(
@@ -520,7 +592,10 @@ function observeVerifiedCurrent({
     authorizedChanges: authorizedSourceChanges,
   });
 
-  const selection = parseWorkItemSelection(admittedIntake.work_item, work.binding.team_id);
+  return { currentSourceScope, sourceChanges, originalScopeDigest: journal.source_scope.digest };
+}
+
+function selectInitialRun(work: CurrentWork, config: BoundConfig, selection: WorkItemSelection) {
   const lifecycleRisk = work.lifecycle.risk;
   const runId = work.execution.run_id;
 
@@ -534,6 +609,19 @@ function observeVerifiedCurrent({
     'current project configuration no longer selects the original workflow',
   );
 
+  return { selection, runId, lifecycleRisk } as const;
+}
+
+function observeInitialEngine(
+  { root, identity, attempt, state }: CurrentInspection,
+  config: BoundConfig,
+  run: ReturnType<typeof selectInitialRun>,
+  bridge: ReturnType<typeof observeSourceBridge>,
+) {
+  const { work, journal } = state;
+  const { selection, runId, lifecycleRisk } = run;
+  const { currentSourceScope, originalScopeDigest } = bridge;
+
   const priorEngineSnapshot = readSessionEngineSnapshot({
     repositoryRoot: root,
     config,
@@ -541,7 +629,7 @@ function observeVerifiedCurrent({
     context: {
       work_id: identity.work_id,
       attempt,
-      scope_digest: journal.source_scope.digest,
+      scope_digest: originalScopeDigest,
     },
     workflowId: work.binding.workflow_id,
     runId,
@@ -571,41 +659,67 @@ function observeVerifiedCurrent({
     currentSourceScope,
   });
 
-  if (expectedRequest) {
-    validateInitialSourceContinuationRequest(expectedRequest, state, config);
-    requireInitial(
-      expectedRequest.configDigest === configDigest &&
-        expectedRequest.currentRuntimeCodeDigest === runtimeSnapshot.digest &&
-        same(expectedRequest.currentSourceScope, currentSourceScope) &&
-        same(expectedRequest.authorizedSourceChanges, sourceChanges) &&
-        same(expectedRequest.sourceAuthorizationReference, sourceAuthorizationReference) &&
-        expectedRequest.sourceAuthorizationSha256 === sourceAuthorization.sha256 &&
-        same(expectedRequest.priorEngineSnapshot, priorEngineSnapshot) &&
-        same(expectedRequest.currentInitialRequest, currentInitialRequest),
-      'current config, runtime, Source, permission, intake, engine or request differs from inspection',
-    );
-  }
+  return { priorEngineSnapshot, currentInitialRequest };
+}
 
+function requireInspectedRequest(
+  { expectedRequest, state }: CurrentInspection,
+  config: BoundConfig,
+  current: InitialSourceContinuationVerifiedCurrent,
+  sourceChanges: ReturnType<typeof observeSourceBridge>['sourceChanges'],
+) {
+  if (!expectedRequest) return;
+  validateInitialSourceContinuationRequest(expectedRequest, state, config);
+  requireInitial(
+    expectedRequest.configDigest === current.configDigest &&
+      expectedRequest.currentRuntimeCodeDigest === current.currentRuntimeCodeDigest &&
+      same(expectedRequest.currentSourceScope, current.currentSourceScope) &&
+      same(expectedRequest.authorizedSourceChanges, sourceChanges) &&
+      same(expectedRequest.sourceAuthorizationReference, current.sourceAuthorizationReference) &&
+      expectedRequest.sourceAuthorizationSha256 === current.sourceAuthorizationSha256 &&
+      same(expectedRequest.priorEngineSnapshot, current.priorEngineSnapshot) &&
+      same(expectedRequest.currentInitialRequest, current.currentInitialRequest),
+    'current config, runtime, Source, permission, intake, engine or request differs from inspection',
+  );
+}
+
+function observeVerifiedCurrent(input: CurrentInspection) {
+  const { root, identity, state, access, requestPath, requestBytes } = input;
+  const { work, ledger, journal } = state;
+  requireInitial(work && ledger && journal, 'current Host state is incomplete');
+  const { config } = loadBoundProject(root, identity);
+  const configDigest = runtimeConfigDigest(config);
+  requireInitial(
+    configDigest === work.binding.config_digest,
+    'current project configuration differs from the original Work',
+  );
+  const { intakeReference, intakeSha256, admittedIntake, sourceAuthorizationPath } = readRetainedIntake(input, work);
+  requireAcceptedContracts(access, work);
+  const permission = readRetainedPermission(input, work, sourceAuthorizationPath);
+  const runtimePaths = runtimePackageCodePaths(config.runtime.bundle);
+  const runtimeSnapshot = snapshotRuntimePackageSources(runtimePackageAccess(), config.runtime.bundle, runtimePaths);
+  const bridge = observeSourceBridge(input, work);
+  const { currentSourceScope, sourceChanges } = bridge;
+  const run = selectInitialRun(work, config, parseWorkItemSelection(admittedIntake.work_item, work.binding.team_id));
+  const engine = observeInitialEngine(input, config, run, bridge);
+
+  const verifiedCurrent = {
+    configDigest,
+    currentRuntimeCodeDigest: runtimeSnapshot.digest,
+    currentSourceScope,
+    ...permission,
+    intakeReference,
+    intakeSha256,
+    ...engine,
+  };
+
+  requireInspectedRequest(input, config, verifiedCurrent, sourceChanges);
   requireInitial(
     access.readBytes(requestPath, 'initial source continuation request stability').equals(requestBytes),
     'request bytes changed during continuation inspection',
   );
 
-  return {
-    config,
-    sourceChanges,
-    verifiedCurrent: {
-      configDigest,
-      currentRuntimeCodeDigest: runtimeSnapshot.digest,
-      currentSourceScope,
-      sourceAuthorizationReference,
-      sourceAuthorizationSha256: sourceAuthorization.sha256,
-      intakeReference,
-      intakeSha256,
-      priorEngineSnapshot,
-      currentInitialRequest,
-    },
-  };
+  return { config, sourceChanges, verifiedCurrent };
 }
 
 function receiptResult(
@@ -625,7 +739,7 @@ function receiptResult(
   };
 }
 
-export function continueInitialSource(args: readonly string[]) {
+function parseContinuationArguments(args: readonly string[]) {
   const mode = args[1];
   const root = args[3];
   const requestArgument = args[5];
@@ -640,6 +754,12 @@ export function continueInitialSource(args: readonly string[]) {
     !isStringValue(requestArgument)
   )
     throw new Error('initial source continuation: usage: --mode inspect|apply --project-root ABS --request REL');
+
+  return { mode, root, requestArgument };
+}
+
+export function continueInitialSource(args: readonly string[]) {
+  const { mode, root, requestArgument } = parseContinuationArguments(args);
   const inspecting = mode === 'inspect';
 
   if (!inspecting && mode !== 'apply') throw new Error('initial source continuation: mode must be inspect or apply');

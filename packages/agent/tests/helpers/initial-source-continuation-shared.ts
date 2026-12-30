@@ -523,19 +523,36 @@ export async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkIn
   if (!intakeBytes) throw new Error('Initial Source fixture intake beforeimage is unavailable');
   const intakeBefore = canonicalJsonDigest(JSON.parse(intakeBytes.toString('utf8')));
 
+  const apply = () =>
+    runAgent([
+      '--continue-initial-source',
+      'true',
+      '--mode',
+      'apply',
+      '--project-root',
+      f.root,
+      '--request',
+      requestPath,
+    ]);
+
+  if (checkInitialRetries) {
+    const beforeJournal = currentJournal(f);
+    const intakePath = path.join(f.root, f.intakePath);
+    await withCleanup(
+      async () => {
+        writeFileSync(intakePath, Buffer.concat([intakeBytes, Buffer.from('\n')]));
+        await expect(withExpiredOwnerAsync(f, apply)).rejects.toThrow(/protected local session intake changed/);
+        expect(completeHostState(hostStore(f).readHostStateSnapshot(f.identity))).toEqual(beforeHost);
+        expect(currentJournal(f)).toEqual(beforeJournal);
+        expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toBeNull();
+      },
+      () => writeFileSync(intakePath, intakeBytes),
+      'Restore inspected intake',
+    );
+  }
+
   const applied = parseInitialSourceCommandResult(
-    await withExpiredOwnerAsync(f, () =>
-      runAgent([
-        '--continue-initial-source',
-        'true',
-        '--mode',
-        'apply',
-        '--project-root',
-        f.root,
-        '--request',
-        requestPath,
-      ]),
-    ),
+    await withExpiredOwnerAsync(f, apply),
     'initial_source_continuation_applied',
   );
 
@@ -592,19 +609,7 @@ export async function prepareInitialSourceWaveOne(f: InitialWorkFixture, checkIn
   expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toEqual(receipt);
 
   if (checkInitialRetries) {
-    const retry = parseInitialSourceCommandResult(
-      await runAgent([
-        '--continue-initial-source',
-        'true',
-        '--mode',
-        'apply',
-        '--project-root',
-        f.root,
-        '--request',
-        requestPath,
-      ]),
-      'initial_source_continuation_already_ready',
-    );
+    const retry = parseInitialSourceCommandResult(await apply(), 'initial_source_continuation_already_ready');
 
     expect(retry.status).toBe('initial_source_continuation_already_ready');
     expect(retry.continuation_id).toBe(receipt.continuation_id);
