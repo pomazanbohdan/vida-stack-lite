@@ -108,6 +108,12 @@ const releasedCustody = () => {
     (value) =>
       (requireFixtureValue(value.operations.at(-1), 'operation to mutate').to_ledger_revision = value.revision + 1),
   );
+  invalid((value) => value.tickets.push({ ...ticket, ticket_id: 'tied-owner-ticket' }));
+  invalid((value) => (requireFixtureValue(value.operations.at(-1), 'operation to mutate').operation_id = ''));
+  invalid((value) => value.operations.push({ ...release, ticket_id: 'unrelated-ticket' }));
+  invalid(
+    (value) => (requireFixtureValue(value.operations.at(-1), 'operation to mutate').operation_id = 'x'.repeat(2049)),
+  );
   invalid((value) => (requireFixtureValue(value.operations.at(-1), 'operation to mutate').decision_pointer = ''));
   invalid((value) =>
     value.operations.push({

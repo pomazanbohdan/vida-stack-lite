@@ -170,101 +170,184 @@ function requireContinuation(condition: boolean, message: string): asserts condi
   if (!condition) throw new Error(`delivered work continuation: ${message}`);
 }
 
-/** Current CAS is independent from the recorded original owner disposition. */
-export function validateConfiguredFrontierOwnerRelease(input: {
+type FrontierOwner = {
   readonly work: WorkState;
   readonly ledger: CoordinationLedger;
   readonly identity: WorkIdentity;
   readonly nativeSessionHandle: string;
-}) {
-  const { work, ledger, identity, nativeSessionHandle } = input,
-    resources = [
-      `execution:${identity.work_id}`,
-      ...work.binding.implementation_paths.map((path) => `file:${path}`),
-    ].sort(),
-    candidates = ledger.tickets
-      .filter(
-        (ticket) =>
-          ticket.work_id === identity.work_id &&
-          ticket.thread_id === nativeSessionHandle &&
-          ticket.source_revision === work.binding.work_source_revision,
-      )
-      .sort((left, right) => right.sequence - left.sequence),
-    ticket = candidates[0],
-    claims = ticket ? ledger.claims.filter((claim) => claim.ticket_id === ticket.ticket_id) : [],
-    releases = ticket
-      ? ledger.operations.filter(
-          (operation) => operation.ticket_id === ticket.ticket_id && operation.kind === 'release',
-        )
-      : [],
-    release = releases[0],
-    releaseToLedgerRevision = release?.to_ledger_revision;
+};
 
-  const same = (left: readonly string[], right: readonly string[]) =>
-    canonicalJsonDigest(left) === canonicalJsonDigest(right);
+type FrontierTicket = CoordinationLedger['tickets'][number];
 
+type FrontierOperation = CoordinationLedger['operations'][number];
+
+const releaseDenial = 'configured frontier original release, resources or FIFO changed; denied without any CAS write';
+
+function latestOwnerTicket({ work, ledger, identity, nativeSessionHandle }: FrontierOwner) {
+  let latest: FrontierTicket | undefined;
+  let tied = false;
+
+  for (const ticket of ledger.tickets) {
+    if (
+      ticket.work_id !== identity.work_id ||
+      ticket.thread_id !== nativeSessionHandle ||
+      ticket.source_revision !== work.binding.work_source_revision
+    )
+      continue;
+
+    if (!latest || ticket.sequence > latest.sequence) {
+      latest = ticket;
+      tied = false;
+    } else if (ticket.sequence === latest.sequence) tied = true;
+  }
+
+  requireContinuation(latest !== undefined && !tied && Number.isSafeInteger(latest.sequence), releaseDenial);
+
+  return latest;
+}
+
+function matchesReleasedTicket(ticket: FrontierTicket, identity: WorkIdentity, resources: readonly string[]) {
+  return (
+    ticket.schema === 'CoordinationTicket/v1' &&
+    ticket.status === 'released' &&
+    ticket.repository_id === identity.repository_id &&
+    canonicalJsonDigest(ticket.project_ids) === canonicalJsonDigest(identity.project_ids) &&
+    ticket.integrations_digest === identity.integrations_digest &&
+    ticket.expires_at === null &&
+    ticket.active_resources.length === 0 &&
+    ticket.blocked_resources.length === 0 &&
+    sameCoordinationStrings(ticket.exclusive_resources, resources)
+  );
+}
+
+function releasedOwnerClaim(
+  { ledger, identity, nativeSessionHandle }: FrontierOwner,
+  ticket: FrontierTicket,
+  resources: readonly string[],
+) {
+  const claims = ledger.claims.filter((claim) => claim.ticket_id === ticket.ticket_id);
+  const claim = claims[0];
+  requireContinuation(claim !== undefined && claims.length === 1, releaseDenial);
   requireContinuation(
-    ticket !== undefined &&
-      release !== undefined &&
-      candidates.filter((entry) => entry.sequence === ticket.sequence).length === 1 &&
-      resources.length === new Set(resources).size &&
-      resources.every((resource) => work.binding.allowed_resources.includes(resource)) &&
-      ticket.schema === 'CoordinationTicket/v1' &&
-      ticket.status === 'released' &&
-      ticket.repository_id === identity.repository_id &&
-      same(ticket.project_ids, identity.project_ids) &&
-      ticket.integrations_digest === identity.integrations_digest &&
-      ticket.expires_at === null &&
-      ticket.active_resources.length === 0 &&
-      ticket.blocked_resources.length === 0 &&
-      sameCoordinationStrings(ticket.exclusive_resources, resources) &&
-      claims.length === 1 &&
-      ticket.claim_ids.length === 1 &&
-      ticket.claim_ids[0] === claims[0]!.claim_id &&
-      claims[0]!.schema === 'WorkstreamClaim/v1' &&
-      claims[0]!.status === 'released' &&
-      claims[0]!.generation === ticket.generation &&
-      claims[0]!.work_id === identity.work_id &&
-      claims[0]!.thread_id === nativeSessionHandle &&
-      sameCoordinationStrings(claims[0]!.resources, resources) &&
-      releases.length === 1 &&
-      release.schema === 'CoordinationOperation/v1' &&
-      isStringValue(release.decided_by) &&
-      release.decided_by.trim().length > 0 &&
-      isStringValue(release.created_at) &&
-      Number.isFinite(Date.parse(release.created_at)) &&
-      release.work_id === identity.work_id &&
-      release.thread_id === nativeSessionHandle &&
-      release.source_revision === work.binding.work_source_revision &&
-      Array.isArray(release.resources) &&
-      sameCoordinationStrings(release.resources, resources) &&
-      isStringValue(release.decision_pointer) &&
-      release.decision_pointer.trim().length > 0 &&
-      isNumberValue(release.from_ledger_revision) &&
+    ticket.claim_ids.length === 1 &&
+      ticket.claim_ids[0] === claim.claim_id &&
+      claim.schema === 'WorkstreamClaim/v1' &&
+      claim.status === 'released' &&
+      claim.generation === ticket.generation &&
+      claim.work_id === identity.work_id &&
+      claim.thread_id === nativeSessionHandle &&
+      sameCoordinationStrings(claim.resources, resources),
+    releaseDenial,
+  );
+
+  return claim;
+}
+
+function hasReleaseAttribution(release: FrontierOperation) {
+  return (
+    isStringValue(release.operation_id) &&
+    release.operation_id.length > 0 &&
+    Array.from(release.operation_id).length <= 2048 &&
+    isStringValue(release.decided_by) &&
+    release.decided_by.trim().length > 0 &&
+    isStringValue(release.created_at) &&
+    Number.isFinite(Date.parse(release.created_at)) &&
+    isStringValue(release.decision_pointer) &&
+    release.decision_pointer.trim().length > 0
+  );
+}
+
+function requireReleaseInterval(release: FrontierOperation, ledger: CoordinationLedger, ticket: FrontierTicket) {
+  const releaseToLedgerRevision = release.to_ledger_revision;
+  requireContinuation(
+    isNumberValue(release.from_ledger_revision) &&
       Number.isSafeInteger(release.from_ledger_revision) &&
       release.from_ledger_revision >= 1 &&
       isNumberValue(releaseToLedgerRevision) &&
       Number.isSafeInteger(releaseToLedgerRevision) &&
       releaseToLedgerRevision === release.from_ledger_revision + 1 &&
-      releaseToLedgerRevision <= ledger.revision &&
-      !ledger.tickets.some(
-        (other) =>
-          other.ticket_id !== ticket.ticket_id &&
-          ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(other.status) &&
-          other.exclusive_resources.some((resource) => resources.includes(resource)),
-      ),
-    'configured frontier original release, resources or FIFO changed; denied without any CAS write',
+      releaseToLedgerRevision <= ledger.revision,
+    releaseDenial,
   );
-  requireContinuation(
-    !ledger.operations.some(
-      (operation) =>
-        operation.ticket_id === ticket.ticket_id &&
-        (!isNumberValue(operation.to_ledger_revision) || operation.to_ledger_revision > releaseToLedgerRevision),
-    ),
-    'configured frontier original release, resources or FIFO changed; denied without any CAS write',
+  requireFinalRelease(ledger, ticket, release, releaseToLedgerRevision);
+}
+
+function requireFinalRelease(
+  ledger: CoordinationLedger,
+  ticket: FrontierTicket,
+  release: FrontierOperation,
+  releaseToLedgerRevision: number,
+) {
+  let matches = 0;
+
+  for (const operation of ledger.operations) {
+    if (operation.operation_id === release.operation_id) matches++;
+
+    if (operation.ticket_id === ticket.ticket_id)
+      requireContinuation(
+        isNumberValue(operation.to_ledger_revision) && operation.to_ledger_revision <= releaseToLedgerRevision,
+        releaseDenial,
+      );
+  }
+
+  requireContinuation(matches === 1, releaseDenial);
+}
+
+function originalOwnerRelease(
+  { ledger, identity, nativeSessionHandle, work }: FrontierOwner,
+  ticket: FrontierTicket,
+  resources: readonly string[],
+) {
+  const releases = ledger.operations.filter(
+    (operation) => operation.ticket_id === ticket.ticket_id && operation.kind === 'release',
   );
 
-  return { ticket, claim: claims[0]!, release, resources };
+  const release = releases[0];
+  requireContinuation(releases.length === 1 && release !== undefined, releaseDenial);
+  requireContinuation(
+    release.schema === 'CoordinationOperation/v1' &&
+      hasReleaseAttribution(release) &&
+      release.work_id === identity.work_id &&
+      release.thread_id === nativeSessionHandle &&
+      release.source_revision === work.binding.work_source_revision &&
+      Array.isArray(release.resources) &&
+      sameCoordinationStrings(release.resources, resources),
+    releaseDenial,
+  );
+  requireReleaseInterval(release, ledger, ticket);
+
+  return release;
+}
+
+/** Current CAS is independent from the recorded original owner disposition. */
+export function validateConfiguredFrontierOwnerRelease(input: FrontierOwner) {
+  const { work, ledger, identity } = input;
+
+  const resources = [
+    `execution:${identity.work_id}`,
+    ...work.binding.implementation_paths.map((path) => `file:${path}`),
+  ].sort();
+
+  const ticket = latestOwnerTicket(input);
+  requireContinuation(
+    resources.length === new Set(resources).size &&
+      resources.every((resource) => work.binding.allowed_resources.includes(resource)) &&
+      matchesReleasedTicket(ticket, identity, resources),
+    releaseDenial,
+  );
+  const claim = releasedOwnerClaim(input, ticket, resources);
+  const release = originalOwnerRelease(input, ticket, resources);
+  requireContinuation(
+    !ledger.tickets.some(
+      (other) =>
+        other.ticket_id !== ticket.ticket_id &&
+        ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(other.status) &&
+        other.exclusive_resources.some((resource) => resources.includes(resource)),
+    ),
+    releaseDenial,
+  );
+
+  return { ticket, claim, release, resources };
 }
 
 /** Scope maintenance is not a grant: implementation, documentation and evidence stay distinct. */
@@ -812,57 +895,67 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
   const candidate = isObjectRecord(value) ? captureContinuationData(value) : value;
   requireContinuation(isObjectRecord(candidate), 'next action must be an object');
 
-  if (candidate.kind === 'configured_frontier') {
-    requireContinuation(
-      hasExactKeys(candidate, [
-        'schema',
-        'kind',
-        'workflow_id',
-        'run_id',
-        'step_id',
-        'engine_snapshot_digest',
-        'source_scope_digest',
-        'target_config_digest',
-        'request',
-      ]),
-      'configured frontier action fields are invalid',
-    );
-
-    const workflowId = candidate.workflow_id,
-      runId = candidate.run_id,
-      stepId = candidate.step_id,
-      engineSnapshotDigest = parseDigest(candidate.engine_snapshot_digest),
-      sourceScopeDigest = parseDigest(candidate.source_scope_digest),
-      targetConfigDigest = parseDigest(candidate.target_config_digest),
-      request = parseSessionBridgeRequest(candidate.request);
-
-    requireContinuation(
-      candidate.schema === 'DeliveredWorkContinuationAction/v1' &&
-        isStringValue(workflowId) &&
-        isStringValue(runId) &&
-        isStringValue(stepId) &&
-        engineSnapshotDigest !== null &&
-        sourceScopeDigest !== null &&
-        targetConfigDigest !== null &&
-        request.workflow_id === workflowId &&
-        request.run_id === runId,
-      'configured frontier action binding is invalid',
-    );
-
-    return {
-      schema: 'DeliveredWorkContinuationAction/v1',
-      kind: 'configured_frontier',
-      workflow_id: workflowId,
-      run_id: runId,
-      step_id: stepId,
-      engine_snapshot_digest: engineSnapshotDigest,
-      source_scope_digest: sourceScopeDigest,
-      target_config_digest: targetConfigDigest,
-      request,
-    };
-  }
-
+  if (candidate.kind === 'configured_frontier') return parseFrontierAction(candidate);
   requireContinuation(candidate.kind === 'historical_terminal_review', 'next action kind is unsupported');
+
+  return parseHistoricalReview(candidate);
+}
+
+type ActionCandidate = { readonly kind?: unknown };
+
+function parseFrontierAction(candidate: ActionCandidate): ConfiguredFrontierContinuationAction {
+  requireContinuation(
+    hasExactKeys(candidate, [
+      'schema',
+      'kind',
+      'workflow_id',
+      'run_id',
+      'step_id',
+      'engine_snapshot_digest',
+      'source_scope_digest',
+      'target_config_digest',
+      'request',
+    ]),
+    'configured frontier action fields are invalid',
+  );
+
+  const workflowId = candidate.workflow_id,
+    runId = candidate.run_id,
+    stepId = candidate.step_id,
+    engineSnapshotDigest = parseDigest(candidate.engine_snapshot_digest),
+    sourceScopeDigest = parseDigest(candidate.source_scope_digest),
+    targetConfigDigest = parseDigest(candidate.target_config_digest),
+    request = parseSessionBridgeRequest(candidate.request);
+
+  requireContinuation(
+    candidate.schema === 'DeliveredWorkContinuationAction/v1' &&
+      isStringValue(workflowId) &&
+      isStringValue(runId) &&
+      isStringValue(stepId) &&
+      engineSnapshotDigest !== null &&
+      sourceScopeDigest !== null &&
+      targetConfigDigest !== null &&
+      request.workflow_id === workflowId &&
+      request.run_id === runId,
+    'configured frontier action binding is invalid',
+  );
+
+  return {
+    schema: 'DeliveredWorkContinuationAction/v1',
+    kind: 'configured_frontier',
+    workflow_id: workflowId,
+    run_id: runId,
+    step_id: stepId,
+    engine_snapshot_digest: engineSnapshotDigest,
+    source_scope_digest: sourceScopeDigest,
+    target_config_digest: targetConfigDigest,
+    request,
+  };
+}
+
+const invalidReview = 'historical terminal review action binding is invalid';
+
+function parseHistoricalReview(candidate: ActionCandidate): HistoricalTerminalReviewAction {
   requireContinuation(
     hasExactKeys(candidate, [
       'schema',
@@ -879,16 +972,10 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
   const captureValue = candidate.capture;
   requireContinuation(
     hasExactKeys(captureValue, ['action_id', 'issue_id', 'receipt_digest', 'body_sha256', 'body_ref']),
-    'historical terminal review action binding is invalid',
+    invalidReview,
   );
 
-  const capture = captureValue,
-    actionId = parseDigest(capture.action_id),
-    issueId = capture.issue_id,
-    receiptDigest = parseDigest(capture.receipt_digest),
-    bodySha256 = parseDigest(capture.body_sha256),
-    bodyRef = capture.body_ref,
-    workflowId = candidate.workflow_id,
+  const workflowId = candidate.workflow_id,
     sourceScopeDigest = parseDigest(candidate.source_scope_digest),
     targetConfigDigest = parseDigest(candidate.target_config_digest),
     originalRequestPointer = candidate.original_request_pointer,
@@ -898,8 +985,47 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
     candidate.schema === 'DeliveredWorkContinuationAction/v1' &&
       isStringValue(workflowId) &&
       sourceScopeDigest !== null &&
-      targetConfigDigest !== null &&
-      actionId !== null &&
+      targetConfigDigest !== null,
+    invalidReview,
+  );
+  const capture = parseReviewCapture(captureValue);
+  requireContinuation(
+    isStringValue(originalRequestPointer) &&
+      originalRequestPointer.length > 0 &&
+      originalRequestPointer.length <= 2048 &&
+      originalRequestPointer.trim() === originalRequestPointer &&
+      !/\p{Cc}/u.test(originalRequestPointer),
+    invalidReview,
+  );
+  requireReviewRequest(request, workflowId, targetConfigDigest, sourceScopeDigest);
+
+  return {
+    schema: 'DeliveredWorkContinuationAction/v1',
+    kind: 'historical_terminal_review',
+    workflow_id: workflowId,
+    source_scope_digest: sourceScopeDigest,
+    target_config_digest: targetConfigDigest,
+    capture,
+    original_request_pointer: originalRequestPointer,
+    request,
+  };
+}
+
+function parseReviewCapture(capture: {
+  readonly action_id: unknown;
+  readonly issue_id: unknown;
+  readonly receipt_digest: unknown;
+  readonly body_sha256: unknown;
+  readonly body_ref: unknown;
+}) {
+  const actionId = parseDigest(capture.action_id),
+    issueId = capture.issue_id,
+    receiptDigest = parseDigest(capture.receipt_digest),
+    bodySha256 = parseDigest(capture.body_sha256),
+    bodyRef = capture.body_ref;
+
+  requireContinuation(
+    actionId !== null &&
       isStringValue(issueId) &&
       issueId.length > 0 &&
       receiptDigest !== null &&
@@ -908,38 +1034,57 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
       pathPattern.test(bodyRef) &&
       !bodyRef.startsWith('/') &&
       !/^[A-Za-z]:/.test(bodyRef) &&
-      bodyRef.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
-      isStringValue(originalRequestPointer) &&
-      originalRequestPointer.length > 0 &&
-      originalRequestPointer.length <= 2048 &&
-      originalRequestPointer.trim() === originalRequestPointer &&
-      !/\p{Cc}/u.test(originalRequestPointer) &&
-      request.workflow_id === workflowId &&
+      bodyRef.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
+    invalidReview,
+  );
+
+  return {
+    action_id: actionId,
+    issue_id: issueId,
+    receipt_digest: receiptDigest,
+    body_sha256: bodySha256,
+    body_ref: bodyRef,
+  };
+}
+
+function requireReviewRequest(
+  request: SessionBridgeRequest,
+  workflowId: string,
+  targetConfigDigest: string,
+  sourceScopeDigest: string,
+) {
+  requireContinuation(
+    request.workflow_id === workflowId &&
       request.config_digest === targetConfigDigest &&
       request.scope_digest === sourceScopeDigest &&
       request.stage_id === 'validate_parallel' &&
       request.assignment_index === 0 &&
       request.role === 'correctness-validator' &&
       request.corrective_execution === undefined,
-    'historical terminal review action binding is invalid',
+    invalidReview,
   );
+}
 
-  return {
-    schema: 'DeliveredWorkContinuationAction/v1',
-    kind: 'historical_terminal_review',
-    workflow_id: workflowId,
-    source_scope_digest: sourceScopeDigest,
-    target_config_digest: targetConfigDigest,
-    capture: {
-      action_id: actionId,
-      issue_id: issueId,
-      receipt_digest: receiptDigest,
-      body_sha256: bodySha256,
-      body_ref: bodyRef,
-    },
-    original_request_pointer: originalRequestPointer,
-    request,
-  };
+function matchesUnissuedFrontier(
+  engine: SessionBridgeSnapshot,
+  journal: MastraSessionLedgerState,
+  priorScope: ScopedSourceSnapshot,
+) {
+  const request = engine.requests[0];
+  const item = journal.items[0];
+
+  if (!request || !item) return false;
+
+  return (
+    request.run_id === engine.run_id &&
+    request.scope_digest === priorScope.digest &&
+    item.issue_id === null &&
+    item.observation === null &&
+    !item.host_reservation &&
+    !item.research_activation &&
+    !item.research_normalization &&
+    canonicalJsonDigest(item.request) === canonicalJsonDigest(request)
+  );
 }
 
 /** Project an actually persisted, wholly unissued Mastra frontier without advancing its engine. */
@@ -963,31 +1108,10 @@ export function projectConfiguredFrontierContinuationAction(input: {
       validScope(priorScope),
     'configured continuation has no current suspended frontier',
   );
-  const byAction = new Map(journal.items.map((item) => [item.request.action_id, item]));
+  requireContinuation(journal.items.length === 1, 'configured frontier is not one exact unissued journal action');
   requireContinuation(
-    engine.requests.every((request) => {
-      const item = byAction.get(request.action_id);
-
-      return (
-        request.run_id === engine.run_id &&
-        request.workflow_id === journal.items[0]?.request.workflow_id &&
-        request.scope_digest === priorScope.digest &&
-        item !== undefined &&
-        item.issue_id === null &&
-        item.observation === null &&
-        !item.host_reservation &&
-        !item.research_activation &&
-        !item.research_normalization &&
-        canonicalJsonDigest(item.request) === canonicalJsonDigest(request)
-      );
-    }),
+    matchesUnissuedFrontier(engine, journal, priorScope),
     'configured frontier is already issued, observed, foreign or changed',
-  );
-  requireContinuation(
-    journal.items.length === 1 &&
-      engine.requests.length === journal.items.length &&
-      new Set(engine.requests.map((request) => request.action_id)).size === engine.requests.length,
-    'configured frontier is not one exact unissued journal action',
   );
 
   const action = validateDeliveredWorkContinuationAction({
@@ -1007,8 +1131,7 @@ export function projectConfiguredFrontierContinuationAction(input: {
   return action;
 }
 
-/** Derive read-only current reviewers; the retained developer frontier is never issued or completed here. */
-export function projectConfiguredPrewriterContinuationRequests(input: {
+type PrewriterInput = {
   readonly repositoryRoot: string;
   readonly config: AgentRuntimeConfig;
   readonly selection: WorkItemSelection;
@@ -1018,9 +1141,9 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
   readonly journal: MastraSessionLedgerState;
   readonly currentSourceScope: ScopedSourceSnapshot;
   readonly lifecycleRisk?: WorkflowLifecycleRisk;
-}): readonly SessionBridgeRequest[] {
-  const { repositoryRoot, config, selection, context, workflowId, engine, journal, currentSourceScope } = input;
-  assertLoadedRuntimeConfig(config, repositoryRoot);
+};
+
+function requirePrewriterContext({ context, journal, currentSourceScope }: PrewriterInput) {
   requireContinuation(
     validScope(currentSourceScope) &&
       validScope(journal.source_scope) &&
@@ -1031,13 +1154,10 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
       journal.research_wave_exposure === undefined,
     'current prewriter context or original journal differs',
   );
+}
 
-  const frontier = projectConfiguredFrontierContinuationAction({
-    engine,
-    journal,
-    targetConfigDigest: runtimeConfigDigest(config),
-    currentSourceScope,
-  });
+function requirePrewriterWave(input: PrewriterInput, frontier: ConfiguredFrontierContinuationAction) {
+  const { config, selection, workflowId } = input;
 
   const step = /^wave-(0|[1-9][0-9]*)$/.exec(frontier.step_id);
   const waveIndex = step ? Number(step[1]) : -1;
@@ -1063,6 +1183,28 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
       wave[0]!.kind !== 'develop',
     'current prewriter does not replace the exact unissued developer wave; denied without any CAS write — correct the current configuration to insert exactly one review_source_prewrite wave ahead of the developer and re-plan the corrected configuration (planner inspect is not presented as the diagnosis for this denial)',
   );
+
+  return waveIndex;
+}
+
+type PriorWaveItem = MastraSessionLedgerState['completed'][number]['items'][number];
+
+function isCompletedObservation(item: PriorWaveItem) {
+  return (
+    item.issue_id !== null &&
+    item.observation?.status === 'reported_complete' &&
+    item.observation.action_id === item.request.action_id &&
+    item.observation.issue_id === item.issue_id &&
+    item.observation.output_digest === canonicalJsonDigest(item.observation.summary)
+  );
+}
+
+function requirePrewriterPrefix(
+  input: PrewriterInput,
+  frontier: ConfiguredFrontierContinuationAction,
+  waveIndex: number,
+) {
+  const { journal, config, selection, context, workflowId, engine } = input;
   const priorObservations = journal.completed.flatMap((entry) => entry.items.map((item) => item.observation));
   requireContinuation(
     journal.completed.length === waveIndex &&
@@ -1092,11 +1234,7 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
           ).size === actions.length &&
           entry.items.every(
             (item) =>
-              item.issue_id !== null &&
-              item.observation?.status === 'reported_complete' &&
-              item.observation.action_id === item.request.action_id &&
-              item.observation.issue_id === item.issue_id &&
-              item.observation.output_digest === canonicalJsonDigest(item.observation.summary) &&
+              isCompletedObservation(item) &&
               item.request.run_id === engine.run_id &&
               item.request.workflow_id === workflowId &&
               item.request.config_digest === frontier.request.config_digest &&
@@ -1116,6 +1254,24 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
       canonicalJsonDigest(priorObservations) === canonicalJsonDigest(engine.observations),
     'current prewriter completed prefix differs',
   );
+}
+
+/** Derive read-only current reviewers; the retained developer frontier is never issued or completed here. */
+export function projectConfiguredPrewriterContinuationRequests(input: PrewriterInput): readonly SessionBridgeRequest[] {
+  const { repositoryRoot, config, selection, context, workflowId, engine, journal, currentSourceScope } = input;
+  assertLoadedRuntimeConfig(config, repositoryRoot);
+  requirePrewriterContext(input);
+  const configDigest = runtimeConfigDigest(config);
+
+  const frontier = projectConfiguredFrontierContinuationAction({
+    engine,
+    journal,
+    targetConfigDigest: configDigest,
+    currentSourceScope,
+  });
+
+  const waveIndex = requirePrewriterWave(input, frontier);
+  requirePrewriterPrefix(input, frontier, waveIndex);
 
   const actions = sessionActionsForWave(
     config,
@@ -1140,7 +1296,7 @@ export function projectConfiguredPrewriterContinuationRequests(input: {
     buildSessionBridgeRequest({
       runId: engine.run_id,
       workflowId,
-      configDigest: runtimeConfigDigest(config),
+      configDigest,
       context,
       waveIndex,
       action,
