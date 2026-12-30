@@ -1893,7 +1893,7 @@ export function validateCompletedSourceReportRecoveryCurrentWorkJoin(
   journal: { readonly version: StateVersion; readonly state: MastraSessionLedgerState },
   initialReceipt: InitialSourceContinuationReceipt,
   frontierReceipt: InitialSourceFrontierCodeRebindReceipt | null,
-  recoveryReceipt: CompletedSourceReportRecoveryReceipt | null,
+  recoveryReceipt: CompletedSourceReportRecoveryReceipt,
 ): CompletedSourceReportRecoveryReceipt {
   return validateCompletedSourceReportRecoveryLineage({
     host,

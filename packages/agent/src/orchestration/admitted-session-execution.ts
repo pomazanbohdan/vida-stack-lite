@@ -9,6 +9,7 @@ import {
 import { loadProjectSetContext } from '../config/project-context.js';
 import { readAdmittedSessionIntakeForWork } from '../config/intake-payload-boundary.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { sameCoordinationStrings } from '../contracts/envelopes.js';
 import type {
   HostStateStore,
   TaskSourceWriterReport,
@@ -104,6 +105,130 @@ function assertHistoricalSuccessor(input: HistoricalAdmission) {
   );
 }
 
+type RuntimeSession = ReturnType<HostStateStore['readWorkSessionSnapshot']>;
+
+type RuntimeViews = ReturnType<HostStateStore['readRuntimeContinuationViews']>;
+
+type InitialView = NonNullable<RuntimeViews['initial']>;
+
+type ConfiguredReceipt = NonNullable<RuntimeViews['configured']>['original'];
+
+type RuntimeAdmission = Omit<HistoricalAdmission, 'receipt'> & { repositoryRoot: string; host: RuntimeSession['host'] };
+
+function runtimeContinuations(store: HostStateStore, identity: WorkIdentity, journal: RuntimeSession['journal']) {
+  if (!journal) return null;
+  const { initial, configured } = store.readRuntimeContinuationViews(identity, journal.attempt);
+  const historical = store.readHistoricalCorrectiveSuccessor?.(identity, journal.attempt);
+  requireExecution(
+    [initial?.receipt, configured, historical].filter(Boolean).length <= 1,
+    'multiple Host runtime continuation records are ambiguous',
+  );
+
+  return { initial, configured, historical };
+}
+
+function initialRuntimeEndpoint(
+  { host, work, journal }: RuntimeAdmission,
+  initialView: InitialView,
+  currentPaths: readonly string[],
+) {
+  requireExecution(journal, 'initial Source continuation requires a journal');
+  const completedRecovery = initialView.completedSourceReportRecovery;
+
+  const receipt = validateInitialSourceContinuationLineage(
+    work,
+    initialView.receipt,
+    journal.state,
+    initialView.frontierCodeRebind,
+    completedRecovery,
+    initialView.runtimeCodeContinuations,
+    initialView.bindingCheckpoint,
+  );
+
+  if (completedRecovery) {
+    validateCompletedSourceReportRecoveryCurrentWorkJoin(
+      host,
+      { version: journal.version, state: journal.state },
+      receipt,
+      initialView.frontierCodeRebind,
+      completedRecovery,
+    );
+  }
+
+  const adoptedCode = initialView.runtimeCodeContinuations?.at(-1)?.request;
+
+  const expectedCurrentCode =
+    adoptedCode?.currentRuntimeCodeDigest ??
+    completedRecovery?.record.request.currentRuntimeCodeDigest ??
+    initialView.frontierCodeRebind?.current_runtime_code_digest ??
+    receipt.request.currentRuntimeCodeDigest;
+
+  const expectedCurrentPaths =
+    adoptedCode?.currentRuntimeCodePaths ?? completedRecovery?.record.request.currentRuntimeCodePaths ?? currentPaths;
+
+  return { digest: expectedCurrentCode, paths: expectedCurrentPaths };
+}
+
+function matchesConfiguredIntake({ work, intake }: RuntimeAdmission, receipt: ConfiguredReceipt) {
+  const { request } = receipt;
+
+  if (request.sourceTransition.status !== 'closed_config_rebind_proven') return false;
+  const transition = request.sourceTransition.transition;
+  const intakeRef = intakeReference(work);
+
+  return (
+    intakeRef &&
+    'original_intake_ref' in transition &&
+    transition.original_intake_ref === intakeRef.path &&
+    transition.original_intake_sha256 === intakeRef.sha256 &&
+    request.nativeSessionHandle === intake.native_session_handle &&
+    receipt.prior_work.execution.run_id === work.execution.run_id &&
+    receipt.prior_work.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
+    receipt.prior_work.binding.config_digest === request.priorConfigDigest
+  );
+}
+
+function assertConfiguredRuntime(input: RuntimeAdmission, receipt: ConfiguredReceipt | undefined) {
+  const { repositoryRoot, host, work, config, identity, packageAccess } = input;
+  requireExecution(
+    receipt &&
+      receipt.request.sourceTransition.status === 'closed_config_rebind_proven' &&
+      receipt.historical_capture === null &&
+      receipt.frontier_snapshot !== undefined,
+    'admitted runtime inventory differs; qualified runtime repair/rebind is required',
+  );
+  validateConfiguredFrontierReceiptStructure({ receipt });
+
+  const request = receipt.request;
+  const project = loadProjectSetContext(repositoryRoot, config, identity.repository_id, identity.project_ids);
+  const schemaDigest = currentRuntimeSchemaDigest(packageAccess);
+  requireExecution(
+    matchesConfiguredIntake(input, receipt) &&
+      request.targetRuntimeCodeDigest ===
+        projectConfiguredRuntimeCodeAncestor(work, host.runtimeCodeContinuations, receipt).binding
+          .runtime_code_digest &&
+      request.targetConfigDigest === runtimeConfigDigest(config) &&
+      request.targetConfigDigest === work.binding.config_digest &&
+      request.targetSchemaDigest === schemaDigest &&
+      schemaDigest === work.binding.schema_digest &&
+      request.targetProjectContextDigest === project.project_context_digest,
+    'admitted runtime continuation does not bind the protected intake and current endpoint',
+  );
+}
+
+function resolveRuntimeEndpoint(
+  input: RuntimeAdmission,
+  views: ReturnType<typeof runtimeContinuations>,
+  currentPaths: readonly string[],
+) {
+  if (views?.initial?.receipt) return initialRuntimeEndpoint(input, views.initial, currentPaths);
+
+  if (sameCoordinationStrings(currentPaths, input.intake.runtime_code_paths)) return;
+
+  if (views?.historical) assertHistoricalSuccessor({ ...input, receipt: views.historical });
+  else assertConfiguredRuntime(input, views?.configured?.original);
+}
+
 /** Check the canonical package closure before issuing any native action. */
 export function assertAdmittedRuntimeCodeCurrent(
   repositoryRoot: string,
@@ -117,109 +242,14 @@ export function assertAdmittedRuntimeCodeCurrent(
   const config = loadRuntimeConfig(repositoryRoot);
   const packageAccess = runtimePackageAccess();
   const currentPaths = runtimePackageCodePaths(config.runtime.bundle, packageAccess);
-  const continuations = journal ? store.readRuntimeContinuationViews(identity, journal.attempt) : null;
-  const initialView = continuations?.initial;
-  const initialReceipt = initialView?.receipt ?? null;
-  const configuredContinuation = continuations?.configured;
-  // Historical corrective successor join: the Host-stored successor receipt
-  // joins the unchanged protected intake (inventory A) to the successor
-  // binding (inventory B) for corrective frontiers, which cannot obtain a
-  // configured-frontier continuation receipt. It is a third exclusive join.
 
-  const historicalSuccessor = journal
-    ? (store.readHistoricalCorrectiveSuccessor?.(identity, journal.attempt) ?? null)
-    : null;
+  const views = runtimeContinuations(store, identity, journal);
 
-  requireExecution(
-    !(initialReceipt && configuredContinuation) && !(historicalSuccessor && (initialReceipt || configuredContinuation)),
-    'multiple Host runtime continuation records are ambiguous',
+  const initialEndpoint = resolveRuntimeEndpoint(
+    { repositoryRoot, host, work, journal, identity, intake, config, packageAccess },
+    views,
+    currentPaths,
   );
-  let initialEndpoint: { digest: string; paths: readonly string[] } | undefined;
-
-  if (initialReceipt) {
-    const completedRecovery = initialView?.completedSourceReportRecovery ?? null;
-
-    const receipt = validateInitialSourceContinuationLineage(
-      work,
-      initialReceipt,
-      journal!.state,
-      initialView?.frontierCodeRebind,
-      completedRecovery,
-      initialView?.runtimeCodeContinuations,
-      initialView?.bindingCheckpoint,
-    );
-
-    if (completedRecovery) {
-      validateCompletedSourceReportRecoveryCurrentWorkJoin(
-        host,
-        { version: journal!.version, state: journal!.state },
-        receipt,
-        initialView?.frontierCodeRebind ?? null,
-        completedRecovery,
-      );
-    }
-
-    const adoptedCode = initialView?.runtimeCodeContinuations?.at(-1)?.request;
-
-    const expectedCurrentCode =
-      adoptedCode?.currentRuntimeCodeDigest ??
-      completedRecovery?.record.request.currentRuntimeCodeDigest ??
-      initialView?.frontierCodeRebind?.current_runtime_code_digest ??
-      receipt.request.currentRuntimeCodeDigest;
-
-    const expectedCurrentPaths =
-      adoptedCode?.currentRuntimeCodePaths ?? completedRecovery?.record.request.currentRuntimeCodePaths ?? currentPaths;
-
-    initialEndpoint = { digest: expectedCurrentCode, paths: expectedCurrentPaths };
-  } else if (canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(currentPaths)) {
-    if (historicalSuccessor && !configuredContinuation) {
-      assertHistoricalSuccessor({
-        receipt: historicalSuccessor,
-        journal,
-        identity,
-        work,
-        intake,
-        config,
-        packageAccess,
-      });
-    } else {
-      const receipt = configuredContinuation?.original;
-      requireExecution(
-        receipt &&
-          receipt.request.sourceTransition.status === 'closed_config_rebind_proven' &&
-          receipt.historical_capture === null &&
-          receipt.frontier_snapshot !== undefined,
-        'admitted runtime inventory differs; qualified runtime repair/rebind is required',
-      );
-      validateConfiguredFrontierReceiptStructure({ receipt });
-
-      const request = receipt.request,
-        transition = request.sourceTransition.transition,
-        intakeRef = intakeReference(work),
-        project = loadProjectSetContext(repositoryRoot, config, identity.repository_id, identity.project_ids),
-        schemaDigest = currentRuntimeSchemaDigest(packageAccess);
-
-      requireExecution(
-        intakeRef &&
-          'original_intake_ref' in transition &&
-          transition.original_intake_ref === intakeRef.path &&
-          transition.original_intake_sha256 === intakeRef.sha256 &&
-          request.nativeSessionHandle === intake.native_session_handle &&
-          receipt.prior_work.execution.run_id === work.execution.run_id &&
-          receipt.prior_work.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
-          receipt.prior_work.binding.config_digest === request.priorConfigDigest &&
-          request.targetRuntimeCodeDigest ===
-            projectConfiguredRuntimeCodeAncestor(work, host.runtimeCodeContinuations, receipt).binding
-              .runtime_code_digest &&
-          request.targetConfigDigest === runtimeConfigDigest(config) &&
-          request.targetConfigDigest === work.binding.config_digest &&
-          request.targetSchemaDigest === schemaDigest &&
-          schemaDigest === work.binding.schema_digest &&
-          request.targetProjectContextDigest === project.project_context_digest,
-        'admitted runtime continuation does not bind the protected intake and current endpoint',
-      );
-    }
-  }
 
   const current = snapshotRuntimePackageSources(packageAccess, config.runtime.bundle, currentPaths);
 
@@ -227,12 +257,10 @@ export function assertAdmittedRuntimeCodeCurrent(
     requireExecution(
       current.digest === work.binding.runtime_code_digest &&
         current.digest === initialEndpoint.digest &&
-        canonicalJsonDigest(currentPaths) === canonicalJsonDigest(initialEndpoint.paths),
+        (currentPaths === initialEndpoint.paths || sameCoordinationStrings(currentPaths, initialEndpoint.paths)),
       'initial Source continuation does not bind the canonical runtime inventory and protected intake paths',
     );
-  }
-
-  requireExecution(current.digest === work.binding.runtime_code_digest, 'admitted runtime code changed');
+  } else requireExecution(current.digest === work.binding.runtime_code_digest, 'admitted runtime code changed');
 
   return { work_item: intake.work_item, native_session_handle: intake.native_session_handle };
 }

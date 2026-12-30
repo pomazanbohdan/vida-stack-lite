@@ -96,6 +96,7 @@ test('one admission operation reuses its checked runtime package access for inve
     const originalPackageAccess = runtimeConfig.runtimePackageAccess;
     const schemaPath = 'schemas/agent-runtime-config.v1.schema.json';
     let rawSchemaReads = 0;
+    let changeSchema = false;
     const verifiedSchemaReads: Buffer[] = [];
     packageAccessSpy = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => {
       // Construct through the real factory for every production call, preserving
@@ -115,20 +116,17 @@ test('one admission operation reuses its checked runtime package access for inve
         readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
           const bytes = originalVerifiedRead.call(nativePackageAccess, target, label, maxBytes);
 
-          if (target === schemaPath) verifiedSchemaReads.push(Buffer.from(bytes));
+          if (target === schemaPath) {
+            verifiedSchemaReads.push(Buffer.from(bytes));
+
+            if (changeSchema) return Buffer.concat([bytes, Buffer.from(' ')]);
+          }
 
           return bytes;
         },
       };
     });
-    let admitted: ReturnType<typeof fixture.admit>;
-
-    try {
-      admitted = fixture.admit(input);
-    } finally {
-      packageAccessSpy.mockRestore();
-      packageAccessSpy = undefined;
-    }
+    const admitted = fixture.admit(input);
 
     expect(packageAccesses).toHaveLength(1);
     const work = admitted.host.work;
@@ -150,6 +148,13 @@ test('one admission operation reuses its checked runtime package access for inve
 
     assertAdmittedRuntimeCodeCurrent(fixture.root, fixture.store, identity);
     expect(packageAccesses).toHaveLength(2);
+    expect(verifiedSchemaReads).toHaveLength(2);
+    changeSchema = true;
+    expect(() => assertAdmittedRuntimeCodeCurrent(fixture.root, fixture.store, identity)).toThrow(
+      'admitted runtime code changed',
+    );
+    expect(verifiedSchemaReads).toHaveLength(3);
+    expect(rawSchemaReads).toBe(0);
     success = true;
   } finally {
     packageAccessSpy?.mockRestore();
