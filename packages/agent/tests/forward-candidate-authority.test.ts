@@ -12,6 +12,7 @@ import {
   writeFileSync,
   unlinkSync,
 } from 'node:fs';
+import { runCompletedReadOnlyCapture } from '../bin/capture-completed-readonly.ts';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -195,7 +196,8 @@ async function prepareAuthority() {
   const authority = seal(files);
   const supplied = args('inspect');
   supplied[supplied.indexOf('--target-policy') + 1] = f.policyPath;
-  const command = [...supplied, '--forward-operation', operation, '--payload-root', payload];
+  const forward = ['--forward-operation', operation, '--payload-root', payload];
+  const command = [...supplied, ...forward];
   const dbPath = path.join(f.root, '.agent/work/session-handoff.v1.sqlite');
   const dbBefore = readFileSync(dbPath);
   const baselineBefore = readFileSync(path.join(f.root, baseline.path));
@@ -204,8 +206,8 @@ async function prepareAuthority() {
   const operationPath = path.join(f.root, '.agent', 'work', f.work, 'documentation-policy-transition.v1.json');
   expect(existsSync(operationPath)).toBe(false);
 
-  const invoke = (values: string[]) =>
-    spawnSync(process.execPath, [path.join(bundle, 'bin/reconcile-artifacts.ts'), ...values], {
+  const invoke = (values: string[], entry = 'reconcile-artifacts.ts') =>
+    spawnSync(process.execPath, [path.join(bundle, 'bin', entry), ...values], {
       cwd: f.root,
       encoding: 'utf8',
       windowsHide: true,
@@ -228,22 +230,9 @@ async function prepareAuthority() {
     targetPath: f.policyPath,
   };
 
-  return {
-    f,
-    command,
-    supplied,
-    admissionInput,
-    invoke,
-    unchanged,
-    bundle,
-    payload,
-    alternate,
-    files,
-    selected,
-    targetPolicy,
-    seal,
-    ...authority,
-  };
+  const payloadInfo = { bundle, payload, alternate, files, selected, targetPolicy, seal };
+
+  return { f, command, supplied, admissionInput, invoke, forward, unchanged, ...payloadInfo, ...authority };
 }
 
 type Authority = Awaited<ReturnType<typeof prepareAuthority>>;
@@ -474,6 +463,17 @@ test('sealed public admin denies altered authority, root, closure and target bef
 
   expectControl();
   expectDirectAdmission(fixture);
+  const request = '.agent/work/invalid-capture-request.json';
+  f.put(request, '{}');
+  const external = runCompletedReadOnlyCapture({ ...admissionInput, requestPath: request });
+  await expect(external).rejects.toThrow('public operation origin is outside admitted source');
+  unchanged();
+  const args = ['--project-root', f.root, '--capture-request', request, ...fixture.forward];
+  const result = invoke(args, 'capture-completed-readonly.ts');
+  expect(result.status, result.stderr).toBe(1);
+  expect(result.stderr).toContain('request identity or fields invalid');
+  expect(result.stdout).toBe('');
+  unchanged();
   expectChangedEntrypoint(fixture);
   expectRootDenials(fixture);
   expectClosureDenials(fixture);

@@ -144,12 +144,7 @@ function hasCaptureReports(value: Record<string, CanonicalJsonValue>): boolean {
 }
 /** @param {HostStateSnapshot} snapshot @returns {asserts snapshot is HostStateSnapshot & {work: WorkState, ledger: CoordinationLedger, workVersion: StateVersion, ledgerVersion: StateVersion}} */
 
-function requireCompleteHostSnapshot(snapshot: HostStateSnapshot): asserts snapshot is HostStateSnapshot & {
-  work: WorkState;
-  ledger: CoordinationLedger;
-  workVersion: StateVersion;
-  ledgerVersion: StateVersion;
-} {
+function requireCompleteHostSnapshot(snapshot: HostStateSnapshot): asserts snapshot is CaptureHost {
   if (!snapshot.work || !snapshot.ledger || !snapshot.workVersion || !snapshot.ledgerVersion)
     throw new Error('completed readonly capture: current Host snapshot is incomplete');
 }
@@ -768,6 +763,538 @@ function requireAdmittedSnapshotSelection(
   );
 }
 
+type CaptureHost = HostStateSnapshot & {
+  work: WorkState;
+  ledger: CoordinationLedger;
+  workVersion: StateVersion;
+  ledgerVersion: StateVersion;
+};
+
+type CaptureAccess = ReturnType<typeof requireSafeRepositoryAccess>;
+
+type CaptureConfig = ReturnType<typeof loadRuntimeConfig>;
+
+type CaptureScope = ReturnType<typeof parseScopedSourceSnapshot>;
+
+function captureContext(root: string, config: CaptureConfig, request: CaptureRequest) {
+  const context = loadProjectSetContext(root, config, config.repository.repository_id, request.project_ids);
+
+  const identity = {
+    repository_id: context.repository_id,
+    project_ids: context.project_ids,
+    integrations_digest: context.integrations_digest,
+    work_id: request.work_id,
+  };
+
+  const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
+
+  const inspected = inspectLocalSession({
+    repositoryRoot: root,
+    config,
+    projectIds: identity.project_ids,
+    integrationsDigest: identity.integrations_digest,
+    workId: identity.work_id,
+    attempt: request.attempt,
+  });
+
+  return { root, config, request, identity, workspaceId, inspected };
+}
+
+type CaptureContext = ReturnType<typeof captureContext>;
+
+function captureMaintenance({ root, config, workspaceId }: CaptureContext) {
+  let maintenance: ReturnType<typeof checkedMaintenanceFence> | null = null;
+  const fenceDatabase = openCliWorkspaceDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId, true);
+
+  try {
+    const rowValue = queryDatabaseRow(
+      fenceDatabase,
+      'SELECT revision,payload,digest FROM agent_host_maintenance WHERE workspace_id=?',
+      [workspaceId],
+    );
+
+    if (rowValue) {
+      requireCapture(isMaintenanceFenceRow(rowValue), 'maintenance inspection row is malformed');
+      const row = rowValue;
+      maintenance = checkedMaintenanceFence(JSON.parse(row.payload));
+      requireCapture(
+        maintenance.workspace_id === workspaceId &&
+          maintenance.revision === row.revision &&
+          canonicalJsonDigest(maintenance) === row.digest,
+        'maintenance inspection checksum differs',
+      );
+    }
+  } finally {
+    closeWorkspaceDatabaseWithAdmission(fenceDatabase);
+  }
+
+  return maintenance;
+}
+
+function requireTerminalFence(
+  identity: CaptureContext['identity'],
+  access: CaptureAccess,
+  operationId: string,
+  maintenance: ReturnType<typeof captureMaintenance>,
+) {
+  if (maintenance?.status === 'held') {
+    const intent: unknown = JSON.parse(
+      access
+        .readBytes(`.agent/cutover/${operationId}/forward-intent.v1.json`, 'terminal held-fence intent')
+        .toString('utf8'),
+    );
+
+    requireCapture(isRecord(intent), 'terminal held-fence intent is malformed');
+    requireCapture(
+      maintenance.binding.operation_id === operationId &&
+        maintenance.binding.bundle_digest === intent.old_payload_manifest_sha256 &&
+        identity.project_ids.every((id) => maintenance.binding.project_ids.includes(id)),
+      'foreign terminal maintenance binding',
+    );
+  }
+}
+
+function terminalHost(
+  { root, config, identity, workspaceId, inspected }: CaptureContext,
+  access: CaptureAccess,
+  operationId: string,
+  maintenance: ReturnType<typeof captureMaintenance>,
+) {
+  requireTerminalFence(identity, access, operationId, maintenance);
+
+  requireCapture(
+    inspected.work_version &&
+      inspected.ledger_version &&
+      inspected.lease === null &&
+      inspected.execution_status === 'suspended',
+    'incomplete capture conflicts with held global fence',
+  );
+  const database = openCliWorkspaceDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId, true);
+
+  try {
+    const terminalStore = createCliHostStateStore(database, workspaceId);
+    const snapshot = terminalStore.readTerminalHostStateSnapshot(identity, maintenance);
+    requireCapture(
+      snapshot.work &&
+        snapshot.ledger &&
+        snapshot.workVersion &&
+        snapshot.ledgerVersion &&
+        canonicalJsonDigest(snapshot.work) === inspected.work_version.digest &&
+        snapshot.workVersion.digest === inspected.work_version.digest &&
+        snapshot.ledgerVersion.digest === inspected.ledger_version.digest,
+      'terminal host schema or snapshot drift',
+    );
+
+    return snapshot;
+  } finally {
+    closeWorkspaceDatabaseWithAdmission(database);
+  }
+}
+
+function terminalJournal({ root, config, workspaceId, request }: CaptureContext): CapturedJournal {
+  // After owner closure, publication may hold the global fence and change
+  // scoped source bytes. Observe the exact persisted completion read-only;
+  // never reopen the working journal or grant maintenance working access.
+  const database = openCliWorkspaceDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId, true);
+
+  try {
+    const rowValue = queryDatabaseRow(
+      database,
+      'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
+      [workspaceId, request.work_id, request.attempt],
+    );
+
+    requireCapture(isPositiveRevisionPayloadRow(rowValue), 'terminal original journal missing');
+    const row = rowValue;
+    const state = parseMastraSessionLedgerState(JSON.parse(row.payload));
+    requireCapture(
+      state.schema === 'MastraSessionLedger/v1' &&
+        state.workspace_id === workspaceId &&
+        state.work_id === request.work_id &&
+        state.attempt === request.attempt &&
+        row.digest === canonicalJsonDigest(state) &&
+        hasMastraLedgerCollections(state) &&
+        [...state.items, ...state.completed.flatMap((step) => step.items)].every((item) =>
+          validateResearchJournalItem(item, state),
+        ),
+      'terminal journal identity or closure invalid',
+    );
+
+    return {
+      state,
+      version: { revision: row.revision, digest: row.digest },
+      resume_status: mastraLedgerStatus(state),
+    };
+  } finally {
+    closeWorkspaceDatabaseWithAdmission(database);
+  }
+}
+
+function requireCaptureWork(
+  host: CaptureHost,
+  journal: CapturedJournal,
+  { identity, request, config }: CaptureContext,
+) {
+  requireCapture(
+    host.work.execution.run_id === journal.state.run_id &&
+      host.work.binding.config_digest === runtimeConfigDigest(config) &&
+      host.work.binding.lifecycle_work_id === request.work_id &&
+      host.work.binding.repository_id === identity.repository_id &&
+      equal(host.work.binding.project_ids, identity.project_ids) &&
+      host.work.binding.integrations_digest === identity.integrations_digest &&
+      host.work.execution.assignment_attempts.every((entry) => !['started', 'uncertain'].includes(entry.status)),
+    'current original work/config or activity differs',
+  );
+}
+
+function captureSourceScope(journal: CapturedJournal, access: CaptureAccess, terminal: boolean) {
+  const sourceScope = parseScopedSourceSnapshot(journal.state.source_scope);
+  requireCapture(
+    sourceScope.digest === canonicalJsonDigest({ schema: sourceScope.schema, entries: sourceScope.entries }),
+    'original source binding invalid',
+  );
+
+  if (!terminal)
+    requireCapture(
+      equal(
+        snapshotDeclaredSources(
+          access,
+          sourceScope.entries.map((entry) => entry.path),
+        ),
+        sourceScope,
+      ),
+      'original source bytes differ',
+    );
+
+  return sourceScope;
+}
+
+function requireReadonlyAssignments(
+  journal: CapturedJournal,
+  config: CaptureConfig,
+  input: ReturnType<typeof requireWorkflowSnapshot>['input'],
+) {
+  const retainedItems = [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items];
+
+  for (const item of retainedItems) {
+    const issued = parseSessionBridgeRequest(item.request);
+    requireCapture(
+      !item.host_reservation &&
+        issued.run_id === journal.state.run_id &&
+        issued.workflow_id === input.workflow_id &&
+        issued.config_digest === input.config_digest &&
+        issued.scope_digest === input.scope_digest &&
+        cooperativeReadonlyAssignments(config, issued),
+      'original issued action is not proven readonly',
+    );
+  }
+}
+
+function requireOriginalRun(
+  { root, config, request, workspaceId }: CaptureContext,
+  host: CaptureHost,
+  journal: CapturedJournal,
+  sourceScope: CaptureScope,
+) {
+  const original = openCliWorkspaceDatabase(root, sessionBridgeDatabasePath(root, config), workspaceId, true);
+
+  try {
+    const rows = queryDatabaseRows(
+      original,
+      'SELECT workflow_name,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?',
+      [journal.state.run_id],
+    );
+
+    requireCapture(isUnknownArray(rows), 'original suspended snapshot rows are malformed');
+    requireCapture(rows.length === 1, 'original suspended snapshot missing/ambiguous');
+    const row = rows[0];
+    requireCapture(isWorkflowSnapshotRow(row), 'original suspended snapshot row is malformed');
+    const exactRow = requireCaptureValue(row, 'original suspended snapshot missing');
+    const snapshotValue: unknown = JSON.parse(exactRow.snapshot);
+    const checkedSnapshot = requireWorkflowSnapshot(snapshotValue);
+    const snapshot = checkedSnapshot.snapshot;
+    const snapshotContext = checkedSnapshot.context;
+    const input = checkedSnapshot.input;
+    requireCapture(
+      snapshot.status === 'suspended' &&
+        snapshot.runId === journal.state.run_id &&
+        input?.work_id === request.work_id &&
+        input.attempt === request.attempt &&
+        input.config_digest === runtimeConfigDigest(config) &&
+        input.scope_digest === sourceScope.digest &&
+        exactRow.workflow_name === input.workflow_id &&
+        sessionBridgeRunId(
+          workspaceId,
+          { work_id: request.work_id, attempt: request.attempt, scope_digest: input.scope_digest },
+          input.workflow_id,
+        ) === journal.state.run_id,
+      'original run/config/source differs',
+    );
+    requireAdmittedSnapshotSelection(
+      root,
+      host.work,
+      input.selection,
+      input.workflow_id,
+      input.config_digest,
+      input.scope_digest,
+      request.work_id,
+    );
+    assertSnapshotJournalRequestClosure(snapshotContext, journal.state.items, journal.state.completed, {
+      runId: journal.state.run_id,
+      workflowId: input.workflow_id,
+      configDigest: input.config_digest,
+      scopeDigest: input.scope_digest,
+      workId: request.work_id,
+      attempt: request.attempt,
+      selection: input.selection,
+      correctiveExecution: journal.state.corrective_execution ?? undefined,
+      config,
+      root,
+      lifecycleRisk: host.work.lifecycle.risk,
+    });
+    requireReadonlyAssignments(journal, config, input);
+  } finally {
+    closeWorkspaceDatabaseWithAdmission(original);
+  }
+}
+
+function pendingObservations(access: CaptureAccess, request: CaptureRequest, journal: CapturedJournal) {
+  const observations = request.reports.map((file) => {
+    const bytes = access.readBytes(file, 'actual completed native observation');
+    requireCapture(bytes.length <= 65536, 'report exceeds bound');
+    const observation = parseSessionBridgeObservation(JSON.parse(bytes.toString('utf8')));
+    requireCapture(
+      observation.status === 'reported_complete' && observation.host_attempt_id === undefined,
+      'completed readonly observation required',
+    );
+
+    return observation;
+  });
+
+  const reported = new Set(observations.map((entry) => entry.action_id));
+  requireCapture(reported.size === observations.length, 'capture action duplicated');
+
+  const items = new Map(journal.state.items.map((item) => [item.request.action_id, item]));
+  requireCapture(items.size === journal.state.items.length, 'capture journal action duplicated');
+
+  const pending = observations.filter((observation) => {
+    const item = items.get(observation.action_id);
+    requireCapture(
+      item && item.issue_id === observation.issue_id && !item.research_normalization,
+      'exact open original issue required',
+    );
+
+    if (item.observation) {
+      requireCapture(equal(item.observation, observation), 'different completion replay');
+
+      return false;
+    }
+
+    return true;
+  });
+
+  const replayed = observations.length - pending.length;
+
+  const originalState = {
+    ...journal.state,
+    items: journal.state.items.map((item) =>
+      reported.has(item.request.action_id) ? { ...item, observation: null } : item,
+    ),
+  };
+
+  requireCapture(
+    journal.version.revision === request.expected_journal.revision + replayed &&
+      canonicalJsonDigest(originalState) === request.expected_journal.digest,
+    'capture original journal compare-and-swap differs',
+  );
+
+  return pending;
+}
+
+function terminalSources(access: CaptureAccess, operationId: string, sourceScope: CaptureScope, intentDigest: string) {
+  const intentBytes = access.readBytes(
+    `.agent/cutover/${operationId}/forward-intent.v1.json`,
+    'terminal forward intent',
+  );
+
+  const intentValue: unknown = JSON.parse(intentBytes.toString('utf8'));
+  const changes = requireForwardIntent(intentValue).changed;
+
+  const prefix = access
+    .readBytes(`.agent/cutover/${operationId}/forward-journal.v1.jsonl`, 'terminal prefix journal')
+    .toString('utf8')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const event: unknown = JSON.parse(line);
+
+      return event;
+    });
+
+  const current = snapshotDeclaredSources(
+    access,
+    sourceScope.entries.map((entry) => entry.path),
+  );
+
+  for (const entry of current.entries) {
+    const prior = requireCaptureValue(
+      sourceScope.entries.find((value) => value.path === entry.path),
+      'terminal source baseline is missing',
+    );
+
+    if (equal(entry, prior)) continue;
+
+    const change = requireCaptureValue(
+      changes.find((value) => value.path === entry.path),
+      'terminal source change is undeclared',
+    );
+
+    requireCapture(
+      change &&
+        prior.exists &&
+        entry.exists &&
+        change.old_sha256 === prior.sha256 &&
+        change.new_sha256 === entry.sha256 &&
+        prefix.some((event) => isPublishedForwardUpdate(event, operationId, intentDigest, entry.path)),
+      'terminal source drift is not declared published prefix',
+    );
+  }
+}
+
+function requireReleaseIdentity(
+  host: CaptureHost,
+  releaseRecord: ReturnType<typeof requireSingleRelease>,
+  request: CaptureRequest,
+) {
+  requireCapture(
+    releaseRecord.kind === 'release' &&
+      releaseRecord.work_id === request.work_id &&
+      releaseRecord.thread_id === request.native_session_handle &&
+      releaseRecord.decided_by === request.native_session_handle &&
+      releaseRecord.decision_pointer === request.user_request_pointer &&
+      releaseRecord.source_revision === host.work.binding.work_source_revision &&
+      releaseRecord.from_ledger_revision === request.expected_ledger.revision &&
+      releaseRecord.to_ledger_revision === request.expected_ledger.revision + 1,
+    'terminal capture or exact owner release proof differs',
+  );
+}
+
+function requireReleaseResources(
+  host: CaptureHost,
+  releaseRecord: ReturnType<typeof requireSingleRelease>,
+  request: CaptureRequest,
+) {
+  const releaseResources = requireStringArray(releaseRecord.resources);
+  const claims = host.ledger.claims.filter((claim) => claim.ticket_id === releaseRecord.ticket_id);
+  requireCapture(
+    equal(
+      [...releaseResources].sort(),
+      host.work.binding.implementation_paths.map((value) => 'file:' + value).sort(),
+    ) &&
+      host.ledger.tickets.some((ticket) =>
+        isReleasedCaptureTicket(ticket, releaseRecord, request, request.native_session_handle),
+      ) &&
+      claims.length === 1 &&
+      claims.every((claim) => isReleasedCaptureClaim(claim, request, request.native_session_handle)),
+    'terminal capture or exact owner release proof differs',
+  );
+}
+
+function requireTerminalRelease(
+  host: CaptureHost,
+  journal: CapturedJournal,
+  request: CaptureRequest,
+  pendingCount: number,
+) {
+  const releaseId =
+    'completed-readonly-release-' +
+    canonicalJsonDigest({
+      work_id: request.work_id,
+      nativeSessionHandle: request.native_session_handle,
+      userRequestPointer: request.user_request_pointer,
+      requestIntent: 'linked_correction',
+      journal: journal.version.digest,
+    }).slice(0, 40);
+
+  const release = host.ledger.operations.filter((entry) => entry.operation_id === releaseId);
+  const releaseRecord = requireSingleRelease(release);
+  requireCapture(
+    pendingCount === 0 &&
+      host.work.execution.status === 'suspended' &&
+      host.workVersion.revision === request.expected_work.revision + 1 &&
+      host.ledgerVersion.revision === request.expected_ledger.revision + 1 &&
+      release.length === 1 &&
+      [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items].every((item) =>
+        isCompletedUnreservedCaptureItem(item),
+      ),
+    'terminal capture or exact owner release proof differs',
+  );
+  requireReleaseIdentity(host, releaseRecord, request);
+  requireReleaseResources(host, releaseRecord, request);
+}
+
+function captureJournal(
+  context: CaptureContext,
+  terminal: boolean,
+  ledger: ReturnType<typeof openConfiguredMastraSessionLedger> | null,
+) {
+  if (terminal) return terminalJournal(context);
+  const { request } = context;
+
+  if (!ledger) throw new Error('completed readonly capture: active ledger is unavailable');
+  requireCapture(
+    ledger.hostState.readMaintenanceFence()?.status !== 'held',
+    'incomplete capture conflicts with held global fence',
+  );
+
+  return ledger.resume(request.work_id, request.attempt);
+}
+
+function requireCaptureOwner(
+  host: CaptureHost,
+  request: CaptureRequest,
+  store: HostStateStore | null,
+  context: CaptureContext,
+  pendingCount: number,
+) {
+  const { root, identity } = context;
+
+  if (pendingCount) {
+    store = requireCaptureValue(store, 'active Host store is unavailable');
+    requireCapture(
+      equal(host.workVersion, request.expected_work) && equal(host.ledgerVersion, request.expected_ledger),
+      'capture owner compare-and-swap version differs',
+    );
+    const intake = assertAdmittedRuntimeCodeCurrent(root, store, identity);
+    requireCapture(intake.native_session_handle === request.native_session_handle, 'original native session changed');
+  }
+
+  requireCapture(
+    host.work.lease === null || host.work.lease.thread_id === request.native_session_handle,
+    'foreign native owner',
+  );
+}
+
+function captureResult(
+  request: CaptureRequest,
+  journal: CapturedJournal,
+  released: CaptureHost,
+): Awaited<ReturnType<typeof runCompletedReadOnlyCapture>> {
+  return {
+    status: 'captured_normalization_pending',
+    work_id: request.work_id,
+    attempt: request.attempt,
+    journal_version: journal.version,
+    work_version: released.workVersion,
+    ledger_version: released.ledgerVersion,
+    owner_released: true,
+    canonical_acceptance: false,
+    native_calls: 0,
+    runtime_acceptance: false,
+  };
+}
+
 /** Fixed admitted administrative route. Captured completion is not canonical acceptance. */
 type CompletedReadOnlyCaptureInput = { root: string; payloadRoot: string; operationId: string; requestPath: string };
 
@@ -809,440 +1336,43 @@ export async function runCompletedReadOnlyCapture(
   const parsedRequest: unknown = JSON.parse(requestBytes.toString('utf8'));
   requireCapture(isCaptureRequest(parsedRequest), 'request identity or fields invalid');
   const request = parsedRequest;
+  const context = captureContext(root, config, request);
+  const { identity, inspected } = context;
+  const maintenance = captureMaintenance(context);
   let ledger: ReturnType<typeof openConfiguredMastraSessionLedger> | null = null;
-  let store: HostStateStore | null = null;
-  let host: HostStateSnapshot;
-  let journal: CapturedJournal | null = null;
 
   try {
-    const context = loadProjectSetContext(root, config, config.repository.repository_id, request.project_ids);
+    let host: HostStateSnapshot;
 
-    const identity = {
-      repository_id: context.repository_id,
-      project_ids: context.project_ids,
-      integrations_digest: context.integrations_digest,
-      work_id: request.work_id,
-    };
-
-    const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
-
-    const inspected = inspectLocalSession({
-      repositoryRoot: root,
-      config,
-      projectIds: identity.project_ids,
-      integrationsDigest: identity.integrations_digest,
-      workId: identity.work_id,
-      attempt: request.attempt,
-    });
-
-    let maintenance: ReturnType<typeof checkedMaintenanceFence> | null = null;
-    const fenceDatabase = openCliWorkspaceDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId, true);
-
-    try {
-      const rowValue = queryDatabaseRow(
-        fenceDatabase,
-        'SELECT revision,payload,digest FROM agent_host_maintenance WHERE workspace_id=?',
-        [workspaceId],
-      );
-
-      if (rowValue) {
-        requireCapture(isMaintenanceFenceRow(rowValue), 'maintenance inspection row is malformed');
-        const row = rowValue;
-        maintenance = checkedMaintenanceFence(JSON.parse(row.payload));
-        requireCapture(
-          maintenance.workspace_id === workspaceId &&
-            maintenance.revision === row.revision &&
-            canonicalJsonDigest(maintenance) === row.digest,
-          'maintenance inspection checksum differs',
-        );
-      }
-    } finally {
-      closeWorkspaceDatabaseWithAdmission(fenceDatabase);
-    }
-
-    if (inspected.lease === null) {
-      if (maintenance?.status === 'held') {
-        const intent: unknown = JSON.parse(
-          access
-            .readBytes(`.agent/cutover/${operationId}/forward-intent.v1.json`, 'terminal held-fence intent')
-            .toString('utf8'),
-        );
-
-        requireCapture(isRecord(intent), 'terminal held-fence intent is malformed');
-        requireCapture(
-          maintenance.binding.operation_id === operationId &&
-            maintenance.binding.bundle_digest === intent.old_payload_manifest_sha256 &&
-            context.project_ids.every((id) => maintenance.binding.project_ids.includes(id)),
-          'foreign terminal maintenance binding',
-        );
-      }
-
-      requireCapture(
-        inspected.work_version &&
-          inspected.ledger_version &&
-          inspected.lease === null &&
-          inspected.execution_status === 'suspended',
-        'incomplete capture conflicts with held global fence',
-      );
-      const database = openCliWorkspaceDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId, true);
-
-      try {
-        const terminalStore = createCliHostStateStore(database, workspaceId);
-        const snapshot = terminalStore.readTerminalHostStateSnapshot(identity, maintenance ?? null);
-        requireCapture(
-          snapshot.work &&
-            snapshot.ledger &&
-            snapshot.workVersion &&
-            snapshot.ledgerVersion &&
-            canonicalJsonDigest(snapshot.work) === inspected.work_version.digest &&
-            snapshot.workVersion.digest === inspected.work_version.digest &&
-            snapshot.ledgerVersion.digest === inspected.ledger_version.digest,
-          'terminal host schema or snapshot drift',
-        );
-        host = snapshot;
-      } finally {
-        closeWorkspaceDatabaseWithAdmission(database);
-      }
-    } else {
+    if (inspected.lease === null) host = terminalHost(context, access, operationId, maintenance);
+    else {
       requireCapture(maintenance?.status !== 'held', 'incomplete capture conflicts with held global fence');
       ledger = openConfiguredMastraSessionLedger(root);
-      store = ledger.hostState;
-      host = store.readHostStateSnapshot(identity);
+      host = ledger.hostState.readHostStateSnapshot(identity);
     }
 
     const terminal = host.work?.lease === null;
-
-    if (terminal) {
-      // After owner closure, publication may hold the global fence and change
-      // scoped source bytes. Observe the exact persisted completion read-only;
-      // never reopen the working journal or grant maintenance working access.
-      const database = openCliWorkspaceDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId, true);
-
-      try {
-        const rowValue = queryDatabaseRow(
-          database,
-          'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
-          [workspaceId, request.work_id, request.attempt],
-        );
-
-        requireCapture(isPositiveRevisionPayloadRow(rowValue), 'terminal original journal missing');
-        const row = rowValue;
-        const state = parseMastraSessionLedgerState(JSON.parse(row.payload));
-        requireCapture(
-          state.schema === 'MastraSessionLedger/v1' &&
-            state.workspace_id === workspaceId &&
-            state.work_id === request.work_id &&
-            state.attempt === request.attempt &&
-            row.digest === canonicalJsonDigest(state) &&
-            hasMastraLedgerCollections(state) &&
-            [...state.items, ...state.completed.flatMap((step) => step.items)].every((item) =>
-              validateResearchJournalItem(item, state),
-            ),
-          'terminal journal identity or closure invalid',
-        );
-        journal = {
-          state,
-          version: { revision: row.revision, digest: row.digest },
-          resume_status: mastraLedgerStatus(state),
-        };
-      } finally {
-        closeWorkspaceDatabaseWithAdmission(database);
-      }
-    } else {
-      if (!ledger || !store) throw new Error('completed readonly capture: active ledger is unavailable');
-      requireCapture(
-        store.readMaintenanceFence()?.status !== 'held',
-        'incomplete capture conflicts with held global fence',
-      );
-      journal = ledger.resume(request.work_id, request.attempt);
-    }
-
-    requireCapture(journal, 'original attempt missing');
+    const original = captureJournal(context, terminal, ledger);
+    requireCapture(original, 'original attempt missing');
+    let journal: CapturedJournal = original;
     requireCompleteHostSnapshot(host);
-    requireCapture(
-      host.work &&
-        host.ledger &&
-        host.workVersion &&
-        host.ledgerVersion &&
-        host.work.execution.run_id === journal.state.run_id &&
-        host.work.binding.config_digest === runtimeConfigDigest(config) &&
-        host.work.binding.lifecycle_work_id === request.work_id &&
-        host.work.binding.repository_id === identity.repository_id &&
-        equal(host.work.binding.project_ids, identity.project_ids) &&
-        host.work.binding.integrations_digest === identity.integrations_digest &&
-        host.work.execution.assignment_attempts.every((entry) => !['started', 'uncertain'].includes(entry.status)),
-      'current original work/config or activity differs',
-    );
-    const sourceScope = parseScopedSourceSnapshot(journal.state.source_scope);
-    requireCapture(
-      sourceScope.digest === canonicalJsonDigest({ schema: sourceScope.schema, entries: sourceScope.entries }),
-      'original source binding invalid',
-    );
-
-    if (!terminal)
-      requireCapture(
-        equal(
-          snapshotDeclaredSources(
-            access,
-            sourceScope.entries.map((entry) => entry.path),
-          ),
-          sourceScope,
-        ),
-        'original source bytes differ',
-      );
-    const original = openCliWorkspaceDatabase(root, sessionBridgeDatabasePath(root, config), workspaceId, true);
-
-    try {
-      const rows = queryDatabaseRows(
-        original,
-        'SELECT workflow_name,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?',
-        [journal.state.run_id],
-      );
-
-      requireCapture(isUnknownArray(rows), 'original suspended snapshot rows are malformed');
-      requireCapture(rows.length === 1, 'original suspended snapshot missing/ambiguous');
-      const row = rows[0];
-      requireCapture(isWorkflowSnapshotRow(row), 'original suspended snapshot row is malformed');
-      const exactRow = requireCaptureValue(row, 'original suspended snapshot missing');
-      const snapshotValue: unknown = JSON.parse(exactRow.snapshot);
-      const checkedSnapshot = requireWorkflowSnapshot(snapshotValue);
-      const snapshot = checkedSnapshot.snapshot;
-      const snapshotContext = checkedSnapshot.context;
-      const input = checkedSnapshot.input;
-      requireCapture(
-        snapshot.status === 'suspended' &&
-          snapshot.runId === journal.state.run_id &&
-          input?.work_id === request.work_id &&
-          input.attempt === request.attempt &&
-          input.config_digest === runtimeConfigDigest(config) &&
-          input.scope_digest === sourceScope.digest &&
-          exactRow.workflow_name === input.workflow_id &&
-          sessionBridgeRunId(
-            workspaceId,
-            { work_id: request.work_id, attempt: request.attempt, scope_digest: input.scope_digest },
-            input.workflow_id,
-          ) === journal.state.run_id,
-        'original run/config/source differs',
-      );
-      requireAdmittedSnapshotSelection(
-        root,
-        host.work,
-        input.selection,
-        input.workflow_id,
-        input.config_digest,
-        input.scope_digest,
-        request.work_id,
-      );
-      const retainedItems = [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items];
-      assertSnapshotJournalRequestClosure(snapshotContext, journal.state.items, journal.state.completed, {
-        runId: journal.state.run_id,
-        workflowId: input.workflow_id,
-        configDigest: input.config_digest,
-        scopeDigest: input.scope_digest,
-        workId: request.work_id,
-        attempt: request.attempt,
-        selection: input.selection,
-        correctiveExecution: journal.state.corrective_execution ?? undefined,
-        config,
-        root,
-        lifecycleRisk: host.work.lifecycle.risk,
-      });
-
-      for (const item of retainedItems) {
-        const issued = parseSessionBridgeRequest(item.request);
-        requireCapture(
-          !item.host_reservation &&
-            issued.run_id === journal.state.run_id &&
-            issued.workflow_id === input.workflow_id &&
-            issued.config_digest === input.config_digest &&
-            issued.scope_digest === input.scope_digest &&
-            cooperativeReadonlyAssignments(config, issued),
-          'original issued action is not proven readonly',
-        );
-      }
-    } finally {
-      closeWorkspaceDatabaseWithAdmission(original);
-    }
-
-    const checkedJournal = journal;
-    requireCapture(checkedJournal, 'original attempt missing');
-
-    const observations = request.reports.map((file) => {
-      const bytes = access.readBytes(file, 'actual completed native observation');
-      requireCapture(bytes.length <= 65536, 'report exceeds bound');
-      const observation = parseSessionBridgeObservation(JSON.parse(bytes.toString('utf8')));
-      requireCapture(
-        observation.status === 'reported_complete' && observation.host_attempt_id === undefined,
-        'completed readonly observation required',
-      );
-
-      return observation;
-    });
-
-    requireCapture(
-      new Set(observations.map((entry) => entry.action_id)).size === observations.length,
-      'capture action duplicated',
-    );
-
-    const pending = observations.filter((observation) => {
-      const item = checkedJournal.state.items.find((entry) => entry.request.action_id === observation.action_id);
-      requireCapture(
-        item && item.issue_id === observation.issue_id && !item.research_normalization,
-        'exact open original issue required',
-      );
-
-      if (item.observation) {
-        requireCapture(equal(item.observation, observation), 'different completion replay');
-
-        return false;
-      }
-
-      return true;
-    });
-
-    const replayed = observations.length - pending.length;
-
-    const originalState = {
-      ...journal.state,
-      items: journal.state.items.map((item) =>
-        observations.some((entry) => entry.action_id === item.request.action_id)
-          ? { ...item, observation: null }
-          : item,
-      ),
-    };
-
-    requireCapture(
-      journal.version.revision === request.expected_journal.revision + replayed &&
-        canonicalJsonDigest(originalState) === request.expected_journal.digest,
-      'capture original journal compare-and-swap differs',
-    );
+    requireCaptureWork(host, journal, context);
+    const sourceScope = captureSourceScope(journal, access, terminal);
+    requireOriginalRun(context, host, journal, sourceScope);
+    const pending = pendingObservations(access, request, journal);
 
     if (terminal) {
-      const intentBytes = access.readBytes(
-        `.agent/cutover/${operationId}/forward-intent.v1.json`,
-        'terminal forward intent',
-      );
-
-      const intentValue: unknown = JSON.parse(intentBytes.toString('utf8'));
-      const changes = requireForwardIntent(intentValue).changed;
-
-      const prefix = access
-        .readBytes(`.agent/cutover/${operationId}/forward-journal.v1.jsonl`, 'terminal prefix journal')
-        .toString('utf8')
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => {
-          const event: unknown = JSON.parse(line);
-
-          return event;
-        });
-
-      const current = snapshotDeclaredSources(
-        access,
-        sourceScope.entries.map((entry) => entry.path),
-      );
-
-      for (const entry of current.entries) {
-        const prior = requireCaptureValue(
-          sourceScope.entries.find((value) => value.path === entry.path),
-          'terminal source baseline is missing',
-        );
-
-        if (equal(entry, prior)) continue;
-
-        const change = requireCaptureValue(
-          changes.find((value) => value.path === entry.path),
-          'terminal source change is undeclared',
-        );
-
-        requireCapture(
-          change &&
-            prior.exists &&
-            entry.exists &&
-            change.old_sha256 === prior.sha256 &&
-            change.new_sha256 === entry.sha256 &&
-            prefix.some((event) => isPublishedForwardUpdate(event, operationId, admitted.intent_sha256, entry.path)),
-          'terminal source drift is not declared published prefix',
-        );
-      }
-
-      const releaseId =
-        'completed-readonly-release-' +
-        canonicalJsonDigest({
-          work_id: identity.work_id,
-          nativeSessionHandle: request.native_session_handle,
-          userRequestPointer: request.user_request_pointer,
-          requestIntent: 'linked_correction',
-          journal: journal.version.digest,
-        }).slice(0, 40);
-
-      const release = host.ledger.operations.filter((entry) => entry.operation_id === releaseId);
-      const releaseRecord = requireSingleRelease(release);
-      const releaseResources = requireStringArray(releaseRecord.resources);
-      requireCapture(
-        pending.length === 0 &&
-          host.work.execution.status === 'suspended' &&
-          host.workVersion.revision === request.expected_work.revision + 1 &&
-          host.ledgerVersion.revision === request.expected_ledger.revision + 1 &&
-          release.length === 1 &&
-          releaseRecord.kind === 'release' &&
-          releaseRecord.work_id === identity.work_id &&
-          releaseRecord.thread_id === request.native_session_handle &&
-          releaseRecord.decided_by === request.native_session_handle &&
-          releaseRecord.decision_pointer === request.user_request_pointer &&
-          releaseRecord.source_revision === host.work.binding.work_source_revision &&
-          releaseRecord.from_ledger_revision === request.expected_ledger.revision &&
-          releaseRecord.to_ledger_revision === request.expected_ledger.revision + 1 &&
-          equal(
-            [...releaseResources].sort(),
-            host.work.binding.implementation_paths.map((value) => 'file:' + value).sort(),
-          ) &&
-          host.ledger.tickets.some((ticket) =>
-            isReleasedCaptureTicket(ticket, releaseRecord, identity, request.native_session_handle),
-          ) &&
-          host.ledger.claims.filter((claim) => claim.ticket_id === releaseRecord.ticket_id).length === 1 &&
-          host.ledger.claims
-            .filter((claim) => claim.ticket_id === releaseRecord.ticket_id)
-            .every((claim) => isReleasedCaptureClaim(claim, identity, request.native_session_handle)) &&
-          [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items].every((item) =>
-            isCompletedUnreservedCaptureItem(item),
-          ),
-        'terminal capture or exact owner release proof differs',
-      );
+      terminalSources(access, operationId, sourceScope, admitted.intent_sha256);
+      requireTerminalRelease(host, journal, request, pending.length);
       requireCapture(
         equal(admission(), admitted) && access.readBytes(requestPath, 'terminal capture request').equals(requestBytes),
         'terminal admission/request drift',
       );
 
-      return {
-        status: 'captured_normalization_pending',
-        work_id: request.work_id,
-        attempt: request.attempt,
-        journal_version: journal.version,
-        work_version: host.workVersion,
-        ledger_version: host.ledgerVersion,
-        owner_released: true,
-        canonical_acceptance: false,
-        native_calls: 0,
-        runtime_acceptance: false,
-      };
+      return captureResult(request, journal, host);
     }
 
-    if (pending.length) {
-      store = requireCaptureValue(store, 'active Host store is unavailable');
-      requireCapture(
-        equal(host.workVersion, request.expected_work) && equal(host.ledgerVersion, request.expected_ledger),
-        'capture owner compare-and-swap version differs',
-      );
-      const intake = assertAdmittedRuntimeCodeCurrent(root, store, identity);
-      requireCapture(intake.native_session_handle === request.native_session_handle, 'original native session changed');
-    }
-
-    requireCapture(
-      host.work.lease === null || host.work.lease.thread_id === request.native_session_handle,
-      'foreign native owner',
-    );
+    requireCaptureOwner(host, request, ledger?.hostState ?? null, context, pending.length);
 
     for (const observation of pending) {
       requireCapture(
@@ -1267,8 +1397,8 @@ export async function runCompletedReadOnlyCapture(
     }
 
     requireCapture(
-      [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items].every((item) =>
-        isReportedCompleteCaptureItem(item),
+      [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items].every(
+        isReportedCompleteCaptureItem,
       ),
       'other issued activity remains unknown/failed',
     );
@@ -1285,64 +1415,62 @@ export async function runCompletedReadOnlyCapture(
         ),
       'original request/config/source changed before owner release',
     );
-    store = requireCaptureValue(store, 'active Host store is unavailable');
-    ledger = requireCaptureValue(ledger, 'active session ledger is unavailable');
-    host = store.readHostStateSnapshot(identity);
-    requireCompleteHostSnapshot(host);
-    requireCapture(
-      host.work.lease === null ||
-        (equal(host.workVersion, request.expected_work) && equal(host.ledgerVersion, request.expected_ledger)),
-      'owner release compare-and-swap changed',
-    );
-
-    const released = suspendCompletedReadOnlyWork({
-      store,
-      identity,
-      journal,
-      expectedWork: host.workVersion,
-      expectedLedger: host.ledgerVersion,
-      nativeSessionHandle: request.native_session_handle,
-      userRequestPointer: request.user_request_pointer,
-      requestIntent: 'linked_correction',
-      documentationContext: {
-        repository_root: root,
-        repository_id: identity.repository_id,
-        project_id: identity.project_ids[0] ?? '',
-        work_id: request.work_id,
-      },
-    });
+    const store = requireCaptureValue(ledger, 'active session ledger is unavailable').hostState;
+    const released = releaseCapture(store, context, journal);
 
     onPhase?.('owner_released');
     requireCompleteHostSnapshot(released);
     requireSuspendedReleasedWork(released.work);
 
-    return {
-      status: 'captured_normalization_pending',
-      work_id: request.work_id,
-      attempt: request.attempt,
-      journal_version: journal.version,
-      work_version: released.workVersion,
-      ledger_version: released.ledgerVersion,
-      owner_released: true,
-      canonical_acceptance: false,
-      native_calls: 0,
-      runtime_acceptance: false,
-    };
+    return captureResult(request, journal, released);
   } finally {
     ledger?.close();
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const values: unknown = Object.fromEntries(
-    Array.from({ length: (process.argv.length - 2) / 2 }, (_, index) => [
-      process.argv[2 + index * 2],
-      process.argv[3 + index * 2],
-    ]),
+function releaseCapture(store: HostStateStore, context: CaptureContext, journal: CapturedJournal) {
+  const { identity, request, root } = context;
+  const host = store.readHostStateSnapshot(identity);
+  requireCompleteHostSnapshot(host);
+  requireCapture(
+    host.work.lease === null ||
+      (equal(host.workVersion, request.expected_work) && equal(host.ledgerVersion, request.expected_ledger)),
+    'owner release compare-and-swap changed',
   );
 
+  return suspendCompletedReadOnlyWork({
+    store,
+    identity,
+    journal,
+    expectedWork: host.workVersion,
+    expectedLedger: host.ledgerVersion,
+    nativeSessionHandle: request.native_session_handle,
+    userRequestPointer: request.user_request_pointer,
+    requestIntent: 'linked_correction',
+    documentationContext: {
+      repository_root: root,
+      repository_id: identity.repository_id,
+      project_id: identity.project_ids[0] ?? '',
+      work_id: request.work_id,
+    },
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
-    requireCapture(isStringRecord(values), 'capture arguments are malformed');
+    const args = process.argv.slice(2);
+    requireCapture(args.length === 8, 'capture arguments are malformed');
+
+    const values: unknown = Object.fromEntries(
+      Array.from({ length: 4 }, (_, index) => [args[index * 2], args[index * 2 + 1]]),
+    );
+
+    requireCapture(
+      isStringRecord(values) &&
+        Object.keys(values).length === 4 &&
+        Object.values(values).every((value) => value.trim().length > 0),
+      'capture arguments are malformed',
+    );
     const root = values['--project-root'];
     const payloadRoot = values['--payload-root'];
     const operationId = values['--forward-operation'];

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { assertCliSubprocess } from '../tooling/mutation-cli-child.ts';
 import { runCompletedReadOnlyCapture } from '../bin/capture-completed-readonly.ts';
 import { preparedFixture } from './helpers/documentation-policy-fixture.ts';
 import { rejectionReason } from './helpers/expect-rejection.ts';
@@ -71,6 +72,35 @@ test('completed readonly capture rejects an invalid active selector before readi
     }),
   );
   const requestPath = '.agent/work/missing-capture-request.json';
+  const entry = path.resolve(import.meta.dir, '../bin/capture-completed-readonly.ts');
+
+  const args = [
+    '--project-root',
+    f.root,
+    '--payload-root',
+    f.bundle,
+    '--forward-operation',
+    'selector-boundary',
+    '--capture-request',
+    requestPath,
+  ];
+
+  for (const extra of [[], ['--dangling'], ['--unknown', 'other'], ['--project-root', f.root]]) {
+    assertCliSubprocess(
+      {
+        executable: process.execPath,
+        argv: ['--no-env-file', '--no-install', entry, ...args, ...extra],
+        options: { encoding: 'utf8', windowsHide: true, timeout: 10000 },
+      },
+      (result) => {
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(
+          extra.length ? 'capture arguments are malformed' : 'selected generation invalid',
+        );
+        expect(result.stdout).toBe('');
+      },
+    );
+  }
 
   const failure = await deniedCapture(fixture, {
     payloadRoot: f.bundle,
