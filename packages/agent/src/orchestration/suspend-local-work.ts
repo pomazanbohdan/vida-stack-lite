@@ -965,6 +965,7 @@ function requireCompletedReadonly(input: SuspensionInput): void {
         (item) =>
           item.issue_id !== null &&
           item.observation?.status === 'reported_complete' &&
+          matchesObservationIdentity(item, item.observation) &&
           !item.host_reservation &&
           !item.research_activation &&
           !item.research_normalization &&
@@ -999,10 +1000,177 @@ type HistoricalTerminalSynthesisCaptureInput = HistoricalSuspensionInput & {
   readonly capture: NonNullable<HistoricalSuspensionInput['capture']>;
 };
 
+function matchesResearchBinding(
+  input: HistoricalSuspensionInput,
+  work: WorkState,
+  item: SettledWorkflowItem,
+  binding: ReturnType<typeof validateObservedActivationUseWritePlan>['binding'],
+) {
+  const state = input.journal.state;
+
+  return (
+    binding.work_id === work.binding.lifecycle_work_id &&
+    binding.attempt === state.attempt &&
+    binding.run_id === state.run_id &&
+    binding.action_id === item.request.action_id &&
+    binding.issue_id === item.issue_id &&
+    binding.config_digest === work.binding.config_digest &&
+    binding.scope_digest === state.source_scope?.digest &&
+    binding.source_scope_digest === state.source_scope?.digest &&
+    binding.source_revision === work.binding.work_source_revision &&
+    binding.scope_id === work.binding.scope_id
+  );
+}
+
+function matchesResearchLease(
+  input: HistoricalSuspensionInput,
+  work: WorkState,
+  ledger: HostStateSnapshot['ledger'],
+  binding: ReturnType<typeof validateObservedActivationUseWritePlan>['binding'],
+) {
+  const ticket = ledger?.tickets.find((entry) => entry.ticket_id === binding.lease_ticket_id);
+
+  return (
+    ticket?.work_id === work.binding.lifecycle_work_id &&
+    ticket.thread_id === input.nativeSessionHandle &&
+    binding.lease_thread_id === input.nativeSessionHandle &&
+    binding.lease_generation === ticket.generation &&
+    ticket.repository_id === input.identity.repository_id &&
+    sameCoordinationStrings(ticket.project_ids, input.identity.project_ids) &&
+    ticket.integrations_digest === input.identity.integrations_digest
+  );
+}
+
+function requireBookkeepingActivation(
+  input: HistoricalSuspensionInput,
+  work: WorkState,
+  item: SettledWorkflowItem,
+  ledger: HostStateSnapshot['ledger'],
+) {
+  if (!item.research_activation) return;
+  const activation = validateObservedActivationUseWritePlan(item.research_activation.plan);
+  requireSuspension(
+    matchesResearchBinding(input, work, item, activation.binding) &&
+      matchesResearchLease(input, work, ledger, activation.binding),
+    'readonly bookkeeping original activation binding differs',
+  );
+  readHistoricalObservedActivationUse({
+    root: input.documentationContext.repository_root,
+    feature: input.config.research_decision,
+    plan: activation,
+    use: item.research_activation.use,
+  });
+}
+
+function requireBookkeepingNormalization(
+  input: HistoricalSuspensionInput,
+  work: WorkState,
+  item: SettledWorkflowItem,
+  stage: WorkflowStage,
+) {
+  if (!item.research_normalization) return;
+  requireSuspension(
+    item.research_activation && item.observation?.status === 'reported_complete',
+    'readonly bookkeeping normalization lacks activation or completion',
+  );
+
+  const plan = validateObservedResearchRecordPlan(item.research_normalization),
+    schema = plan.schema === 'ObservedSynthesisRecordPlan/v1' ? 'ResearchSynthesis/v1' : 'ResearchResult/v1';
+
+  requireSuspension(
+    canonicalJsonDigest(plan.binding) === canonicalJsonDigest(item.research_activation.plan.binding) &&
+      plan.observation_digest === canonicalJsonDigest(item.observation) &&
+      stage.produces.includes(schema) &&
+      work.artifacts
+        .filter((artifact) => artifact.path === plan.record_path)
+        .every(
+          (artifact) =>
+            artifact.schema === schema &&
+            artifact.sha256 === plan.record_sha256 &&
+            artifact.stage_id === item.request.stage_id,
+        ),
+    'readonly bookkeeping normalized artifact differs',
+  );
+  readHistoricalObservedResearchLineage({
+    root: input.documentationContext.repository_root,
+    feature: input.config.research_decision,
+    plan,
+    activation_plan: item.research_activation.plan,
+    activation_use: item.research_activation.use,
+  });
+}
+
+function requireBookkeepingIssue(
+  input: HistoricalSuspensionInput,
+  item: SettledWorkflowItem,
+  stage: WorkflowStage,
+  terminalSynthesisTarget?: HistoricalSuspensionInput['capture'],
+) {
+  if (item.observation === null) {
+    const profile = input.config.agents.profiles[stage.assignments[item.request.assignment_index]!.profile]!;
+
+    const exactTerminalTarget =
+      terminalSynthesisTarget !== undefined &&
+      terminalSynthesisTarget.actionId === item.request.action_id &&
+      terminalSynthesisTarget.issueId === item.issue_id;
+
+    requireSuspension(
+      (exactTerminalTarget || input.config.agents.egress_policies[profile.egress_policy]!.allowed_hosts.length === 0) &&
+        !item.research_normalization,
+      'readonly bookkeeping pending issue has egress or normalization',
+    );
+  } else
+    requireSuspension(
+      matchesObservationIdentity(item, item.observation) &&
+        ['reported_complete', 'reported_failed'].includes(item.observation.status),
+      'readonly bookkeeping observation is not terminal',
+    );
+}
+
+function requireBookkeepingAssignment(input: HistoricalSuspensionInput, work: WorkState, item: SettledWorkflowItem) {
+  const state = input.journal.state;
+  requireSuspension(
+    !item.host_reservation &&
+      item.request.run_id === state.run_id &&
+      item.request.workflow_id === work.binding.workflow_id &&
+      item.request.config_digest === work.binding.config_digest &&
+      item.request.scope_digest === state.source_scope?.digest &&
+      configuredReadonlyAssignment(input.config, item.request),
+    'readonly bookkeeping assignment or original scope differs',
+  );
+}
+
+function requireBookkeepingItem(
+  input: HistoricalSuspensionInput,
+  work: WorkState,
+  item: SettledWorkflowItem,
+  ledger: HostStateSnapshot['ledger'],
+  terminalSynthesisTarget?: HistoricalSuspensionInput['capture'],
+) {
+  requireBookkeepingAssignment(input, work, item);
+
+  if (item.issue_id === null) {
+    requireSuspension(
+      item.observation === null && !item.research_activation && !item.research_normalization,
+      'readonly bookkeeping successor is not inert',
+    );
+
+    return;
+  }
+
+  const stage = input.config.workflows[item.request.workflow_id]!.stages.find(
+    (stage) => stage.id === item.request.stage_id,
+  )!;
+
+  requireBookkeepingIssue(input, item, stage, terminalSynthesisTarget);
+  requireBookkeepingActivation(input, work, item, ledger);
+  requireBookkeepingNormalization(input, work, item, stage);
+}
+
 function requireReadonlyBookkeeping(
   input: HistoricalSuspensionInput,
   host: HostStateSnapshot,
-  terminalSynthesisTarget?: { readonly actionId: string; readonly issueId: string },
+  terminalSynthesisTarget?: HistoricalSuspensionInput['capture'],
 ): void {
   const work = host.work,
     ledger = host.ledger,
@@ -1019,116 +1187,7 @@ function requireReadonlyBookkeeping(
     'readonly bookkeeping requires committed activation and at most one pending issue',
   );
 
-  for (const item of items) {
-    requireSuspension(
-      !item.host_reservation &&
-        item.request.run_id === state.run_id &&
-        item.request.workflow_id === work.binding.workflow_id &&
-        item.request.config_digest === work.binding.config_digest &&
-        item.request.scope_digest === state.source_scope.digest &&
-        configuredReadonlyAssignment(input.config, item.request),
-      'readonly bookkeeping assignment or original scope differs',
-    );
-
-    if (item.issue_id === null) {
-      requireSuspension(
-        item.observation === null && !item.research_activation && !item.research_normalization,
-        'readonly bookkeeping successor is not inert',
-      );
-      continue;
-    }
-
-    const stage = input.config.workflows[item.request.workflow_id]!.stages.find(
-      (stage) => stage.id === item.request.stage_id,
-    )!;
-
-    if (item.observation === null) {
-      const profile = input.config.agents.profiles[stage.assignments[item.request.assignment_index]!.profile]!;
-
-      const exactTerminalTarget =
-        terminalSynthesisTarget !== undefined &&
-        terminalSynthesisTarget.actionId === item.request.action_id &&
-        terminalSynthesisTarget.issueId === item.issue_id;
-
-      requireSuspension(
-        (exactTerminalTarget ||
-          input.config.agents.egress_policies[profile.egress_policy]!.allowed_hosts.length === 0) &&
-          !item.research_normalization,
-        'readonly bookkeeping pending issue has egress or normalization',
-      );
-    } else
-      requireSuspension(
-        item.observation.action_id === item.request.action_id &&
-          item.observation.issue_id === item.issue_id &&
-          ['reported_complete', 'reported_failed'].includes(item.observation.status),
-        'readonly bookkeeping observation is not terminal',
-      );
-
-    if (item.research_activation) {
-      const activation = validateObservedActivationUseWritePlan(item.research_activation.plan),
-        binding = activation.binding,
-        ticket = ledger.tickets.find((ticket) => ticket.ticket_id === binding.lease_ticket_id);
-
-      requireSuspension(
-        binding.work_id === work.binding.lifecycle_work_id &&
-          binding.attempt === state.attempt &&
-          binding.run_id === state.run_id &&
-          binding.action_id === item.request.action_id &&
-          binding.issue_id === item.issue_id &&
-          binding.config_digest === work.binding.config_digest &&
-          binding.scope_digest === state.source_scope.digest &&
-          binding.source_scope_digest === state.source_scope.digest &&
-          binding.source_revision === work.binding.work_source_revision &&
-          binding.scope_id === work.binding.scope_id &&
-          ticket?.work_id === work.binding.lifecycle_work_id &&
-          ticket.thread_id === input.nativeSessionHandle &&
-          binding.lease_thread_id === input.nativeSessionHandle &&
-          binding.lease_generation === ticket.generation &&
-          ticket.repository_id === input.identity.repository_id &&
-          sameCoordinationStrings(ticket.project_ids, input.identity.project_ids) &&
-          ticket.integrations_digest === input.identity.integrations_digest,
-        'readonly bookkeeping original activation binding differs',
-      );
-      readHistoricalObservedActivationUse({
-        root: input.documentationContext.repository_root,
-        feature: input.config.research_decision,
-        plan: activation,
-        use: item.research_activation.use,
-      });
-    }
-
-    if (item.research_normalization) {
-      requireSuspension(
-        item.research_activation && item.observation?.status === 'reported_complete',
-        'readonly bookkeeping normalization lacks activation or completion',
-      );
-
-      const plan = validateObservedResearchRecordPlan(item.research_normalization),
-        schema = plan.schema === 'ObservedSynthesisRecordPlan/v1' ? 'ResearchSynthesis/v1' : 'ResearchResult/v1';
-
-      requireSuspension(
-        canonicalJsonDigest(plan.binding) === canonicalJsonDigest(item.research_activation.plan.binding) &&
-          plan.observation_digest === canonicalJsonDigest(item.observation) &&
-          stage.produces.includes(schema) &&
-          work.artifacts
-            .filter((artifact) => artifact.path === plan.record_path)
-            .every(
-              (artifact) =>
-                artifact.schema === schema &&
-                artifact.sha256 === plan.record_sha256 &&
-                artifact.stage_id === item.request.stage_id,
-            ),
-        'readonly bookkeeping normalized artifact differs',
-      );
-      readHistoricalObservedResearchLineage({
-        root: input.documentationContext.repository_root,
-        feature: input.config.research_decision,
-        plan,
-        activation_plan: item.research_activation.plan,
-        activation_use: item.research_activation.use,
-      });
-    }
-  }
+  for (const item of items) requireBookkeepingItem(input, work, item, ledger, terminalSynthesisTarget);
 }
 
 function matchesSynthesisCapture(
@@ -1175,10 +1234,268 @@ function requireSynthesisCandidate(input: HistoricalSuspensionInput, work: WorkS
   return capture;
 }
 
-function requireHistoricalPredicate(
+function matchesOriginalWriterItem(item: SettledWorkflowItem, work: WorkState) {
+  return (
+    !item.research_activation &&
+    !item.research_normalization &&
+    item.request.run_id === work.execution.run_id &&
+    item.request.workflow_id === work.binding.workflow_id &&
+    item.request.config_digest === work.binding.config_digest &&
+    item.request.scope_digest === work.binding.work_source_revision &&
+    !item.request.corrective_execution &&
+    !!item.observation &&
+    matchesObservationIdentity(item, item.observation)
+  );
+}
+
+function matchesWriterPreparation(input: HistoricalSuspensionInput, prep: SettledWorkflowItem) {
+  return (
+    prep.request.role === 'research-synthesizer' &&
+    prep.request.assignment_index === 0 &&
+    prep.request.wave_index === 0 &&
+    prep.observation?.status === 'reported_complete' &&
+    !prep.host_reservation &&
+    configuredReadonlyAssignment(input.config, prep.request)
+  );
+}
+
+function matchesFailedValidators(input: HistoricalSuspensionInput, validators: readonly SettledWorkflowItem[]) {
+  return (
+    canonicalJsonDigest(validators.map((item) => item.request.role).sort()) ===
+      canonicalJsonDigest(['correctness-validator', 'requirements-validator']) &&
+    validators.every(
+      (item) =>
+        item.request.wave_index === 2 &&
+        !item.host_reservation &&
+        item.observation?.status === 'reported_failed' &&
+        configuredReadonlyAssignment(input.config, item.request, 'settled-validation') &&
+        parseObservedValidatorVerdict(item.observation).verdict === 'fail',
+    ) &&
+    new Set(validators.map((item) => item.request.assignment_index)).size === 2
+  );
+}
+
+function historicalWriterItems(input: HistoricalSuspensionInput, work: WorkState) {
+  const state = input.journal.state;
+  const { observed, inert } = settledSessionItems(state);
+  const preparation = observed.filter((item) => item.request.stage_id === 'synthesize_task');
+  const writers = observed.filter((item) => item.host_reservation);
+  const validators = observed.filter((item) => item.request.stage_id === 'validate_focused');
+  requireSuspension(
+    observed.length === 4 &&
+      inert.length === 0 &&
+      preparation.length === 1 &&
+      writers.length === 1 &&
+      validators.length === 2 &&
+      work.execution.assignment_attempts.length === 1 &&
+      observed.every((item) => matchesOriginalWriterItem(item, work)),
+    'historical writer requires exact four settled original actions',
+  );
+
+  return { prep: preparation[0]!, writer: writers[0]!, validators };
+}
+
+function settledHistoricalWriter(input: HistoricalSuspensionInput, work: WorkState) {
+  const { prep, writer, validators } = historicalWriterItems(input, work);
+
+  requireSuspension(
+    matchesWriterPreparation(input, prep) &&
+      writer.request.stage_id === 'develop_task' &&
+      writer.request.wave_index === 1 &&
+      writer.request.assignment_index === 0 &&
+      completedSourceJournalObservationMatches(work, writer) &&
+      matchesFailedValidators(input, validators),
+    'historical writer preparation, completed result or terminal validators differ',
+  );
+
+  return writer;
+}
+
+function requireWriterTransition(input: HistoricalSuspensionInput, work: WorkState) {
+  const state = input.journal.state;
+  requireSuspension(input.preimage && state.source_scope, 'historical writer requires full original preimage');
+  const writer = settledHistoricalWriter(input, work);
+  requireSuspension(input.preimage.digest === work.binding.work_source_revision, 'historical preimage binding differs');
+  requireSuspension(
+    canonicalJsonDigest(input.preimage.entries.map((entry) => entry.path)) ===
+      canonicalJsonDigest([...work.lifecycle.scope.fingerprint_paths].sort()),
+    'historical preimage domain differs from admitted scope',
+  );
+  const changed = compareScopedSourceSnapshots(input.preimage, state.source_scope).map((entry) => entry.path);
+  const changedDigest = canonicalJsonDigest(changed);
+  requireSuspension(
+    changed.length === 4 &&
+      changedDigest === canonicalJsonDigest([...work.binding.implementation_paths].sort()) &&
+      changedDigest === canonicalJsonDigest([...(writer.observation?.changed_paths ?? [])].sort()) &&
+      compareScopedSourceSnapshots(
+        state.source_scope,
+        input.store.snapshotHistoricalTaskSourceSources({
+          identity: input.identity,
+          threadId: input.nativeSessionHandle,
+          canonicalHostRoot: input.documentationContext.repository_root,
+          paths: state.source_scope.entries.map((entry) => entry.path),
+          attempt: state.attempt,
+        }),
+      ).length === 0,
+    'historical full preimage/postimage/current transition differs',
+  );
+}
+
+function inertHistoricalItem(item: SettledWorkflowItem) {
+  return (
+    item.issue_id === null &&
+    item.observation === null &&
+    !item.host_reservation &&
+    !item.research_activation &&
+    !item.research_normalization
+  );
+}
+
+function settledResearchEvidence(input: HistoricalSuspensionInput, item: SettledWorkflowItem) {
+  requireSuspension(
+    item.issue_id !== null &&
+      item.observation?.status === 'reported_complete' &&
+      matchesObservationIdentity(item, item.observation) &&
+      !item.host_reservation &&
+      item.research_activation &&
+      item.research_normalization &&
+      configuredReadonlyAssignment(input.config, item.request),
+    'settled research observation is not normalized readonly activity',
+  );
+
+  const plan = validateObservedResearchRecordPlan(item.research_normalization),
+    activation = validateObservedActivationUseWritePlan(item.research_activation.plan),
+    use = validateActivationUse(item.research_activation.use);
+
+  return { plan, activation, use };
+}
+
+function requireSettledResearchItem(
   input: HistoricalSuspensionInput,
-  inspectOnly = false,
-): HostStateSnapshot['ledger'] | undefined {
+  work: WorkState,
+  host: HostStateSnapshot,
+  item: SettledWorkflowItem,
+) {
+  const { plan, activation, use } = settledResearchEvidence(input, item);
+  const binding = plan.binding;
+
+  const stage = input.config.workflows[work.binding.workflow_id]?.stages.find(
+    (stage) => stage.id === item.request.stage_id,
+  );
+
+  const schema = stage?.produces.includes('ResearchSynthesis/v1') ? 'ResearchSynthesis/v1' : 'ResearchResult/v1';
+  requireSuspension(
+    stage?.produces.includes(schema) &&
+      matchesResearchBinding(input, work, item, binding) &&
+      matchesResearchLease(input, work, host.ledger, binding) &&
+      plan.observation_digest === canonicalJsonDigest(item.observation) &&
+      work.artifacts.some(
+        (artifact) =>
+          artifact.schema === schema &&
+          artifact.path === plan.record_path &&
+          artifact.sha256 === plan.record_sha256 &&
+          artifact.stage_id === item.request.stage_id,
+      ),
+    'settled research artifact or original binding differs',
+  );
+
+  const result = readHistoricalObservedResearchLineage({
+    root: input.documentationContext.repository_root,
+    feature: input.config.research_decision,
+    plan,
+    activation_plan: activation,
+    activation_use: use,
+  });
+
+  requireResearchRecordScope(result, schema, binding);
+}
+
+function requireResearchRecordScope(
+  result: ReturnType<typeof readHistoricalObservedResearchLineage>,
+  schema: string,
+  binding: ReturnType<typeof validateObservedActivationUseWritePlan>['binding'],
+) {
+  requireSuspension(
+    result.schema === schema &&
+      result.work_item_id === binding.work_id &&
+      result.scope_id === binding.scope_id &&
+      result.source_revision === binding.source_revision,
+    'settled research record scope differs',
+  );
+}
+
+function requireSettledResearch(input: HistoricalSuspensionInput, work: WorkState, host: HostStateSnapshot) {
+  const state = input.journal.state;
+  const { observed, inert } = settledSessionItems(state);
+  requireSuspension(
+    observed.length > 0 && work.execution.assignment_attempts.length === 0 && inert.every(inertHistoricalItem),
+    'settled research has issued or reserved successor activity',
+  );
+
+  for (const item of observed) requireSettledResearchItem(input, work, host, item);
+}
+
+function inspectBookkeeping(
+  input: HistoricalSuspensionInput,
+  work: WorkState,
+  host: HostStateSnapshot,
+  inspectOnly: boolean,
+) {
+  const state = input.journal.state;
+
+  const archive =
+    inspectOnly && work.execution.status === 'suspended' && work.lease === null && host.workVersion
+      ? input.store.readReadonlyBookkeepingArchive({
+          identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
+          attempt: state.attempt,
+          run_id: state.run_id,
+          work_version: host.workVersion,
+          journal_version: input.journal.version,
+        })
+      : undefined;
+
+  requireReadonlyBookkeeping(input, archive ? { ...host, ledger: archive.ledger } : host);
+
+  return archive?.ledger;
+}
+
+function requireUnissuedOwner(input: HistoricalSuspensionInput, work: WorkState) {
+  const state = input.journal.state;
+  requireSuspension(
+    input.journal.resume_status === 'ready' &&
+      state.completed.length === 0 &&
+      state.step_id !== null &&
+      state.items.length > 0 &&
+      work.execution.assignment_attempts.length === 0 &&
+      state.items.every(inertHistoricalItem),
+    'historical unissued owner has issued or reserved activity',
+  );
+}
+
+function requireReadonlyPredicate(input: HistoricalSuspensionInput, work: WorkState, host: HostStateSnapshot) {
+  const state = input.journal.state;
+
+  if (input.predicate === 'settled_research') return requireSettledResearch(input, work, host);
+
+  if (input.predicate === 'unissued_prepared') return requireUnissuedOwner(input, work);
+
+  if (input.predicate === 'completed_readonly') return requireCompletedReadonly(input);
+
+  if (input.predicate === 'terminal_synthesis_unaccepted') {
+    const capture = requireSynthesisCandidate(input, work);
+    requireReadonlyBookkeeping(input, host, capture);
+  } else
+    requireSuspension(
+      input.predicate === 'unknown_readonly' &&
+        input.journal.resume_status === 'issued_outcome_uncertain' &&
+        [...state.items, ...state.completed.flatMap((wave) => wave.items)].filter(
+          (item) => item.issue_id !== null && item.observation === null,
+        ).length === 1,
+      'historical readonly predicate differs',
+    );
+}
+
+function requireHistoricalBase(input: HistoricalSuspensionInput) {
   requireSuspension(
     input.predicate === 'terminal_synthesis_unaccepted' ? input.capture !== undefined : input.capture === undefined,
     'historical terminal synthesis capture differs from predicate',
@@ -1201,220 +1518,28 @@ function requireHistoricalPredicate(
     'historical original configuration, journal or base attempt differs',
   );
 
+  return { host, work, state };
+}
+
+function requireHistoricalPredicate(
+  input: HistoricalSuspensionInput,
+  inspectOnly = false,
+): HostStateSnapshot['ledger'] | undefined {
+  const { host, work, state } = requireHistoricalBase(input);
+
   if (input.predicate === 'settled_writer_failed_validators') {
-    requireSuspension(input.preimage && state.source_scope, 'historical writer requires full original preimage');
-    const { observed, inert } = settledSessionItems(state);
-    const preparation = observed.filter((item) => item.request.stage_id === 'synthesize_task');
-    const writers = observed.filter((item) => item.host_reservation);
-    const validators = observed.filter((item) => item.request.stage_id === 'validate_focused');
-    requireSuspension(
-      observed.length === 4 &&
-        inert.length === 0 &&
-        preparation.length === 1 &&
-        writers.length === 1 &&
-        validators.length === 2 &&
-        work.execution.assignment_attempts.length === 1 &&
-        observed.every(
-          (item) =>
-            !item.research_activation &&
-            !item.research_normalization &&
-            item.request.run_id === work.execution.run_id &&
-            item.request.workflow_id === work.binding.workflow_id &&
-            item.request.config_digest === work.binding.config_digest &&
-            item.request.scope_digest === work.binding.work_source_revision &&
-            !item.request.corrective_execution &&
-            item.observation?.action_id === item.request.action_id &&
-            item.observation.issue_id === item.issue_id,
-        ),
-      'historical writer requires exact four settled original actions',
-    );
+    requireWriterTransition(input, work);
 
-    const prep = preparation[0]!,
-      writer = writers[0]!;
-
-    requireSuspension(
-      prep.request.role === 'research-synthesizer' &&
-        prep.request.assignment_index === 0 &&
-        prep.request.wave_index === 0 &&
-        prep.observation?.status === 'reported_complete' &&
-        !prep.host_reservation &&
-        configuredReadonlyAssignment(input.config, prep.request) &&
-        writer.request.stage_id === 'develop_task' &&
-        writer.request.wave_index === 1 &&
-        writer.request.assignment_index === 0 &&
-        completedSourceJournalObservationMatches(work, writer) &&
-        canonicalJsonDigest(validators.map((item) => item.request.role).sort()) ===
-          canonicalJsonDigest(['correctness-validator', 'requirements-validator']) &&
-        validators.every(
-          (item) =>
-            item.request.wave_index === 2 &&
-            !item.host_reservation &&
-            item.observation?.status === 'reported_failed' &&
-            configuredReadonlyAssignment(input.config, item.request, 'settled-validation') &&
-            parseObservedValidatorVerdict(item.observation).verdict === 'fail',
-        ) &&
-        new Set(validators.map((item) => item.request.assignment_index)).size === 2,
-      'historical writer preparation, completed result or terminal validators differ',
-    );
-    requireSuspension(
-      input.preimage.digest === work.binding.work_source_revision,
-      'historical preimage binding differs',
-    );
-    requireSuspension(
-      canonicalJsonDigest(input.preimage.entries.map((entry) => entry.path)) ===
-        canonicalJsonDigest([...work.lifecycle.scope.fingerprint_paths].sort()),
-      'historical preimage domain differs from admitted scope',
-    );
-    const changed = compareScopedSourceSnapshots(input.preimage, state.source_scope).map((entry) => entry.path);
-    requireSuspension(
-      changed.length === 4 &&
-        canonicalJsonDigest(changed) === canonicalJsonDigest([...work.binding.implementation_paths].sort()) &&
-        canonicalJsonDigest(changed) === canonicalJsonDigest([...(writer.observation?.changed_paths ?? [])].sort()) &&
-        compareScopedSourceSnapshots(
-          state.source_scope,
-          input.store.snapshotHistoricalTaskSourceSources({
-            identity: input.identity,
-            threadId: input.nativeSessionHandle,
-            canonicalHostRoot: input.documentationContext.repository_root,
-            paths: state.source_scope.entries.map((entry) => entry.path),
-            attempt: state.attempt,
-          }),
-        ).length === 0,
-      'historical full preimage/postimage/current transition differs',
-    );
-  } else {
-    requireSuspension(
-      input.preimage === undefined && state.source_scope?.digest === work.binding.work_source_revision,
-      'historical readonly scope differs',
-    );
-
-    if (input.predicate === 'readonly_bookkeeping') {
-      const archive =
-        inspectOnly && work.execution.status === 'suspended' && work.lease === null && host.workVersion
-          ? input.store.readReadonlyBookkeepingArchive({
-              identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
-              attempt: state.attempt,
-              run_id: state.run_id,
-              work_version: host.workVersion,
-              journal_version: input.journal.version,
-            })
-          : undefined;
-
-      requireReadonlyBookkeeping(input, archive ? { ...host, ledger: archive.ledger } : host);
-
-      return archive?.ledger;
-    } else if (input.predicate === 'settled_research') {
-      const { observed, inert } = settledSessionItems(state);
-      requireSuspension(
-        observed.length > 0 &&
-          work.execution.assignment_attempts.length === 0 &&
-          inert.every(
-            (item) =>
-              item.issue_id === null &&
-              item.observation === null &&
-              !item.host_reservation &&
-              !item.research_activation &&
-              !item.research_normalization,
-          ),
-        'settled research has issued or reserved successor activity',
-      );
-
-      for (const item of observed) {
-        requireSuspension(
-          item.issue_id !== null &&
-            item.observation?.status === 'reported_complete' &&
-            !item.host_reservation &&
-            item.research_activation &&
-            item.research_normalization &&
-            configuredReadonlyAssignment(input.config, item.request),
-          'settled research observation is not normalized readonly activity',
-        );
-
-        const plan = validateObservedResearchRecordPlan(item.research_normalization),
-          activation = validateObservedActivationUseWritePlan(item.research_activation.plan),
-          use = validateActivationUse(item.research_activation.use),
-          binding = plan.binding;
-
-        const stage = input.config.workflows[work.binding.workflow_id]?.stages.find(
-          (stage) => stage.id === item.request.stage_id,
-        );
-
-        const schema = stage?.produces.includes('ResearchSynthesis/v1') ? 'ResearchSynthesis/v1' : 'ResearchResult/v1';
-        const ticket = host.ledger?.tickets.find((ticket) => ticket.ticket_id === binding.lease_ticket_id);
-        requireSuspension(
-          stage?.produces.includes(schema) &&
-            binding.work_id === work.binding.lifecycle_work_id &&
-            binding.attempt === state.attempt &&
-            binding.run_id === state.run_id &&
-            binding.action_id === item.request.action_id &&
-            binding.issue_id === item.issue_id &&
-            binding.config_digest === work.binding.config_digest &&
-            binding.scope_digest === state.source_scope!.digest &&
-            binding.source_scope_digest === state.source_scope!.digest &&
-            binding.source_revision === work.binding.work_source_revision &&
-            binding.scope_id === work.binding.scope_id &&
-            ticket?.work_id === work.binding.lifecycle_work_id &&
-            ticket.thread_id === input.nativeSessionHandle &&
-            binding.lease_thread_id === input.nativeSessionHandle &&
-            binding.lease_generation === ticket.generation &&
-            plan.observation_digest === canonicalJsonDigest(item.observation) &&
-            work.artifacts.some(
-              (artifact) =>
-                artifact.schema === schema &&
-                artifact.path === plan.record_path &&
-                artifact.sha256 === plan.record_sha256 &&
-                artifact.stage_id === item.request.stage_id,
-            ),
-          'settled research artifact or original binding differs',
-        );
-
-        const result = readHistoricalObservedResearchLineage({
-          root: input.documentationContext.repository_root,
-          feature: input.config.research_decision,
-          plan,
-          activation_plan: activation,
-          activation_use: use,
-        });
-
-        requireSuspension(
-          result.schema === schema &&
-            result.work_item_id === binding.work_id &&
-            result.scope_id === binding.scope_id &&
-            result.source_revision === binding.source_revision,
-          'settled research record scope differs',
-        );
-      }
-    } else if (input.predicate === 'unissued_prepared')
-      requireSuspension(
-        input.journal.resume_status === 'ready' &&
-          state.completed.length === 0 &&
-          state.step_id !== null &&
-          state.items.length > 0 &&
-          work.execution.assignment_attempts.length === 0 &&
-          state.items.every(
-            (item) =>
-              item.issue_id === null &&
-              item.observation === null &&
-              !item.host_reservation &&
-              !item.research_activation &&
-              !item.research_normalization,
-          ),
-        'historical unissued owner has issued or reserved activity',
-      );
-    else if (input.predicate === 'completed_readonly') requireCompletedReadonly(input);
-    else if (input.predicate === 'terminal_synthesis_unaccepted') {
-      const capture = requireSynthesisCandidate(input, work);
-      requireReadonlyBookkeeping(input, host, capture);
-    } else
-      requireSuspension(
-        input.predicate === 'unknown_readonly' &&
-          input.journal.resume_status === 'issued_outcome_uncertain' &&
-          [...state.items, ...state.completed.flatMap((wave) => wave.items)].filter(
-            (item) => item.issue_id !== null && item.observation === null,
-          ).length === 1,
-        'historical readonly predicate differs',
-      );
+    return;
   }
+
+  requireSuspension(
+    input.preimage === undefined && state.source_scope?.digest === work.binding.work_source_revision,
+    'historical readonly scope differs',
+  );
+
+  if (input.predicate === 'readonly_bookkeeping') return inspectBookkeeping(input, work, host, inspectOnly);
+  requireReadonlyPredicate(input, work, host);
 }
 
 /** Historical disposal grants no execution or configuration adoption. Engine and caller provenance are checked by the public entrypoint. */

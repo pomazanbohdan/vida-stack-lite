@@ -38,7 +38,8 @@ test.each(['reported_complete', 'reported_failed'])(
 
     const { initial, journal, request } = await unknownReadonlyFixture(ctx);
     journal.resume_status = 'complete';
-    setFixtureField(firstJournalItem(journal), 'observation', { status });
+    const item = firstJournalItem(journal);
+    setFixtureField(item, 'observation', { status, action_id: item.request.action_id, issue_id: item.issue_id });
     journal.version = { revision: 2, digest: canonicalJsonDigest(journal.state) };
     suite.database
       .query<never, [number, string, string]>(
@@ -55,15 +56,36 @@ test.each(['reported_complete', 'reported_failed'])(
         'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=?',
       )
       .run(3, canonicalJson(journal.state), canonicalJsonDigest(journal.state));
-    const beforeRow = sessionLedgerRow(suite.database);
     const suspendRequest = { ...request, journal: stale };
     Reflect.deleteProperty(suspendRequest, 'config');
+
+    const beforeRow = sessionLedgerRow(suite.database);
 
     if (status === 'reported_complete')
       expect(() => suspendCompletedReadOnlyWork(suspendRequest)).toThrow('session journal CAS changed');
     else expect(() => suspendLocalWork(suspendRequest)).toThrow('session journal CAS changed');
     expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
     expect(sessionLedgerRow(suite.database)).toEqual(beforeRow);
+
+    if (status === 'reported_complete') {
+      for (const field of ['action_id', 'issue_id']) {
+        const foreign = clone(stale);
+        const report = firstJournalItem(foreign).observation;
+
+        if (!report) throw new Error('Missing completed report');
+        setFixtureField(report, field, 'foreign');
+        foreign.version = { revision: 4, digest: canonicalJsonDigest(foreign.state) };
+        suite.database
+          .query('UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=?')
+          .run(4, canonicalJson(foreign.state), foreign.version.digest);
+        const unchanged = sessionLedgerRow(suite.database);
+        expect(() => suspendCompletedReadOnlyWork({ ...suspendRequest, journal: foreign })).toThrow(
+          'completed readonly owner',
+        );
+        expect(suite.store.readHostStateSnapshot(identity)).toEqual(initial);
+        expect(sessionLedgerRow(suite.database)).toEqual(unchanged);
+      }
+    }
   },
 );
 
