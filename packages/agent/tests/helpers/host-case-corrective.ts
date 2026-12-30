@@ -506,6 +506,10 @@ const correctiveAuthorization = async () => {
 
     const archivedIdentity = requiredValue(archived.observation, 'Original complete archive observation');
     expect(f.store.findArchivedReportedObservation(f.identity.work_id, 1, archivedIdentity)).toEqual(archived);
+    const changedReport = { ...archivedIdentity, unexpected: true };
+    expect(() => f.store.findArchivedReportedObservation(f.identity.work_id, 1, changedReport)).toThrow(
+      'archived terminal report retry differs',
+    );
     expect(() =>
       f.store.findArchivedReportedObservation(f.identity.work_id, 1, { ...archivedIdentity, issue_id: randomUUID() }),
     ).toThrow('archived terminal report retry differs');

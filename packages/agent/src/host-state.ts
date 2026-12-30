@@ -8067,6 +8067,41 @@ function matchesSynthesisRebindIdentity(
   );
 }
 
+function matchesFrontierHistory(
+  work: WorkState,
+  continuations: HostStateSnapshot['runtimeCodeContinuations'],
+  receipt: InitialSourceFrontierCodeRebindReceipt,
+  recovery: CompletedSourceReportRecoveryReceipt | null,
+): boolean {
+  const revision = recovery?.record.work_version.revision ?? receipt.record.work_version.revision;
+  const historicalWork = projectQualifiedRuntimeCodeAncestor(work, continuations, revision);
+
+  const digest =
+    recovery?.record.request.currentRuntimeCodeDigest ?? receipt.record.successor_work.binding.runtime_code_digest;
+
+  return (
+    digest === historicalWork.binding.runtime_code_digest &&
+    (!recovery ||
+      (recovery.record.request.initialContinuationId === receipt.original_receipt_id &&
+        recovery.record.request.frontierReceiptId === receipt.original_receipt_id))
+  );
+}
+
+function checkedArchivedReport(
+  item: MastraLedgerItem,
+  observation: { action_id: string; issue_id: string },
+  message: string,
+) {
+  requireState(
+    item.issue_id === observation.issue_id &&
+      item.observation !== null &&
+      canonicalJson(item.observation) === canonicalJson(observation),
+    message,
+  );
+
+  return snapshot(item);
+}
+
 function terminalJournalItem(state: MastraSessionLedgerState, actionId: string) {
   const matches = (item: MastraLedgerItem) => item.request.action_id === actionId;
   const current = state.items.find(matches);
@@ -21620,14 +21655,7 @@ export class HostStateStore {
     const row = rows[0]!,
       receipt = readInitialSourceFrontierCodeRebindReceiptRecord(row.payload, row.digest);
 
-    const recovery = this.#readCompletedSourceReportRecoveryReceiptRow(identity, attempt),
-      historicalWork = projectQualifiedRuntimeCodeAncestor(
-        current.work,
-        current.runtimeCodeContinuations,
-        recovery?.record.work_version.revision ?? receipt.record.work_version.revision,
-      ),
-      currentCodeDigest =
-        recovery?.record.request.currentRuntimeCodeDigest ?? receipt.record.successor_work.binding.runtime_code_digest;
+    const recovery = this.#readCompletedSourceReportRecoveryReceiptRow(identity, attempt);
 
     requireState(
       row.attempt === attempt &&
@@ -21635,10 +21663,7 @@ export class HostStateStore {
         receipt.record.attempt === attempt &&
         sameJson(receipt.record.identity, identity) &&
         receipt.original_receipt_id === originalReceiptId &&
-        currentCodeDigest === historicalWork.binding.runtime_code_digest &&
-        (!recovery ||
-          (recovery.record.request.initialContinuationId === originalReceiptId &&
-            recovery.record.request.frontierReceiptId === receipt.original_receipt_id)),
+        matchesFrontierHistory(current.work, current.runtimeCodeContinuations, receipt, recovery),
       'frontier rebind receipt or current Work history differs',
     );
 
@@ -22120,16 +22145,7 @@ export class HostStateStore {
     const [receipt] = storedFailedPrewriters(this.#database, this.#workspaceId, workId, attempt);
     const archived = receipt?.prior_journal.items.find((item) => item.request.action_id === observation.action_id);
 
-    if (archived) {
-      requireState(
-        archived.issue_id === observation.issue_id &&
-          archived.observation !== null &&
-          canonicalJson(archived.observation) === canonicalJson(observation),
-        'archived failed prewriter report retry differs',
-      );
-
-      return snapshot(archived);
-    }
+    if (archived) return checkedArchivedReport(archived, observation, 'archived failed prewriter report retry differs');
 
     if (
       !this.#database
@@ -22160,23 +22176,10 @@ export class HostStateStore {
 
       assertCorrectiveRecoveryOriginalJournal(originalJournalValue);
 
-      const state = parseMastraSessionLedgerState(originalJournalValue.state),
-        item = [...state.items, ...state.completed.flatMap((wave) => wave.items)].find(
-          (item) => item.request.action_id === observation.action_id,
-        );
+      const state = parseMastraSessionLedgerState(originalJournalValue.state);
+      const item = terminalJournalItem(state, observation.action_id);
 
-      if (!item) continue;
-
-      if (
-        !(
-          item.issue_id === observation.issue_id &&
-          item.observation &&
-          canonicalJson(item.observation) === canonicalJson(observation)
-        )
-      )
-        throw new HostStateError('archived terminal report retry differs');
-
-      return snapshot(item);
+      if (item) return checkedArchivedReport(item, observation, 'archived terminal report retry differs');
     }
 
     return null;
