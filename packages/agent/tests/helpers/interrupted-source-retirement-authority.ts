@@ -129,7 +129,7 @@ export function verifyAuthority(f: Issued, resources: Resources) {
         digest: 'f'.repeat(64),
       },
     },
-    'task source journal scope entries are invalid',
+    'source scope digest does not match its entries',
   );
   changeIssued((reservation) => {
     const authorization = requireValue(reservation.authorization, 'mutated authorization'),

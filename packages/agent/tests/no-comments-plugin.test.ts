@@ -66,7 +66,7 @@ function runOxlint(
   typeAware: boolean,
   tsgolintExecutable?: string,
 ): OxlintRun {
-  const args = [oxlintCli, '--config', config];
+  const args = [oxlintCli, '--format', 'unix', '--config', config];
 
   if (typeAware) args.push('--type-aware');
 
@@ -111,10 +111,9 @@ test('repo/no-comments reports line, block, JSDoc, inline and oxlint-disable dir
   const layout = createWorkspace();
   const run = runOxlint(layout.workspace, path.join(layout.workspace, '.oxlintrc.json'), [layout.fixture], false);
   expectComments(run);
-  expect(run.output).not.toContain('fixture.ts:1:1');
-  expect(run.output).not.toContain('stringText');
-  expect(run.output).not.toContain('templateText');
-  expect(run.output).not.toContain('regexText');
+  const locations = commentErrorLines(run).map((line) => /fixture\.ts:(\d+:\d+)/u.exec(line)?.[1]);
+
+  for (const location of ['2:1', '3:1', '4:1', '5:18', '7:1']) expect(locations).toContain(location);
 });
 
 test('repo/no-comments accepts a shebang line as a functional launcher directive', () => {

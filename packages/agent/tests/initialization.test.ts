@@ -53,8 +53,8 @@ v8CoverageTest(
     expect(config.runtime.bundle).toBe('tools/agents');
     expect(config.runtime.instruction_root).toBe('tools/agents/instructions');
     const agents = await readFile(path.join(fixture.root, 'AGENTS.md'), 'utf8');
-    expect(agents).toContain('vida-agent instructions --path development-lifecycle');
-    expect(agents).toContain('vida-agent instructions --path NAME');
+    expect(agents).toContain('Changes, risk, recovery, delivery → `development-lifecycle`');
+    expect(agents).toContain('vida-agent instructions --path NAME --section list');
     expect(agents).not.toContain('tools/agents/instructions/');
     const agentTemplate = await readFile(path.join(fixture.bundle, 'templates/AGENTS.template.md'), 'utf8');
     expect(agents).toBe(agentTemplate.replaceAll('{{BUNDLE}}', config.runtime.bundle));

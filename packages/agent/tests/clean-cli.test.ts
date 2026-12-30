@@ -36,11 +36,11 @@ async function withCleanFixture(action: (root: string, script: string) => Promis
   try {
     await mkdir(path.join(root, 'tooling'));
     const script = path.join(root, entry);
-    await writeFile(script, await readFile(path.join(packageRoot, entry)));
-
-    const predicates = 'src/contracts/predicate-primitives.ts';
     await mkdir(path.join(root, 'src/contracts'), { recursive: true });
-    await writeFile(path.join(root, predicates), await readFile(path.join(packageRoot, predicates)));
+
+    for (const file of [entry, 'tooling/scratch-measurement.ts', 'src/contracts/predicate-primitives.ts']) {
+      await writeFile(path.join(root, file), await readFile(path.join(packageRoot, file)));
+    }
 
     for (const directory of generated) {
       await mkdir(path.join(root, directory));
