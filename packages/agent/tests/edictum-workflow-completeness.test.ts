@@ -35,6 +35,8 @@ describe('configured Edictum workflow completeness', () => {
   ] as const)
     test(title, () => check());
 
+  test('shared tool results satisfy only their own stage and survive a later reset', policy.sharedTool);
+
   test('the configured required stage list changes terminal acceptance behavior', () =>
     withProject(configured.required));
   test('workflow capability, root, session, and write bindings fail closed', configured.capability);

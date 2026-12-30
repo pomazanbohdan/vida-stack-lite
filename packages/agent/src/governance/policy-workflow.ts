@@ -82,6 +82,7 @@ export const stateSchema = z
       reads: z.array(z.string()),
       stageCalls: z.record(z.string(), z.array(z.string())),
       mcpResults: z.record(z.string(), z.array(z.record(z.string(), z.unknown()))),
+      resultStages: z.record(z.string(), z.array(z.string())),
     }),
     blockedReason: z.string().nullable(),
     pendingApproval: z.object({
@@ -145,7 +146,7 @@ function initialState(sessionId: string, definition: WorkflowDefinition): Policy
     activeStage: definition.stages[0]!.id,
     completedStages: [],
     approvals: {},
-    evidence: { reads: [], stageCalls: {}, mcpResults: {} },
+    evidence: { reads: [], stageCalls: {}, mcpResults: {}, resultStages: {} },
     blockedReason: null,
     pendingApproval: { required: false },
     lastBlockedAction: null,
@@ -187,11 +188,52 @@ function pendingApproval(stage: WorkflowStage, state: PolicyState): WorkflowStag
   return state.approvals[stage.id] === 'approved' ? null : stage.approval;
 }
 
+// Preserve the public per-tool payload order. Ownership comes from the command, never the payload.
+function appendResult(
+  evidence: PolicyState['evidence'],
+  tool: string,
+  stageId: string,
+  result: Record<string, CanonicalJsonValue>,
+): void {
+  const results = evidence.mcpResults[tool] ?? [];
+  const owners = evidence.resultStages[tool] ?? [];
+
+  if (results.length !== owners.length) throw new Error('workflow result ownership mismatch');
+
+  if (results.length >= 1000) throw new Error('workflow result evidence capacity reached');
+  evidence.mcpResults[tool] = [...results, copyRecord(result)];
+  evidence.resultStages[tool] = [...owners, stageId];
+}
+
+function clearStageResults(evidence: PolicyState['evidence'], cleared: ReadonlySet<string>): void {
+  for (const [tool, results] of Object.entries(evidence.mcpResults)) {
+    const owners = evidence.resultStages[tool];
+
+    if (owners?.length !== results.length) throw new Error('workflow result ownership mismatch');
+    const retained = owners.filter((id) => !cleared.has(id));
+
+    if (retained.length === owners.length) continue;
+
+    if (retained.length === 0) {
+      delete evidence.resultStages[tool];
+      delete evidence.mcpResults[tool];
+      continue;
+    }
+
+    evidence.resultStages[tool] = retained;
+    evidence.mcpResults[tool] = results.filter((_, index) => !cleared.has(owners[index]!));
+  }
+}
+
 function acceptedResult(stage: WorkflowStage, state: WorkflowState): boolean {
-  return (
-    stage.exit.length === 0 ||
-    (state.evidence.mcpResults[stage.tools[0] ?? ''] ?? []).some((result) => result.accepted === 'true')
-  );
+  if (stage.exit.length === 0) return true;
+  const tool = stage.tools[0] ?? '';
+  const results = state.evidence.mcpResults[tool];
+  const owners = state.evidence.resultStages[tool];
+
+  if (!results || owners?.length !== results.length) return false;
+
+  return results.some((result, index) => owners[index] === stage.id && result.accepted === 'true');
 }
 
 function gateRecord(
@@ -375,12 +417,8 @@ export class PolicyWorkflowRuntime {
       throw new Error('workflow result stage changed during dispatch');
     markRecorded(state, command.stageId);
 
-    if (command.result !== undefined) {
-      const results = state.evidence.mcpResults[command.call.toolName] ?? [];
-
-      if (results.length >= 1000) throw new Error('workflow result evidence capacity reached');
-      state.evidence.mcpResults[command.call.toolName] = [...results, copyRecord(command.result)];
-    }
+    if (command.result !== undefined)
+      appendResult(state.evidence, command.call.toolName, command.stageId, command.result);
 
     if (!stage || index !== this.definition.stages.length - 1) return false;
 
@@ -607,11 +645,8 @@ export class PolicyWorkflowRuntime {
 
       if (clear) {
         const cleared = new Set(this.definition.stages.slice(index).map((item) => item.id));
-        const tools = new Set(this.definition.stages.slice(index).flatMap((item) => item.tools));
         state.approvals = Object.fromEntries(Object.entries(state.approvals).filter(([key]) => !cleared.has(key)));
-        state.evidence.mcpResults = Object.fromEntries(
-          Object.entries(state.evidence.mcpResults).filter(([key]) => index > 0 && !tools.has(key)),
-        );
+        clearStageResults(state.evidence, cleared);
         state.recordedStages = state.recordedStages.filter((id) => !cleared.has(id));
 
         if (index === 0) state.evidence.reads = [];

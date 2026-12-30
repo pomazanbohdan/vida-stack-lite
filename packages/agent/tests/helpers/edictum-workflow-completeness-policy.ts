@@ -337,6 +337,38 @@ export async function terminal() {
   ]);
 }
 
+export async function sharedTool() {
+  const definition = terminalPolicyDefinition(
+    ['runtime.commit'],
+    [{ condition: "result.accepted === 'true'", message: 'A successful commit result is required' }],
+  );
+
+  const final = definition.stages[0]!;
+  const first = { ...final, id: 'first', terminal: false };
+  const candidate = new PolicyWorkflowRuntime({ ...definition, stages: [first, final] }, 'shared-tool');
+  const session = new PolicySession('shared-tool');
+  const call = { toolName: 'runtime.commit', args: {} };
+  const accepted = { accepted: 'true', source: 'first' };
+  await candidate.recordResult(session, first.id, call, accepted);
+  await candidate.setStage(session, final.id);
+  const rejected = await candidate.recordResult(session, final.id, call, { accepted: 'false' });
+  await candidate.reset(session, final.id);
+  const state = await candidate.state(session);
+
+  const gates = await Promise.all(
+    [first, final].map((stage) => candidate.evaluateWorkflowGates(stage, state, call, stage.exit)),
+  );
+
+  expect({
+    rejected,
+    retained: state.evidence.mcpResults[call.toolName],
+    blocked: gates.map((gate) => gate.blocked),
+  }).toEqual({ rejected: [], retained: [accepted], blocked: [false, true] });
+  expect(await candidate.recordResult(session, final.id, call, { accepted: 'true' })).toMatchObject([
+    { action: 'workflow_completed', workflow: { completedStages: ['first', 'final'] } },
+  ]);
+}
+
 export async function timestamp() {
   const runtime = new PolicyWorkflowRuntime(terminalPolicyDefinition(['runtime.commit'], []), 'failed-policy-session');
 
