@@ -307,7 +307,7 @@ test('first ordinary terminal code adoption preserves seven reports, lease and L
       const parent = path.join(f.root, files.parentPath);
       await rejectChanged(parent, partial, /parent inventory differs from the qualified request/u);
       await checkOpenGate(planned);
-      checkAdoptionReads(planned);
+      checkAdoptionReads(planned, planned.before);
       const engine = path.join(f.root, sessionBridgeDatabaseRelativePath(f.config));
       await rejectMissing(engine, engine + '.held', /persisted engine and Journal do not prove the same success/u);
       await checkAdoption(planned);

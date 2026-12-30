@@ -365,6 +365,63 @@ export function validateQualifiedRuntimeCodeContinuationReceipt(
   return freezeJsonValue(value);
 }
 
+type ContinuationLedger = NonNullable<HostStateSnapshot['ledger']>;
+
+type Ticket = ContinuationLedger['tickets'][number];
+
+function matchesWorkIdentity(work: WorkState, request: QualifiedRuntimeCodeContinuationRequest) {
+  return (
+    work.binding.repository_id === request.identity.repository_id &&
+    work.binding.lifecycle_work_id === request.identity.work_id &&
+    same(work.binding.project_ids, request.identity.project_ids) &&
+    work.binding.integrations_digest === request.identity.integrations_digest &&
+    work.binding.work_source_revision === request.originalSourceScopeDigest
+  );
+}
+
+function followsReceipt(
+  request: QualifiedRuntimeCodeContinuationRequest,
+  prior: QualifiedRuntimeCodeContinuationReceipt,
+) {
+  return (
+    request.oldRuntimeCodeDigest === prior.request.currentRuntimeCodeDigest &&
+    request.oldManifestRef === prior.request.currentManifestRef &&
+    request.oldManifestDigest === prior.request.currentManifestDigest &&
+    request.oldInstallRef === prior.request.currentInstallRef &&
+    same(request.oldRuntimeCodePaths, prior.request.currentRuntimeCodePaths) &&
+    request.expectedWork.revision >= prior.work_version.revision &&
+    request.attempt === prior.request.attempt &&
+    request.nativeSessionHandle === prior.request.nativeSessionHandle
+  );
+}
+
+function assertCodeHistory(work: WorkState, values: readonly QualifiedRuntimeCodeContinuationReceipt[]) {
+  const protectedDigest = runtimeCodeContinuationProtectedWorkDigest(work);
+  let prior: QualifiedRuntimeCodeContinuationReceipt | null = null;
+
+  for (const value of values) {
+    const receipt = validateQualifiedRuntimeCodeContinuationReceipt(value),
+      request = receipt.request;
+
+    requireContinuation(
+      matchesWorkIdentity(work, request) &&
+        receipt.protected_work_digest === protectedDigest &&
+        receipt.work_version.revision <= work.revision &&
+        (!prior || followsReceipt(request, prior)),
+      'code history is not the protected same-attempt descendant',
+    );
+    prior = receipt;
+  }
+
+  requireContinuation(
+    prior &&
+      work.binding.runtime_code_digest === prior.request.currentRuntimeCodeDigest &&
+      work.binding.runtime_source_revision === prior.request.currentRuntimeCodeDigest &&
+      work.lifecycle.config_binding.runtime_code_digest === prior.request.currentRuntimeCodeDigest,
+    'current Work differs from adopted code',
+  );
+}
+
 /** Validate code-only history and expose the historical code to immutable receipt readers. */
 export function projectQualifiedRuntimeCodeAncestor(
   work: WorkState,
@@ -378,41 +435,7 @@ export function projectQualifiedRuntimeCodeAncestor(
   );
 
   if (!values?.length) return work;
-  let prior: QualifiedRuntimeCodeContinuationReceipt | null = null;
-
-  for (const value of values) {
-    const receipt = validateQualifiedRuntimeCodeContinuationReceipt(value),
-      request = receipt.request;
-
-    requireContinuation(
-      request.identity.repository_id === work.binding.repository_id &&
-        request.identity.work_id === work.binding.lifecycle_work_id &&
-        same(request.identity.project_ids, work.binding.project_ids) &&
-        request.identity.integrations_digest === work.binding.integrations_digest &&
-        request.originalSourceScopeDigest === work.binding.work_source_revision &&
-        receipt.protected_work_digest === runtimeCodeContinuationProtectedWorkDigest(work) &&
-        receipt.work_version.revision <= work.revision &&
-        (!prior ||
-          (request.oldRuntimeCodeDigest === prior.request.currentRuntimeCodeDigest &&
-            request.oldManifestRef === prior.request.currentManifestRef &&
-            request.oldManifestDigest === prior.request.currentManifestDigest &&
-            request.oldInstallRef === prior.request.currentInstallRef &&
-            same(request.oldRuntimeCodePaths, prior.request.currentRuntimeCodePaths) &&
-            request.expectedWork.revision >= prior.work_version.revision &&
-            request.attempt === prior.request.attempt &&
-            request.nativeSessionHandle === prior.request.nativeSessionHandle)),
-      'code history is not the protected same-attempt descendant',
-    );
-    prior = receipt;
-  }
-
-  requireContinuation(
-    prior &&
-      work.binding.runtime_code_digest === prior.request.currentRuntimeCodeDigest &&
-      work.binding.runtime_source_revision === prior.request.currentRuntimeCodeDigest &&
-      work.lifecycle.config_binding.runtime_code_digest === prior.request.currentRuntimeCodeDigest,
-    'current Work differs from adopted code',
-  );
+  assertCodeHistory(work, values);
 
   const historical =
     anchorWorkRevision === undefined
@@ -428,6 +451,90 @@ export function projectQualifiedRuntimeCodeAncestor(
       config_binding: { ...work.lifecycle.config_binding, runtime_code_digest: historical },
     },
   };
+}
+
+function isQuiescent(work: WorkState, state: MastraSessionLedgerState) {
+  return (
+    !state.corrective_execution &&
+    state.research_wave_exposure === undefined &&
+    !work.execution.assignment_attempts.some((item) => ['started', 'uncertain'].includes(item.status)) &&
+    !state.items.some((item) => item.issue_id && item.observation === null)
+  );
+}
+
+function matchesExecutionTicket(ticket: Ticket, request: QualifiedRuntimeCodeContinuationRequest, resource: string) {
+  return (
+    ticket.repository_id === request.identity.repository_id &&
+    same(ticket.project_ids, request.identity.project_ids) &&
+    ticket.integrations_digest === request.identity.integrations_digest &&
+    ticket.thread_id === request.nativeSessionHandle &&
+    ticket.generation === request.leaseGeneration &&
+    ticket.work_id === request.identity.work_id &&
+    same(ticket.exclusive_resources, [resource]) &&
+    same(ticket.active_resources, [resource]) &&
+    ticket.blocked_resources.length === 0
+  );
+}
+
+function matchesExecutionClaim(ticket: Ticket, claims: ContinuationLedger['claims'], resource: string) {
+  return (
+    isStringValue(ticket.expires_at) &&
+    Number.isFinite(Date.parse(ticket.expires_at)) &&
+    claims.length === 1 &&
+    claims[0]!.work_id === ticket.work_id &&
+    claims[0]!.thread_id === ticket.thread_id &&
+    claims[0]!.generation === ticket.generation &&
+    same(claims[0]!.resources, [resource]) &&
+    claims[0]!.lease_expires_at === ticket.expires_at &&
+    ticket.claim_ids.includes(claims[0]!.claim_id)
+  );
+}
+
+function assertExecutionOwnership(
+  ledger: ContinuationLedger,
+  ticketId: string,
+  request: QualifiedRuntimeCodeContinuationRequest,
+) {
+  const resource = 'execution:' + request.identity.work_id,
+    ticket = ledger.tickets.find((item) => item.ticket_id === ticketId),
+    claims = ledger.claims.filter((item) => item.status === 'active' && item.ticket_id === ticketId);
+
+  requireContinuation(
+    ticket?.status === 'active' &&
+      matchesExecutionTicket(ticket, request, resource) &&
+      matchesExecutionClaim(ticket, claims, resource),
+    'sole execution-only ownership differs',
+  );
+  requireContinuation(
+    !ledger.claims.some(
+      (item) => item.status === 'active' && item.ticket_id !== ticket.ticket_id && item.resources.includes(resource),
+    ) &&
+      !ledger.tickets.some(
+        (item) =>
+          item.ticket_id !== ticket.ticket_id &&
+          !['released', 'read_only'].includes(item.status) &&
+          item.exclusive_resources.includes(resource) &&
+          item.sequence < ticket.sequence,
+      ),
+    'foreign ownership or earlier FIFO contender',
+  );
+}
+
+function matchesActiveRun(
+  work: WorkState,
+  request: QualifiedRuntimeCodeContinuationRequest,
+  state: MastraSessionLedgerState,
+): work is WorkState & { readonly lease: NonNullable<WorkState['lease']> } {
+  return (
+    matchesWorkIdentity(work, request) &&
+    state.work_id === request.identity.work_id &&
+    state.attempt === request.attempt &&
+    state.run_id === work.execution.run_id &&
+    work.execution.status === 'active' &&
+    work.lifecycle.seal === null &&
+    work.lease?.thread_id === request.nativeSessionHandle &&
+    work.lease.generation === request.leaseGeneration
+  );
 }
 
 export function validateQualifiedRuntimeCodeContinuationState(
@@ -449,64 +556,13 @@ export function validateQualifiedRuntimeCodeContinuationState(
     'current CAS or maintenance differs',
   );
   requireContinuation(
-    work.binding.repository_id === request.identity.repository_id &&
-      work.binding.lifecycle_work_id === request.identity.work_id &&
-      same(work.binding.project_ids, request.identity.project_ids) &&
-      work.binding.integrations_digest === request.identity.integrations_digest &&
-      state.work_id === request.identity.work_id &&
-      state.attempt === request.attempt &&
-      state.run_id === work.execution.run_id &&
-      work.execution.status === 'active' &&
-      work.lifecycle.seal === null &&
-      work.lease?.thread_id === request.nativeSessionHandle &&
-      work.lease.generation === request.leaseGeneration &&
-      work.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
-      work.binding.runtime_source_revision === request.oldRuntimeCodeDigest &&
-      work.lifecycle.config_binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
-      work.binding.work_source_revision === request.originalSourceScopeDigest &&
+    matchesActiveRun(work, request, state) &&
+      qualifiedPriorRuntimeMatches(work, request) &&
       state.source_scope?.digest === request.journalSourceScopeDigest &&
-      !state.corrective_execution &&
-      state.research_wave_exposure === undefined &&
-      !work.execution.assignment_attempts.some((item) => ['started', 'uncertain'].includes(item.status)) &&
-      !state.items.some((item) => item.issue_id && item.observation === null),
+      isQuiescent(work, state),
     'owner, Source, run or quiescence differs',
   );
-
-  const resource = 'execution:' + request.identity.work_id,
-    ticket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id),
-    claims = ledger.claims.filter((item) => item.status === 'active' && item.ticket_id === work.lease!.ticket_id);
-
-  requireContinuation(
-    ticket?.status === 'active' &&
-      ticket.thread_id === request.nativeSessionHandle &&
-      ticket.generation === request.leaseGeneration &&
-      ticket.work_id === request.identity.work_id &&
-      same(ticket.exclusive_resources, [resource]) &&
-      same(ticket.active_resources, [resource]) &&
-      ticket.blocked_resources.length === 0 &&
-      isStringValue(ticket.expires_at) &&
-      Number.isFinite(Date.parse(ticket.expires_at)) &&
-      claims.length === 1 &&
-      claims[0]!.thread_id === request.nativeSessionHandle &&
-      claims[0]!.generation === request.leaseGeneration &&
-      same(claims[0]!.resources, [resource]) &&
-      claims[0]!.lease_expires_at === ticket.expires_at &&
-      ticket.claim_ids.includes(claims[0]!.claim_id),
-    'sole execution-only ownership differs',
-  );
-  requireContinuation(
-    !ledger.claims.some(
-      (item) => item.status === 'active' && item.ticket_id !== ticket.ticket_id && item.resources.includes(resource),
-    ) &&
-      !ledger.tickets.some(
-        (item) =>
-          item.ticket_id !== ticket.ticket_id &&
-          !['released', 'read_only'].includes(item.status) &&
-          item.exclusive_resources.includes(resource) &&
-          item.sequence < ticket.sequence,
-      ),
-    'foreign ownership or earlier FIFO contender',
-  );
+  assertExecutionOwnership(ledger, work.lease.ticket_id, request);
 
   return work;
 }

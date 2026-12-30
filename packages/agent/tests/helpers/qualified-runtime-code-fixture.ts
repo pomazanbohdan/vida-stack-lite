@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { validateQualifiedRuntimeCodeContinuationState } from '../../src/orchestration/qualified-runtime-code-continuation.ts';
 import { expect, spyOn } from 'bun:test';
 import type { FailedFinalCorrectionFixture } from './failed-final-correction-fixture.ts';
 import type {
@@ -30,17 +31,46 @@ export function qualifiedRuntimeCodeEndpointFixture(
   };
 }
 
-export function checkAdoptionReads<T>({
-  f,
-  plan,
-  readRows,
-  rows,
-}: {
-  f: Pick<FailedFinalCorrectionFixture, 'database' | 'store'>;
-  plan: QualifiedRuntimeCodeContinuationRequest;
-  readRows: () => T;
-  rows: T;
-}) {
+type Snapshot = ReturnType<FailedFinalCorrectionFixture['store']['readWorkSessionSnapshot']>;
+
+function checkAdoptionOwner(plan: QualifiedRuntimeCodeContinuationRequest, { host, journal }: Snapshot) {
+  const ledger = host.ledger;
+  assert.ok(ledger && journal && host.work?.lease);
+  const ticketId = host.work.lease.ticket_id;
+
+  const validate = (candidate: typeof ledger) =>
+    validateQualifiedRuntimeCodeContinuationState(plan, { ...host, ledger: candidate }, journal);
+
+  expect(validate(ledger)).toBe(host.work);
+
+  for (const change of [
+    { repository_id: 'other' },
+    { project_ids: ['other'] },
+    { integrations_digest: 'f'.repeat(64) },
+  ]) {
+    const tickets = ledger.tickets.map((ticket) => (ticket.ticket_id === ticketId ? { ...ticket, ...change } : ticket));
+    expect(() => validate({ ...ledger, tickets })).toThrow('sole execution-only ownership differs');
+  }
+
+  const claims = ledger.claims.map((claim) => (claim.ticket_id === ticketId ? { ...claim, work_id: 'other' } : claim));
+  expect(() => validate({ ...ledger, claims })).toThrow('sole execution-only ownership differs');
+}
+
+export function checkAdoptionReads<T>(
+  {
+    f,
+    plan,
+    readRows,
+    rows,
+  }: {
+    f: Pick<FailedFinalCorrectionFixture, 'database' | 'store'>;
+    plan: QualifiedRuntimeCodeContinuationRequest;
+    readRows: () => T;
+    rows: T;
+  },
+  before: Snapshot,
+) {
+  checkAdoptionOwner(plan, before);
   const query = spyOn(f.database, 'query');
   const stop = new Error('stop before adoption write');
   const reads: number[] = [];
