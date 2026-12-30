@@ -46,6 +46,16 @@ export const migrationCases = {
     );
     const verified = new HostStateStore(database, workspace, undefined, { principal, verify: () => receipt });
 
+    for (const decisionPointer of ['', ' WORK.md', 'WORK.md\u0000#decision', 'a'.repeat(2049)]) {
+      await Promise.resolve(
+        expect(verified.rebindMigratedWork({ ...request, decisionPointer })).rejects.toThrow(
+          'migration rebind request invalid',
+        ),
+      );
+    }
+
+    expect(store.readHostStateSnapshot(identity)).toEqual(imported);
+
     for (const changed of [
       { ...request, sourceSha256: 'b'.repeat(64) },
       { ...request, migrationId: 'b'.repeat(64) },

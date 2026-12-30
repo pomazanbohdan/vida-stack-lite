@@ -7886,6 +7886,45 @@ function liveRebindClaim(ticket: CoordinationTicket, claim: CoordinationClaim) {
   );
 }
 
+function parseMigrationRebindRequest(request: MigrationRebindRequest) {
+  const input = snapshot(request);
+  requireState(
+    Object.keys(input).length === (input.expectedMaintenanceGeneration === undefined ? 6 : 7) &&
+      hashPattern.test(input.sourceSha256) &&
+      hashPattern.test(input.migrationId) &&
+      isStringValue(input.decisionPointer) &&
+      input.decisionPointer.trim() === input.decisionPointer &&
+      input.decisionPointer.length > 0 &&
+      input.decisionPointer.length <= 2048 &&
+      !/\p{Cc}/u.test(input.decisionPointer),
+    'migration rebind request invalid',
+  );
+
+  return input;
+}
+
+function assertRuntimeRebindOwnerState(
+  work: HostStateSnapshot['work'],
+  input: RuntimeCodeRebindRequest,
+  hasFocusedConfig: boolean,
+) {
+  requireState(
+    work?.binding.runtime_code_digest === input.oldRuntimeCodeDigest &&
+      (input.focusedFailureCorrection
+        ? work.lifecycle.phase === 'VERIFY' && hasFocusedConfig
+        : work.lifecycle.phase === 'INTAKE' &&
+          work.lifecycle.seal === null &&
+          work.lifecycle.assurance.review_generation === 0 &&
+          work.lifecycle.assurance.delivery_cycle_id === null) &&
+      work.execution.status === 'active' &&
+      work.lease?.thread_id === input.nativeSessionHandle &&
+      !work.execution.assignment_attempts.some(
+        (attempt) => attempt.status === 'started' || attempt.status === 'uncertain',
+      ),
+    'runtime-code rebind owner or assurance state changed',
+  );
+}
+
 function runtimeRebindOwner(current: HostStateSnapshot, input: RuntimeCodeRebindRequest) {
   const work = current.work;
   const lease = work?.lease;
@@ -19641,18 +19680,7 @@ export class HostStateStore {
   }
   async rebindMigratedWork(request: MigrationRebindRequest): Promise<HostStateSnapshot> {
     requireState(!!this.#verifyMigrationRebind, 'trusted migration rebind verifier required');
-    const input = snapshot(request);
-    requireState(
-      Object.keys(input).length === (input.expectedMaintenanceGeneration === undefined ? 6 : 7) &&
-        hashPattern.test(input.sourceSha256) &&
-        hashPattern.test(input.migrationId) &&
-        isStringValue(input.decisionPointer) &&
-        input.decisionPointer.trim() === input.decisionPointer &&
-        input.decisionPointer.length > 0 &&
-        input.decisionPointer.length <= 2048 &&
-        !/\p{Cc}/u.test(input.decisionPointer),
-      'migration rebind request invalid',
-    );
+    const input = parseMigrationRebindRequest(request);
     const before = this.readHostStateSnapshot(input.identity);
     this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
     const migration = before.work?.migration;
@@ -19823,21 +19851,7 @@ export class HostStateStore {
     this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
     matchesExpected(before.workVersion, input.expectedWork);
     matchesExpected(before.ledgerVersion, input.expectedLedger);
-    requireState(
-      before.work?.binding.runtime_code_digest === input.oldRuntimeCodeDigest &&
-        (focused
-          ? before.work.lifecycle.phase === 'VERIFY' && focusedConfig !== null
-          : before.work.lifecycle.phase === 'INTAKE' &&
-            before.work.lifecycle.seal === null &&
-            before.work.lifecycle.assurance.review_generation === 0 &&
-            before.work.lifecycle.assurance.delivery_cycle_id === null) &&
-        before.work.execution.status === 'active' &&
-        before.work.lease?.thread_id === input.nativeSessionHandle &&
-        !before.work.execution.assignment_attempts.some(
-          (attempt) => attempt.status === 'started' || attempt.status === 'uncertain',
-        ),
-      'runtime-code rebind owner or assurance state changed',
-    );
+    assertRuntimeRebindOwnerState(before.work, input, focusedConfig !== null);
 
     const expectedAuthorization: RuntimeCodeRebindAuthorization = {
       schema: 'VidaRuntimeCodeRebindAuthorization/v1',
