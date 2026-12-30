@@ -137,6 +137,35 @@ describe('vida-agent run intake admission ledgers', () => {
         expect(existsSync(sessionHandoffDatabasePath(root, config))).toBe(false);
       }
 
+      const continuationPath = path.join(intakeDir, 'invalid-continuation.json');
+      const version = { revision: 1, digest: 'a'.repeat(64) };
+
+      const continuation = {
+        schema: 'VidaLocalContinuation/v1',
+        predecessor_work_id: 'prior-work',
+        predecessor_attempt: 1,
+        predecessor_journal: version,
+        expected_work: version,
+        expected_ledger: version,
+        native_session_handle: 'foreign-session',
+        user_request_pointer: 'fixture:continuation',
+        request_intent: 'next_work',
+      };
+
+      for (const [request, message] of [
+        [{ schema: continuation.schema }, 'The continuation request is invalid.'],
+        [continuation, 'Continuation identity differs from the new task.'],
+      ] as const) {
+        writeFileSync(continuationPath, record(request));
+        await Promise.resolve(
+          expect(run([...admitted.admissionArgs, '--continuation', continuationPath])).rejects.toMatchObject({
+            code: 'GAP-VIDA-RUN-CONTEXT-001',
+            message,
+          }),
+        );
+        expect(existsSync(sessionHandoffDatabasePath(root, config))).toBe(false);
+      }
+
       completed = true;
     } finally {
       if (completed && performance.now() < deadline - 250) rmSync(root, { recursive: true, force: true });

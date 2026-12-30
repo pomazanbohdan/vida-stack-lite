@@ -7989,6 +7989,138 @@ async function runCorrection({
   }
 }
 
+async function readLocalContinuation(file: string) {
+  const { z } = await import('zod');
+
+  const stateVersion = z
+    .object({
+      revision: z.number().int().positive(),
+      digest: z.string().regex(SHA256_HEX),
+    })
+    .strict();
+
+  const continuationSchema = z
+    .object({
+      schema: z.literal('VidaLocalContinuation/v1'),
+      predecessor_work_id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,127}$/),
+      predecessor_attempt: z.number().int().positive(),
+      predecessor_journal: stateVersion,
+      expected_work: stateVersion,
+      expected_ledger: stateVersion,
+      native_session_handle: z.string().min(1).max(256),
+      user_request_pointer: z.string().min(1).max(2048),
+      request_intent: z.enum(['linked_correction', 'next_work']),
+    })
+    .strict();
+
+  try {
+    return continuationSchema.parse(readBoundedReport(file));
+  } catch {
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'The continuation request is invalid.');
+  }
+}
+
+type LocalContinuation = Awaited<ReturnType<typeof readLocalContinuation>>;
+
+function verifyContinuationIdentity(continuation: LocalContinuation, workId: string, intake: LocalSessionIntake) {
+  if (
+    continuation.predecessor_work_id === workId ||
+    continuation.native_session_handle !== intake.native_session_handle
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Continuation identity differs from the new task.');
+}
+
+async function suspendPredecessor(
+  continuation: LocalContinuation,
+  ledger: RunLedger,
+  config: RunConfig,
+  configDigest: string,
+  root: string,
+  projectId: string,
+) {
+  const predecessor = ledger.resume(continuation.predecessor_work_id, continuation.predecessor_attempt);
+
+  if (
+    !predecessor ||
+    canonicalJsonDigest(predecessor.version) !== canonicalJsonDigest(continuation.predecessor_journal)
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Predecessor journal changed or is missing.');
+  const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
+  const project = loadProjectSetContext(root, config, config.repository.repository_id, [projectId]);
+
+  const identity = {
+    repository_id: project.repository_id,
+    project_ids: project.project_ids,
+    integrations_digest: project.integrations_digest,
+    work_id: continuation.predecessor_work_id,
+  };
+
+  const priorHost = ledger.hostState.readHostStateSnapshot(identity);
+
+  if (
+    !priorHost.work ||
+    priorHost.work.binding.config_digest !== configDigest ||
+    priorHost.work.binding.project_ids.length !== 1 ||
+    priorHost.work.binding.project_ids[0] !== projectId
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Predecessor project or runtime configuration changed.');
+  const { suspendLocalWork } = await import('../src/orchestration/suspend-local-work.ts');
+  suspendLocalWork({
+    config,
+    store: ledger.hostState,
+    identity,
+    journal: predecessor,
+    expectedWork: continuation.expected_work,
+    expectedLedger: continuation.expected_ledger,
+    nativeSessionHandle: continuation.native_session_handle,
+    userRequestPointer: continuation.user_request_pointer,
+    requestIntent: continuation.request_intent,
+    documentationContext: {
+      repository_root: root,
+      repository_id: identity.repository_id,
+      project_id: projectId,
+      work_id: continuation.predecessor_work_id,
+    },
+  });
+}
+
+async function admitRunIntake(
+  { values, config, ledger, context }: Pick<AdmittedRun, 'values' | 'config' | 'ledger' | 'context'>,
+  intake: LocalSessionIntake,
+  intakePath: string,
+  selection: WorkItemSelection,
+) {
+  const { admitLocalSessionWork } = await import('../src/orchestration/local-work-admission.ts');
+
+  const localSessionAdmissionArguments = {
+    repositoryRoot: values.project_root,
+    config,
+    store: ledger.hostState,
+    selection,
+    context,
+    nativeSessionHandle: intake.native_session_handle,
+    workItem: intake.work_item,
+    scopePath: intake.scope_path,
+    acceptancePath: intake.acceptance_path,
+  };
+
+  if (intake.source_authorization_path !== undefined)
+    Object.assign(localSessionAdmissionArguments, {
+      sourceAuthorizationPath: intake.source_authorization_path,
+    });
+
+  return admitLocalSessionWork(
+    Object.assign(localSessionAdmissionArguments, {
+      intakePath: path.relative(values.project_root, intakePath).split(path.sep).join('/'),
+      runtimeCodePaths: intake.runtime_code_paths,
+      route: intake.route,
+      risk: intake.risk,
+      changeKind: intake.change_kind,
+    }),
+  ).source;
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -8014,6 +8146,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
   const { pathProject, requestedIntake, selectionBase, activeWorkflow, workflowWorkItemSchema } =
     await selectRunWorkflow(values, config);
+
+  const continuation = values.continuation ? await readLocalContinuation(values.continuation) : null;
+
+  if (continuation) {
+    requireRunValue(requestedIntake, 'Requested local session intake is unavailable.');
+    verifyContinuationIdentity(continuation, values.work_id, requestedIntake);
+  }
 
   if (values.export_staged_witness) return exportStagedWitness(values, config, selectionBase, pathProject);
 
@@ -8807,6 +8946,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
     try {
       admissionIntake = values.intake ? await readLocalSessionIntake(values.intake) : null;
+
+      if (continuation && admissionIntake) verifyContinuationIdentity(continuation, context.work_id, admissionIntake);
     } catch (error) {
       return finishWorkspaceDatabaseClose(
         ledger,
@@ -9750,122 +9891,20 @@ export async function run(args: string[] = process.argv.slice(2)) {
       let admittedSource = null;
 
       if (values.intake) {
-        const { z } = await import('zod');
         const intake = admissionIntake;
         requireRunValue(intake, 'Requested local session intake is unavailable.');
 
-        if (values.continuation) {
-          const stateVersion = z
-            .object({
-              revision: z.number().int().positive(),
-              digest: z.string().regex(SHA256_HEX),
-            })
-            .strict();
-
-          const continuationSchema = z
-            .object({
-              schema: z.literal('VidaLocalContinuation/v1'),
-              predecessor_work_id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,127}$/),
-              predecessor_attempt: z.number().int().positive(),
-              predecessor_journal: stateVersion,
-              expected_work: stateVersion,
-              expected_ledger: stateVersion,
-              native_session_handle: z.string().min(1).max(256),
-              user_request_pointer: z.string().min(1).max(2048),
-              request_intent: z.enum(['linked_correction', 'next_work']),
-            })
-            .strict();
-
-          let continuation;
-
-          try {
-            continuation = continuationSchema.parse(readBoundedReport(values.continuation));
-          } catch {
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'The continuation request is invalid.');
-          }
-
-          if (
-            continuation.predecessor_work_id === context.work_id ||
-            continuation.native_session_handle !== intake.native_session_handle
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Continuation identity differs from the new task.');
-          const predecessor = ledger.resume(continuation.predecessor_work_id, continuation.predecessor_attempt);
-
-          if (
-            !predecessor ||
-            canonicalJsonDigest(predecessor.version) !== canonicalJsonDigest(continuation.predecessor_journal)
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Predecessor journal changed or is missing.');
-          const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-
-          const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
-            pathProject.project_id,
-          ]);
-
-          const identity = {
-            repository_id: project.repository_id,
-            project_ids: project.project_ids,
-            integrations_digest: project.integrations_digest,
-            work_id: continuation.predecessor_work_id,
-          };
-
-          const priorHost = ledger.hostState.readHostStateSnapshot(identity);
-
-          if (
-            !priorHost.work ||
-            priorHost.work.binding.config_digest !== configDigest ||
-            priorHost.work.binding.project_ids.length !== 1 ||
-            priorHost.work.binding.project_ids[0] !== pathProject.project_id
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Predecessor project or runtime configuration changed.');
-          const { suspendLocalWork } = await import('../src/orchestration/suspend-local-work.ts');
-          suspendLocalWork({
+        if (continuation)
+          await suspendPredecessor(
+            continuation,
+            ledger,
             config,
-            store: ledger.hostState,
-            identity,
-            journal: predecessor,
-            expectedWork: continuation.expected_work,
-            expectedLedger: continuation.expected_ledger,
-            nativeSessionHandle: continuation.native_session_handle,
-            userRequestPointer: continuation.user_request_pointer,
-            requestIntent: continuation.request_intent,
-            documentationContext: {
-              repository_root: values.project_root,
-              repository_id: identity.repository_id,
-              project_id: pathProject.project_id,
-              work_id: continuation.predecessor_work_id,
-            },
-          });
-        }
+            configDigest,
+            values.project_root,
+            pathProject.project_id,
+          );
 
-        const { admitLocalSessionWork } = await import('../src/orchestration/local-work-admission.ts');
-
-        const localSessionAdmissionArguments = {
-          repositoryRoot: values.project_root,
-          config,
-          store: ledger.hostState,
-          selection,
-          context,
-          nativeSessionHandle: intake.native_session_handle,
-          workItem: intake.work_item,
-          scopePath: intake.scope_path,
-          acceptancePath: intake.acceptance_path,
-        };
-
-        if (intake.source_authorization_path !== undefined)
-          Object.assign(localSessionAdmissionArguments, {
-            sourceAuthorizationPath: intake.source_authorization_path,
-          });
-
-        admittedSource = admitLocalSessionWork(
-          Object.assign(localSessionAdmissionArguments, {
-            intakePath: path.relative(values.project_root, values.intake).split(path.sep).join('/'),
-            runtimeCodePaths: intake.runtime_code_paths,
-            route: intake.route,
-            risk: intake.risk,
-            changeKind: intake.change_kind,
-          }),
-        ).source;
+        admittedSource = await admitRunIntake({ values, config, ledger, context }, intake, values.intake, selection);
       }
 
       const currentJournal = ledger.resume(context.work_id, context.attempt);
