@@ -241,6 +241,29 @@ test(
   fixtureTimeout,
 );
 
+function rejectForeignAttempt(f: InitialWorkFixture) {
+  const store = hostStore(f);
+  const database = hostLedger(f).sessionProducerBinding().database;
+  const key = [store.workspaceId, f.identity.work_id] as const;
+
+  const inserted = database
+    .query(
+      'INSERT INTO agent_host_initial_source_continuation (workspace_id,work_id,attempt,payload,digest) SELECT workspace_id,work_id,2,payload,digest FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=1',
+    )
+    .run(...key);
+
+  try {
+    expect(inserted.changes).toBe(1);
+    expect(() => store.readInitialSourceContinuationReceipt(f.identity, 2)).toThrow(
+      'initial Source continuation history row checksum or identity differs',
+    );
+  } finally {
+    database
+      .query('DELETE FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=2')
+      .run(...key);
+  }
+}
+
 async function verifyProducer(f: InitialWorkFixture) {
   await prepareInitialSourceWaveOne(f, false);
   const before = continuationState(f);
@@ -307,6 +330,7 @@ async function verifyProducer(f: InitialWorkFixture) {
   }
 
   expect(continuationState(f)).toEqual(before);
+  rejectForeignAttempt(f);
   expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toEqual(initialReceipt);
   let changedConfig = false;
   const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');

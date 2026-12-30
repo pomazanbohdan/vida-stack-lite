@@ -19956,7 +19956,308 @@ export class HostStateStore {
       return this.#read(input.identity);
     }).immediate();
   }
-  /** Continue the exact retained terminal review or wholly unissued frontier under its original attempt. */
+  #initialSourceReceiptRow(identity: WorkIdentity, attempt: number, ambiguityMessage: string) {
+    const table = this.#database
+      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_initial_source_continuation'")
+      .get();
+
+    if (!table) return null;
+
+    const rows = this.#database
+      .query<{ payload: string; digest: string; attempt: number }, [string, string, number]>(
+        'SELECT payload,digest,attempt FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
+      )
+      .all(this.#workspaceId, identity.work_id, attempt);
+
+    requireState(rows.length <= 1, ambiguityMessage);
+
+    if (!rows.length) return null;
+
+    const row = rows[0]!,
+      receipt = readInitialSourceContinuationRecord(row.payload, row.digest);
+
+    return { attempt: row.attempt, receipt };
+  }
+
+  #initialSourceRetry(input: InitialSourceContinuationRequest) {
+    const row = this.#initialSourceReceiptRow(
+      input.identity,
+      input.attempt,
+      'initial Source continuation receipt is ambiguous',
+    );
+
+    if (!row) return null;
+    const { receipt } = row;
+    requireState(
+      row.attempt === input.attempt &&
+        sameJson(receipt.request.identity, input.identity) &&
+        receipt.request_digest === canonicalJsonDigest(input) &&
+        receipt.request_digest === canonicalJsonDigest(receipt.request),
+      'initial Source continuation retry differs from its immutable receipt',
+    );
+
+    return receipt;
+  }
+
+  #initialSourceJournal(input: InitialSourceContinuationRequest, work: WorkState) {
+    const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
+    requireState(
+      row !== null &&
+        row.revision === input.expectedJournal.revision &&
+        row.digest === input.expectedJournal.digest &&
+        row.payload === canonicalJson(row.value),
+      'initial Source continuation Journal CAS or checksum changed',
+    );
+    const journal = parseMastraSessionLedgerState(row.value);
+    requireState(
+      journal.schema === 'MastraSessionLedger/v1' &&
+        journal.workspace_id === this.#workspaceId &&
+        journal.work_id === input.identity.work_id &&
+        journal.attempt === input.attempt &&
+        journal.run_id === work.execution.run_id,
+      'initial Source continuation Journal identity differs',
+    );
+
+    return { journal, row };
+  }
+
+  #initialSourceConfig(input: InitialSourceContinuationRequest, work: WorkState) {
+    const repositoryRoot = this.#repositoryRoot;
+    requireState(isStringValue(repositoryRoot), 'initial Source continuation repository root is unavailable');
+    const config = loadRuntimeConfig(repositoryRoot);
+    requireState(
+      runtimeConfigDigest(config) === input.configDigest && work.binding.config_digest === input.configDigest,
+      'initial Source continuation configuration changed',
+    );
+
+    const project = loadProjectSetContext(
+      repositoryRoot,
+      config,
+      input.identity.repository_id,
+      input.identity.project_ids,
+    );
+
+    requireState(
+      project.repository_id === input.identity.repository_id &&
+        sameJson(project.project_ids, input.identity.project_ids) &&
+        project.integrations_digest === input.identity.integrations_digest,
+      'initial Source continuation ProjectContext identity differs',
+    );
+
+    return config;
+  }
+
+  #verifyInitialSourceProof(
+    verified: InitialSourceContinuationVerifiedCurrent,
+    validated: InitialSourceContinuationRequest,
+    work: WorkState,
+    config: ReturnType<typeof loadRuntimeConfig>,
+  ) {
+    requireState(
+      exactJsonKeys(verified, [
+        'configDigest',
+        'currentRuntimeCodeDigest',
+        'currentSourceScope',
+        'sourceAuthorizationReference',
+        'sourceAuthorizationSha256',
+        'intakeReference',
+        'intakeSha256',
+        'priorEngineSnapshot',
+        'currentInitialRequest',
+      ]) &&
+        verified.configDigest === runtimeConfigDigest(config) &&
+        verified.currentRuntimeCodeDigest === validated.currentRuntimeCodeDigest &&
+        sameJson(verified.currentSourceScope, validated.currentSourceScope) &&
+        sameJson(verified.sourceAuthorizationReference, validated.sourceAuthorizationReference) &&
+        verified.sourceAuthorizationSha256 === validated.sourceAuthorizationSha256 &&
+        sameJson(verified.priorEngineSnapshot, validated.priorEngineSnapshot) &&
+        sameJson(verified.currentInitialRequest, validated.currentInitialRequest),
+      'initial Source continuation current proof differs from its request',
+    );
+
+    const intakeRefs = work.artifacts.filter(
+      (ref) =>
+        ref.artifact_id === 'local-session-intake' &&
+        ref.schema === 'VidaLocalSessionIntake/v1' &&
+        ref.stage_id === 'intake',
+    );
+
+    assertInitialSourceContinuationRetainedIntakeUnchanged(intakeRefs, verified.intakeReference, verified.intakeSha256);
+    requireState(
+      canonicalJsonDigest(parseSessionBridgeRequest(verified.currentInitialRequest)) ===
+        canonicalJsonDigest(validated.currentInitialRequest),
+      'initial Source continuation current readonly action is not canonical',
+    );
+  }
+
+  #renewInitialSourceLease(work: WorkState, ledger: CoordinationLedger, validated: InitialSourceContinuationRequest) {
+    const oldTicket = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease?.ticket_id),
+      oldClaims = ledger.claims.filter(
+        (claim) => claim.ticket_id === oldTicket?.ticket_id && claim.status === 'active',
+      );
+
+    requireState(
+      oldTicket !== undefined &&
+        oldClaims.length === 1 &&
+        !ledger.claims.some(
+          (claim) =>
+            claim.status === 'active' &&
+            claim.ticket_id !== oldTicket.ticket_id &&
+            claim.resources.some((resource) => oldTicket.active_resources.includes(resource)),
+        ) &&
+        !ledger.tickets.some(
+          (ticket) =>
+            ticket.status === 'queued' &&
+            ticket.sequence < ledger.next_sequence &&
+            ticket.exclusive_resources.some((resource) => oldTicket.exclusive_resources.includes(resource)),
+        ),
+      'initial Source continuation conflicts with a foreign owner or FIFO predecessor',
+    );
+
+    const now = Date.now(),
+      createdAt = new Date(now).toISOString(),
+      expiresAt = new Date(now + 60 * 60 * 1000).toISOString(),
+      ticketId = 'ticket-' + randomUUID(),
+      claimId = 'claim-' + randomUUID(),
+      oldClaim = oldClaims[0]!,
+      nextTicket = {
+        ...oldTicket,
+        ticket_id: ticketId,
+        source_revision: validated.currentSourceScope.digest,
+        generation: ledger.open_generation,
+        sequence: ledger.next_sequence,
+        claim_ids: [claimId],
+        expires_at: expiresAt,
+        created_at: createdAt,
+      },
+      nextClaim = {
+        ...oldClaim,
+        claim_id: claimId,
+        ticket_id: ticketId,
+        generation: ledger.open_generation,
+        lease_expires_at: expiresAt,
+        created_at: createdAt,
+        renewed_at: createdAt,
+      },
+      nextLedger = checkedLedger({
+        ...ledger,
+        revision: ledger.revision + 1,
+        next_sequence: ledger.next_sequence + 1,
+        tickets: [
+          ...ledger.tickets.map((ticket) =>
+            ticket.ticket_id === oldTicket.ticket_id
+              ? {
+                  ...ticket,
+                  status: 'read_only' as const,
+                  active_resources: [],
+                  blocked_resources: [],
+                  expires_at: null,
+                }
+              : ticket,
+          ),
+          nextTicket,
+        ],
+        claims: [
+          ...ledger.claims.map((claim) =>
+            claim.claim_id === oldClaim.claim_id ? { ...claim, status: 'recovered' as const } : claim,
+          ),
+          nextClaim,
+        ],
+        rebinds: [
+          ...ledger.rebinds,
+          {
+            schema: 'CoordinationScopeRebind/v1',
+            rebind_id: 'rebind-' + randomUUID(),
+            work_id: validated.identity.work_id,
+            previous_ticket_id: oldTicket.ticket_id,
+            previous_source_revision: oldTicket.source_revision,
+            ticket_id: ticketId,
+            thread_id: validated.nativeSessionHandle,
+            source_revision: validated.currentSourceScope.digest,
+            resources: [...oldClaim.resources],
+            claimed_resources: [...oldClaim.resources],
+            retired_claim_ids: [oldClaim.claim_id],
+            reason: 'expired same-owner initial Source continuation',
+            decided_by: validated.nativeSessionHandle,
+            decision_pointer: validated.sourceAuthorizationReference.path,
+            from_ledger_revision: ledger.revision,
+            to_ledger_revision: ledger.revision + 1,
+            created_at: createdAt,
+          },
+        ],
+      });
+
+    return { ticketId, nextLedger };
+  }
+
+  #initialSourceSuccessor(
+    state: InitialSourceContinuationState,
+    validated: InitialSourceContinuationRequest,
+    ticketId: string,
+    nextLedger: CoordinationLedger,
+  ) {
+    const { work, ledger, journal } = state;
+
+    const successorJournal: MastraSessionLedgerState = {
+      ...journal,
+      source_scope: validated.currentSourceScope,
+      items: [{ ...journal.items[0]!, request: validated.currentInitialRequest }],
+    };
+
+    const successorWorkRaw: WorkState = {
+      ...work,
+      revision: work.revision + 1,
+      lease: { ticket_id: ticketId, thread_id: validated.nativeSessionHandle, generation: ledger.open_generation },
+      binding: {
+        ...work.binding,
+        work_source_revision: validated.currentSourceScope.digest,
+        runtime_code_digest: validated.currentRuntimeCodeDigest,
+        runtime_source_revision: validated.currentRuntimeCodeDigest,
+      },
+      lifecycle: {
+        ...work.lifecycle,
+        revision: work.revision + 1,
+        source_revision: validated.currentSourceScope.digest,
+        config_binding: { ...work.lifecycle.config_binding, runtime_code_digest: validated.currentRuntimeCodeDigest },
+      },
+    };
+
+    const requestDigest = canonicalJsonDigest(validated),
+      workVersion = version(successorWorkRaw)!,
+      ledgerVersion = version(nextLedger, 'ledger')!,
+      journalVersion = { revision: state.journalVersion.revision + 1, digest: canonicalJsonDigest(successorJournal) },
+      receipt: InitialSourceContinuationReceipt = {
+        schema: 'InitialSourceContinuationReceipt/v1',
+        continuation_id: canonicalJsonDigest({
+          schema: 'InitialSourceContinuation/v1',
+          identity: validated.identity,
+          attempt: validated.attempt,
+          request_digest: requestDigest,
+          action_id: validated.currentInitialRequest.action_id,
+        }),
+        request_digest: requestDigest,
+        request: validated,
+        prior_work: work,
+        prior_ledger: ledger,
+        prior_journal: journal,
+        prior_work_version: state.workVersion,
+        prior_ledger_version: state.ledgerVersion,
+        prior_journal_version: state.journalVersion,
+        successor_work: successorWorkRaw,
+        successor_ledger: nextLedger,
+        successor_journal: successorJournal,
+        work_version: workVersion,
+        ledger_version: ledgerVersion,
+        journal_version: journalVersion,
+        rights_granted: false,
+        accepted_result: false,
+        runtime_acceptance: false,
+        status: 'initial_request_ready',
+      };
+
+    return receipt;
+  }
+
   /** Continue only an expired, same-owner, wholly unissued initial readonly wave under the original attempt. */
   continueInitialSource(
     request: InitialSourceContinuationRequest,
@@ -19975,38 +20276,7 @@ export class HostStateStore {
       this.#assertMaintenanceAvailable();
       this.#assertReconciliationWritesAllowed();
 
-      const lookup = (): InitialSourceContinuationReceipt | null => {
-        const table = this.#database
-          .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_initial_source_continuation'")
-          .get();
-
-        if (!table) return null;
-
-        const rows = this.#database
-          .query<{ payload: string; digest: string; attempt: number }, [string, string, number]>(
-            'SELECT payload,digest,attempt FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
-          )
-          .all(this.#workspaceId, input.identity.work_id, input.attempt);
-
-        requireState(rows.length <= 1, 'initial Source continuation receipt is ambiguous');
-
-        if (!rows.length) return null;
-
-        const row = rows[0]!,
-          receipt = readInitialSourceContinuationRecord(row.payload, row.digest);
-
-        requireState(
-          row.attempt === input.attempt &&
-            sameJson(receipt.request.identity, input.identity) &&
-            receipt.request_digest === canonicalJsonDigest(input) &&
-            receipt.request_digest === canonicalJsonDigest(receipt.request),
-          'initial Source continuation retry differs from its immutable receipt',
-        );
-
-        return receipt;
-      };
-
-      const existing = lookup();
+      const existing = this.#initialSourceRetry(input);
 
       if (existing) {
         this.#read(input.identity);
@@ -20026,23 +20296,7 @@ export class HostStateStore {
         work !== null && ledger !== null && before.workVersion !== null && before.ledgerVersion !== null,
         'initial Source continuation Work or Ledger is unavailable',
       );
-      const row = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
-      requireState(
-        row !== null &&
-          row.revision === input.expectedJournal.revision &&
-          row.digest === input.expectedJournal.digest &&
-          row.payload === canonicalJson(row.value),
-        'initial Source continuation Journal CAS or checksum changed',
-      );
-      const journal = parseMastraSessionLedgerState(row.value);
-      requireState(
-        journal.schema === 'MastraSessionLedger/v1' &&
-          journal.workspace_id === this.#workspaceId &&
-          journal.work_id === input.identity.work_id &&
-          journal.attempt === input.attempt &&
-          journal.run_id === work.execution.run_id,
-        'initial Source continuation Journal identity differs',
-      );
+      const { journal, row } = this.#initialSourceJournal(input, work);
 
       const state: InitialSourceContinuationState = Object.freeze({
         work: snapshot(work),
@@ -20054,220 +20308,20 @@ export class HostStateStore {
         maintenanceGeneration: before.maintenanceGeneration,
       });
 
-      const repositoryRoot = this.#repositoryRoot;
-      requireState(isStringValue(repositoryRoot), 'initial Source continuation repository root is unavailable');
-      const config = loadRuntimeConfig(repositoryRoot);
-      requireState(
-        runtimeConfigDigest(config) === input.configDigest && work.binding.config_digest === input.configDigest,
-        'initial Source continuation configuration changed',
-      );
-
-      const project = loadProjectSetContext(
-        repositoryRoot,
-        config,
-        input.identity.repository_id,
-        input.identity.project_ids,
-      );
-
-      requireState(
-        project.repository_id === input.identity.repository_id &&
-          sameJson(project.project_ids, input.identity.project_ids) &&
-          project.integrations_digest === input.identity.integrations_digest,
-        'initial Source continuation ProjectContext identity differs',
-      );
+      const config = this.#initialSourceConfig(input, work);
       const validated = validateInitialSourceContinuationRequest(input, state, config);
       const verified = snapshot(verifyCurrent(state));
-      requireState(
-        exactJsonKeys(verified, [
-          'configDigest',
-          'currentRuntimeCodeDigest',
-          'currentSourceScope',
-          'sourceAuthorizationReference',
-          'sourceAuthorizationSha256',
-          'intakeReference',
-          'intakeSha256',
-          'priorEngineSnapshot',
-          'currentInitialRequest',
-        ]) &&
-          verified.configDigest === runtimeConfigDigest(config) &&
-          verified.currentRuntimeCodeDigest === validated.currentRuntimeCodeDigest &&
-          sameJson(verified.currentSourceScope, validated.currentSourceScope) &&
-          sameJson(verified.sourceAuthorizationReference, validated.sourceAuthorizationReference) &&
-          verified.sourceAuthorizationSha256 === validated.sourceAuthorizationSha256 &&
-          sameJson(verified.priorEngineSnapshot, validated.priorEngineSnapshot) &&
-          sameJson(verified.currentInitialRequest, validated.currentInitialRequest),
-        'initial Source continuation current proof differs from its request',
-      );
+      this.#verifyInitialSourceProof(verified, validated, work, config);
+      const { ticketId, nextLedger } = this.#renewInitialSourceLease(work, ledger, validated);
+      const receipt = this.#initialSourceSuccessor(state, validated, ticketId, nextLedger);
 
-      const intakeRefs = work.artifacts.filter(
-        (ref) =>
-          ref.artifact_id === 'local-session-intake' &&
-          ref.schema === 'VidaLocalSessionIntake/v1' &&
-          ref.stage_id === 'intake',
-      );
-
-      assertInitialSourceContinuationRetainedIntakeUnchanged(
-        intakeRefs,
-        verified.intakeReference,
-        verified.intakeSha256,
-      );
-      requireState(
-        canonicalJsonDigest(parseSessionBridgeRequest(verified.currentInitialRequest)) ===
-          canonicalJsonDigest(validated.currentInitialRequest),
-        'initial Source continuation current readonly action is not canonical',
-      );
-
-      const oldTicket = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease?.ticket_id),
-        oldClaims = ledger.claims.filter(
-          (claim) => claim.ticket_id === oldTicket?.ticket_id && claim.status === 'active',
-        );
-
-      requireState(
-        oldTicket !== undefined &&
-          oldClaims.length === 1 &&
-          !ledger.claims.some(
-            (claim) =>
-              claim.status === 'active' &&
-              claim.ticket_id !== oldTicket.ticket_id &&
-              claim.resources.some((resource) => oldTicket.active_resources.includes(resource)),
-          ) &&
-          !ledger.tickets.some(
-            (ticket) =>
-              ticket.status === 'queued' &&
-              ticket.sequence < ledger.next_sequence &&
-              ticket.exclusive_resources.some((resource) => oldTicket.exclusive_resources.includes(resource)),
-          ),
-        'initial Source continuation conflicts with a foreign owner or FIFO predecessor',
-      );
-
-      const now = Date.now(),
-        createdAt = new Date(now).toISOString(),
-        expiresAt = new Date(now + 60 * 60 * 1000).toISOString(),
-        ticketId = 'ticket-' + randomUUID(),
-        claimId = 'claim-' + randomUUID(),
-        oldClaim = oldClaims[0]!,
-        nextTicket = {
-          ...oldTicket,
-          ticket_id: ticketId,
-          source_revision: validated.currentSourceScope.digest,
-          generation: ledger.open_generation,
-          sequence: ledger.next_sequence,
-          claim_ids: [claimId],
-          expires_at: expiresAt,
-          created_at: createdAt,
-        },
-        nextClaim = {
-          ...oldClaim,
-          claim_id: claimId,
-          ticket_id: ticketId,
-          generation: ledger.open_generation,
-          lease_expires_at: expiresAt,
-          created_at: createdAt,
-          renewed_at: createdAt,
-        },
-        nextLedger = checkedLedger({
-          ...ledger,
-          revision: ledger.revision + 1,
-          next_sequence: ledger.next_sequence + 1,
-          tickets: [
-            ...ledger.tickets.map((ticket) =>
-              ticket.ticket_id === oldTicket.ticket_id
-                ? {
-                    ...ticket,
-                    status: 'read_only' as const,
-                    active_resources: [],
-                    blocked_resources: [],
-                    expires_at: null,
-                  }
-                : ticket,
-            ),
-            nextTicket,
-          ],
-          claims: [
-            ...ledger.claims.map((claim) =>
-              claim.claim_id === oldClaim.claim_id ? { ...claim, status: 'recovered' as const } : claim,
-            ),
-            nextClaim,
-          ],
-          rebinds: [
-            ...ledger.rebinds,
-            {
-              schema: 'CoordinationScopeRebind/v1',
-              rebind_id: 'rebind-' + randomUUID(),
-              work_id: input.identity.work_id,
-              previous_ticket_id: oldTicket.ticket_id,
-              previous_source_revision: oldTicket.source_revision,
-              ticket_id: ticketId,
-              thread_id: input.nativeSessionHandle,
-              source_revision: validated.currentSourceScope.digest,
-              resources: [...oldClaim.resources],
-              claimed_resources: [...oldClaim.resources],
-              retired_claim_ids: [oldClaim.claim_id],
-              reason: 'expired same-owner initial Source continuation',
-              decided_by: input.nativeSessionHandle,
-              decision_pointer: validated.sourceAuthorizationReference.path,
-              from_ledger_revision: ledger.revision,
-              to_ledger_revision: ledger.revision + 1,
-              created_at: createdAt,
-            },
-          ],
-        });
-
-      const successorJournal: MastraSessionLedgerState = {
-        ...journal,
-        source_scope: validated.currentSourceScope,
-        items: [{ ...journal.items[0]!, request: validated.currentInitialRequest }],
-      };
-
-      const successorWorkRaw: WorkState = {
-        ...work,
-        revision: work.revision + 1,
-        lease: { ticket_id: ticketId, thread_id: input.nativeSessionHandle, generation: ledger.open_generation },
-        binding: {
-          ...work.binding,
-          work_source_revision: validated.currentSourceScope.digest,
-          runtime_code_digest: validated.currentRuntimeCodeDigest,
-          runtime_source_revision: validated.currentRuntimeCodeDigest,
-        },
-        lifecycle: {
-          ...work.lifecycle,
-          revision: work.revision + 1,
-          source_revision: validated.currentSourceScope.digest,
-          config_binding: { ...work.lifecycle.config_binding, runtime_code_digest: validated.currentRuntimeCodeDigest },
-        },
-      };
-
-      const workVersion = version(successorWorkRaw)!,
-        ledgerVersion = version(nextLedger, 'ledger')!,
-        journalVersion = { revision: row.revision + 1, digest: canonicalJsonDigest(successorJournal) },
-        receipt: InitialSourceContinuationReceipt = {
-          schema: 'InitialSourceContinuationReceipt/v1',
-          continuation_id: canonicalJsonDigest({
-            schema: 'InitialSourceContinuation/v1',
-            identity: input.identity,
-            attempt: input.attempt,
-            request_digest: canonicalJsonDigest(validated),
-            action_id: validated.currentInitialRequest.action_id,
-          }),
-          request_digest: canonicalJsonDigest(validated),
-          request: validated,
-          prior_work: work,
-          prior_ledger: ledger,
-          prior_journal: journal,
-          prior_work_version: before.workVersion,
-          prior_ledger_version: before.ledgerVersion,
-          prior_journal_version: state.journalVersion,
-          successor_work: successorWorkRaw,
-          successor_ledger: nextLedger,
-          successor_journal: successorJournal,
-          work_version: workVersion,
-          ledger_version: ledgerVersion,
-          journal_version: journalVersion,
-          rights_granted: false,
-          accepted_result: false,
-          runtime_acceptance: false,
-          status: 'initial_request_ready',
-        };
+      const {
+        successor_work: successorWorkRaw,
+        successor_journal: successorJournal,
+        work_version: workVersion,
+        ledger_version: ledgerVersion,
+        journal_version: journalVersion,
+      } = receipt;
 
       const verifiedAgain = snapshot(verifyCurrent(state));
       requireState(
@@ -21734,24 +21788,14 @@ export class HostStateStore {
   ): InitialSourceContinuationReceipt | null {
     if (!current.work) return null;
 
-    const table = this.#database
-      .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_initial_source_continuation'")
-      .get();
+    const row = this.#initialSourceReceiptRow(
+      identity,
+      attempt,
+      'initial Source continuation receipt inspection is ambiguous',
+    );
 
-    if (!table) return null;
-
-    const rows = this.#database
-      .query<{ payload: string; digest: string; attempt: number }, [string, string, number]>(
-        'SELECT payload,digest,attempt FROM agent_host_initial_source_continuation WHERE workspace_id=? AND work_id=? AND attempt=?',
-      )
-      .all(this.#workspaceId, identity.work_id, attempt);
-
-    requireState(rows.length <= 1, 'initial Source continuation receipt inspection is ambiguous');
-
-    if (!rows.length) return null;
-
-    const row = rows[0]!,
-      receipt = readInitialSourceContinuationRecord(row.payload, row.digest);
+    if (!row) return null;
+    const { receipt } = row;
 
     requireState(
       row.attempt === attempt &&
