@@ -123,6 +123,23 @@ const closeChangedAdmission = async () => {
 
     const handoff = await import('../../src/orchestration/persistent-session-handoff.ts');
     const originalOpen = handoff.openConfiguredMastraSessionLedger;
+    const continuationPath = path.join(path.dirname(callerIntakePath), 'continuation.json');
+    const version = { revision: 1, digest: 'a'.repeat(64) };
+    writeFileSync(
+      continuationPath,
+      record({
+        schema: 'VidaLocalContinuation/v1',
+        predecessor_work_id: 'prior-work',
+        predecessor_attempt: 1,
+        predecessor_journal: version,
+        expected_work: version,
+        expected_ledger: version,
+        native_session_handle: admitted.nativeSessionHandle,
+        user_request_pointer: 'fixture:continuation',
+        request_intent: 'next_work',
+      }),
+    );
+    let replacement = Buffer.from('{');
     let changedCallerIntake = false;
 
     const openSpy = spyOn(handoff, 'openConfiguredMastraSessionLedger').mockImplementation(
@@ -131,7 +148,7 @@ const closeChangedAdmission = async () => {
 
         if (!changedCallerIntake && parameters[0] === root) {
           changedCallerIntake = true;
-          writeFileSync(callerIntakePath, Buffer.from('{'));
+          writeFileSync(callerIntakePath, replacement);
         }
 
         return ledger;
@@ -144,6 +161,19 @@ const closeChangedAdmission = async () => {
       expect(run(admitted.admissionArgs)).rejects.toMatchObject({
         code: 'GAP-VIDA-RUN-CONTEXT-001',
         message: 'The local session intake is invalid.',
+      }),
+    );
+    expect(changedCallerIntake).toBe(true);
+    databaseLifetime.assertAllClosed();
+    writeFileSync(callerIntakePath, savedIntakeBytes);
+    changedCallerIntake = false;
+    replacement = Buffer.from(
+      savedIntakeBytes.toString('utf8').replace(admitted.nativeSessionHandle, 'foreign-session'),
+    );
+    await Promise.resolve(
+      expect(run([...admitted.admissionArgs, '--continuation', continuationPath])).rejects.toMatchObject({
+        code: 'GAP-VIDA-RUN-CONTEXT-001',
+        message: 'Continuation identity differs from the new task.',
       }),
     );
     expect(changedCallerIntake).toBe(true);

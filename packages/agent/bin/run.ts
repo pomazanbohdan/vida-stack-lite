@@ -8121,6 +8121,111 @@ async function admitRunIntake(
   ).source;
 }
 
+type SourceJournal = NonNullable<ReturnType<RunLedger['resume']>>;
+
+type SourceWork = NonNullable<ReturnType<RunLedger['hostState']['readHostStateSnapshot']>['work']>;
+
+function currentWriterReport(
+  journal: SourceJournal | null,
+  observation: RunSessionObservation | null,
+  values: StandardRunOptions,
+  attempt: number,
+) {
+  if (!journal || observation?.status !== 'reported_complete') return null;
+
+  const issued = journal.state.items.some(
+    (item) =>
+      item.request.action_id === observation.action_id && item.host_reservation?.approvalAction === 'source.write',
+  );
+
+  if (!issued) return null;
+
+  const expectedJournal = {
+    revision: Number(values.expected_revision),
+    digest: requireOption(values.expected_digest, '--expected-digest'),
+  };
+
+  if (journal.version.revision !== expectedJournal.revision || journal.version.digest !== expectedJournal.digest)
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'The Mastra session ledger version is stale.');
+
+  return { attempt, expectedJournal, observation };
+}
+
+interface InitialWriterScope {
+  journal: SourceJournal;
+  observed: RunSessionObservation;
+  work: SourceWork;
+  workflow: StandardRunOptions['workflow'];
+  configDigest: string;
+  scopeDigest: string;
+  source: RunSourceSnapshot;
+  compare: typeof import('../src/orchestration/scoped-source-snapshot-comparison.ts').compareScopedSourceSnapshots;
+}
+
+function matchesWriterIssue(item: SourceJournal['state']['items'][number], input: InitialWriterScope) {
+  const { observed, work, workflow, configDigest, scopeDigest } = input;
+
+  return (
+    item.host_reservation?.approvalAction === 'source.write' &&
+    observed.status === 'reported_complete' &&
+    item.request.action_id === observed.action_id &&
+    item.issue_id === observed.issue_id &&
+    item.host_reservation.receipt.attempt.attempt_id === observed.host_attempt_id &&
+    item.request.workflow_id === workflow &&
+    item.request.run_id === work.execution.run_id &&
+    item.request.config_digest === configDigest &&
+    item.request.scope_digest === scopeDigest
+  );
+}
+
+function matchesWriterChanges(input: InitialWriterScope, stored: RunSourceSnapshot) {
+  const { compare, source, observed, work } = input;
+
+  const changedPaths = compare(stored, source)
+    .map((change) => change.path)
+    .sort();
+
+  return (
+    changedPaths.length > 0 &&
+    Array.isArray(observed.changed_paths) &&
+    canonicalJsonDigest(changedPaths) === canonicalJsonDigest([...observed.changed_paths].sort()) &&
+    changedPaths.every((file) => work.lifecycle.scope.implementation_paths.includes(file))
+  );
+}
+
+function matchesPendingInitialWriter(input: InitialWriterScope) {
+  try {
+    const { source_scope: stored, items } = input.journal.state;
+
+    if (!stored || stored.digest !== input.scopeDigest) return false;
+
+    const pending = items.filter((item) => item.issue_id !== null && item.observation === null);
+    const [item] = pending;
+
+    if (pending.length !== 1 || !item || !matchesWriterIssue(item, input)) return false;
+
+    return matchesWriterChanges(input, stored);
+  } catch {
+    return false;
+  }
+}
+
+function verifyInitialWriterScope(
+  input: Omit<InitialWriterScope, 'journal' | 'observed' | 'source'> & {
+    journal: SourceJournal | null;
+    observed: RunSessionObservation | null;
+    source: RunSourceSnapshot | null;
+  },
+) {
+  const { journal, observed, source, scopeDigest } = input;
+
+  if (source?.digest === scopeDigest || source?.digest === journal?.state.source_scope?.digest) return;
+
+  if (journal && observed && source && matchesPendingInitialWriter({ ...input, journal, observed, source })) return;
+
+  fail('GAP-VIDA-RUN-CONTEXT-001', 'Initial Source continuation does not match the current scoped Source snapshot.');
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -9926,30 +10031,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       const lifecycleRisk = workflowWork.lifecycle.risk;
       const reportObservation = values.report ? parseSessionBridgeObservation(reportValue) : null;
 
-      const writerReport =
-        currentJournal &&
-        reportObservation?.status === 'reported_complete' &&
-        currentJournal.state.items.some(
-          (item) =>
-            item.request.action_id === reportObservation.action_id &&
-            item.host_reservation?.approvalAction === 'source.write',
-        )
-          ? {
-              attempt: context.attempt,
-              expectedJournal: {
-                revision: Number(values.expected_revision),
-                digest: requireOption(values.expected_digest, '--expected-digest'),
-              },
-              observation: reportObservation,
-            }
-          : null;
-
-      if (
-        writerReport &&
-        (currentJournal?.version.revision !== writerReport.expectedJournal.revision ||
-          currentJournal.version.digest !== writerReport.expectedJournal.digest)
-      )
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'The Mastra session ledger version is stale.');
+      const writerReport = currentWriterReport(currentJournal, reportObservation, values, context.attempt);
 
       const capturedWriterSource = writerReport
         ? ledger.hostState.readTaskSourceWriterReport(admissionIdentity, writerReport)
@@ -9999,55 +10081,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
       if (configuredContinuation && initialSourceContinuation)
         fail('GAP-VIDA-RUN-CONTEXT-001', 'Multiple Host producer continuation receipts are ambiguous.');
 
-      const pendingInitialSourceWriteReport = (() => {
-        if (!initialSourceContinuation || !values.report || !storedScope || !sourceSnapshot) return false;
+      if (initialSourceContinuation)
+        verifyInitialWriterScope({
+          journal: currentJournal,
+          observed: reportObservation,
+          work: workflowWork,
+          workflow: values.workflow,
+          configDigest,
+          scopeDigest: initialSourceContinuation.request.currentSourceScope.digest,
+          source: sourceSnapshot,
+          compare: compareScopedSourceSnapshots,
+        });
 
-        try {
-          const observed = requireRunData(reportObservation, 'Current writer observation is unavailable.');
-
-          const pending =
-            currentJournal?.state.items.filter((item) => item.issue_id !== null && item.observation === null) ?? [];
-
-          if (pending.length !== 1) return false;
-          const item = pending[0];
-
-          if (!item) return false;
-
-          const changedPaths = compareScopedSourceSnapshots(storedScope, sourceSnapshot)
-            .map((change) => change.path)
-            .sort();
-
-          return (
-            item.host_reservation?.approvalAction === 'source.write' &&
-            observed.status === 'reported_complete' &&
-            item.request.action_id === observed.action_id &&
-            item.issue_id === observed.issue_id &&
-            item.host_reservation.receipt.attempt.attempt_id === observed.host_attempt_id &&
-            item.request.workflow_id === values.workflow &&
-            item.request.run_id === workflowWork.execution.run_id &&
-            item.request.config_digest === configDigest &&
-            item.request.scope_digest === initialSourceContinuation.request.currentSourceScope.digest &&
-            storedScope.digest === initialSourceContinuation.request.currentSourceScope.digest &&
-            changedPaths.length > 0 &&
-            Array.isArray(observed.changed_paths) &&
-            canonicalJsonDigest(changedPaths) === canonicalJsonDigest([...observed.changed_paths].sort()) &&
-            changedPaths.every((file) => workflowWork.lifecycle.scope.implementation_paths.includes(file))
-          );
-        } catch {
-          return false;
-        }
-      })();
-
-      if (
-        initialSourceContinuation &&
-        sourceSnapshot?.digest !== initialSourceContinuation.request.currentSourceScope.digest &&
-        sourceSnapshot?.digest !== currentJournal?.state.source_scope?.digest &&
-        !pendingInitialSourceWriteReport
-      )
-        fail(
-          'GAP-VIDA-RUN-CONTEXT-001',
-          'Initial Source continuation does not match the current scoped Source snapshot.',
-        );
       const bridgeCorrection = currentJournal?.state.corrective_execution;
 
       if (configuredContinuation && !configuredView)
