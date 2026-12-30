@@ -33,6 +33,7 @@ async function checkAuthorityInputIntegrity() {
     'parent-evidence-mismatch',
     'repair-review-entry-status',
     'repair-review-duplicate-path',
+    'repair-review-extra-field',
     'repair-parent-selector-extra-field',
     'repair-default-installed-bundle',
     'repair-payload-delta-mismatch',
@@ -443,6 +444,12 @@ async function checkAuthorityInputIntegrity() {
           status: scenario === 'repair-review-entry-status' && kind === 'assurance' ? 'failed' : 'passed',
         };
       });
+
+      if (scenario === 'repair-review-extra-field') {
+        const [entry] = childEvidence;
+        assert.ok(entry);
+        Object.assign(entry, { unexpected: true });
+      }
 
       if (scenario === 'repair-review-duplicate-path') {
         const [first, second] = childEvidence;
@@ -858,6 +865,7 @@ async function checkAuthorityInputIntegrity() {
         scenario === 'duplicate-payload-path' ||
         scenario === 'repair-review-entry-status' ||
         scenario === 'repair-review-duplicate-path' ||
+        scenario === 'repair-review-extra-field' ||
         scenario === 'repair-parent-selector-extra-field' ||
         scenario === 'repair-payload-delta-mismatch' ||
         scenario === 'repair-release-proof-extra-field'
@@ -869,7 +877,9 @@ async function checkAuthorityInputIntegrity() {
           message:
             scenario === 'malformed-payload-manifest'
               ? 'Repair payload manifest is invalid.'
-              : scenario === 'repair-review-entry-status' || scenario === 'repair-review-duplicate-path'
+              : scenario === 'repair-review-entry-status' ||
+                  scenario === 'repair-review-duplicate-path' ||
+                  scenario === 'repair-review-extra-field'
                 ? 'Repair review bindings are invalid.'
                 : scenario === 'repair-parent-selector-extra-field'
                   ? 'Repair parent authority is invalid.'

@@ -712,8 +712,8 @@ function verifyRepairReviews(projectRoot: string, generation: string, evidence: 
   }
 }
 
-function matchesParentPlan(
-  record: { cutover_id: string; plan_sha256: string },
+function matchesCutoverPlan(
+  record: Record<string, CanonicalJsonValue>,
   parent: { generation: string; plan_sha256: string },
 ) {
   return record.cutover_id === parent.generation && record.plan_sha256 === parent.plan_sha256;
@@ -763,7 +763,7 @@ function verifyRepairParent(
 
   const parentSha = digest(Buffer.from(controllerJson(parent)));
   const { activation_decision_sha256: _parentDecisionHash, ...parentIntent } = parent;
-  const parentEvidenceKinds = ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime'];
+  const parentEvidenceKinds = cutoverEvidenceKinds;
 
   if (
     !allStringFields(parent, [
@@ -875,12 +875,12 @@ function verifyRepairParent(
 
   const checkParentDecision = () => {
     if (
-      !matchesParentPlan(parentCommit, parent) ||
+      !matchesCutoverPlan(parentCommit, parent) ||
       parentCommit.selector_sha256 !== parentSha ||
       parentCommit.activation_decision_sha256 !== parent.activation_decision_sha256 ||
       digest(Buffer.from(controllerJson(parentDecision))) !== parent.activation_decision_sha256 ||
       parentDecision.outcome !== 'approved' ||
-      !matchesParentPlan(parentDecision, parent) ||
+      !matchesCutoverPlan(parentDecision, parent) ||
       parentDecision.payload_manifest_sha256 !== parent.payload_manifest_sha256 ||
       parentDecision.selector_intent_sha256 !== digest(Buffer.from(controllerJson(parentIntent)))
     )
@@ -889,12 +889,12 @@ function verifyRepairParent(
 
   const checkParentInstall = () => {
     if (
-      !matchesParentPlan(parentJournal, parent) ||
+      !matchesCutoverPlan(parentJournal, parent) ||
       parentJournal.payload_manifest_sha256 !== parent.payload_manifest_sha256 ||
       parentJournal.archive_manifest_sha256 !== parent.archive_manifest_sha256 ||
       parentJournal.state_policy !== parent.state_policy ||
       parentJournal.status !== 'installing' ||
-      !matchesParentPlan(parentReady, parent) ||
+      !matchesCutoverPlan(parentReady, parent) ||
       parentReady.state_policy !== parent.state_policy ||
       parentReady.status !== 'ready_for_selector'
     )
@@ -903,7 +903,7 @@ function verifyRepairParent(
 
   const checkParentLock = () => {
     if (
-      !matchesParentPlan(parentLock, parent) ||
+      !matchesCutoverPlan(parentLock, parent) ||
       parentLock.archive_manifest_sha256 !== parent.archive_manifest_sha256 ||
       parentLock.payload_manifest_sha256 !== parent.payload_manifest_sha256 ||
       parentLock.attestation !== 'old_runtime_quiesced' ||
@@ -1286,107 +1286,134 @@ function forwardPolicyAuthority(
 
       return;
     }
-    // Only recursive committed-parent traversal reaches this observational path.
-    // Current identity locates retained events; old rights/configuration are not reinterpreted.
 
-    const identity = parseForwardPolicyIdentity(read(relative), relative);
-
-    if (!isStringValue(identity.changelog_path)) throw Error('committed policy changelog path is invalid');
-    const lines = read(identity.changelog_path).toString('utf8').trim().split('\n');
-
-    const parsed = lines.map((line) => ({
-      bytes: Buffer.from(line + '\n'),
-      event: parseForwardDocumentationEvent(Buffer.from(line)),
-    }));
-
-    const change = plan.changed.find((entry) => entry.path === relative);
-
-    if (!change) throw Error('committed policy change is missing');
-
-    const policies = parsed.filter(
-      ({ event }) =>
-        event.operation === 'finalize' &&
-        event.path_before === relative &&
-        event.path_after === relative &&
-        event.before_sha256 === change.old_sha256 &&
-        event.after_sha256 === change.new_sha256,
-    );
-
-    if (policies.length !== 1) throw Error('committed policy event missing or ambiguous');
-    const policy = policies[0];
-
-    if (!policy) throw Error('committed policy event missing');
-    const policyWork = policy.event.work_id;
-
-    if (!isStringValue(policyWork)) throw Error('committed event work is invalid');
-    const work = policyWork;
-
-    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(work)) throw Error('committed event work invalid');
-    const workRoot = '.agent/work/' + work;
-    checkedDirectory(path.join(projectRoot, '.agent'));
-    checkedDirectory(path.join(projectRoot, '.agent/work'));
-    checkedDirectory(path.join(projectRoot, workRoot));
-
-    const names = readdirSync(path.join(projectRoot, workRoot)).filter((file) =>
-      /^documentation-(baseline|closeout)-[0-9]{4}\.v1\.json$/.test(file),
-    );
-
-    if (names.length > 256) throw Error('committed checkpoint inventory exceeds bound');
-
-    const checkpoints = names.flatMap((name) => {
-      try {
-        const bytes = read(workRoot + '/' + name);
-
-        return [{ path: workRoot + '/' + name, bytes, record: parseForwardClearCheckpoint(bytes) }];
-      } catch {
-        return [];
-      }
-    });
-
-    const documents = parsed.filter(
-      ({ event }) =>
-        event.work_id === work &&
-        event.source_revision === policy.event.source_revision &&
-        event.path_after !== relative &&
-        plan.changed.some(
-          (entry) =>
-            entry.path === event.path_after &&
-            entry.old_sha256 === event.before_sha256 &&
-            entry.new_sha256 === event.after_sha256,
-        ),
-    );
-
-    let matches = 0;
-
-    for (const baseline of checkpoints.filter((entry) => entry.record.phase === 'baseline'))
-      for (const closeout of checkpoints.filter(
-        (entry) => entry.record.phase === 'closeout' && entry.record.baseline_digest === baseline.record.digest,
-      ))
-        for (const document of documents) {
-          try {
-            if (
-              verifyCommittedParentPolicyProof({
-                baselineBytes: baseline.bytes,
-                closeoutBytes: closeout.bytes,
-                baselinePath: baseline.path,
-                policyEventBytes: policy.bytes,
-                documentEventBytes: document.bytes,
-                changes: plan.changed,
-              }) === relative
-            )
-              matches += 1;
-          } catch {
-            /* An unrelated checkpoint is not a substitute for the exact committed byte pair. */
-          }
-        }
-
-    if (matches !== 1) throw Error('committed policy event/CLEAR closure missing or ambiguous');
+    verifyHistoricalPolicy(projectRoot, plan, relative, read);
   } catch (error) {
     fail(
       'GAP-VIDA-RUN-SELECTOR-001',
       'Forward policy proof invalid: ' + (error instanceof Error ? error.message : String(error)),
     );
   }
+}
+
+type PolicyReader = (file: string) => Buffer;
+
+function readPolicyCheckpoints(projectRoot: string, work: string, read: PolicyReader) {
+  const workRoot = '.agent/work/' + work;
+  checkedDirectory(path.join(projectRoot, '.agent'));
+  checkedDirectory(path.join(projectRoot, '.agent/work'));
+  checkedDirectory(path.join(projectRoot, workRoot));
+
+  const names = readdirSync(path.join(projectRoot, workRoot)).filter((file) =>
+    /^documentation-(baseline|closeout)-[0-9]{4}\.v1\.json$/.test(file),
+  );
+
+  if (names.length > 256) throw Error('committed checkpoint inventory exceeds bound');
+
+  return names.flatMap((name) => {
+    try {
+      const bytes = read(workRoot + '/' + name);
+
+      return [{ path: workRoot + '/' + name, bytes, record: parseForwardClearCheckpoint(bytes) }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function verifyHistoricalPolicy(projectRoot: string, plan: ForwardUpdatePlan, relative: string, read: PolicyReader) {
+  // Only recursive committed-parent traversal reaches this observational path.
+  // Current identity locates retained events; old rights/configuration are not reinterpreted.
+
+  const identity = parseForwardPolicyIdentity(read(relative), relative);
+
+  if (!isStringValue(identity.changelog_path)) throw Error('committed policy changelog path is invalid');
+  const lines = read(identity.changelog_path).toString('utf8').trim().split('\n');
+
+  const parsed = lines.map((line) => ({
+    bytes: Buffer.from(line + '\n'),
+    event: parseForwardDocumentationEvent(Buffer.from(line)),
+  }));
+
+  const change = plan.changed.find((entry) => entry.path === relative);
+
+  if (!change) throw Error('committed policy change is missing');
+
+  const policies = parsed.filter(
+    ({ event }) =>
+      event.operation === 'finalize' &&
+      event.path_before === relative &&
+      event.path_after === relative &&
+      event.before_sha256 === change.old_sha256 &&
+      event.after_sha256 === change.new_sha256,
+  );
+
+  if (policies.length !== 1) throw Error('committed policy event missing or ambiguous');
+  const policy = policies[0];
+
+  if (!policy) throw Error('committed policy event missing');
+  const policyWork = policy.event.work_id;
+
+  if (!isStringValue(policyWork)) throw Error('committed event work is invalid');
+  const work = policyWork;
+
+  if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(work)) throw Error('committed event work invalid');
+
+  const checkpoints = readPolicyCheckpoints(projectRoot, work, read);
+
+  const documents = parsed.filter(
+    ({ event }) =>
+      event.work_id === work &&
+      event.source_revision === policy.event.source_revision &&
+      event.path_after !== relative &&
+      plan.changed.some(
+        (entry) =>
+          entry.path === event.path_after &&
+          entry.old_sha256 === event.before_sha256 &&
+          entry.new_sha256 === event.after_sha256,
+      ),
+  );
+
+  requireUniquePolicyProof(checkpoints, policy.bytes, documents, plan, relative);
+}
+
+function requireUniquePolicyProof(
+  checkpoints: ReturnType<typeof readPolicyCheckpoints>,
+  policyBytes: Buffer,
+  documents: readonly { bytes: Buffer }[],
+  plan: ForwardUpdatePlan,
+  relative: string,
+) {
+  const closeouts = Map.groupBy(
+    checkpoints.filter(({ record }) => record.phase === 'closeout'),
+    ({ record }) => record.baseline_digest,
+  );
+
+  let matches = 0;
+
+  for (const baseline of checkpoints.filter((entry) => entry.record.phase === 'baseline'))
+    for (const closeout of closeouts.get(baseline.record.digest) ?? [])
+      for (const document of documents) {
+        try {
+          if (
+            verifyCommittedParentPolicyProof({
+              baselineBytes: baseline.bytes,
+              closeoutBytes: closeout.bytes,
+              baselinePath: baseline.path,
+              policyEventBytes: policyBytes,
+              documentEventBytes: document.bytes,
+              changes: plan.changed,
+            }) === relative
+          )
+            matches += 1;
+        } catch {
+          /* An unrelated checkpoint is not a substitute for the exact committed byte pair. */
+        }
+
+        if (matches > 1) throw Error('committed policy event/CLEAR closure missing or ambiguous');
+      }
+
+  if (matches !== 1) throw Error('committed policy event/CLEAR closure missing or ambiguous');
 }
 
 /**
@@ -1890,19 +1917,42 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
   const selectorPath = path.join(agentRoot, 'active-runtime-selector.v1.json');
 
   if (!pathExists(selectorPath)) {
-    const cutoverRoot = path.join(agentRoot, 'cutover');
-
-    if (pathExists(cutoverRoot)) {
-      checkedDirectory(agentRoot);
-      checkedDirectory(cutoverRoot);
-
-      if (readdirSync(cutoverRoot).length > 0)
-        fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover records exist without an active selector.');
-    }
+    assertNoOrphanCutover(agentRoot);
 
     return null;
   }
 
+  const selector = readInstalledSelector(projectRoot, agentRoot, selectorPath);
+  const selectorSha = digest(Buffer.from(controllerJson(selector)));
+  const cutoverRoot = path.join(agentRoot, 'cutover');
+  const generationRoot = path.join(cutoverRoot, selector.generation);
+  checkedDirectory(cutoverRoot);
+  checkedDirectory(generationRoot);
+  const forward = pathExists(path.join(generationRoot, 'forward-intent.v1.json'));
+  const repaired = pathExists(path.join(generationRoot, 'repair-plan.v1.json'));
+
+  const currentMutableOutput = verifySelectedGeneration(
+    { projectRoot, generationRoot, selector, selectorSha },
+    forward,
+    repaired,
+  );
+
+  return buildActiveSelectorState(generationRoot, selector, selectorSha, repaired, forward, currentMutableOutput);
+}
+
+function assertNoOrphanCutover(agentRoot: string) {
+  const cutoverRoot = path.join(agentRoot, 'cutover');
+
+  if (pathExists(cutoverRoot)) {
+    checkedDirectory(agentRoot);
+    checkedDirectory(cutoverRoot);
+
+    if (readdirSync(cutoverRoot).length > 0)
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover records exist without an active selector.');
+  }
+}
+
+function readInstalledSelector(projectRoot: string, agentRoot: string, selectorPath: string) {
   checkedDirectory(agentRoot);
   const selector = readControllerRecord(selectorPath, 'ActiveRuntimeSelector/v1');
   requireActiveRuntimeSelectorRecord(selector);
@@ -1922,7 +1972,7 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
   ];
 
   if (
-    !exactStringFields(selector, expectedKeys, expectedKeys) ||
+    !allStringFields(selector, expectedKeys) ||
     !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(selector.generation) ||
     selector.runtime !== 'vida-agent' ||
     selector.bundle_root !== 'vida-agent' ||
@@ -1932,139 +1982,160 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
     realpathSync(bundleRoot) !== realpathSync(path.join(projectRoot, 'vida-agent'))
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Active selector does not bind this installed bundle.');
-  const selectorSha = digest(Buffer.from(controllerJson(selector)));
-  const cutoverRoot = path.join(agentRoot, 'cutover');
-  const generationRoot = path.join(cutoverRoot, selector.generation);
-  checkedDirectory(cutoverRoot);
-  checkedDirectory(generationRoot);
-  const forward = pathExists(path.join(generationRoot, 'forward-intent.v1.json'));
-  const repaired = pathExists(path.join(generationRoot, 'repair-plan.v1.json'));
-  /** @type {Record<string, CanonicalJsonValue> | null} */
-  let currentMutableOutput: Record<string, CanonicalJsonValue> | null = null;
-  const payloadManifestSha256 = selector.payload_manifest_sha256;
-  const activationDecisionSha256 = selector.activation_decision_sha256;
 
-  if (forward) {
-    if (
-      !boundaryIsPreparedDigest(payloadManifestSha256) ||
-      !boundaryIsPreparedDigest(activationDecisionSha256) ||
-      selector.state_policy !== 'forward_only_preserve_work'
-    )
-      fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward selector is incomplete.');
-    currentMutableOutput = forwardUpdateAuthority(projectRoot, selector, selectorSha, generationRoot);
-  } else if (repaired) {
-    if (
-      !boundaryIsPreparedDigest(payloadManifestSha256) ||
-      selector.state_policy !== 'clean_start_no_ticket_transfer' ||
-      !boundaryIsPreparedDigest(activationDecisionSha256)
-    )
-      fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair selector is incomplete.');
-    repairAuthority(projectRoot, selector, selectorSha, generationRoot);
-  } else if (payloadManifestSha256 !== undefined) {
-    if (
-      !boundaryIsPreparedDigest(payloadManifestSha256) ||
-      selector.state_policy !== 'clean_start_no_ticket_transfer' ||
-      !boundaryIsPreparedDigest(activationDecisionSha256)
-    )
-      fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared selector is incomplete.');
+  return selector;
+}
 
-    const journal = readControllerRecord(
-      path.join(generationRoot, 'prepared-install.json'),
-      'VidaPreparedInstallJournal/v1',
-    );
+type SelectedGeneration = {
+  projectRoot: string;
+  generationRoot: string;
+  selector: ActiveRuntimeSelectorRecord;
+  selectorSha: string;
+};
 
-    const ready = readControllerRecord(path.join(generationRoot, 'install-ready.json'), 'VidaPreparedInstallReady/v1');
+function verifySelectedGeneration(selected: SelectedGeneration, forward: boolean, repaired: boolean) {
+  const { projectRoot, generationRoot, selector, selectorSha } = selected;
 
-    if (
-      journal.cutover_id !== selector.generation ||
-      journal.plan_sha256 !== selector.plan_sha256 ||
-      journal.archive_manifest_sha256 !== selector.archive_manifest_sha256 ||
-      journal.payload_manifest_sha256 !== selector.payload_manifest_sha256 ||
-      journal.state_policy !== selector.state_policy ||
-      journal.status !== 'installing' ||
-      ready.cutover_id !== selector.generation ||
-      ready.plan_sha256 !== selector.plan_sha256 ||
-      ready.state_policy !== selector.state_policy ||
-      ready.status !== 'ready_for_selector'
-    )
-      fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover journal is incomplete.');
+  if (!forward && !repaired && selector.payload_manifest_sha256 === undefined) {
+    verifyStagedJournal(selected);
 
-    const decision = readControllerRecord(
-      path.join(generationRoot, 'activation-decision.v1.json'),
-      'VidaCutoverActivationDecision/v1',
-    );
-
-    const commit = readControllerRecord(
-      path.join(generationRoot, 'selector-commit.json'),
-      'VidaPreparedSelectorCommit/v1',
-    );
-
-    const { activation_decision_sha256: _decisionHash, ...selectorIntent } = selector;
-
-    if (
-      JSON.stringify(Object.keys(decision).sort()) !==
-        JSON.stringify(
-          [
-            'actor',
-            'cutover_id',
-            'evidence',
-            'outcome',
-            'payload_manifest_sha256',
-            'plan_sha256',
-            'pointer',
-            'schema',
-            'selector_intent_sha256',
-          ].sort(),
-        ) ||
-      !exactKeys(decision.evidence, ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime']) ||
-      JSON.stringify(Object.keys(commit).sort()) !==
-        JSON.stringify(
-          ['activation_decision_sha256', 'cutover_id', 'plan_sha256', 'schema', 'selector_sha256'].sort(),
-        ) ||
-      digest(Buffer.from(controllerJson(decision))) !== selector.activation_decision_sha256 ||
-      decision.outcome !== 'approved' ||
-      decision.cutover_id !== selector.generation ||
-      decision.plan_sha256 !== selector.plan_sha256 ||
-      decision.payload_manifest_sha256 !== selector.payload_manifest_sha256 ||
-      decision.selector_intent_sha256 !== digest(Buffer.from(controllerJson(selectorIntent))) ||
-      commit.cutover_id !== selector.generation ||
-      commit.plan_sha256 !== selector.plan_sha256 ||
-      commit.activation_decision_sha256 !== selector.activation_decision_sha256 ||
-      commit.selector_sha256 !== selectorSha
-    )
-      fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover decision or selector commit is invalid.');
-
-    for (const kind of ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime']) {
-      const item = runRecordField(decision.evidence, kind, fail);
-
-      if (
-        !boundaryIsCutoverEvidence(item) ||
-        item.status !== 'passed' ||
-        !hash.test(item.sha256) ||
-        !item.actor ||
-        !item.pointer ||
-        !isStringValue(item.path) ||
-        !item.path.startsWith(`.agent/cutover/${selector.generation}/`) ||
-        item.path.includes('\\') ||
-        item.path.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':')) ||
-        digest(regularFile(path.join(projectRoot, ...item.path.split('/')))) !== item.sha256
-      )
-        fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover decision or selector commit is invalid.');
-    }
-  } else {
-    const journal = readControllerRecord(path.join(generationRoot, 'journal.json'), 'VidaCutoverStageJournal/v1');
-
-    if (
-      journal.cutover_id !== selector.generation ||
-      journal.plan_sha256 !== selector.plan_sha256 ||
-      journal.archive_manifest_sha256 !== selector.archive_manifest_sha256 ||
-      journal.selector_sha256 !== selectorSha ||
-      journal.status !== 'staged'
-    )
-      fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover journal is incomplete.');
+    return null;
   }
 
-  return buildActiveSelectorState(generationRoot, selector, selectorSha, repaired, forward, currentMutableOutput);
+  verifySelectorPolicy(selector, forward, repaired);
+
+  if (forward) return forwardUpdateAuthority(projectRoot, selector, selectorSha, generationRoot);
+
+  if (repaired) repairAuthority(projectRoot, selector, selectorSha, generationRoot);
+  else {
+    verifyPreparedJournal(selected);
+    verifyPreparedDecision(selected);
+  }
+
+  return null;
+}
+
+function verifySelectorPolicy(selector: ActiveRuntimeSelectorRecord, forward: boolean, repaired: boolean) {
+  const policy = forward ? 'forward_only_preserve_work' : 'clean_start_no_ticket_transfer';
+
+  if (
+    !boundaryIsPreparedDigest(selector.payload_manifest_sha256) ||
+    !boundaryIsPreparedDigest(selector.activation_decision_sha256) ||
+    selector.state_policy !== policy
+  ) {
+    const kind = forward ? 'Forward' : repaired ? 'Repair' : 'Prepared';
+    fail('GAP-VIDA-RUN-SELECTOR-001', kind + ' selector is incomplete.');
+  }
+}
+
+function verifyPreparedJournal({ generationRoot, selector }: SelectedGeneration) {
+  const journal = readControllerRecord(
+    path.join(generationRoot, 'prepared-install.json'),
+    'VidaPreparedInstallJournal/v1',
+  );
+
+  const ready = readControllerRecord(path.join(generationRoot, 'install-ready.json'), 'VidaPreparedInstallReady/v1');
+
+  if (
+    !matchesCutoverPlan(journal, selector) ||
+    journal.archive_manifest_sha256 !== selector.archive_manifest_sha256 ||
+    journal.payload_manifest_sha256 !== selector.payload_manifest_sha256 ||
+    journal.state_policy !== selector.state_policy ||
+    journal.status !== 'installing' ||
+    !matchesCutoverPlan(ready, selector) ||
+    ready.state_policy !== selector.state_policy ||
+    ready.status !== 'ready_for_selector'
+  )
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover journal is incomplete.');
+}
+
+const cutoverEvidenceKinds = ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime'];
+
+function verifyPreparedDecision(selected: SelectedGeneration) {
+  const { generationRoot, selector, selectorSha } = selected;
+
+  const decision = readControllerRecord(
+    path.join(generationRoot, 'activation-decision.v1.json'),
+    'VidaCutoverActivationDecision/v1',
+  );
+
+  const commit = readControllerRecord(
+    path.join(generationRoot, 'selector-commit.json'),
+    'VidaPreparedSelectorCommit/v1',
+  );
+
+  if (
+    !exactKeys(decision, [
+      'actor',
+      'cutover_id',
+      'evidence',
+      'outcome',
+      'payload_manifest_sha256',
+      'plan_sha256',
+      'pointer',
+      'schema',
+      'selector_intent_sha256',
+    ]) ||
+    !exactKeys(decision.evidence, cutoverEvidenceKinds) ||
+    !exactKeys(commit, ['activation_decision_sha256', 'cutover_id', 'plan_sha256', 'schema', 'selector_sha256'])
+  )
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover decision or selector commit is invalid.');
+
+  if (
+    digest(Buffer.from(controllerJson(decision))) !== selector.activation_decision_sha256 ||
+    decision.outcome !== 'approved' ||
+    !matchesCutoverPlan(decision, selector) ||
+    decision.payload_manifest_sha256 !== selector.payload_manifest_sha256 ||
+    decision.selector_intent_sha256 !== selectorIntentDigest(selector) ||
+    !matchesSelectorCommit(commit, selector, selectorSha)
+  )
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover decision or selector commit is invalid.');
+
+  verifyPreparedEvidence(selected, decision.evidence);
+}
+
+function matchesSelectorCommit(
+  commit: Record<string, CanonicalJsonValue>,
+  selector: ActiveRuntimeSelectorRecord,
+  selectorSha: string,
+) {
+  return (
+    matchesCutoverPlan(commit, selector) &&
+    commit.activation_decision_sha256 === selector.activation_decision_sha256 &&
+    commit.selector_sha256 === selectorSha
+  );
+}
+
+function verifyPreparedEvidence(
+  { projectRoot, selector }: SelectedGeneration,
+  evidence: Record<string, CanonicalJsonValue>,
+) {
+  for (const kind of cutoverEvidenceKinds) {
+    const item = runRecordField(evidence, kind, fail);
+
+    if (
+      !boundaryIsCutoverEvidence(item) ||
+      item.status !== 'passed' ||
+      !SHA256_HEX.test(item.sha256) ||
+      !item.actor ||
+      !item.pointer ||
+      !validReviewPath(item.path, selector.generation) ||
+      digest(regularFile(path.join(projectRoot, ...item.path.split('/')))) !== item.sha256
+    )
+      fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover decision or selector commit is invalid.');
+  }
+}
+
+function verifyStagedJournal({ generationRoot, selector, selectorSha }: SelectedGeneration) {
+  const journal = readControllerRecord(path.join(generationRoot, 'journal.json'), 'VidaCutoverStageJournal/v1');
+
+  if (
+    !matchesCutoverPlan(journal, selector) ||
+    journal.archive_manifest_sha256 !== selector.archive_manifest_sha256 ||
+    journal.selector_sha256 !== selectorSha ||
+    journal.status !== 'staged'
+  )
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover journal is incomplete.');
 }
 
 // A selector is not sufficient authority while its cutover controller still holds maintenance.
@@ -2105,6 +2176,19 @@ export function assertNoActiveCutoverMaintenance(selector: ActiveSelectorState |
   );
 
   if (
+    !hasMaintenanceRecords(selector, retained, receipt) ||
+    !matchesMaintenanceLock(retained, selector) ||
+    !matchesMaintenanceReceipt(receipt, retained, selector)
+  )
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover maintenance release proof is invalid.');
+}
+
+function hasMaintenanceRecords(
+  selector: ActiveSelectorState,
+  retained: Record<string, CanonicalJsonValue>,
+  receipt: Record<string, CanonicalJsonValue>,
+) {
+  return !(
     (selector.payloadManifestSha256 !== undefined &&
       !exactKeys(retained, [
         'schema',
@@ -2122,18 +2206,31 @@ export function assertNoActiveCutoverMaintenance(selector: ActiveSelectorState |
         'activation_decision_sha256',
       ])) ||
     !exactKeys(receipt, ['schema', 'cutover_id', 'operator', 'lock_sha256', 'status']) ||
-    (selector.payloadManifestSha256 !== undefined && !hasPreparedMaintenanceBindings(retained, selector)) ||
-    retained.cutover_id !== selector.generation ||
-    retained.plan_sha256 !== selector.planSha256 ||
-    retained.archive_manifest_sha256 !== selector.archiveManifestSha256 ||
-    retained.payload_manifest_sha256 !== selector.payloadManifestSha256 ||
-    receipt.cutover_id !== selector.generation ||
-    receipt.status !== 'released_by_explicit_operator_action' ||
-    (selector.activationDecisionSha256 && retained.activation_decision_sha256 !== selector.activationDecisionSha256) ||
-    receipt.operator !== retained.operator ||
-    receipt.lock_sha256 !== digest(Buffer.from(controllerJson(retained)))
-  )
-    fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover maintenance release proof is invalid.');
+    (selector.payloadManifestSha256 !== undefined && !hasPreparedMaintenanceBindings(retained, selector))
+  );
+}
+
+function matchesMaintenanceLock(retained: Record<string, CanonicalJsonValue>, selector: ActiveSelectorState) {
+  return (
+    retained.cutover_id === selector.generation &&
+    retained.plan_sha256 === selector.planSha256 &&
+    retained.archive_manifest_sha256 === selector.archiveManifestSha256 &&
+    retained.payload_manifest_sha256 === selector.payloadManifestSha256
+  );
+}
+
+function matchesMaintenanceReceipt(
+  receipt: Record<string, CanonicalJsonValue>,
+  retained: Record<string, CanonicalJsonValue>,
+  selector: ActiveSelectorState,
+) {
+  return (
+    receipt.cutover_id === selector.generation &&
+    receipt.status === 'released_by_explicit_operator_action' &&
+    (!selector.activationDecisionSha256 || retained.activation_decision_sha256 === selector.activationDecisionSha256) &&
+    receipt.operator === retained.operator &&
+    receipt.lock_sha256 === digest(Buffer.from(controllerJson(retained)))
+  );
 }
 
 /** @param {string} file @param {unknown} value @returns {void} */
