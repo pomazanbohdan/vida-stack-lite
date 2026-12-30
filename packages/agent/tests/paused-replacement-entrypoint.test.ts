@@ -288,6 +288,15 @@ async function rebindRuntime(
   expect(pausedForInstall.work.lease).toBeNull();
 
   const beforePlan = checkpoint();
+  const wrongIssue = rebind.map((value, index) => (rebind[index - 1] === '--issue-id' ? 'different-issue' : value));
+  await expectRejection(
+    runReconcileArtifacts(['--mode', 'plan', ...wrongIssue]),
+    'current owner, journal or issued replacement differs',
+  );
+  expect(
+    existsSync(path.join(session.root, '.agent/work/fixture-runtime-code-rebind/runtime-code-rebind-plan.v1.json')),
+  ).toBe(false);
+  unchanged(beforePlan);
   const plannedCodeRebind = await expectAsyncReturned(() => runReconcileArtifacts(['--mode', 'plan', ...rebind]));
   expect(plannedCodeRebind.status).toBe('planned');
 

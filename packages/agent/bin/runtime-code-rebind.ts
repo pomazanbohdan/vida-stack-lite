@@ -804,52 +804,61 @@ function validRuntimeCodePointer(
 /**
  * Read-only plan; only exact installed forward bytes may change the intake-pinned runtime digest.
  */
-function planRuntimeCodeRebind({
-  database,
-  root,
-  config,
-  workspaceId,
-  projectIds,
-  workId,
-  attempt,
-  actionId,
-  issueId,
-  nativeHandle,
-  repairId,
-  actor,
-  timestamp,
-  forwardOperationId,
-  ownerNoCallPointer,
-  correctionId,
-  ownerCorrectionPointer,
-  focusedFailureCorrection,
-}: RuntimeCodeRebindPlanInput) {
+function validRebindLabel(value: string) {
+  return isStringValue(value) && value.length > 0 && value.length <= 256;
+}
+
+function validRebindAttribution({ actor, timestamp }: RuntimeCodeRebindPlanInput) {
+  return (
+    isStringValue(actor) &&
+    actor.trim() === actor &&
+    actor.length > 0 &&
+    isStringValue(timestamp) &&
+    !Number.isNaN(Date.parse(timestamp))
+  );
+}
+
+function requireRebindInput(input: RuntimeCodeRebindPlanInput) {
+  const {
+    repairId,
+    forwardOperationId,
+    attempt,
+    actionId,
+    issueId,
+    nativeHandle,
+    focusedFailureCorrection,
+    ownerCorrectionPointer,
+    correctionId,
+    ownerNoCallPointer,
+    projectIds,
+  } = input;
+
   requireRebind(
     identifier.test(repairId) &&
       isStringValue(forwardOperationId) &&
       Number.isSafeInteger(attempt) &&
       attempt > 0 &&
       hash.test(actionId) &&
-      isStringValue(issueId) &&
-      issueId.length > 0 &&
-      issueId.length <= 256 &&
-      isStringValue(nativeHandle) &&
-      nativeHandle.length > 0 &&
-      nativeHandle.length <= 256 &&
+      validRebindLabel(issueId) &&
+      validRebindLabel(nativeHandle) &&
       validRuntimeCodePointer(focusedFailureCorrection, ownerCorrectionPointer, correctionId, ownerNoCallPointer) &&
-      isStringValue(actor) &&
-      actor.trim() === actor &&
-      actor.length > 0 &&
-      isStringValue(timestamp) &&
-      !Number.isNaN(Date.parse(timestamp)),
+      validRebindAttribution(input),
     'attribution or action identity invalid',
   );
+  requireSortedRebindProjects(projectIds);
+}
+
+function requireSortedRebindProjects(projectIds: readonly string[]) {
   requireRebind(
     Array.isArray(projectIds) &&
       projectIds.length > 0 &&
       projectIds.every((id, index) => isStringValue(id) && (index === 0 || projectIds[index - 1] < id)),
     'project set not sorted and unique',
   );
+}
+
+function captureRebindSession(input: RuntimeCodeRebindPlanInput) {
+  const { root, config, projectIds, workId, database, workspaceId, attempt, actionId } = input;
   const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds);
 
   const identity = {
@@ -877,8 +886,22 @@ function planRuntimeCodeRebind({
     (entry) => entry.request?.action_id === actionId,
   );
 
-  const { assignment, profile, toolPolicy } = runtimeCodeAssignment(config, item);
+  const paused = owner.execution.status === 'suspended' && owner.lease === null;
 
+  return { input, identity, work, ledger, journal, maintenanceGeneration, owner, state, item, paused };
+}
+
+type RebindSession = ReturnType<typeof captureRebindSession>;
+
+function readRebindDispatch({
+  focusedFailureCorrection,
+  correctionId,
+  database,
+  workspaceId,
+  workId,
+  attempt,
+  actionId,
+}: RuntimeCodeRebindPlanInput) {
   const dispatchRow =
     focusedFailureCorrection || correctionId
       ? null
@@ -899,7 +922,7 @@ function planRuntimeCodeRebind({
       : undefined;
 
   const repairRow =
-    dispatch !== null && dispatchGeneration !== undefined
+    dispatchGeneration !== undefined
       ? sqlitePayloadRow(
           database
             .query(
@@ -913,6 +936,17 @@ function planRuntimeCodeRebind({
   const repair = repairRow ? parsedRecord(repairRow.payload, 'read-only dispatch repair') : null;
   const repairBody = repair ? Object.fromEntries(Object.entries(repair).filter(([key]) => key !== 'digest')) : {};
 
+  return { dispatchRow, dispatch, repairRow, repair, repairBody };
+}
+
+function readRebindCorrection({
+  correctionId,
+  database,
+  workspaceId,
+  workId,
+  attempt,
+  actionId,
+}: RuntimeCodeRebindPlanInput) {
   const correctionRow =
     correctionId !== undefined
       ? sqlitePayloadRow(
@@ -935,21 +969,36 @@ function planRuntimeCodeRebind({
     ? rebindRecord(correction.original_item, 'synthesis correction original item missing')
     : null;
 
-  const paused = owner.execution.status === 'suspended' && owner.lease === null;
+  return { correctionRow, correction, correctionBody, correctionOriginalItem };
+}
 
-  const prior =
-    paused &&
-    [...ledger.value.tickets]
-      .reverse()
-      .find(
-        (ticket) =>
-          ticket.work_id === workId &&
-          ticket.repository_id === identity.repository_id &&
-          canonicalJsonDigest(ticket.project_ids) === canonicalJsonDigest(projectIds) &&
-          ticket.integrations_digest === identity.integrations_digest &&
-          ticket.thread_id === nativeHandle &&
-          ticket.status === 'released',
-      );
+function releasedRebindTicket({ ledger, identity, input }: RebindSession) {
+  const { workId, projectIds, nativeHandle } = input;
+
+  return [...ledger.value.tickets]
+    .reverse()
+    .find(
+      (ticket) =>
+        ticket.work_id === workId &&
+        ticket.repository_id === identity.repository_id &&
+        canonicalJsonDigest(ticket.project_ids) === canonicalJsonDigest(projectIds) &&
+        ticket.integrations_digest === identity.integrations_digest &&
+        ticket.thread_id === nativeHandle &&
+        ticket.status === 'released',
+    );
+}
+
+function matchesPausedRebindOwner(session: RebindSession) {
+  const {
+    paused,
+    ledger,
+    input: { nativeHandle, workId },
+    state,
+    owner,
+  } = session;
+
+  if (!paused) return false;
+  const prior = releasedRebindTicket(session);
 
   const releasedClaim =
     prior && ledger.value.claims.find((claim) => claim.ticket_id === prior.ticket_id && claim.status === 'released');
@@ -961,8 +1010,7 @@ function planRuntimeCodeRebind({
         operation.ticket_id === prior.ticket_id && operation.kind === 'release' && operation.thread_id === nativeHandle,
     );
 
-  const pausedOwner =
-    paused &&
+  return (
     prior &&
     releasedClaim &&
     release &&
@@ -972,113 +1020,231 @@ function planRuntimeCodeRebind({
         owner.binding.allowed_resources.includes(resource) &&
         (resource.startsWith('file:') || resource === 'execution:' + workId),
     ) &&
-    !owner.execution.assignment_attempts.some((entry) => entry.status === 'started' || entry.status === 'uncertain');
-
-  requireRebind(
-    focusedFailureCorrection
-      ? owner.schema === 'WorkState/v1' &&
-          owner.workspace_id === workspaceId &&
-          owner.binding.lifecycle_work_id === workId &&
-          owner.binding.config_digest === runtimeConfigDigest(config) &&
-          owner.binding.integrations_digest === identity.integrations_digest &&
-          canonicalJsonDigest(owner.binding.project_ids) === canonicalJsonDigest(projectIds) &&
-          owner.lifecycle.phase === 'VERIFY' &&
-          owner.execution.status === 'active' &&
-          owner.lease?.thread_id === nativeHandle &&
-          owner.execution.assignment_attempts.every((entry) => ['completed', 'no_effect'].includes(entry.status)) &&
-          state.work_id === workId &&
-          state.attempt === attempt &&
-          state.workspace_id === workspaceId &&
-          state.source_scope?.digest === owner.binding.work_source_revision &&
-          runtimeCodeCorrectiveEvidence(state, config, owner).failed.some(
-            (entry) => entry.request.action_id === actionId && entry.issue_id === issueId,
-          )
-      : owner.schema === 'WorkState/v1' &&
-          owner.workspace_id === workspaceId &&
-          owner.binding.lifecycle_work_id === workId &&
-          owner.binding.config_digest === runtimeConfigDigest(config) &&
-          owner.binding.integrations_digest === identity.integrations_digest &&
-          canonicalJsonDigest(owner.binding.project_ids) === canonicalJsonDigest(projectIds) &&
-          ((owner.execution.status === 'active' && owner.lease?.thread_id === nativeHandle) || pausedOwner) &&
-          owner.lifecycle.phase === 'INTAKE' &&
-          owner.lifecycle.seal === null &&
-          state.schema === 'MastraSessionLedger/v1' &&
-          state.workspace_id === workspaceId &&
-          state.work_id === workId &&
-          state.attempt === attempt &&
-          state.run_id === owner.execution.run_id &&
-          (correctionId ? item?.issue_id === null : item?.issue_id === issueId) &&
-          item?.observation === null &&
-          !item.research_activation &&
-          !item.research_normalization &&
-          !item.host_reservation &&
-          item.request.config_digest === runtimeConfigDigest(config) &&
-          item.request.scope_digest === state.source_scope?.digest &&
-          owner.binding.work_source_revision === state.source_scope.digest &&
-          assignment?.role === item.request.role &&
-          profile?.mutation_scope === 'none' &&
-          profile?.tools_policy === 'read_only' &&
-          toolPolicy?.source_write === false &&
-          (correctionId
-            ? correction &&
-              correctionRow &&
-              correction !== null &&
-              correction.schema === 'VidaSynthesisObservationCorrectionPlan/v1' &&
-              correction.digest === correctionRow.digest &&
-              correction.digest === canonicalJsonDigest(correctionBody) &&
-              correction.correction_id === correctionId &&
-              correction.owner_correction_pointer === ownerCorrectionPointer &&
-              correction.workspace_id === workspaceId &&
-              correction.repository_id === identity.repository_id &&
-              canonicalJsonDigest(correction.project_ids) === canonicalJsonDigest(projectIds) &&
-              correction.integrations_digest === identity.integrations_digest &&
-              correction.work_id === workId &&
-              correction.attempt === attempt &&
-              correction.action_id === actionId &&
-              correction.prior_issue_id === issueId &&
-              correctionOriginalItem &&
-              correctionOriginalItem.issue_id === issueId &&
-              isPlainRecord(correctionOriginalItem.observation) &&
-              rebindRecord(correctionOriginalItem.observation, 'corrected observation missing').status ===
-                'reported_complete' &&
-              canonicalJsonDigest(correctionOriginalItem.request) === canonicalJsonDigest(item.request) &&
-              correction.config_digest === runtimeConfigDigest(config) &&
-              correction.source_digest === state.source_scope.digest
-            : dispatch &&
-              dispatchRow &&
-              canonicalJsonDigest(dispatch) === dispatchRow.digest &&
-              dispatch.schema === 'VidaReadOnlyDispatchActivation/v1' &&
-              dispatch.logical_action_id === actionId &&
-              dispatch.issue_id === issueId &&
-              repair &&
-              (repair.schema === 'VidaReadOnlyDispatchRepairPlan/v1' ||
-                (repair.schema === 'VidaReadOnlyDispatchRepairPlan/v2' &&
-                  isNumberValue(repair.maintenance_generation) &&
-                  Number.isSafeInteger(repair.maintenance_generation) &&
-                  repair.maintenance_generation >= 0)) &&
-              repairRow &&
-              repairRow.digest === repair.digest &&
-              repair.digest === canonicalJsonDigest(repairBody) &&
-              dispatch.plan_digest === repair.digest &&
-              repair.workspace_id === workspaceId &&
-              repair.repository_id === identity.repository_id &&
-              canonicalJsonDigest(repair.project_ids) === canonicalJsonDigest(projectIds) &&
-              repair.integrations_digest === identity.integrations_digest &&
-              repair.work_id === workId &&
-              repair.attempt === attempt &&
-              repair.logical_action_id === actionId &&
-              repair.replacement_generation === dispatch.generation &&
-              repair.prior_outcome === 'unknown' &&
-              repair.prior_issue_id === dispatch.prior_issue_id &&
-              repair.replacement_issue_id === issueId &&
-              repair.dispatch_action_id === dispatch.dispatch_action_id &&
-              repair.prior_native_handle === nativeHandle &&
-              repair.request_digest === canonicalJsonDigest(item.request) &&
-              repair.scope_digest === item.request.scope_digest &&
-              repair.config_digest === item.request.config_digest &&
-              repair.source_digest === state.source_scope.digest),
-    'current owner, journal or issued replacement differs',
+    !owner.execution.assignment_attempts.some((entry) => entry.status === 'started' || entry.status === 'uncertain')
   );
+}
+
+function matchesRebindOwner({ owner, state, input, identity }: RebindSession) {
+  const { workspaceId, workId, config, projectIds, attempt } = input;
+
+  return (
+    owner.schema === 'WorkState/v1' &&
+    owner.workspace_id === workspaceId &&
+    owner.binding.lifecycle_work_id === workId &&
+    owner.binding.config_digest === runtimeConfigDigest(config) &&
+    owner.binding.integrations_digest === identity.integrations_digest &&
+    canonicalJsonDigest(owner.binding.project_ids) === canonicalJsonDigest(projectIds) &&
+    state.work_id === workId &&
+    state.attempt === attempt &&
+    state.workspace_id === workspaceId
+  );
+}
+
+function matchesFocusedRebind({ owner, state, input }: RebindSession) {
+  const { nativeHandle, config, actionId, issueId } = input;
+
+  return (
+    owner.lifecycle.phase === 'VERIFY' &&
+    owner.execution.status === 'active' &&
+    owner.lease?.thread_id === nativeHandle &&
+    owner.execution.assignment_attempts.every((entry) => ['completed', 'no_effect'].includes(entry.status)) &&
+    state.source_scope?.digest === owner.binding.work_source_revision &&
+    runtimeCodeCorrectiveEvidence(state, config, owner).failed.some(
+      (entry) => entry.request.action_id === actionId && entry.issue_id === issueId,
+    )
+  );
+}
+
+function matchesRebindIntake(session: RebindSession) {
+  const {
+    owner,
+    state,
+    input: { nativeHandle },
+  } = session;
+
+  return (
+    ((owner.execution.status === 'active' && owner.lease?.thread_id === nativeHandle) ||
+      matchesPausedRebindOwner(session)) &&
+    owner.lifecycle.phase === 'INTAKE' &&
+    owner.lifecycle.seal === null &&
+    state.schema === 'MastraSessionLedger/v1' &&
+    state.run_id === owner.execution.run_id
+  );
+}
+
+type RebindAction = RebindSession & { item: NonNullable<RebindSession['item']> };
+
+function matchesRebindItem({ input: { correctionId, issueId, config }, item, state, owner }: RebindAction) {
+  return (
+    (correctionId ? item?.issue_id === null : item?.issue_id === issueId) &&
+    item?.observation === null &&
+    !item.research_activation &&
+    !item.research_normalization &&
+    !item.host_reservation &&
+    item.request.config_digest === runtimeConfigDigest(config) &&
+    item.request.scope_digest === state.source_scope?.digest &&
+    owner.binding.work_source_revision === state.source_scope.digest
+  );
+}
+
+function matchesReadOnlyAssignment({ input: { config }, item }: RebindAction) {
+  const { assignment, profile, toolPolicy } = runtimeCodeAssignment(config, item);
+
+  return (
+    assignment?.role === item.request.role &&
+    profile?.mutation_scope === 'none' &&
+    profile?.tools_policy === 'read_only' &&
+    toolPolicy?.source_write === false
+  );
+}
+
+function matchesRebindRecord(
+  record: ReturnType<typeof parsedRecord>,
+  { input: { workspaceId, projectIds, workId, attempt }, identity }: RebindSession,
+) {
+  return (
+    record.workspace_id === workspaceId &&
+    record.repository_id === identity.repository_id &&
+    canonicalJsonDigest(record.project_ids) === canonicalJsonDigest(projectIds) &&
+    record.integrations_digest === identity.integrations_digest &&
+    record.work_id === workId &&
+    record.attempt === attempt
+  );
+}
+
+type CorrectionEvidence = ReturnType<typeof readRebindCorrection>;
+
+function matchesOriginalObservation(
+  { correctionOriginalItem }: CorrectionEvidence,
+  { input: { issueId }, item }: RebindAction,
+) {
+  return (
+    correctionOriginalItem &&
+    correctionOriginalItem.issue_id === issueId &&
+    isPlainRecord(correctionOriginalItem.observation) &&
+    rebindRecord(correctionOriginalItem.observation, 'corrected observation missing').status === 'reported_complete' &&
+    canonicalJsonDigest(correctionOriginalItem.request) === canonicalJsonDigest(item.request)
+  );
+}
+
+function validCorrectionDigest(evidence: CorrectionEvidence) {
+  const { correction, correctionRow, correctionBody } = evidence;
+
+  return (
+    correction &&
+    correctionRow &&
+    correction.schema === 'VidaSynthesisObservationCorrectionPlan/v1' &&
+    correction.digest === correctionRow.digest &&
+    correction.digest === canonicalJsonDigest(correctionBody)
+  );
+}
+
+function matchesRebindCorrection(evidence: CorrectionEvidence, session: RebindAction) {
+  const { correction } = evidence;
+
+  const {
+    input: { correctionId, ownerCorrectionPointer, actionId, issueId, config },
+    state,
+  } = session;
+
+  return (
+    correction &&
+    validCorrectionDigest(evidence) &&
+    correction.correction_id === correctionId &&
+    correction.owner_correction_pointer === ownerCorrectionPointer &&
+    matchesRebindRecord(correction, session) &&
+    correction.action_id === actionId &&
+    correction.prior_issue_id === issueId &&
+    matchesOriginalObservation(evidence, session) &&
+    correction.config_digest === runtimeConfigDigest(config) &&
+    correction.source_digest === state.source_scope?.digest
+  );
+}
+
+type DispatchEvidence = ReturnType<typeof readRebindDispatch>;
+
+function validRebindRepair(repair: ReturnType<typeof parsedRecord>) {
+  return (
+    repair.schema === 'VidaReadOnlyDispatchRepairPlan/v1' ||
+    (repair.schema === 'VidaReadOnlyDispatchRepairPlan/v2' &&
+      isNumberValue(repair.maintenance_generation) &&
+      Number.isSafeInteger(repair.maintenance_generation) &&
+      repair.maintenance_generation >= 0)
+  );
+}
+
+function matchesReplacement(
+  repair: ReturnType<typeof parsedRecord>,
+  dispatch: ReturnType<typeof parsedRecord>,
+  { input: { actionId, issueId, nativeHandle } }: RebindSession,
+) {
+  return (
+    repair.logical_action_id === actionId &&
+    repair.replacement_generation === dispatch.generation &&
+    repair.prior_outcome === 'unknown' &&
+    repair.prior_issue_id === dispatch.prior_issue_id &&
+    repair.replacement_issue_id === issueId &&
+    repair.dispatch_action_id === dispatch.dispatch_action_id &&
+    repair.prior_native_handle === nativeHandle
+  );
+}
+
+function matchesRepairRequest(repair: ReturnType<typeof parsedRecord>, { item, state }: RebindAction) {
+  return (
+    repair.request_digest === canonicalJsonDigest(item.request) &&
+    repair.scope_digest === item.request.scope_digest &&
+    repair.config_digest === item.request.config_digest &&
+    repair.source_digest === state.source_scope?.digest
+  );
+}
+
+function matchesRebindDispatch(
+  { dispatch, dispatchRow }: DispatchEvidence,
+  { input: { actionId, issueId } }: RebindSession,
+) {
+  return (
+    dispatch &&
+    dispatchRow &&
+    canonicalJsonDigest(dispatch) === dispatchRow.digest &&
+    dispatch.schema === 'VidaReadOnlyDispatchActivation/v1' &&
+    dispatch.logical_action_id === actionId &&
+    dispatch.issue_id === issueId
+  );
+}
+
+function matchesRebindRepair(evidence: DispatchEvidence, session: RebindAction) {
+  const { dispatch, repair, repairRow, repairBody } = evidence;
+
+  return (
+    dispatch &&
+    repair &&
+    validRebindRepair(repair) &&
+    repairRow &&
+    repairRow.digest === repair.digest &&
+    repair.digest === canonicalJsonDigest(repairBody) &&
+    dispatch.plan_digest === repair.digest &&
+    matchesRebindRecord(repair, session) &&
+    matchesReplacement(repair, dispatch, session) &&
+    matchesRepairRequest(repair, session)
+  );
+}
+
+function matchesIssuedRebind(session: RebindSession, dispatch: DispatchEvidence, correction: CorrectionEvidence) {
+  if (!matchesRebindOwner(session)) return false;
+
+  if (session.input.focusedFailureCorrection) return matchesFocusedRebind(session);
+
+  if (!session.item || !matchesRebindIntake(session)) return false;
+  const action = { ...session, item: session.item };
+
+  if (!matchesRebindItem(action) || !matchesReadOnlyAssignment(action)) return false;
+
+  return session.input.correctionId
+    ? matchesRebindCorrection(correction, action)
+    : matchesRebindDispatch(dispatch, session) && matchesRebindRepair(dispatch, action);
+}
+
+function readRebindLineage({ owner, state, input: { root, config, nativeHandle, forwardOperationId } }: RebindSession) {
   requireRebind(state.source_scope, 'declared task source is missing');
   validateWorkSessionBinding(owner, state, root);
   const access = requireSafeRepositoryAccess(root);
@@ -1111,6 +1277,38 @@ function planRuntimeCodeRebind({
   const oldDigest = owner.binding.runtime_code_digest;
   const newDigest = current.digest;
   const lineage = forwardLineage(root, forwardOperationId, paths, oldDigest, newDigest);
+
+  return { paths, oldDigest, newDigest, lineage };
+}
+
+function planRuntimeCodeRebind(input: RuntimeCodeRebindPlanInput) {
+  requireRebindInput(input);
+  const session = captureRebindSession(input);
+  const dispatch = readRebindDispatch(input);
+  const evidence = readRebindCorrection(input);
+  requireRebind(
+    matchesIssuedRebind(session, dispatch, evidence),
+    'current owner, journal or issued replacement differs',
+  );
+  const { paths, oldDigest, newDigest, lineage } = readRebindLineage(session);
+  const { identity, work, ledger, journal, maintenanceGeneration, paused } = session;
+
+  const {
+    attempt,
+    actionId,
+    issueId,
+    nativeHandle,
+    repairId,
+    actor,
+    timestamp,
+    forwardOperationId,
+    ownerNoCallPointer,
+    correctionId,
+    ownerCorrectionPointer,
+    focusedFailureCorrection,
+  } = input;
+
+  const { correction } = evidence;
 
   const correctionDigest =
     correctionId === undefined
