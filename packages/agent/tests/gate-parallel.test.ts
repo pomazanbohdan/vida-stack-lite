@@ -8,6 +8,7 @@ import {
   targetedCorrection,
 } from '../tooling/gate-isolation.js';
 import { focusedGateFiles } from '../tooling/gate-focused.js';
+import { checkFocusedHostSchedule } from './helpers/focused-host-schedule.js';
 import { requireReusedCases, stagedSuitePlan } from '../tooling/task-proof.js';
 import {
   isolatedTaskSuite,
@@ -286,10 +287,11 @@ test('failed staged worker stops dispatch and waits for active peers', async () 
   expect(events).toEqual(['failure', 'ready', 'peer', 'finished']);
 });
 
-test('only a complete Linux staged Host run splits expensive histories and retains new cases', () => {
+test('only a complete Linux staged Host run splits expensive histories and retains new cases', async () => {
   const root = path.resolve(import.meta.dirname, '..');
   const file = 'tests/bun/host-state.test.ts';
   const expired = 'tests/bun/host-state-expired-issued-source-report-recovery.test.ts';
+  await checkFocusedHostSchedule(root, file, expired);
 
   for (const [selected, limit] of [
     [file, 4],

@@ -407,7 +407,10 @@ export function gateWaves(units: readonly GateUnit[], platform: NodeJS.Platform,
   ].filter(({ queue }) => queue.length > 0);
 }
 
-export async function runParallelGate(select?: (available: readonly string[]) => readonly string[]): Promise<void> {
+export async function runParallelGate(
+  select?: (available: readonly string[]) => readonly string[],
+  schedule?: (units: readonly GateUnit[], jobs: number) => Promise<readonly GateUnit[]>,
+): Promise<void> {
   const plan = readShardPlan();
   const manifest = readFileSync(path.join(packageRoot, 'package.json'), 'utf8');
   const available = gateFiles(manifest, discoverTestFiles(), plan.excluded);
@@ -422,7 +425,8 @@ export async function runParallelGate(select?: (available: readonly string[]) =>
 
   const files = select ? select(available) : available;
   const jobs = jobCount(freemem(), availableParallelism(), process.env.VIDA_TEST_JOBS);
-  const units = parallelPlan(files, plan, jobs);
+  const planned = parallelPlan(files, plan, jobs);
+  const units = schedule ? await schedule(planned, jobs) : planned;
   await prepareGateInputs(files);
   const waves = gateWaves(units, process.platform, jobs);
 
