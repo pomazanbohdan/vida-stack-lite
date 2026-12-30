@@ -568,6 +568,7 @@ const sourceCorrectionName = 'runtime-config-source-correction-repair.v1.json';
 const sourceCustodyByteLimit = 96 * 1024 * 1024;
 const identifier = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const profileOperationId = /^profile-config-[a-z0-9][a-z0-9._-]{0,64}$/;
+const prewriterOperationId = /^prewriter-config-[a-z0-9][a-z0-9._-]{0,61}$/;
 const profileYamlByteLimit = 1024 * 1024;
 const ajv = new Ajv2020({ strict: true, allErrors: true });
 
@@ -1015,8 +1016,7 @@ function exactPrewriterTemplateDelta(oldConfig: RebindAgentRuntimeConfig, target
     targetDevelopmentTeam = target.teams['default-development'];
 
   if (
-    oldConfig.runtime.bundle !== 'packages/agent' ||
-    target.runtime.bundle !== 'packages/agent' ||
+    oldConfig.runtime.bundle !== target.runtime.bundle ||
     !oldDevelopmentTeam ||
     !targetDevelopmentTeam ||
     !oldExecutor ||
@@ -1155,12 +1155,21 @@ function targetConfig(
   root: string,
   oldConfig: RebindAgentRuntimeConfig,
   targetPath: string,
-  profileChange = false,
+  change: 'normal' | 'profile' | 'prewriter' = 'normal',
 ) {
   const bytes = access.readBytes(targetPath, 'authored target YAML');
   const target = validateRuntimeConfigRepairTargetBytes(bytes, root, runtimeConfigurationSourceFor(oldConfig));
 
-  if (profileChange) {
+  if (change === 'prewriter') {
+    requireRebind(
+      exactPrewriterTemplateDelta(oldConfig, target),
+      'only the exact maintained prewriter addition is permitted',
+    );
+
+    return { bytes, config: target };
+  }
+
+  if (change === 'profile') {
     requireRebind(
       isExactProfileRebindDelta(oldConfig, target),
       'only executor and reviewer model and reasoning, and architect reasoning, may change',
@@ -1190,7 +1199,7 @@ function applyTargetExecutorBaseline(
   unchangedExecutor.reasoning = oldExecutor.reasoning;
   requireRebind(
     (sameJson(unchanged, oldConfig) && runtimeConfigDigest(target) !== runtimeConfigDigest(oldConfig)) ||
-      exactPrewriterTemplateDelta(oldConfig, target),
+      (oldConfig.runtime.bundle === 'packages/agent' && exactPrewriterTemplateDelta(oldConfig, target)),
     'only requested executor model/reasoning or the approved prewriter workflow template delta may change',
   );
 }
@@ -3127,7 +3136,7 @@ function frozenPlan(
     'plan requires unchanged baseline YAML and receipt',
   );
   const binding = runtimeBinding(access, config, true);
-  const target = targetConfig(reader, root, config, request.targetPath, true);
+  const target = targetConfig(reader, root, config, request.targetPath, operationChange(request.operationId));
   const schemaDigest = receipt.schema.digest;
   requireRebind(receipt.value.schema_sha256 === schemaDigest, 'baseline initialization schema differs');
 
@@ -3275,6 +3284,9 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
     receipt = readReceipt(access);
 
   requireNormalConfigOwner(root, config, operation, receipt.value);
+
+  if (prewriterOperationId.test(operationId))
+    requireRebind(exactPrewriterTemplateDelta(before, after), normalEdgeDiagnostic);
   requireRebind(
     runtimeConfigDigest(before) === plan.old_config_digest &&
       runtimeConfigDigest(after) === plan.target_config_digest &&
@@ -4173,7 +4185,8 @@ export async function readClosedSourceConfigTransition(
     path.isAbsolute(root) &&
       path.resolve(root) === root &&
       identifier.test(operationId) &&
-      !profileOperationId.test(operationId),
+      !profileOperationId.test(operationId) &&
+      !prewriterOperationId.test(operationId),
     'closed source delivery root or operation identity invalid',
   );
   const access = requireSafeRepositoryAccess(root);
@@ -4219,7 +4232,15 @@ function exactContext(
   const baselineYaml = Buffer.from(plan.baseline_yaml);
   const targetYaml = Buffer.from(plan.target_yaml);
   const old = validateRuntimeConfigRepairTargetBytes(baselineYaml, root);
-  const target = targetConfig({ readBytes: () => targetYaml }, root, old, configPath, true).config;
+
+  const target = targetConfig(
+    { readBytes: () => targetYaml },
+    root,
+    old,
+    configPath,
+    operationChange(plan.operation_id),
+  ).config;
+
   const receipt = readReceipt(access);
   const baselineReceipt = parseRuntimeRebindReceipt(plan.baseline_receipt, receipt.schema).value;
   sameIdentity(root, old, baselineReceipt);
@@ -4266,7 +4287,39 @@ function exactContext(
   return { baseline, oldReceipt, nextReceipt, receiptBytes: receipt.bytes };
 }
 
-/** Public configure owns only approved profile changes on the unified configuration. */
+function operationChange(id: string) {
+  if (prewriterOperationId.test(id)) return 'prewriter';
+  requireRebind(profileOperationId.test(id), 'unknown configuration operation');
+
+  return 'profile';
+}
+
+export async function runConfigurePrewriterRebind(
+  request: ConfigureProfileRebindRequest,
+  options: RebindRunOptions = {},
+) {
+  const { projectRoot, operationId } = request;
+  requireRebind(prewriterOperationId.test(operationId), 'prewriter operation ID must begin with prewriter-config-');
+  requireRebind(
+    path.isAbsolute(projectRoot) &&
+      path.resolve(projectRoot) === projectRoot &&
+      canonicalRepositoryRoot(projectRoot) === projectRoot,
+    'prewriter requires a canonical physical project root',
+  );
+
+  if (request.mode === 'plan') {
+    requireRebind(
+      request.baselinePath === undefined &&
+        isCanonicalSnapshotPath(request.targetPath) &&
+        request.targetPath !== configPath,
+      'prewriter requires a separate repository-relative target and the accepted current baseline',
+    );
+  } else requireRebind(SHA256_HEX.test(request.approval), 'prewriter requires the exact plan digest');
+
+  return executeConfigRebind(request, options);
+}
+
+/** Profile changes cannot modify the workflow. */
 export async function runConfigureProfileRebind(
   request: ConfigureProfileRebindRequest,
   options: RebindRunOptions = {},
@@ -4293,7 +4346,7 @@ export async function runConfigureProfileRebind(
     requireRebind(SHA256_HEX.test(request.approval), 'profile rebind requires the exact plan digest');
   }
 
-  return executeProfileRebind(request, options);
+  return executeConfigRebind(request, options);
 }
 
 function profileOperationIsDelivery(
@@ -4359,7 +4412,7 @@ export function firstProfileRolloverVerifier(
   };
 }
 
-async function executeProfileRebind(request: ConfigureProfileRebindRequest, { onPhase }: RebindRunOptions = {}) {
+async function executeConfigRebind(request: ConfigureProfileRebindRequest, { onPhase }: RebindRunOptions = {}) {
   const { projectRoot: root, mode, operationId: id } = request;
 
   const access = requireSafeRepositoryAccess(root),
@@ -4375,6 +4428,7 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
     request.mode === 'plan' && request.baselinePath !== undefined,
   );
 
+  requireRebind(!delivery || !prewriterOperationId.test(id), 'prewriter requires a standard configuration operation');
   const operationPath = `${operationDirectory}/${delivery ? deliveryOperationName : operationName}`;
   const db = database(root, config, mode === 'plan');
   let outcome: DatabaseWorkOutcome<void> = { ok: true, value: undefined };
@@ -4499,34 +4553,81 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
       requireRebind(!operation.maintenance_released, 'exact released profile maintenance fence is unavailable');
       requireRebind(operation.phase !== 'abandoned_no_effect', 'profile operation was abandoned');
       const current = context(observedMaintenance);
-      let held = observedMaintenance;
 
-      if (operation.phase === 'planned') {
-        requireRebind(
-          (delivery || current.baseline) && current.oldReceipt,
-          'root YAML edit must wait for held maintenance fence',
-        );
-        const acquired = store.acquireMaintenanceFenceWithRecordedToken(binding, plan.token);
-        held = acquired.fence;
-        onPhase?.('fence_acquired');
-        await save('fenced');
-        onPhase?.('fenced');
-      } else requireRebind(own, 'foreign or absent maintenance fence');
-      assertFencePresent(held);
+      const acquireFence = async () => {
+        let held = observedMaintenance;
 
-      if (!delivery && operation.phase === 'fenced' && current.baseline) {
-        requireRebind(held.status === 'held', 'profile YAML write needs the held maintenance fence');
-        store.assertMaintenanceFence({ fence: held, token: plan.token });
-        requireRebind(context(held).baseline, 'profile baseline changed before YAML CAS');
-        await access.replaceAtomicAsync(
-          configPath,
-          sha(plan.baseline_yaml),
-          plan.target_yaml,
-          'profile configuration rebind',
-        );
-        onPhase?.('yaml_published');
-      }
+        if (operation.phase === 'planned') {
+          requireRebind(
+            (delivery || current.baseline) && current.oldReceipt,
+            'root YAML edit must wait for held maintenance fence',
+          );
+          const acquired = store.acquireMaintenanceFenceWithRecordedToken(binding, plan.token);
+          held = acquired.fence;
+          onPhase?.('fence_acquired');
+          await save('fenced');
+          onPhase?.('fenced');
+        } else requireRebind(own, 'foreign or absent maintenance fence');
+        assertFencePresent(held);
 
+        return held;
+      };
+
+      const publishYaml = async (held: import('../src/host-state.ts').MaintenanceFence) => {
+        if (!delivery && operation.phase === 'fenced' && current.baseline) {
+          requireRebind(held.status === 'held', 'profile YAML write needs the held maintenance fence');
+          store.assertMaintenanceFence({ fence: held, token: plan.token });
+          requireRebind(context(held).baseline, 'profile baseline changed before YAML CAS');
+          await access.replaceAtomicAsync(
+            configPath,
+            sha(plan.baseline_yaml),
+            plan.target_yaml,
+            'profile configuration rebind',
+          );
+          onPhase?.('yaml_published');
+        }
+      };
+
+      const completeReceipt = async (
+        held: import('../src/host-state.ts').MaintenanceFence,
+        observed: ReturnType<typeof exactContext>,
+      ) => {
+        if (held.status === 'held') store.assertMaintenanceFence({ fence: held, token: plan.token });
+
+        if (observed.oldReceipt) {
+          requireRebind(operation.phase === 'fenced' && held.status === 'held', 'receipt write needs fenced phase');
+          await access.withExclusiveLockAsync(receiptPath, 'configuration receipt rebind', async () => {
+            const latest = context(held);
+            requireRebind(!latest.baseline && latest.oldReceipt, 'receipt/configuration changed before CAS');
+            await access.replaceAtomicAsync(
+              receiptPath,
+              sha(latest.receiptBytes),
+              latest.nextReceipt,
+              'configuration receipt rebind',
+            );
+          });
+          onPhase?.('receipt_rebound');
+        }
+
+        requireRebind(!context(held).oldReceipt, 'rebound receipt not observed');
+      };
+
+      const releaseFence = async (held: import('../src/host-state.ts').MaintenanceFence) => {
+        if (operation.phase !== 'applied') await save('applied');
+        onPhase?.('applied');
+
+        if (held.status === 'held') await store.releaseMaintenanceFence({ fence: held, token: plan.token });
+        else
+          requireRebind(
+            held.status === 'released' && operation.phase === 'applied',
+            'maintenance release outcome differs',
+          );
+        onPhase?.('released');
+        await save('applied', true);
+      };
+
+      const held = await acquireFence();
+      await publishYaml(held);
       const observed = context(held);
 
       if (operation.phase === 'fenced' && observed.baseline)
@@ -4538,37 +4639,8 @@ async function executeProfileRebind(request: ConfigureProfileRebindRequest, { on
           writes_receipt: false,
         };
       requireRebind(!observed.baseline, 'target authored root YAML required');
-
-      if (held.status === 'held') store.assertMaintenanceFence({ fence: held, token: plan.token });
-
-      if (observed.oldReceipt) {
-        requireRebind(operation.phase === 'fenced' && held.status === 'held', 'receipt write needs fenced phase');
-        await access.withExclusiveLockAsync(receiptPath, 'configuration receipt rebind', async () => {
-          const latest = context(held);
-          requireRebind(!latest.baseline && latest.oldReceipt, 'receipt/configuration changed before CAS');
-          await access.replaceAtomicAsync(
-            receiptPath,
-            sha(latest.receiptBytes),
-            latest.nextReceipt,
-            'configuration receipt rebind',
-          );
-        });
-        onPhase?.('receipt_rebound');
-      }
-
-      requireRebind(!context(held).oldReceipt, 'rebound receipt not observed');
-
-      if (operation.phase !== 'applied') await save('applied');
-      onPhase?.('applied');
-
-      if (held.status === 'held') await store.releaseMaintenanceFence({ fence: held, token: plan.token });
-      else
-        requireRebind(
-          held.status === 'released' && operation.phase === 'applied',
-          'maintenance release outcome differs',
-        );
-      onPhase?.('released');
-      await save('applied', true);
+      await completeReceipt(held, observed);
+      await releaseFence(held);
 
       return profileResult;
     });

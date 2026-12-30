@@ -952,6 +952,26 @@ controller or grant execution rights. Later missing `controller.json`, malformed
 metadata, permission failures and other non-ENOENT errors retain their existing
 outcomes.
 
+### Adding the Source prewriter on an initialized Host
+
+`configure plan --project-root ABS --prewriter-target REL --operation
+prewriter-config-ID --actor ACTOR --instruction-ref REF` binds an authored
+target to the accepted current v1 YAML, workspace, runtime, Host state and
+initialization receipt. The target must add exactly the maintained planner
+and security reviewer roles, preparation contract and prewriter stage before
+development in all four supported workflows. Changes to profiles, unrelated
+settings, partial additions and adoption of an already changed baseline are
+refused.
+
+`configure apply` and `configure resume` take `--project-root ABS`,
+`--prewriter-operation prewriter-config-ID` and `--approve-plan SHA256`.
+The digest approves only that frozen operation. Under the Host maintenance
+fence, compare and swap the YAML and then the receipt. Record completion
+before release. An exact retry with the same released fence and afterimages
+returns the applied result. The standard `ConfigRebindOperation/v1` record
+can prove this configuration edge to the continuation reader. The update
+does not resume Work or grant a Source write.
+
 ### Profile changes on an initialized Host
 
 `configure plan --project-root ABS --profile-target REL --operation

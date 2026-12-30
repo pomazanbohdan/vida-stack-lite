@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { runConfigureProfileRebind } from '../bin/runtime-config-rebind.ts';
-import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
+import { readAppliedRuntimeConfigRebind, runConfigureProfileRebind } from '../bin/runtime-config-rebind.ts';
+import { loadRuntimeConfig, parseRuntimeConfigYaml, runtimeConfigDigest } from '../src/config/runtime-config.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import {
@@ -21,6 +21,7 @@ import {
   profilePlanArgs,
   registerRuntimeConfigFixtureCleanup,
   requiredCliString,
+  withoutPrewriterTemplateDelta,
 } from './helpers/runtime-config-rebind-fixture.ts';
 
 registerRuntimeConfigFixtureCleanup();
@@ -30,6 +31,70 @@ const receiptPath = '.agent/runtime-initialization.v1.json';
 const operationDirectory = `.agent/work/${profileOperation}`;
 const standardOperation = `${operationDirectory}/runtime-config-rebind-operation.v1.json`;
 const deliveryOperation = `${operationDirectory}/runtime-config-delivery-operation.v1.json`;
+
+test.each(['source', 'consumer'])(
+  'prewriter operation binds only the maintained workflow addition and repeats without writes (%s)',
+  async (kind) => {
+    const f = fixture({ sourceMode: kind === 'source' ? 'historical' : false });
+    const target = parseRuntimeConfigYaml(f.oldYaml);
+    const before = withoutPrewriterTemplateDelta(target);
+    f.put(configPath, json(before));
+    f.put(receiptPath, json({ ...f.receipt, config_digest: runtimeConfigDigest(before) }));
+    const id = 'prewriter-config-test';
+    const root = ['--project-root', f.root];
+
+    const plan = [
+      'plan',
+      ...root,
+      '--prewriter-target',
+      'next.yaml',
+      '--operation',
+      id,
+      '--actor',
+      'fixture-operator',
+      '--instruction-ref',
+      'fixture:prewriter',
+    ];
+
+    const command = (mode: string, approval: string) =>
+      configureProfile([mode, ...root, '--prewriter-operation', id, '--approve-plan', approval]);
+
+    await expectRejection(
+      configureProfile([...plan, '--profile-baseline', 'old.yaml']),
+      /excludes other configuration inputs/,
+    );
+    await expectRejection(
+      configureProfile(plan.map((value) => (value === id ? profileOperation : value))),
+      /prewriter-config-/,
+    );
+    f.put('next.yaml', f.target);
+    await expectRejection(configureProfile(plan), /exact maintained prewriter/);
+    f.put('next.yaml', f.oldYaml);
+    const result = checkedCliObject(await configureProfile(plan), 'prewriter plan');
+    const digest = requiredCliString(result, 'plan_digest', 'prewriter approval');
+    expect(runtimeConfigDigest(loadRuntimeConfig(f.root))).toBe(runtimeConfigDigest(before));
+    await expectRejection(command('apply', '0'.repeat(64)), /plan digest differs/);
+    const baselineYaml = readFileSync(path.join(f.root, configPath), 'utf8');
+    f.put(configPath, baselineYaml + '\n');
+    await expectRejection(command('apply', digest), /YAML|baseline|approved/);
+    f.put(configPath, baselineYaml);
+    const applied = await command('apply', digest);
+    expect(applied).toMatchObject({
+      status: 'applied',
+      operation_id: id,
+      target_config_digest: runtimeConfigDigest(target),
+    });
+    const read = () => readAppliedRuntimeConfigRebind(f.root, loadRuntimeConfig(f.root), id);
+    const edge = read();
+    expect(edge.value.maintenance_released).toBe(true);
+    expect(edge.value.plan.old_config_digest).toBe(runtimeConfigDigest(before));
+    expect(await command('resume', digest)).toEqual(applied);
+    expect(await command('apply', digest)).toEqual(applied);
+    expect(read().bytes).toEqual(edge.bytes);
+    expect(readFileSync(path.join(f.root, configPath), 'utf8')).toBe(f.oldYaml);
+  },
+  30000,
+);
 
 function planDelivery(root: string) {
   return configureProfile([...profilePlanArgs(root, configPath), '--profile-baseline', 'accepted-baseline.yaml']);

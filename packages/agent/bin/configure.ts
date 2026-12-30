@@ -32,6 +32,7 @@ import {
 import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type Parsed =
+  | { mode: ConfigureProfileRebindRequest['mode']; prewriterRebind: ConfigureProfileRebindRequest }
   | { mode: ConfigureProfileRebindRequest['mode']; profileRebind: ConfigureProfileRebindRequest }
   | { mode: 'inspect'; projectRoot: string }
   | { mode: 'apply'; projectRoot: string; plan: string; executorModel?: string }
@@ -108,6 +109,40 @@ function requireOnlyOptions(
   }
 }
 
+function prewriterArguments(
+  values: Map<string, string[]>,
+  mode: Exclude<Mode, 'inspect'>,
+): ConfigureProfileRebindRequest {
+  const keys =
+    mode === 'plan'
+      ? ['--operation', '--prewriter-target', '--actor', '--instruction-ref']
+      : ['--prewriter-operation', '--approve-plan'];
+
+  requireOnlyOptions(
+    values,
+    new Set(['--project-root', ...keys]),
+    'Prewriter addition excludes other configuration inputs',
+  );
+  const projectRoot = requiredOption(values, '--project-root');
+
+  if (mode === 'plan')
+    return {
+      mode,
+      projectRoot,
+      operationId: requiredOption(values, '--operation'),
+      targetPath: requiredOption(values, '--prewriter-target'),
+      actor: requiredOption(values, '--actor'),
+      instructionRef: requiredOption(values, '--instruction-ref'),
+    };
+
+  return {
+    mode,
+    projectRoot,
+    operationId: requiredOption(values, '--prewriter-operation'),
+    approval: requiredOption(values, '--approve-plan'),
+  };
+}
+
 function profileArguments(
   values: Map<string, string[]>,
   mode: Exclude<Mode, 'inspect'>,
@@ -148,6 +183,9 @@ export function configureArguments(args: readonly string[]): Parsed {
   if (projectRoot !== undefined && !path.isAbsolute(projectRoot)) throw Error('Project root must be absolute');
 
   if (mode === 'inspect') return { mode, projectRoot: requiredOption(values, '--project-root') };
+
+  if (['--prewriter-target', '--prewriter-operation'].some((key) => values.has(key)))
+    return { mode, prewriterRebind: prewriterArguments(values, mode) };
 
   if (profileSelectors.some((key) => values.has(key))) return { mode, profileRebind: profileArguments(values, mode) };
 
@@ -395,7 +433,13 @@ function readPlan(file: string): CanonicalJsonValue {
 }
 
 async function requestForParsed(
-  parsed: Exclude<Parsed, { mode: 'apply' | 'inspect' } | { executorModel: string } | { profileRebind: unknown }>,
+  parsed: Exclude<
+    Parsed,
+    | { mode: 'apply' | 'inspect' }
+    | { executorModel: string }
+    | { profileRebind: unknown }
+    | { prewriterRebind: unknown }
+  >,
   port?: SetupPromptPort,
 ) {
   if (!('setup' in parsed)) {
@@ -435,6 +479,9 @@ async function requestForParsed(
 
 export async function configure(args: readonly string[], port?: SetupPromptPort) {
   const parsed = configureArguments(args);
+
+  if ('prewriterRebind' in parsed)
+    return (await import('./runtime-config-rebind.ts')).runConfigurePrewriterRebind(parsed.prewriterRebind);
 
   if ('profileRebind' in parsed)
     return (await import('./runtime-config-rebind.ts')).runConfigureProfileRebind(parsed.profileRebind);

@@ -111,12 +111,20 @@ test('configure help selects the arguments for the requested mode', () => {
       ...model,
       '--profile-target',
       '--profile-baseline',
+      '--prewriter-target',
       '--actor',
       '--instruction-ref',
     ],
     inspect: ['--project-root'],
-    apply: ['--project-root', '--plan', '--executor-model', '--profile-operation', '--approve-plan'],
-    resume: [...selection, '--operation', ...model, '--profile-operation', '--approve-plan'],
+    apply: [
+      '--project-root',
+      '--plan',
+      '--executor-model',
+      '--profile-operation',
+      '--prewriter-operation',
+      '--approve-plan',
+    ],
+    resume: [...selection, '--operation', ...model, '--profile-operation', '--prewriter-operation', '--approve-plan'],
   };
 
   const helpDetails = z.object({ options: z.array(z.object({ name: z.string() })), example: z.string() });
