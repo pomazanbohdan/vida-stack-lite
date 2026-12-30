@@ -14,7 +14,6 @@ import {
   sessionHandoffDatabasePath,
   validateResearchJournalItem,
 } from '../src/orchestration/persistent-session-handoff.js';
-import { parseMastraSessionLedgerState } from '../src/orchestration/mastra-session-ledger-codec.js';
 import { createSessionActionProjector } from '../src/orchestration/session-handoff.js';
 import {
   buildSessionBridgeRequest,
@@ -855,7 +854,7 @@ function requireTerminalFence(
 }
 
 function terminalHost(
-  { root, config, identity, workspaceId, inspected }: CaptureContext,
+  { root, config, identity, workspaceId, inspected, request }: CaptureContext,
   access: CaptureAccess,
   operationId: string,
   maintenance: ReturnType<typeof captureMaintenance>,
@@ -873,46 +872,23 @@ function terminalHost(
 
   try {
     const terminalStore = createCliHostStateStore(database, workspaceId);
-    const snapshot = terminalStore.readTerminalHostStateSnapshot(identity, maintenance);
+
+    const {
+      host: snapshot,
+      journal,
+      archived,
+    } = terminalStore.readTerminalCaptureSnapshot(identity, maintenance, request.attempt);
+
+    requireCompleteHostSnapshot(snapshot);
     requireCapture(
-      snapshot.work &&
-        snapshot.ledger &&
-        snapshot.workVersion &&
-        snapshot.ledgerVersion &&
-        canonicalJsonDigest(snapshot.work) === inspected.work_version.digest &&
+      canonicalJsonDigest(snapshot.work) === inspected.work_version.digest &&
         snapshot.workVersion.digest === inspected.work_version.digest &&
         snapshot.ledgerVersion.digest === inspected.ledger_version.digest,
       'terminal host schema or snapshot drift',
     );
-
-    return snapshot;
-  } finally {
-    closeWorkspaceDatabaseWithAdmission(database);
-  }
-}
-
-function terminalJournal({ root, config, workspaceId, request }: CaptureContext): CapturedJournal {
-  // After owner closure, publication may hold the global fence and change
-  // scoped source bytes. Observe the exact persisted completion read-only;
-  // never reopen the working journal or grant maintenance working access.
-  const database = openCliWorkspaceDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId, true);
-
-  try {
-    const rowValue = queryDatabaseRow(
-      database,
-      'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
-      [workspaceId, request.work_id, request.attempt],
-    );
-
-    requireCapture(isPositiveRevisionPayloadRow(rowValue), 'terminal original journal missing');
-    const row = rowValue;
-    const state = parseMastraSessionLedgerState(JSON.parse(row.payload));
+    const { state, version } = journal;
     requireCapture(
-      state.schema === 'MastraSessionLedger/v1' &&
-        state.workspace_id === workspaceId &&
-        state.work_id === request.work_id &&
-        state.attempt === request.attempt &&
-        row.digest === canonicalJsonDigest(state) &&
+      version.revision > 0 &&
         hasMastraLedgerCollections(state) &&
         [...state.items, ...state.completed.flatMap((step) => step.items)].every((item) =>
           validateResearchJournalItem(item, state),
@@ -920,11 +896,7 @@ function terminalJournal({ root, config, workspaceId, request }: CaptureContext)
       'terminal journal identity or closure invalid',
     );
 
-    return {
-      state,
-      version: { revision: row.revision, digest: row.digest },
-      resume_status: mastraLedgerStatus(state),
-    };
+    return { snapshot, archive: archived, journal: { state, version, resume_status: mastraLedgerStatus(state) } };
   } finally {
     closeWorkspaceDatabaseWithAdmission(database);
   }
@@ -1209,6 +1181,7 @@ function requireTerminalRelease(
   journal: CapturedJournal,
   request: CaptureRequest,
   pendingCount: number,
+  archive: ReturnType<typeof terminalHost>['archive'],
 ) {
   const releaseId =
     'completed-readonly-release-' +
@@ -1220,29 +1193,31 @@ function requireTerminalRelease(
       journal: journal.version.digest,
     }).slice(0, 40);
 
-  const release = host.ledger.operations.filter((entry) => entry.operation_id === releaseId);
+  const ledger = archive?.ledger ?? host.ledger;
+  const release = ledger.operations.filter((entry) => entry.operation_id === releaseId);
   const releaseRecord = requireSingleRelease(release);
   requireCapture(
     pendingCount === 0 &&
       host.work.execution.status === 'suspended' &&
       host.workVersion.revision === request.expected_work.revision + 1 &&
-      host.ledgerVersion.revision === request.expected_ledger.revision + 1 &&
-      release.length === 1 &&
+      (archive
+        ? archive.locator.release_operation_id === releaseId
+        : host.ledgerVersion.revision === request.expected_ledger.revision + 1) &&
       [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items].every((item) =>
         isCompletedUnreservedCaptureItem(item),
       ),
     'terminal capture or exact owner release proof differs',
   );
   requireReleaseIdentity(host, releaseRecord, request);
-  requireReleaseResources(host, releaseRecord, request);
+  requireReleaseResources({ ...host, ledger }, releaseRecord, request);
 }
 
 function captureJournal(
   context: CaptureContext,
-  terminal: boolean,
   ledger: ReturnType<typeof openConfiguredMastraSessionLedger> | null,
+  closed: ReturnType<typeof terminalHost> | null,
 ) {
-  if (terminal) return terminalJournal(context);
+  if (closed) return closed.journal;
   const { request } = context;
 
   if (!ledger) throw new Error('completed readonly capture: active ledger is unavailable');
@@ -1257,14 +1232,13 @@ function captureJournal(
 function requireCaptureOwner(
   host: CaptureHost,
   request: CaptureRequest,
-  store: HostStateStore | null,
+  store: HostStateStore,
   context: CaptureContext,
   pendingCount: number,
 ) {
   const { root, identity } = context;
 
   if (pendingCount) {
-    store = requireCaptureValue(store, 'active Host store is unavailable');
     requireCapture(
       equal(host.workVersion, request.expected_work) && equal(host.ledgerVersion, request.expected_ledger),
       'capture owner compare-and-swap version differs',
@@ -1347,18 +1321,21 @@ export async function runCompletedReadOnlyCapture(
   try {
     let host: HostStateSnapshot;
 
-    if (inspected.lease === null) host = terminalHost(context, access, operationId, maintenance);
+    const closed = inspected.lease === null ? terminalHost(context, access, operationId, maintenance) : null;
+
+    if (closed) host = closed.snapshot;
     else {
       requireCapture(maintenance?.status !== 'held', 'incomplete capture conflicts with held global fence');
       ledger = openConfiguredMastraSessionLedger(root);
       host = ledger.hostState.readHostStateSnapshot(identity);
     }
 
-    const terminal = host.work?.lease === null;
-    const original = captureJournal(context, terminal, ledger);
+    const terminal = closed !== null;
+    requireCompleteHostSnapshot(host);
+    requireCapture(terminal === (host.work.lease === null), 'owner changed during capture inspection');
+    const original = captureJournal(context, ledger, closed);
     requireCapture(original, 'original attempt missing');
     let journal: CapturedJournal = original;
-    requireCompleteHostSnapshot(host);
     requireCaptureWork(host, journal, context);
     const sourceScope = captureSourceScope(journal, access, terminal);
     requireOriginalRun(context, host, journal, sourceScope);
@@ -1366,7 +1343,7 @@ export async function runCompletedReadOnlyCapture(
 
     if (terminal) {
       terminalSources(access, operationId, sourceScope, admitted.intent_sha256);
-      requireTerminalRelease(host, journal, request, pending.length);
+      requireTerminalRelease(host, journal, request, pending.length, closed.archive);
       requireCapture(
         equal(admission(), admitted) && access.readBytes(requestPath, 'terminal capture request').equals(requestBytes),
         'terminal admission/request drift',
@@ -1375,7 +1352,8 @@ export async function runCompletedReadOnlyCapture(
       return captureResult(request, journal, host);
     }
 
-    requireCaptureOwner(host, request, ledger?.hostState ?? null, context, pending.length);
+    const activeLedger = requireCaptureValue(ledger, 'active session ledger is unavailable');
+    requireCaptureOwner(host, request, activeLedger.hostState, context, pending.length);
 
     for (const observation of pending) {
       requireCapture(
@@ -1394,7 +1372,6 @@ export async function runCompletedReadOnlyCapture(
         ),
         'original source changed before observation',
       );
-      const activeLedger = requireCaptureValue(ledger, 'active session ledger is unavailable');
       journal = activeLedger.report(request.work_id, request.attempt, journal.version, observation, sourceScope);
       onPhase?.('observation_captured');
     }
@@ -1418,8 +1395,7 @@ export async function runCompletedReadOnlyCapture(
         ),
       'original request/config/source changed before owner release',
     );
-    const store = requireCaptureValue(ledger, 'active session ledger is unavailable').hostState;
-    const released = releaseCapture(store, context, journal);
+    const released = releaseCapture(activeLedger.hostState, context, journal);
 
     onPhase?.('owner_released');
     requireCompleteHostSnapshot(released);
@@ -1507,11 +1483,6 @@ function isMaintenanceFenceRow(value: unknown): value is { revision: number; pay
     isStringValue(value.payload) &&
     isStringValue(value.digest)
   );
-}
-/** @param {unknown} value @returns {value is {revision: number, payload: string, digest: string}} */
-
-function isPositiveRevisionPayloadRow(value: unknown): value is { revision: number; payload: string; digest: string } {
-  return isMaintenanceFenceRow(value) && value.revision > 0;
 }
 /** @param {unknown} value @returns {value is {workflow_name: string, snapshot: string}} */
 

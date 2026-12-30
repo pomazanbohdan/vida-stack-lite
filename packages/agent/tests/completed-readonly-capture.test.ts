@@ -1,7 +1,12 @@
+import { installLedgerRolloverSchemaOnCopy } from '../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../src/contracts/check-primitives.ts';
+import { acquireRolloverFence, rolloverStore } from './helpers/ledger-rollover-fixture.ts';
 import { spawnSync } from 'node:child_process';
-import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { readPausedLocator } from '../src/config/host-ledger-archive.ts';
 import {
   createInitialSourceWorkFixture,
+  hostDatabase,
   hostStore,
   hostLedger,
   currentJournal,
@@ -126,69 +131,77 @@ test('completed readonly capture rejects an invalid active selector before readi
   expect(existsSync(path.join(f.root, requestPath))).toBe(false);
 }, 30000);
 
+function prepareIssuedCapture(w: Awaited<ReturnType<typeof createInitialSourceWorkFixture>>) {
+  const { root, identity } = w;
+  const { put, json, bundle, payload } = prepareForwardCapture(root);
+  const state = () => completeHostState(hostStore(w).readHostStateSnapshot(identity));
+  const host = state();
+  const journal = hostLedger(w).issueWave(identity.work_id, 1, currentJournal(w).version);
+
+  const reports = journal.state.items.map(({ request, issue_id }, i) => {
+    const file = '.agent/work/report-' + i + '.json';
+    const summary = 'Completed readonly review';
+    put(
+      file,
+      json({
+        schema: 'VidaSessionObservation/v1',
+        action_id: request.action_id,
+        issue_id,
+        agent_id: 'fixture-agent',
+        tool_call_ref: 'local:fixture/readonly-completion',
+        status: 'reported_complete',
+        summary,
+        output_digest: canonicalJsonDigest(summary),
+        evidence_refs: ['local://fixture/readonly-completion'],
+      }),
+    );
+
+    return file;
+  });
+
+  const requestPath = '.agent/work/capture.json';
+
+  const input = {
+    work_id: identity.work_id,
+    project_ids: identity.project_ids,
+    attempt: 1,
+    native_session_handle: admittedInput(w).nativeSessionHandle,
+    user_request_pointer: 'user:capture',
+    expected_work: host.workVersion,
+    expected_ledger: host.ledgerVersion,
+    expected_journal: journal.version,
+    reports,
+  };
+
+  put(requestPath, json(input));
+
+  const cli = () =>
+    spawnSync(
+      process.execPath,
+      [
+        path.join(bundle, 'bin/capture-completed-readonly.ts'),
+        '--project-root',
+        root,
+        '--payload-root',
+        payload,
+        '--forward-operation',
+        operation,
+        '--capture-request',
+        requestPath,
+      ],
+      { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 30000 },
+    );
+
+  return { state, cli, input, requestPath, put, json, journal };
+}
+
 test('completed readonly capture replays the exact execution release without another write', async () => {
   const w = await createInitialSourceWorkFixture();
 
   try {
     const { root, identity } = w;
-    const { put, json, bundle, payload } = prepareForwardCapture(root);
-    const state = () => completeHostState(hostStore(w).readHostStateSnapshot(identity));
-    const host = state();
-    const journal = hostLedger(w).issueWave(identity.work_id, 1, currentJournal(w).version);
-
-    const reports = journal.state.items.map(({ request, issue_id }, i) => {
-      const file = '.agent/work/report-' + i + '.json';
-      const summary = 'Completed readonly review';
-      put(
-        file,
-        json({
-          schema: 'VidaSessionObservation/v1',
-          action_id: request.action_id,
-          issue_id,
-          agent_id: 'fixture-agent',
-          tool_call_ref: 'local:fixture/readonly-completion',
-          status: 'reported_complete',
-          summary,
-          output_digest: canonicalJsonDigest(summary),
-          evidence_refs: ['local://fixture/readonly-completion'],
-        }),
-      );
-
-      return file;
-    });
-
-    const requestPath = '.agent/work/capture.json';
-
-    const input = {
-      work_id: identity.work_id,
-      project_ids: identity.project_ids,
-      attempt: 1,
-      native_session_handle: admittedInput(w).nativeSessionHandle,
-      user_request_pointer: 'user:capture',
-      expected_work: host.workVersion,
-      expected_ledger: host.ledgerVersion,
-      expected_journal: journal.version,
-      reports,
-    };
-
-    put(requestPath, json(input));
-
-    const cli = () =>
-      spawnSync(
-        process.execPath,
-        [
-          path.join(bundle, 'bin/capture-completed-readonly.ts'),
-          '--project-root',
-          root,
-          '--payload-root',
-          payload,
-          '--forward-operation',
-          operation,
-          '--capture-request',
-          requestPath,
-        ],
-        { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 30000 },
-      );
+    const { state, cli, input, requestPath, put, json, journal } = prepareIssuedCapture(w);
+    const { reports } = input;
 
     const first = cli();
     expect(first.status, first.stderr).toBe(0);
@@ -221,6 +234,46 @@ test('completed readonly capture replays the exact execution release without ano
     expect(changed.stderr).toContain('exact owner release proof is missing');
     expect(state()).toEqual(after);
     expect(currentJournal(w)).toEqual(recorded);
+    put(requestPath, json(input));
+    const database = hostDatabase(w);
+    installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
+    const store = rolloverStore(database, identity.project_ids, root);
+    const fence = acquireRolloverFence(store, 'capture-first', identity.project_ids);
+    store.commitLedgerRollover(fence, after.ledgerVersion);
+    await store.releaseMaintenanceFence(fence);
+    const firstHead = state().ledgerVersion;
+    const next = { ...fence.fence.binding, operation_id: 'capture-second' };
+    const digest = store.preflightLedgerRolloverFence(next, fence);
+    const second = store.acquireLedgerRolloverFence(next, crypto.randomUUID(), digest, fence);
+    store.commitLedgerRollover(second, firstHead);
+    await store.releaseMaintenanceFence(second);
+    const rotated = state();
+    expect(rotated.ledger.tickets).toEqual([]);
+    const before = sha256Hex(database.serialize());
+    const retry = cli();
+    expect(retry.status, retry.stderr).toBe(0);
+    expect(JSON.parse(retry.stdout)).toEqual({ ...JSON.parse(first.stdout), ledger_version: rotated.ledgerVersion });
+    expect(sha256Hex(database.serialize())).toBe(before);
+
+    const locator = readPausedLocator(database, store.workspaceId, {
+      identity: { ...identity, project_ids: [...identity.project_ids] },
+      attempt: 1,
+      run_id: recorded.state.run_id,
+      work_version: after.workVersion,
+      journal_version: recorded.version,
+    });
+
+    if (locator?.schema !== 'PausedReleaseArchiveLocator/v1') throw Error('missing capture locator');
+    const altered = canonicalJson({ ...locator, claim_id: 'foreign-claim' });
+    expect(
+      database.query('UPDATE agent_host_ledger_archive_locator SET payload=?,digest=?').run(altered, sha256Hex(altered))
+        .changes,
+    ).toBe(1);
+    const tampered = sha256Hex(database.serialize());
+    const refused = cli();
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('terminal capture archive release differs');
+    expect(sha256Hex(database.serialize())).toBe(tampered);
   } finally {
     await w.close();
   }

@@ -15716,27 +15716,72 @@ export class HostStateStore {
     return pauses;
   }
 
+  #terminalHost(identity: WorkIdentity, expectedFence: MaintenanceFence | null) {
+    const expected = expectedFence === null ? null : checkedMaintenanceFence(expectedFence);
+    const current = this.#readMaintenanceFence();
+    requireState(sameJson(current, expected), 'terminal maintenance snapshot drift');
+
+    const result =
+      current?.status === 'held'
+        ? this.#withMaintenanceSnapshotReadScope(() => this.#read(identity, true))
+        : this.#read(identity);
+
+    requireState(
+      result.work !== null && result.work.lease === null && result.work.execution.status === 'suspended',
+      'terminal host inspection requires suspended closed ownership',
+    );
+
+    return result;
+  }
+
   /** Inspect closed ownership against an exact captured fence; no working capability escapes this read. */
   readTerminalHostStateSnapshot(identity: WorkIdentity, expectedFence: MaintenanceFence | null): HostStateSnapshot {
-    const expected = expectedFence === null ? null : checkedMaintenanceFence(expectedFence);
+    requireState(!this.#database.inTransaction, 'nested terminal host inspection forbidden');
+
+    return this.#database.transaction(() => this.#terminalHost(identity, expectedFence)).deferred();
+  }
+
+  readTerminalCaptureSnapshot(identity: WorkIdentity, expectedFence: MaintenanceFence | null, attempt: number) {
     requireState(!this.#database.inTransaction, 'nested terminal host inspection forbidden');
 
     return this.#database
       .transaction(() => {
-        const current = this.#readMaintenanceFence();
-        requireState(sameJson(current, expected), 'terminal maintenance snapshot drift');
-
-        const result =
-          current?.status === 'held'
-            ? this.#withMaintenanceSnapshotReadScope(() => this.#read(identity, true))
-            : this.#read(identity);
-
+        const host = this.#terminalHost(identity, expectedFence);
+        const work = host.work;
+        const journal = this.#readWorkSessionJournal(identity, work, attempt);
         requireState(
-          result.work !== null && result.work.lease === null && result.work.execution.status === 'suspended',
-          'terminal host inspection requires suspended closed ownership',
+          work !== null &&
+            host.workVersion !== null &&
+            host.ledgerVersion !== null &&
+            journal !== null &&
+            journal.attempt === attempt &&
+            journal.state.run_id === work.execution.run_id,
+          'terminal original journal missing',
         );
 
-        return result;
+        const archived = readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, {
+          identity: { ...identity, project_ids: [...identity.project_ids] },
+          attempt,
+          run_id: journal.state.run_id,
+          work_version: host.workVersion,
+          journal_version: journal.version,
+        });
+
+        if (archived) {
+          const release = rolloverReleaseSelector(archived.ledger)(
+            work.binding.allowed_resources,
+            identity,
+            work.binding.work_source_revision,
+            { journalDigest: journal.version.digest },
+          );
+
+          requireState(
+            host.ledgerVersion.revision > archived.ledger.revision && matchesArchivedRelease(release, archived.locator),
+            'terminal capture archive release differs',
+          );
+        }
+
+        return { host, journal, archived };
       })
       .deferred();
   }
