@@ -8539,6 +8539,286 @@ function requireObservedResearchItem(journal: RunSessionJournal, actionId: strin
   return { item, observation: item.observation, issueId: item.issue_id, activationUse: item.research_activation.use };
 }
 
+interface DeliveredReviewRun extends Pick<
+  AdmittedRun,
+  'values' | 'context' | 'config' | 'ledger' | 'admissionIdentity' | 'initialization'
+> {
+  continuationLookup: DeliveredReview;
+  admissionHost: import('../src/host-state.ts').HostStateSnapshot;
+  configDigest: string;
+  selection: WorkItemSelection;
+  reportValue: CanonicalJsonValue | undefined;
+  sessionActionsForWave: typeof import('../src/orchestration/session-handoff.ts').sessionActionsForWave;
+  configuredContextForStage: typeof import('../src/orchestration/configured-context.ts').configuredContextForStage;
+  parseSessionBridgeObservation: typeof import('../src/orchestration/mastra-session-bridge-contract.ts').parseSessionBridgeObservation;
+}
+
+function bindDeliveredReview(input: DeliveredReviewRun) {
+  const {
+    continuationLookup,
+    admissionHost,
+    values,
+    configDigest,
+    context,
+    config,
+    selection,
+    sessionActionsForWave,
+    configuredContextForStage,
+  } = input;
+
+  const { work, actionRequest } = deliveredReviewBinding(
+    continuationLookup,
+    admissionHost,
+    values.workflow,
+    configDigest,
+    context.scope_digest,
+  );
+
+  const candidates = sessionActionsForWave(
+    config,
+    selection,
+    context,
+    values.workflow,
+    actionRequest.wave_index,
+    [],
+    optionalCorrectiveExecution(continuationLookup.journal.state.corrective_execution),
+    work.lifecycle.risk,
+  ).filter((action) => action.action_id === actionRequest.action_id);
+
+  const configuredContext = configuredContextForStage(
+    values.project_root,
+    config,
+    values.workflow,
+    actionRequest.stage_id,
+    context,
+  );
+
+  const matchesConfiguredFiles = () => {
+    const configuredFiles = configuredContext
+      ? configuredContext.entries
+          .filter((entry) => entry.sha256 !== null)
+          .map((entry) => ({ path: entry.location, sha256: entry.sha256 }))
+      : [];
+
+    return canonicalJsonDigest(configuredFiles) === canonicalJsonDigest(actionRequest.configured_context_files ?? []);
+  };
+
+  const reviewAction = candidates[0];
+  requireRunValue(reviewAction, 'Delivered-work review action is unavailable.');
+
+  if (
+    candidates.length !== 1 ||
+    reviewAction.stage_id !== actionRequest.stage_id ||
+    reviewAction.assignment_index !== actionRequest.assignment_index ||
+    reviewAction.role !== actionRequest.role ||
+    (configuredContext?.digest ?? undefined) !== actionRequest.configured_context_digest ||
+    !matchesConfiguredFiles()
+  ) {
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review action or configured context is stale.');
+  }
+
+  assertDeliveredReviewMode(values, continuationLookup.action_status);
+
+  return { actionRequest, reviewAction, configuredContext };
+}
+
+type BoundReview = ReturnType<typeof bindDeliveredReview>;
+
+function reportDeliveredReview(
+  input: DeliveredReviewRun,
+  actionRequest: BoundReview['actionRequest'],
+  expected: ReturnType<typeof expectedDeliveryVersion>,
+) {
+  const {
+    parseSessionBridgeObservation,
+    reportValue,
+    continuationLookup,
+    admissionHost,
+    ledger,
+    admissionIdentity,
+    context,
+  } = input;
+
+  const observation = parseSessionBridgeObservation(reportValue);
+
+  if (
+    continuationLookup.action_status === 'unissued' ||
+    observation.action_id !== actionRequest.action_id ||
+    observation.issue_id !== continuationLookup.item.issue_id
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Review report does not match the persisted delivered-work issuance.');
+
+  const sourcePaths = continuationLookup.receipt.request.currentSourceScope.entries.map((entry) => entry.path);
+
+  const leaseThread = admissionHost.work?.lease?.thread_id;
+
+  if (!leaseThread) fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review has no current Host execution lease.');
+
+  const currentSourceScope = ledger.hostState.snapshotCurrentTaskSourceSources(
+    admissionIdentity,
+    leaseThread,
+    sourcePaths,
+    context.attempt,
+  );
+
+  if (currentSourceScope.digest !== continuationLookup.receipt.request.currentSourceScope.digest)
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Current Source changed after delivered-work review preparation.');
+  const version = requireRunData(expected, 'Review report has no expected Journal version.');
+  ledger.report(context.work_id, context.attempt, version, observation, currentSourceScope);
+  const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
+  requireRunValue(updated, 'Delivered-work review disappeared after report.');
+
+  return updated;
+}
+
+function advanceDeliveredReview(input: DeliveredReviewRun, actionRequest: BoundReview['actionRequest']) {
+  const { values, continuationLookup: reviewLookup, ledger, context, admissionIdentity } = input;
+  const expected = expectedDeliveryVersion(values, reviewLookup, 'Delivered-work review Journal version is stale.');
+
+  if (values.report)
+    return {
+      reviewLookup: reportDeliveredReview(input, actionRequest, expected),
+      reviewStatus: 'continuation_review_reported',
+    };
+
+  if (values.issue_wave && reviewLookup.action_status === 'unissued') {
+    requireRunValue(expected, 'Review issue has no expected Journal version.');
+    const issuedJournal = ledger.issueWave(context.work_id, context.attempt, expected);
+
+    if (issuedJournal.state.items.length !== 1)
+      fail('GAP-VIDA-RUN-EXECUTION-001', 'Delivered-work review did not issue exactly one action.');
+    const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
+    requireRunValue(updated, 'Delivered-work review disappeared after issue.');
+
+    return { reviewLookup: updated, reviewStatus: 'issued' };
+  }
+
+  if (reviewLookup.action_status === 'issued') return { reviewLookup, reviewStatus: 'wave_retrieved' };
+
+  if (reviewLookup.action_status === 'reported') return { reviewLookup, reviewStatus: 'continuation_review_reported' };
+
+  return { reviewLookup, reviewStatus: 'continuation_review_ready' };
+}
+
+function retainedReviewInput(reviewLookup: DeliveredReview) {
+  const capture = reviewLookup.receipt.historical_capture;
+  const reviewActionReceipt = reviewLookup.receipt.request.action;
+  requireRunValue(capture, 'Retained review body bytes differ from Host custody.');
+  requireHistoricalReviewAction(reviewActionReceipt);
+  const captureBytes = Buffer.from(capture.body_base64, 'base64');
+
+  if (
+    captureBytes.byteLength !== capture.body_byte_length ||
+    digest(captureBytes) !== capture.body_sha256 ||
+    capture.body_sha256 !== reviewActionReceipt.capture.body_sha256 ||
+    reviewActionReceipt.original_request_pointer !== capture.request.user_request_pointer
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Retained review body bytes differ from Host custody.');
+
+  return {
+    body_base64: capture.body_base64,
+    body_sha256: capture.body_sha256,
+    body_byte_length: capture.body_byte_length,
+    body_ref: reviewActionReceipt.capture.body_ref,
+    original_request_pointer: reviewActionReceipt.original_request_pointer,
+  };
+}
+
+function reviewResponseJournal(ledger: RunLedger, context: AdmittedRun['context'], reviewLookup: DeliveredReview) {
+  const currentJournal = ledger.resume(context.work_id, context.attempt);
+
+  if (
+    !currentJournal ||
+    currentJournal.version.revision !== reviewLookup.journal.version.revision ||
+    currentJournal.version.digest !== reviewLookup.journal.version.digest
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review changed before response construction.');
+
+  return currentJournal;
+}
+
+function deliveredReviewResponse(input: DeliveredReviewRun, bound: BoundReview) {
+  const { values, ledger, context, initialization } = input;
+  const { reviewAction, configuredContext, actionRequest } = bound;
+  const { reviewLookup, reviewStatus } = advanceDeliveredReview(input, actionRequest);
+  const currentRequest = reviewLookup.item.request;
+  const historicalReviewInput = retainedReviewInput(reviewLookup);
+  const currentJournal = reviewResponseJournal(ledger, context, reviewLookup);
+  const currentItem = reviewLookup.item;
+
+  let issued = [];
+
+  if (currentItem.issue_id) {
+    const issuedAction = {
+      request: currentRequest,
+      issue_id: currentItem.issue_id,
+      logical_action_id: currentRequest.action_id,
+      action: reviewAction,
+      configured_context: configuredContext,
+      historical_review_input: historicalReviewInput,
+    };
+
+    if (reviewLookup.action_status === 'issued') Object.assign(issuedAction, { prior_issue_outcome: 'unknown' });
+
+    issued.push(issuedAction);
+  }
+
+  const completedObservations = [
+    ...currentJournal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
+    ...(currentItem.observation ? [currentItem.observation] : []),
+  ];
+
+  const continuationReview = {
+    action_id: currentRequest.action_id,
+    status: reviewLookup.action_status,
+  };
+
+  if (reviewLookup.action_status === 'issued') Object.assign(continuationReview, { prior_issue_outcome: 'unknown' });
+
+  const response = {
+    schema: 'VidaAgentRunResult/v1',
+    status: reviewStatus,
+    workflow: values.workflow,
+    mastra_run_id: currentJournal.state.run_id,
+    mastra_step_id: currentJournal.state.step_id,
+    execution_status: 'historical_review',
+    resume_status: currentJournal.resume_status,
+    reconciliation_required: false,
+    source_snapshot_digest: reviewLookup.receipt.request.currentSourceScope.digest,
+    state_version: reviewLookup.journal.version,
+    continuation_id: reviewLookup.receipt.continuation_id,
+    continuation_review: Object.assign(continuationReview, {
+      accepted_result: false,
+      runtime_accepted: false,
+    }),
+    next_actions:
+      reviewLookup.action_status === 'unissued'
+        ? [
+            {
+              request: currentRequest,
+              action: reviewAction,
+              configured_context: configuredContext,
+              historical_review_input: historicalReviewInput,
+            },
+          ]
+        : [],
+    issued_actions: issued,
+    action_statuses: [
+      {
+        action_id: currentRequest.action_id,
+        status: reviewLookup.action_status === 'issued' ? 'issued_outcome_uncertain' : reviewLookup.action_status,
+      },
+    ],
+    completed_observations: completedObservations,
+    reported_observation: currentItem.observation,
+    accepted_result: false,
+    runtime_accepted: false,
+    initialization_status: initialization.workspace_binding_status,
+  };
+
+  return response;
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -9051,262 +9331,36 @@ export async function run(args: string[] = process.argv.slice(2)) {
     }
 
     if (continuationLookup) {
-      const { actionRequest, reviewAction, configuredContext } = readRunLedger(
+      const input = {
+        continuationLookup,
+        admissionHost,
+        values,
+        configDigest,
+        context,
+        config,
+        selection,
+        sessionActionsForWave,
+        configuredContextForStage,
         ledger,
-        () => {
-          const { work, actionRequest } = deliveredReviewBinding(
-            continuationLookup,
-            admissionHost,
-            values.workflow,
-            configDigest,
-            context.scope_digest,
-          );
+        admissionIdentity,
+        initialization,
+        reportValue,
+        parseSessionBridgeObservation,
+      };
 
-          const candidates = sessionActionsForWave(
-            config,
-            selection,
-            context,
-            values.workflow,
-            actionRequest.wave_index,
-            [],
-            optionalCorrectiveExecution(continuationLookup.journal.state.corrective_execution),
-            work.lifecycle.risk,
-          ).filter((action) => action.action_id === actionRequest.action_id);
-
-          const configuredContext = configuredContextForStage(
-            values.project_root,
-            config,
-            values.workflow,
-            actionRequest.stage_id,
-            context,
-          );
-
-          const matchesConfiguredFiles = () => {
-            const configuredFiles = configuredContext
-              ? configuredContext.entries
-                  .filter((entry) => entry.sha256 !== null)
-                  .map((entry) => ({ path: entry.location, sha256: entry.sha256 }))
-              : [];
-
-            return (
-              canonicalJsonDigest(configuredFiles) === canonicalJsonDigest(actionRequest.configured_context_files ?? [])
-            );
-          };
-
-          const reviewAction = candidates[0];
-          requireRunValue(reviewAction, 'Delivered-work review action is unavailable.');
-
-          if (
-            candidates.length !== 1 ||
-            reviewAction.stage_id !== actionRequest.stage_id ||
-            reviewAction.assignment_index !== actionRequest.assignment_index ||
-            reviewAction.role !== actionRequest.role ||
-            (configuredContext?.digest ?? undefined) !== actionRequest.configured_context_digest ||
-            !matchesConfiguredFiles()
-          ) {
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review action or configured context is stale.');
-          }
-
-          assertDeliveredReviewMode(values, continuationLookup.action_status);
-
-          return { actionRequest, reviewAction, configuredContext };
-        },
+      const bound = readRunLedger(
+        ledger,
+        () => bindDeliveredReview(input),
         'Run validation and owned ledger close both failed',
       );
 
-      if (values.issue_wave || values.report || values.inspect || !(values.prepare_assurance || values.correct)) {
+      if (values.issue_wave || values.report || values.inspect || !(values.prepare_assurance || values.correct))
         return withWorkspaceDatabaseClose(
           ledger,
-          () => {
-            let reviewLookup = continuationLookup,
-              reviewStatus = 'continuation_review_ready';
-
-            const expected = expectedDeliveryVersion(
-              values,
-              reviewLookup,
-              'Delivered-work review Journal version is stale.',
-            );
-
-            const advanceReview = () => {
-              if (values.report) return reportReview();
-
-              if (values.issue_wave && reviewLookup.action_status === 'unissued') {
-                requireRunValue(expected, 'Review issue has no expected Journal version.');
-                const issuedJournal = ledger.issueWave(context.work_id, context.attempt, expected);
-
-                if (issuedJournal.state.items.length !== 1)
-                  fail('GAP-VIDA-RUN-EXECUTION-001', 'Delivered-work review did not issue exactly one action.');
-                const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
-                requireRunValue(updated, 'Delivered-work review disappeared after issue.');
-                reviewLookup = updated;
-                reviewStatus = 'issued';
-              } else if (reviewLookup.action_status === 'issued') {
-                reviewStatus = 'wave_retrieved';
-              } else if (reviewLookup.action_status === 'reported') {
-                reviewStatus = 'continuation_review_reported';
-              }
-            };
-
-            const reportReview = () => {
-              const observation = parseSessionBridgeObservation(reportValue);
-
-              if (
-                reviewLookup.action_status === 'unissued' ||
-                observation.action_id !== actionRequest.action_id ||
-                observation.issue_id !== reviewLookup.item.issue_id
-              )
-                fail('GAP-VIDA-RUN-CONTEXT-001', 'Review report does not match the persisted delivered-work issuance.');
-
-              const sourcePaths = continuationLookup.receipt.request.currentSourceScope.entries.map(
-                (entry) => entry.path,
-              );
-
-              const leaseThread = admissionHost.work?.lease?.thread_id;
-
-              if (!leaseThread)
-                fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review has no current Host execution lease.');
-
-              const currentSourceScope = ledger.hostState.snapshotCurrentTaskSourceSources(
-                admissionIdentity,
-                leaseThread,
-                sourcePaths,
-                context.attempt,
-              );
-
-              if (currentSourceScope.digest !== continuationLookup.receipt.request.currentSourceScope.digest)
-                fail('GAP-VIDA-RUN-CONTEXT-001', 'Current Source changed after delivered-work review preparation.');
-              requireRunValue(expected, 'Review report has no expected Journal version.');
-              ledger.report(context.work_id, context.attempt, expected, observation, currentSourceScope);
-              const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
-              requireRunValue(updated, 'Delivered-work review disappeared after report.');
-              reviewLookup = updated;
-              reviewStatus = 'continuation_review_reported';
-            };
-
-            advanceReview();
-            const currentRequest = reviewLookup.item.request;
-
-            const retainedReviewInput = () => {
-              const capture = reviewLookup.receipt.historical_capture;
-              const reviewActionReceipt = reviewLookup.receipt.request.action;
-              requireRunValue(capture, 'Retained review body bytes differ from Host custody.');
-              requireHistoricalReviewAction(reviewActionReceipt);
-              const captureBytes = Buffer.from(capture.body_base64, 'base64');
-
-              if (
-                captureBytes.byteLength !== capture.body_byte_length ||
-                digest(captureBytes) !== capture.body_sha256 ||
-                capture.body_sha256 !== reviewActionReceipt.capture.body_sha256 ||
-                reviewActionReceipt.original_request_pointer !== capture.request.user_request_pointer
-              )
-                fail('GAP-VIDA-RUN-CONTEXT-001', 'Retained review body bytes differ from Host custody.');
-
-              return {
-                body_base64: capture.body_base64,
-                body_sha256: capture.body_sha256,
-                body_byte_length: capture.body_byte_length,
-                body_ref: reviewActionReceipt.capture.body_ref,
-                original_request_pointer: reviewActionReceipt.original_request_pointer,
-              };
-            };
-
-            const historicalReviewInput = retainedReviewInput();
-
-            const responseJournal = () => {
-              const currentJournal = ledger.resume(context.work_id, context.attempt);
-
-              if (
-                !currentJournal ||
-                currentJournal.version.revision !== reviewLookup.journal.version.revision ||
-                currentJournal.version.digest !== reviewLookup.journal.version.digest
-              )
-                fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review changed before response construction.');
-
-              return currentJournal;
-            };
-
-            const currentJournal = responseJournal();
-            const currentItem = reviewLookup.item;
-
-            let issued = [];
-
-            if (currentItem.issue_id) {
-              const issuedAction = {
-                request: currentRequest,
-                issue_id: currentItem.issue_id,
-                logical_action_id: currentRequest.action_id,
-                action: reviewAction,
-                configured_context: configuredContext,
-                historical_review_input: historicalReviewInput,
-              };
-
-              if (reviewLookup.action_status === 'issued')
-                Object.assign(issuedAction, { prior_issue_outcome: 'unknown' });
-
-              issued.push(issuedAction);
-            }
-
-            const completedObservations = [
-              ...currentJournal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
-              ...(currentItem.observation ? [currentItem.observation] : []),
-            ];
-
-            const continuationReview = {
-              action_id: currentRequest.action_id,
-              status: reviewLookup.action_status,
-            };
-
-            if (reviewLookup.action_status === 'issued')
-              Object.assign(continuationReview, { prior_issue_outcome: 'unknown' });
-
-            const response = {
-              schema: 'VidaAgentRunResult/v1',
-              status: reviewStatus,
-              workflow: values.workflow,
-              mastra_run_id: currentJournal.state.run_id,
-              mastra_step_id: currentJournal.state.step_id,
-              execution_status: 'historical_review',
-              resume_status: currentJournal.resume_status,
-              reconciliation_required: false,
-              source_snapshot_digest: reviewLookup.receipt.request.currentSourceScope.digest,
-              state_version: reviewLookup.journal.version,
-              continuation_id: reviewLookup.receipt.continuation_id,
-              continuation_review: Object.assign(continuationReview, {
-                accepted_result: false,
-                runtime_accepted: false,
-              }),
-              next_actions:
-                reviewLookup.action_status === 'unissued'
-                  ? [
-                      {
-                        request: currentRequest,
-                        action: reviewAction,
-                        configured_context: configuredContext,
-                        historical_review_input: historicalReviewInput,
-                      },
-                    ]
-                  : [],
-              issued_actions: issued,
-              action_statuses: [
-                {
-                  action_id: currentRequest.action_id,
-                  status:
-                    reviewLookup.action_status === 'issued' ? 'issued_outcome_uncertain' : reviewLookup.action_status,
-                },
-              ],
-              completed_observations: completedObservations,
-              reported_observation: currentItem.observation,
-              accepted_result: false,
-              runtime_accepted: false,
-              initialization_status: initialization.workspace_binding_status,
-            };
-
-            return response;
-          },
+          () => deliveredReviewResponse(input, bound),
           (owner) => owner.close(),
           'Run operation and owned ledger close both failed',
         );
-      }
     }
 
     if (values.inspect) {

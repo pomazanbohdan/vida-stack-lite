@@ -451,6 +451,25 @@ const checkPublicContinuation = async () => {
       expect(issuedActions[0]?.historical_review_input?.body_sha256).toBe(fixture.capture.body_sha256);
       const issuedStateVersion = requireStateVersion(issued.state_version);
 
+      const beforeStaleIssue = inspectHostWorkspaceDatabase(root, hostRelativePath, workspaceId);
+      const lifetime = await observeOwnedDatabaseLifetime(sessionHandoffDatabasePath(root, config));
+
+      try {
+        await Promise.resolve(
+          expect(
+            run([...args, ...expected(requireStateVersion(inspected.state_version)), '--issue-wave', 'true']),
+          ).rejects.toMatchObject({
+            code: 'GAP-VIDA-RUN-CONTEXT-001',
+            message: 'Delivered-work review Journal version is stale.',
+          }),
+        );
+        lifetime.assertAllClosed();
+      } finally {
+        lifetime.restore();
+      }
+
+      expect(inspectHostWorkspaceDatabase(root, hostRelativePath, workspaceId)).toEqual(beforeStaleIssue);
+
       const issueRetry = parseTestRunPayload(
         await runSuccessfully([...args, ...expected(issuedStateVersion), '--issue-wave', 'true']),
       );
