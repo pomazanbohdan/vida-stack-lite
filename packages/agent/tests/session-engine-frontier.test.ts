@@ -297,9 +297,7 @@ test('rejects retained config, scope, run, selection, and successful-prefix drif
       work.binding.work_source_revision = scope.digest;
       binding.context.scope_digest = scope.digest;
     },
-    ({ snapshot }) => {
-      snapshot.runId = 'vida-substituted-run';
-    },
+    ({ snapshot }) => Object.assign(snapshot, { runId: 'vida-substituted-run' }),
     ({ snapshot }) => {
       const { input } = snapshot.context;
       input.selection = { ...input.selection, project: 'foreign-project' };
@@ -307,6 +305,7 @@ test('rejects retained config, scope, run, selection, and successful-prefix drif
     ({ snapshot }) => {
       snapshot.context['wave-0'].output.observations[0]!.summary = 'changed prefix';
     },
+    ({ snapshot }) => Object.assign(snapshot.suspendedPaths, { 'wave-3': [3] }),
   ];
 
   for (const mutate of mutations) rejectDrift(mutate, true);
