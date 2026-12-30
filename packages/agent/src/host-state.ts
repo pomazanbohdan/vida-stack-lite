@@ -3298,6 +3298,115 @@ function stoppedCaptureObservation(input: StoppedCaptureInput, verifyCurrent: ()
   return stoppedPartialObservation(input.observation);
 }
 
+type RetiredCaptureInput = Omit<RetiredSourceCaptureRequest, 'verifyCurrent' | 'fault'>;
+
+function requireRetiredCaptureRequest(
+  request: RetiredCaptureInput,
+  verifyCurrent: RetiredSourceCaptureRequest['verifyCurrent'],
+) {
+  requireState(
+    Object.keys(request).length === 18 &&
+      request.schema === 'RetiredSourceCapture/v1' &&
+      Number.isSafeInteger(request.attempt) &&
+      request.attempt > 0 &&
+      Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
+      request.expectedMaintenanceGeneration >= 0 &&
+      isFunctionValue(verifyCurrent),
+    'retired-source capture request invalid',
+  );
+}
+
+function requireRetiredTerminalEvidence(input: RetiredCaptureInput) {
+  const { terminalEvidence: evidence, observation } = input;
+
+  const hasInterruptedTurn = () =>
+    evidence?.schema === 'RetiredSourceTerminalEvidence/v1' &&
+    isStringValue(evidence.source_thread_status) &&
+    evidence.source_thread_status.length > 0 &&
+    evidence.source_thread_status.length <= 256 &&
+    evidence.source_turn_status === 'interrupted' &&
+    evidence.final_message_id === null &&
+    isStringValue(evidence.source_turn_id) &&
+    evidence.source_turn_id.trim().length > 0;
+
+  const matchesRetiredActor = () =>
+    evidence.source_thread_id === input.nativeReadResult?.thread_id &&
+    evidence.source_thread_id !== input.operatorHandle &&
+    evidence.operator_thread_id === input.operatorHandle &&
+    evidence.original_actor_id === observation?.agent_id &&
+    evidence.original_actor_id !== input.operatorHandle &&
+    evidence.action_id === input.actionId &&
+    evidence.issue_id === input.issueId &&
+    evidence.host_attempt_id === observation?.host_attempt_id;
+
+  const matchesNativeTurn = () =>
+    input.nativeReadResult?.schema === 'RetiredSourceNativeTurnEvidence/v1' &&
+    input.nativeReadResult.thread_id === evidence.source_thread_id &&
+    input.nativeReadResult.thread_status === evidence.source_thread_status &&
+    input.nativeReadResult.turn_id === evidence.source_turn_id &&
+    input.nativeReadResult.turn_status === evidence.source_turn_status &&
+    input.nativeReadResult.issue?.action_id === input.actionId &&
+    input.nativeReadResult.issue.issue_id === input.issueId &&
+    input.nativeReadResult.issue.host_attempt_id === evidence.host_attempt_id;
+
+  const hasTerminalInventory = () =>
+    isStringArray(input.nativeReadResult.command_refs) &&
+    isStringArray(input.nativeReadResult.file_change_refs) &&
+    Array.isArray(evidence.active_source_writer_ids) &&
+    evidence.active_source_writer_ids.length === 0 &&
+    Array.isArray(evidence.later_grants) &&
+    evidence.later_grants.every(isPlainRecord);
+
+  const isCommandDigest = (value: string) => isStringValue(value) && hashPattern.test(value);
+
+  const matchesObservedCommands = () =>
+    Boolean(Array.isArray(evidence.observed_commands)) &&
+    evidence.observed_commands.length > 0 &&
+    evidence.observed_commands.length <= 512 &&
+    evidence.observed_commands.every(
+      (entry) =>
+        isStringValue(entry?.ref) &&
+        entry.ref.trim().length > 0 &&
+        ['completed', 'failed'].includes(entry.status) &&
+        Number.isSafeInteger(entry.exit_code) &&
+        isCommandDigest(entry.command_sha256) &&
+        (entry.output_sha256 === null || isCommandDigest(entry.output_sha256)) &&
+        isBooleanValue(entry.output_present) &&
+        isBooleanValue(entry.output_truncated),
+    ) &&
+    sameJson(
+      evidence.observed_commands.map((entry) => entry.ref),
+      input.nativeReadResult.command_refs,
+    );
+
+  const matchesOriginalTools = () =>
+    Boolean(Array.isArray(evidence.original_tool_records)) &&
+    evidence.original_tool_records.length > 0 &&
+    evidence.original_tool_records.length <= 256 &&
+    evidence.original_tool_records.every(
+      (entry) =>
+        entry?.status === 'completed' &&
+        entry.actor_id === evidence.original_actor_id &&
+        entry.action_id === input.actionId &&
+        entry.issue_id === input.issueId &&
+        entry.host_attempt_id === observation?.host_attempt_id &&
+        isStringValue(entry.call_ref) &&
+        entry.call_ref.trim().length > 0 &&
+        Array.isArray(entry.changed_paths) &&
+        entry.changed_paths.every((value: unknown) => isStringValue(value) && value.trim().length > 0),
+    );
+
+  requireState(
+    hasInterruptedTurn() &&
+      matchesRetiredActor() &&
+      matchesNativeTurn() &&
+      hasTerminalInventory() &&
+      matchesObservedCommands() &&
+      matchesOriginalTools(),
+    'retired-source terminal caller evidence is incomplete or mismatched',
+  );
+}
+
 function stoppedPartialObservation(observation: StoppedCaptureInput['observation']) {
   if (
     !(
@@ -23818,79 +23927,16 @@ export class HostStateStore {
       evidence = input.terminalEvidence,
       observation = input.observation;
 
-    requireState(
-      Object.keys(request).length === 18 &&
-        request.schema === 'RetiredSourceCapture/v1' &&
-        Number.isSafeInteger(request.attempt) &&
-        request.attempt > 0 &&
-        Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
-        request.expectedMaintenanceGeneration >= 0 &&
-        isFunctionValue(verifyCurrent),
-      'retired-source capture request invalid',
-    );
-    requireState(
-      evidence?.schema === 'RetiredSourceTerminalEvidence/v1' &&
-        isStringValue(evidence.source_thread_status) &&
-        evidence.source_thread_status.length > 0 &&
-        evidence.source_thread_status.length <= 256 &&
-        evidence.source_turn_status === 'interrupted' &&
-        evidence.final_message_id === null &&
-        isStringValue(evidence.source_turn_id) &&
-        evidence.source_turn_id.trim().length > 0 &&
-        evidence.source_thread_id === input.nativeReadResult?.thread_id &&
-        evidence.source_thread_id !== input.operatorHandle &&
-        evidence.operator_thread_id === input.operatorHandle &&
-        evidence.original_actor_id === observation?.agent_id &&
-        evidence.original_actor_id !== input.operatorHandle &&
-        evidence.action_id === input.actionId &&
-        evidence.issue_id === input.issueId &&
-        evidence.host_attempt_id === observation?.host_attempt_id &&
-        input.nativeReadResult?.schema === 'RetiredSourceNativeTurnEvidence/v1' &&
-        input.nativeReadResult.thread_id === evidence.source_thread_id &&
-        input.nativeReadResult.thread_status === evidence.source_thread_status &&
-        input.nativeReadResult.turn_id === evidence.source_turn_id &&
-        input.nativeReadResult.turn_status === evidence.source_turn_status &&
-        input.nativeReadResult.issue.action_id === input.actionId &&
-        input.nativeReadResult.issue.issue_id === input.issueId &&
-        input.nativeReadResult.issue.host_attempt_id === evidence.host_attempt_id &&
-        Boolean(Array.isArray(input.nativeReadResult.command_refs)) &&
-        Boolean(Array.isArray(input.nativeReadResult.file_change_refs)) &&
-        evidence.active_source_writer_ids?.length === 0 &&
-        Boolean(Array.isArray(evidence.observed_commands)) &&
-        evidence.observed_commands.length > 0 &&
-        evidence.observed_commands.length <= 512 &&
-        evidence.observed_commands.every(
-          (entry) =>
-            isStringValue(entry.ref) &&
-            entry.ref.trim().length > 0 &&
-            ['completed', 'failed'].includes(entry.status) &&
-            Number.isSafeInteger(entry.exit_code) &&
-            hashPattern.test(entry.command_sha256) &&
-            (entry.output_sha256 === null || hashPattern.test(entry.output_sha256)) &&
-            isBooleanValue(entry.output_present) &&
-            isBooleanValue(entry.output_truncated),
-        ) &&
-        sameJson(
-          evidence.observed_commands.map((entry) => entry.ref),
-          input.nativeReadResult.command_refs,
-        ) &&
-        Boolean(Array.isArray(evidence.original_tool_records)) &&
-        evidence.original_tool_records.length > 0 &&
-        evidence.original_tool_records.length <= 256 &&
-        evidence.original_tool_records.every(
-          (entry) =>
-            entry.status === 'completed' &&
-            entry.actor_id === evidence.original_actor_id &&
-            entry.action_id === input.actionId &&
-            entry.issue_id === input.issueId &&
-            entry.host_attempt_id === observation?.host_attempt_id &&
-            isStringValue(entry.call_ref) &&
-            entry.call_ref.trim().length > 0 &&
-            Array.isArray(entry.changed_paths) &&
-            entry.changed_paths.every((value: unknown) => isStringValue(value) && value.trim().length > 0),
-        ),
-      'retired-source terminal caller evidence is incomplete or mismatched',
-    );
+    requireRetiredCaptureRequest(input, verifyCurrent);
+    requireRetiredTerminalEvidence(input);
+
+    const hasCandidateInventory = () =>
+      input.candidateSnapshot?.schema === 'UnverifiedSourceSnapshot/v1' &&
+      Array.isArray(input.candidateSnapshot.entries) &&
+      input.candidateSnapshot.entries.length <= 4096 &&
+      Array.isArray(input.attributions) &&
+      input.attributions.length <= 8192;
+
     requireState(
       observation?.schema === 'VidaSessionObservation/v1' &&
         observation.status === 'reported_failed' &&
@@ -23898,12 +23944,9 @@ export class HostStateStore {
         observation.issue_id === input.issueId &&
         observation.output_digest === canonicalJsonDigest(observation.summary) &&
         Array.isArray(observation.changed_paths) &&
+        isStringArray(observation.evidence_refs) &&
         observation.evidence_refs.length > 0 &&
-        input.candidateSnapshot?.schema === 'UnverifiedSourceSnapshot/v1' &&
-        Array.isArray(input.candidateSnapshot.entries) &&
-        input.candidateSnapshot.entries.length <= 4096 &&
-        Array.isArray(input.attributions) &&
-        input.attributions.length <= 8192,
+        hasCandidateInventory(),
       'retired-source partial observation or candidate inventory invalid',
     );
     const requestDigest = sha256Hex(sourceCaptureRequestJson(request));

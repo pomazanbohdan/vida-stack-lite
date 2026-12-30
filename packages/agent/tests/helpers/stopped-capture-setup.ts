@@ -336,6 +336,28 @@ function captureAfterRollback(f: RetirementFixture, retirement: ReturnType<Retir
     journalBefore = currentJournal(f.ledger, 'stopped', 1),
     incomplete = { ...c.operation, attributions: [] };
 
+  for (const invalid of [
+    { active_source_writer_ids: '' },
+    { active_source_writer_ids: { length: 0 } },
+    { active_source_writer_ids: ['still-writing'] },
+    { later_grants: null },
+    { later_grants: [null] },
+  ]) {
+    const terminalEvidence = Object.assign({}, c.operation.terminalEvidence, invalid);
+    expect(() =>
+      f.store.captureRetiredSourceObservation({
+        ...c.operation,
+        terminalEvidence,
+        verifyCurrent() {
+          throw new Error('invalid terminal evidence reached verification');
+        },
+      }),
+    ).toThrow('retired-source terminal caller evidence');
+  }
+
+  expect(f.inspect()).toEqual(before);
+  expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(journalBefore);
+
   expect(() => f.store.captureRetiredSourceObservation({ ...incomplete, verifyCurrent: c.verifyCurrent })).toThrow(
     'attribution is incomplete',
   );
