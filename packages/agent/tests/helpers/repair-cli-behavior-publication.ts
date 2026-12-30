@@ -12,9 +12,8 @@ import {
   parseRecords,
 } from './repair-cli-behavior-plans.ts';
 import { planning, researchIdentityRepairFixture, repairApplyArgs, synthesis } from './repair-cli-behavior-research.ts';
-import { expect, spyOn } from 'bun:test';
+import { expect } from 'bun:test';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { HostStateStore } from '../../src/host-state.ts';
 
 function readResearchPlan(root: string) {
   const file = path.join(root, '.agent/work/repair-test/repair-plan.v1.json');
@@ -72,26 +71,16 @@ async function rejectReplacedPlan() {
   unlinkSync(file);
   await runReconcileArtifacts(args);
   expect(readFileSync(file)).not.toEqual(replacement);
-  const spy = spyOn(HostStateStore.prototype, 'assertMaintenanceFence');
-
-  try {
-    const original = spy.getMockImplementation();
-
-    if (!original) throw new Error('maintenance fence assertion unavailable');
-    spy.mockImplementation(function (this: HostStateStore, receipt) {
-      const fence = original.call(this, receipt);
-      writeFileSync(file, replacement);
-
-      return fence;
-    });
-    await Promise.resolve(
-      expect(runReconcileArtifacts(repairApplyArgs(context.root))).rejects.toThrow(
-        'repair plan differs from maintenance binding',
-      ),
-    );
-  } finally {
-    spy.mockRestore();
-  }
+  await Promise.resolve(
+    expect(
+      runReconcileArtifacts(repairApplyArgs(context.root), {
+        onPhase(phase) {
+          if (phase === 'maintenance_fence_verified') writeFileSync(file, replacement);
+        },
+      }),
+    ).rejects.toThrow('repair plan differs from maintenance binding'),
+  );
+  expect(readFileSync(file)).toEqual(replacement);
 
   expect(existsSync(path.join(path.dirname(file), 'repair-lock.v1.json'))).toBe(false);
   expect(paths.map((relative) => readFileSync(path.join(context.root, relative), 'utf8'))).toEqual(beforeRecords);

@@ -348,6 +348,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, verifier, root);
     const receipt = store.acquireMaintenanceFenceWithRecordedToken(binding, token);
     store.assertMaintenanceFence(receipt);
+    onPhase?.('maintenance_fence_verified');
 
     const repairOptions: Parameters<typeof applyResearchSourceIdentityRepair>[0] = {
       root,
