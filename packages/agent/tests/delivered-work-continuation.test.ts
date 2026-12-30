@@ -15,6 +15,7 @@ import {
 } from './helpers/continuation-case-admission.ts';
 import {
   bindCapture,
+  continueAfterEarlierRelease,
   runtimeEntry,
   bridgeCapture,
   readReview,
@@ -56,6 +57,11 @@ import {
 test('canonical envelope depth keeps exact ordinary component node and byte budgets', depth);
 
 afterEach(() => cleanupContinuationFixtures());
+
+test(
+  'continued ticket inherits the captured release contour despite an earlier matching ticket',
+  continueAfterEarlierRelease,
+);
 
 test('configured frontier joins released writer custody despite later unrelated ledger revisions', releasedCustody);
 

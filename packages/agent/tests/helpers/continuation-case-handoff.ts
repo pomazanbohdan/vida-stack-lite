@@ -266,6 +266,21 @@ function readContinuationLookup(f: ContinuationCaseFixture, label: string) {
   return requireFixtureValue(f.store.readDeliveredWorkContinuation(f.identity, 1), label);
 }
 
+export async function continueAfterEarlierRelease() {
+  const f = await continuationFixture({ earlierRelease: true });
+  const { snapshot } = await applyFixtureContinuation(f, fixtureContinuationPlan(continuationRequestFor(f)));
+  const ledger = requireFixtureValue(snapshot.ledger, 'continued ledger');
+
+  const released = requireFixtureValue(
+    ledger.tickets.find((ticket) => ticket.ticket_id === 'ticket-original'),
+    'captured ticket',
+  );
+
+  const successor = requireFixtureValue(ledger.tickets.at(-1), 'continued ticket');
+  expect(snapshot.work?.lease?.ticket_id).toBe(successor.ticket_id);
+  expect(successor.contour_keys).toEqual(released.contour_keys);
+}
+
 const bridgeCapture = async () => {
   const f = await continuationFixture();
 
@@ -295,6 +310,7 @@ const bridgeCapture = async () => {
     afterLedger = requireFixtureValue(after.ledger, 'continued coordination ledger');
 
   expect(result.status).toBe('continued');
+
   expect(result.action).toEqual(request.action);
   expect(afterWork.binding).toMatchObject({
     config_digest: request.targetConfigDigest,

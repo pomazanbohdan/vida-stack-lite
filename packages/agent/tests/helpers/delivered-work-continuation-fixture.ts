@@ -36,6 +36,7 @@ type DigestOptions = {
 };
 
 type ContinuationFixtureOptions = {
+  earlierRelease?: boolean;
   queued?: boolean;
   uncertain?: boolean;
   capturedPending?: boolean;
@@ -549,9 +550,24 @@ export async function continuationFixture(options: ContinuationFixtureOptions = 
       workspace_id: workspaceId,
       revision: 1,
       open_generation: 1,
-      next_sequence: 2,
-      tickets: [ticket],
-      claims: [claim],
+      next_sequence: options.earlierRelease ? 3 : 2,
+      tickets: options.earlierRelease
+        ? [
+            {
+              ...ticket,
+              ticket_id: 'ticket-older',
+              status: 'released',
+              active_resources: [],
+              expires_at: null,
+              claim_ids: ['claim-older'],
+              contour_keys: ['task:' + identity.work_id],
+            },
+            { ...ticket, sequence: 2 },
+          ]
+        : [ticket],
+      claims: options.earlierRelease
+        ? [{ ...claim, claim_id: 'claim-older', ticket_id: 'ticket-older', status: 'released' }, claim]
+        : [claim],
       notices: [],
       dispositions: [],
       contours: [],

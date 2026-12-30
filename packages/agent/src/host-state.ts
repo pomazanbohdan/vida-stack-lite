@@ -6040,6 +6040,319 @@ interface StoredDeliveredContinuationRow {
   readonly attempt: number;
 }
 
+interface DeliveredFrontierProjection {
+  readonly engine: SessionBridgeSnapshot;
+  readonly requests: readonly SessionBridgeRequest[];
+}
+
+function matchesContinuationVersions(
+  current: HostStateSnapshot,
+  journalVersion: StateVersion,
+  input: DeliveredWorkContinuationRequest,
+) {
+  return (
+    sameJson(current.workVersion, input.expectedWork) &&
+    sameJson(current.ledgerVersion, input.expectedLedger) &&
+    sameJson(journalVersion, input.expectedJournal)
+  );
+}
+
+function matchesSuspendedIntake(work: WorkState, input: DeliveredWorkContinuationRequest) {
+  return (
+    sameJson(workIdentity(work), input.identity) &&
+    work.execution.status === 'suspended' &&
+    work.lease === null &&
+    work.lifecycle.phase === 'INTAKE' &&
+    work.lifecycle.seal === null &&
+    work.lifecycle.assurance.review_generation === 0 &&
+    work.lifecycle.assurance.delivery_cycle_id === null &&
+    work.binding.config_digest === input.priorConfigDigest &&
+    work.binding.runtime_code_digest === input.priorRuntimeCodeDigest
+  );
+}
+
+function matchesCaptureVersions(
+  capture: HistoricalTerminalSynthesisCaptureReceipt,
+  input: DeliveredWorkContinuationRequest,
+) {
+  return (
+    sameJson(capture.work_version, input.expectedWork) &&
+    sameJson(capture.ledger_version, input.expectedLedger) &&
+    sameJson(capture.journal_version, input.expectedJournal)
+  );
+}
+
+function matchesCaptureOutcome(
+  capture: HistoricalTerminalSynthesisCaptureReceipt,
+  input: DeliveredWorkContinuationRequest,
+  selected: string,
+) {
+  return (
+    capture.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
+    capture.identity.work_id === input.identity.work_id &&
+    capture.attempt === input.attempt &&
+    capture.action_id === selected &&
+    capture.terminal_status === 'known_terminal_unaccepted' &&
+    capture.task_status === 'unfinished' &&
+    capture.accepted_result === false &&
+    capture.rights_granted === false &&
+    capture.runtime_acceptance === false
+  );
+}
+
+function matchesCaptureRequest(
+  capture: HistoricalTerminalSynthesisCaptureReceipt,
+  input: DeliveredWorkContinuationRequest,
+) {
+  return (
+    capture.request.native_session_handle === input.nativeSessionHandle &&
+    capture.request.user_request_pointer === input.originalRequestPointer &&
+    capture.body_byte_length > 0 &&
+    historicalTerminalSynthesisCaptureBodyMatches(capture)
+  );
+}
+
+function matchesCaptureAction(
+  capture: HistoricalTerminalSynthesisCaptureReceipt,
+  input: DeliveredWorkContinuationRequest,
+  actionId: string,
+) {
+  const action = input.action;
+
+  return (
+    action.kind === 'historical_terminal_review' &&
+    actionId === action.capture.action_id &&
+    action.capture.issue_id === capture.issue_id &&
+    action.capture.receipt_digest === canonicalJsonDigest(capture) &&
+    action.capture.body_sha256 === capture.body_sha256 &&
+    action.capture.body_ref === capture.provenance.body_ref &&
+    action.original_request_pointer === capture.request.user_request_pointer
+  );
+}
+
+function matchesCaptureJournal(
+  journal: MastraSessionLedgerState,
+  work: WorkState,
+  capture: HistoricalTerminalSynthesisCaptureReceipt,
+  input: DeliveredWorkContinuationRequest,
+  workspaceId: string,
+) {
+  return (
+    journal.schema === 'MastraSessionLedger/v1' &&
+    journal.workspace_id === workspaceId &&
+    journal.work_id === input.identity.work_id &&
+    journal.attempt === input.attempt &&
+    journal.corrective_execution == null &&
+    historicalJournalExposureMatches(journal, () => historicalCapturedPendingItem(journal, work, capture))
+  );
+}
+
+function matchesReviewRequest(work: WorkState, input: DeliveredWorkContinuationRequest) {
+  return (
+    input.action.workflow_id === work.binding.workflow_id &&
+    input.action.request.workflow_id === work.binding.workflow_id &&
+    input.action.request.run_id === work.execution.run_id &&
+    input.action.request.config_digest === input.targetConfigDigest &&
+    input.action.request.scope_digest === input.currentSourceScope.digest &&
+    input.action.request.stage_id === 'validate_parallel' &&
+    input.action.request.role === 'correctness-validator' &&
+    input.action.request.assignment_index === 0 &&
+    input.action.request.corrective_execution === undefined
+  );
+}
+
+function matchesTerminalTransition(work: WorkState, input: DeliveredWorkContinuationRequest) {
+  return (
+    work.execution.phase === 'awaiting_followup' &&
+    work.lifecycle.next_action ===
+      'The synthesis body is known terminal but unaccepted; the task remains unfinished and continuation needs normal admission.' &&
+    input.sourceTransition.status === 'closed_config_transition_proven' &&
+    input.sourceTransition.transition.fence.binding.operation_id === input.forwardOperationId &&
+    !work.execution.assignment_attempts.some(
+      (attempt) => attempt.status === 'started' || attempt.status === 'uncertain',
+    )
+  );
+}
+
+function matchesTerminalCustody(
+  work: WorkState,
+  journal: MastraSessionLedgerState,
+  capture: HistoricalTerminalSynthesisCaptureReceipt,
+  input: DeliveredWorkContinuationRequest,
+  actionId: string,
+  workspaceId: string,
+) {
+  return (
+    matchesCaptureVersions(capture, input) &&
+    matchesTerminalTransition(work, input) &&
+    matchesCaptureOutcome(capture, input, actionId) &&
+    matchesCaptureRequest(capture, input) &&
+    matchesCaptureAction(capture, input, actionId) &&
+    matchesCaptureJournal(journal, work, capture, input, workspaceId) &&
+    matchesReviewRequest(work, input)
+  );
+}
+
+function matchesReleasedTicket(
+  priorTicket: CoordinationTicket,
+  input: DeliveredWorkContinuationRequest,
+  work: WorkState,
+) {
+  return (
+    priorTicket.status === 'released' &&
+    priorTicket.work_id === input.identity.work_id &&
+    priorTicket.repository_id === input.identity.repository_id &&
+    sameCoordinationStrings(priorTicket.project_ids, input.identity.project_ids) &&
+    priorTicket.integrations_digest === input.identity.integrations_digest &&
+    priorTicket.thread_id === input.nativeSessionHandle &&
+    priorTicket.source_revision === work.binding.work_source_revision &&
+    priorTicket.exclusive_resources.length === 1 &&
+    priorTicket.exclusive_resources[0] === 'execution:' + input.identity.work_id &&
+    priorTicket.expires_at === null
+  );
+}
+
+function matchesReleasedClaim(priorClaims: readonly CoordinationClaim[], input: DeliveredWorkContinuationRequest) {
+  return (
+    priorClaims.length === 1 &&
+    priorClaims[0]!.status === 'released' &&
+    priorClaims[0]!.thread_id === input.nativeSessionHandle &&
+    priorClaims[0]!.work_id === input.identity.work_id
+  );
+}
+
+function matchesTerminalRelease(
+  release: CoordinationLedger['operations'][number],
+  priorTicket: CoordinationTicket,
+  input: DeliveredWorkContinuationRequest,
+  work: WorkState,
+  capture: HistoricalTerminalSynthesisCaptureReceipt,
+) {
+  return (
+    release.kind === 'release' &&
+    release.ticket_id === priorTicket.ticket_id &&
+    release.work_id === input.identity.work_id &&
+    release.thread_id === input.nativeSessionHandle &&
+    release.source_revision === work.binding.work_source_revision &&
+    release.decision_pointer === input.originalRequestPointer &&
+    validGateVersion(capture.request.expected_ledger) &&
+    release.from_ledger_revision === capture.request.expected_ledger.revision &&
+    release.to_ledger_revision === input.expectedLedger.revision
+  );
+}
+
+function terminalContinuationOwner(
+  ledger: CoordinationLedger,
+  work: WorkState,
+  input: DeliveredWorkContinuationRequest,
+  capture: HistoricalTerminalSynthesisCaptureReceipt | null,
+) {
+  const release = ledger.operations.at(-1),
+    priorTicket = release && ledger.tickets.find((entry) => entry.ticket_id === release.ticket_id),
+    priorClaims = priorTicket && ledger.claims.filter((entry) => entry.ticket_id === priorTicket.ticket_id);
+
+  requireState(
+    !!release &&
+      !!priorTicket &&
+      !!priorClaims &&
+      !!capture &&
+      matchesReleasedTicket(priorTicket, input, work) &&
+      matchesReleasedClaim(priorClaims, input) &&
+      matchesTerminalRelease(release, priorTicket, input, work, capture) &&
+      !ledger.tickets.some(
+        (ticket) =>
+          ticket.ticket_id !== priorTicket.ticket_id &&
+          ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
+          ticket.exclusive_resources.some((resource) => priorTicket.exclusive_resources.includes(resource)),
+      ),
+    'original execution owner release or FIFO position changed; denied at creation without any CAS write',
+  );
+
+  return { ticket: priorTicket, claim: priorClaims[0]! };
+}
+
+function continuedJournal(
+  journal: MastraSessionLedgerState,
+  work: WorkState,
+  input: DeliveredWorkContinuationRequest,
+  capture: HistoricalTerminalSynthesisCaptureReceipt | null,
+  projectedFrontier: DeliveredFrontierProjection | undefined,
+) {
+  return {
+    ...journal,
+    step_id: projectedFrontier ? projectedFrontier.engine.step_id : input.action.request.stage_id,
+    source_scope: input.currentSourceScope,
+    items: (projectedFrontier ? projectedFrontier.requests : [input.action.request]).map((request) => ({
+      request,
+      issue_id: null,
+      observation: null,
+    })),
+    completed: projectedFrontier
+      ? journal.completed
+      : historicalContinuationCompleted(journal, historicalCapturedPendingItem(journal, work, capture)),
+  };
+}
+
+function continuedLifecycle(
+  work: WorkState,
+  input: DeliveredWorkContinuationRequest,
+  projectedFrontier: DeliveredFrontierProjection | undefined,
+) {
+  const sourceChanged = work.binding.work_source_revision !== input.currentSourceScope.digest;
+
+  const nextLifecycle = {
+    ...work.lifecycle,
+    revision: work.revision + 1,
+    source_revision: input.currentSourceScope.digest,
+  };
+
+  if (!projectedFrontier)
+    Object.assign(nextLifecycle, {
+      next_action:
+        'Review the retained known-terminal body against the current Source/configuration; the body remains unaccepted and the work remains unfinished.',
+    });
+
+  const completedNextLifecycle: LifecycleState = Object.assign(nextLifecycle, {
+    config_binding: {
+      config_digest: input.targetConfigDigest,
+      schema_digest: input.targetSchemaDigest,
+      runtime_code_digest: input.targetRuntimeCodeDigest,
+    },
+  });
+
+  if (!projectedFrontier && sourceChanged)
+    Object.assign(completedNextLifecycle, {
+      references: work.lifecycle.references.map((reference) => ({
+        ...reference,
+        source_revision: input.currentSourceScope.digest,
+        disposition: 'retired' as const,
+      })),
+    });
+
+  return completedNextLifecycle;
+}
+
+function continuationState(
+  current: HostStateSnapshot,
+  journal: MastraSessionLedgerState | null,
+  journalVersion: StateVersion | null,
+  input: DeliveredWorkContinuationRequest,
+  denial: string,
+) {
+  const { work, ledger } = current;
+  requireState(!!(work && ledger && current.workVersion && current.ledgerVersion && journal && journalVersion), denial);
+
+  requireState(
+    matchesContinuationVersions(current, journalVersion, input) &&
+      matchesSuspendedIntake(work, input) &&
+      work.binding.work_source_revision === journal.source_scope?.digest &&
+      work.execution.run_id === journal.run_id,
+    denial,
+  );
+
+  return { work, ledger, journal };
+}
+
 function deliveredActionId(action: DeliveredWorkContinuationReceipt['request']['action']) {
   return action.kind === 'configured_frontier' ? action.request.action_id : action.capture.action_id;
 }
@@ -19194,44 +19507,27 @@ export class HostStateStore {
     const inspect = (
       current: HostStateSnapshot,
       capture: HistoricalTerminalSynthesisCaptureReceipt | null,
-      journal: MastraSessionLedgerState | null,
+      journalState: MastraSessionLedgerState | null,
       journalVersion: StateVersion | null,
-    ): { engine: SessionBridgeSnapshot; requests: readonly SessionBridgeRequest[] } | undefined => {
-      const work = current.work,
-        ledger = current.ledger,
-        selected = actionId;
+    ) => {
+      const denial =
+        action.kind === 'configured_frontier'
+          ? 'original unissued frontier Work, Journal or owner differs; denied at creation without any CAS write'
+          : 'original known-terminal work, captured body, owner or current review action changed; denied at creation without any CAS write';
 
-      let projectedFrontier: { engine: SessionBridgeSnapshot; requests: readonly SessionBridgeRequest[] } | undefined;
+      const { work, ledger, journal } = continuationState(current, journalState, journalVersion, input, denial);
+      requireState(
+        proofBinding.workspace_id === this.#workspaceId &&
+          sameJson(proofBinding.project_ids, input.identity.project_ids),
+        denial,
+      );
+      let projectedFrontier: DeliveredFrontierProjection | undefined;
 
       if (action.kind === 'configured_frontier') {
         requireState(
-          !!(
-            work &&
-            ledger &&
-            current.workVersion &&
-            current.ledgerVersion &&
-            journal &&
-            journalVersion &&
-            sameJson(current.workVersion, input.expectedWork) &&
-            sameJson(current.ledgerVersion, input.expectedLedger) &&
-            sameJson(journalVersion, input.expectedJournal) &&
-            sameJson(workIdentity(work), input.identity) &&
-            work.execution.status === 'suspended' &&
-            ['implementation', 'awaiting_followup'].includes(work.execution.phase) &&
-            work.lease === null &&
-            work.lifecycle.phase === 'INTAKE' &&
-            work.lifecycle.seal === null &&
-            work.lifecycle.assurance.review_generation === 0 &&
-            work.lifecycle.assurance.delivery_cycle_id === null &&
-            work.binding.config_digest === input.priorConfigDigest &&
-            work.binding.runtime_code_digest === input.priorRuntimeCodeDigest &&
-            work.binding.work_source_revision === journal.source_scope?.digest &&
-            work.execution.run_id === journal.run_id &&
-            proofBinding.workspace_id === this.#workspaceId &&
-            sameJson(proofBinding.project_ids, input.identity.project_ids) &&
-            work.execution.assignment_attempts.every((entry) => ['completed', 'no_effect'].includes(entry.status))
-          ),
-          'original unissued frontier Work, Journal or owner differs; denied at creation without any CAS write',
+          ['implementation', 'awaiting_followup'].includes(work.execution.phase) &&
+            work.execution.assignment_attempts.every((entry) => ['completed', 'no_effect'].includes(entry.status)),
+          denial,
         );
 
         if (input.sourceTransition.status === 'closed_config_rebind_proven')
@@ -19276,83 +19572,11 @@ export class HostStateStore {
         };
       } else {
         requireState(
-          !!(
-            work &&
-            ledger &&
-            current.workVersion &&
-            current.ledgerVersion &&
-            capture &&
-            journal &&
-            journalVersion &&
-            sameJson(current.workVersion, input.expectedWork) &&
-            sameJson(current.ledgerVersion, input.expectedLedger) &&
-            sameJson(journalVersion, input.expectedJournal) &&
-            sameJson(capture.work_version, input.expectedWork) &&
-            sameJson(capture.ledger_version, input.expectedLedger) &&
-            sameJson(capture.journal_version, input.expectedJournal) &&
-            sameJson(workIdentity(work), input.identity) &&
-            work.execution.status === 'suspended' &&
-            work.execution.phase === 'awaiting_followup' &&
-            work.lease === null &&
-            work.lifecycle.phase === 'INTAKE' &&
-            work.lifecycle.seal === null &&
-            work.lifecycle.assurance.review_generation === 0 &&
-            work.lifecycle.assurance.delivery_cycle_id === null &&
-            work.lifecycle.next_action ===
-              'The synthesis body is known terminal but unaccepted; the task remains unfinished and continuation needs normal admission.' &&
-            work.binding.config_digest === input.priorConfigDigest &&
-            work.binding.runtime_code_digest === input.priorRuntimeCodeDigest &&
-            input.sourceTransition.status === 'closed_config_transition_proven' &&
-            proofBinding.workspace_id === this.#workspaceId &&
-            input.sourceTransition.transition.fence.binding.operation_id === input.forwardOperationId &&
-            sameJson(proofBinding.project_ids, input.identity.project_ids) &&
-            work.binding.work_source_revision === journal.source_scope?.digest &&
-            work.execution.run_id === journal.run_id &&
-            !work.execution.assignment_attempts.some(
-              (attempt) => attempt.status === 'started' || attempt.status === 'uncertain',
-            ) &&
-            capture.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
-            capture.identity.work_id === input.identity.work_id &&
-            capture.attempt === input.attempt &&
-            capture.action_id === selected &&
-            capture.terminal_status === 'known_terminal_unaccepted' &&
-            capture.task_status === 'unfinished' &&
-            capture.accepted_result === false &&
-            capture.rights_granted === false &&
-            capture.runtime_acceptance === false &&
-            capture.request.native_session_handle === input.nativeSessionHandle &&
-            capture.request.user_request_pointer === input.originalRequestPointer &&
-            capture.body_byte_length > 0 &&
-            historicalTerminalSynthesisCaptureBodyMatches(capture) &&
-            actionId === action.capture.action_id &&
-            action.capture.issue_id === capture.issue_id &&
-            action.capture.receipt_digest === canonicalJsonDigest(capture) &&
-            action.capture.body_sha256 === capture.body_sha256 &&
-            action.capture.body_ref === capture.provenance.body_ref &&
-            action.original_request_pointer === capture.request.user_request_pointer &&
-            journal.schema === 'MastraSessionLedger/v1' &&
-            journal.workspace_id === this.#workspaceId &&
-            journal.work_id === input.identity.work_id &&
-            journal.attempt === input.attempt &&
-            journal.run_id === work.execution.run_id &&
-            journal.source_scope?.digest === work.binding.work_source_revision &&
-            journal.corrective_execution == null &&
-            historicalJournalExposureMatches(journal, () => historicalCapturedPendingItem(journal, work, capture)) &&
-            input.action.workflow_id === work.binding.workflow_id &&
-            input.action.request.workflow_id === work.binding.workflow_id &&
-            input.action.request.run_id === work.execution.run_id &&
-            input.action.request.config_digest === input.targetConfigDigest &&
-            input.action.request.scope_digest === input.currentSourceScope.digest &&
-            input.action.request.stage_id === 'validate_parallel' &&
-            input.action.request.role === 'correctness-validator' &&
-            input.action.request.assignment_index === 0 &&
-            input.action.request.corrective_execution === undefined
-          ),
-          'original known-terminal work, captured body, owner or current review action changed; denied at creation without any CAS write',
+          !!capture && matchesTerminalCustody(work, journal, capture, input, actionId, this.#workspaceId),
+          denial,
         );
       }
 
-      if (!(work && ledger && journal)) throw new HostStateError('original continuation state is missing');
       requireState(
         sameJson(
           input.currentSourceScope.entries.map((entry) => entry.path),
@@ -19381,54 +19605,17 @@ export class HostStateStore {
         'issued or reserved action has an unresolved outcome and cannot be reissued; denied at creation without any CAS write',
       );
 
-      if (action.kind === 'configured_frontier') {
-        contract.validateConfiguredFrontierOwnerRelease({
-          work,
-          ledger,
-          identity: input.identity,
-          nativeSessionHandle: input.nativeSessionHandle,
-        });
-      } else {
-        const release = ledger.operations.at(-1),
-          priorTicket = release && ledger.tickets.find((entry) => entry.ticket_id === release.ticket_id),
-          priorClaims = priorTicket && ledger.claims.filter((entry) => entry.ticket_id === priorTicket.ticket_id);
+      const owner =
+        action.kind === 'configured_frontier'
+          ? contract.validateConfiguredFrontierOwnerRelease({
+              work,
+              ledger,
+              identity: input.identity,
+              nativeSessionHandle: input.nativeSessionHandle,
+            })
+          : terminalContinuationOwner(ledger, work, input, capture);
 
-        requireState(
-          priorTicket?.status === 'released' &&
-            priorTicket.work_id === input.identity.work_id &&
-            priorTicket.repository_id === input.identity.repository_id &&
-            sameCoordinationStrings(priorTicket.project_ids, input.identity.project_ids) &&
-            priorTicket.integrations_digest === input.identity.integrations_digest &&
-            priorTicket.thread_id === input.nativeSessionHandle &&
-            priorTicket.source_revision === work.binding.work_source_revision &&
-            priorTicket.exclusive_resources.length === 1 &&
-            priorTicket.exclusive_resources[0] === 'execution:' + input.identity.work_id &&
-            priorTicket.expires_at === null &&
-            priorClaims?.length === 1 &&
-            priorClaims[0]!.status === 'released' &&
-            priorClaims[0]!.thread_id === input.nativeSessionHandle &&
-            priorClaims[0]!.work_id === input.identity.work_id &&
-            release?.kind === 'release' &&
-            release.ticket_id === priorTicket.ticket_id &&
-            release.work_id === input.identity.work_id &&
-            release.thread_id === input.nativeSessionHandle &&
-            release.source_revision === work.binding.work_source_revision &&
-            release.decision_pointer === input.originalRequestPointer &&
-            capture !== null &&
-            validGateVersion(capture.request.expected_ledger) &&
-            release.from_ledger_revision === capture.request.expected_ledger.revision &&
-            release.to_ledger_revision === input.expectedLedger.revision &&
-            !ledger.tickets.some(
-              (ticket) =>
-                ticket.ticket_id !== priorTicket.ticket_id &&
-                ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
-                ticket.exclusive_resources.some((resource) => priorTicket.exclusive_resources.includes(resource)),
-            ),
-          'original execution owner release or FIFO position changed; denied at creation without any CAS write',
-        );
-      }
-
-      return projectedFrontier;
+      return { projectedFrontier, owner, work, ledger, journal };
     };
 
     const first = this.readHostStateSnapshot(input.identity),
@@ -19486,30 +19673,15 @@ export class HostStateStore {
           ? { revision: currentJournalRow.revision, digest: currentJournalRow.digest }
           : null;
 
-      const projectedFrontier = inspect(current, currentCapture, currentJournal, currentJournalVersion);
+      const {
+        projectedFrontier,
+        owner: { ticket: priorTicket, claim: priorClaim },
+        work,
+        ledger,
+        journal,
+      } = inspect(current, currentCapture, currentJournal, currentJournalVersion);
 
-      const work = current.work!,
-        ledger = current.ledger!,
-        priorTicket =
-          action.kind === 'configured_frontier'
-            ? contract.validateConfiguredFrontierOwnerRelease({
-                work,
-                ledger,
-                identity: input.identity,
-                nativeSessionHandle: input.nativeSessionHandle,
-              }).ticket
-            : ledger.tickets.find(
-                (ticket) =>
-                  ticket.status === 'released' &&
-                  ticket.thread_id === input.nativeSessionHandle &&
-                  ticket.source_revision === work.binding.work_source_revision &&
-                  ticket.exclusive_resources.length === 1 &&
-                  ticket.exclusive_resources[0] === 'execution:' + input.identity.work_id,
-              )!,
-        priorClaim = ledger.claims.find(
-          (claim) => claim.ticket_id === priorTicket.ticket_id && claim.status === 'released',
-        )!,
-        sequence = ledger.next_sequence,
+      const sequence = ledger.next_sequence,
         generation = ledger.open_generation,
         ticketId =
           'ticket-' +
@@ -19555,7 +19727,6 @@ export class HostStateStore {
           tickets: [...ledger.tickets, ticket],
           claims: [...ledger.claims, claim],
         }),
-        sourceChanged = work.binding.work_source_revision !== input.currentSourceScope.digest,
         nextBinding = {
           ...work.binding,
           config_digest: input.targetConfigDigest,
@@ -19564,51 +19735,15 @@ export class HostStateStore {
           runtime_code_digest: input.targetRuntimeCodeDigest,
           schema_digest: input.targetSchemaDigest,
         },
-        nextJournal: MastraSessionLedgerState = {
-          ...currentJournal!,
-          step_id: projectedFrontier ? projectedFrontier.engine.step_id : input.action.request.stage_id,
-          source_scope: input.currentSourceScope,
-          items: (projectedFrontier ? projectedFrontier.requests : [input.action.request]).map((request) => ({
-            request,
-            issue_id: null,
-            observation: null,
-          })),
-          completed: projectedFrontier
-            ? currentJournal!.completed
-            : historicalContinuationCompleted(
-                currentJournal!,
-                historicalCapturedPendingItem(currentJournal!, work, capture),
-              ),
-        };
+        nextJournal: MastraSessionLedgerState = continuedJournal(
+          journal,
+          work,
+          input,
+          currentCapture,
+          projectedFrontier,
+        );
 
-      const nextLifecycle = {
-        ...work.lifecycle,
-        revision: work.revision + 1,
-        source_revision: input.currentSourceScope.digest,
-      };
-
-      if (!projectedFrontier)
-        Object.assign(nextLifecycle, {
-          next_action:
-            'Review the retained known-terminal body against the current Source/configuration; the body remains unaccepted and the work remains unfinished.',
-        });
-
-      const completedNextLifecycle: LifecycleState = Object.assign(nextLifecycle, {
-        config_binding: {
-          config_digest: input.targetConfigDigest,
-          schema_digest: input.targetSchemaDigest,
-          runtime_code_digest: input.targetRuntimeCodeDigest,
-        },
-      });
-
-      if (!projectedFrontier && sourceChanged)
-        Object.assign(completedNextLifecycle, {
-          references: work.lifecycle.references.map((reference) => ({
-            ...reference,
-            source_revision: input.currentSourceScope.digest,
-            disposition: 'retired' as const,
-          })),
-        });
+      const completedNextLifecycle = continuedLifecycle(work, input, projectedFrontier);
 
       const nextWork: WorkState = {
         ...work,
