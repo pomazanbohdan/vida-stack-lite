@@ -12,8 +12,9 @@ import {
   parseRecords,
 } from './repair-cli-behavior-plans.ts';
 import { planning, researchIdentityRepairFixture, repairApplyArgs, synthesis } from './repair-cli-behavior-research.ts';
-import { expect } from 'bun:test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { expect, spyOn } from 'bun:test';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { HostStateStore } from '../../src/host-state.ts';
 
 function readResearchPlan(root: string) {
   const file = path.join(root, '.agent/work/repair-test/repair-plan.v1.json');
@@ -62,7 +63,43 @@ export async function planRewrites() {
   expect(readFileSync(path.join(context.root, context.changelog), 'utf8')).toBe('\n');
 }
 
+async function rejectReplacedPlan() {
+  const { context, paths, recordsFile, beforeRecords } = researchIdentityRepairFixture();
+  const args = planning(context, 'plan', ['--records', recordsFile]);
+  const file = path.join(context.root, '.agent/work/repair-test/repair-plan.v1.json');
+  await runReconcileArtifacts(args.map((arg) => (arg === 'test-setup' ? 'other-actor' : arg)));
+  const replacement = readFileSync(file);
+  unlinkSync(file);
+  await runReconcileArtifacts(args);
+  expect(readFileSync(file)).not.toEqual(replacement);
+  const spy = spyOn(HostStateStore.prototype, 'assertMaintenanceFence');
+
+  try {
+    const original = spy.getMockImplementation();
+
+    if (!original) throw new Error('maintenance fence assertion unavailable');
+    spy.mockImplementation(function (this: HostStateStore, receipt) {
+      const fence = original.call(this, receipt);
+      writeFileSync(file, replacement);
+
+      return fence;
+    });
+    await Promise.resolve(
+      expect(runReconcileArtifacts(repairApplyArgs(context.root))).rejects.toThrow(
+        'repair plan differs from maintenance binding',
+      ),
+    );
+  } finally {
+    spy.mockRestore();
+  }
+
+  expect(existsSync(path.join(path.dirname(file), 'repair-lock.v1.json'))).toBe(false);
+  expect(paths.map((relative) => readFileSync(path.join(context.root, relative), 'utf8'))).toEqual(beforeRecords);
+  expect(readFileSync(path.join(context.root, context.changelog), 'utf8')).toBe('\n');
+}
+
 export async function rejectForeignBytes() {
+  await rejectReplacedPlan();
   const { context, paths, recordsFile } = researchIdentityRepairFixture();
   await runReconcileArtifacts(planning(context, 'plan', ['--records', recordsFile]));
   const firstPath = firstItem(paths, 'research result paths');

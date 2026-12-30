@@ -58,24 +58,23 @@ function selectedOption(values: OptionValues, key: string): string {
   return values[key] ?? '';
 }
 
-function parse(args: string[]) {
+function researchOptions(args: string[]) {
   const value: OptionValues = {};
-  const genericContract = researchContract();
+  const allowed = new Set(Object.values(researchContract().optionsByMode ?? {}).flat());
 
   for (let i = 0; i < args.length; i += 2) {
     const key = argAt(args, i);
     const optionValue = argAt(args, i + 1);
-    required(
-      Object.values(genericContract.optionsByMode ?? {})
-        .flat()
-        .includes(key) &&
-        optionValue !== '' &&
-        !value[key],
-      'invalid arguments',
-    );
+    required(allowed.has(key) && optionValue !== '' && !value[key], 'invalid arguments');
     value[key] = optionValue;
   }
 
+  return value;
+}
+
+function parse(args: string[]) {
+  const genericContract = researchContract();
+  const value = researchOptions(args);
   const mode = selectedOption(value, '--mode');
   required(
     genericContract.modes.includes(mode) &&
@@ -183,41 +182,53 @@ function boundMaintenance(
 }
 
 /** Bundle-owned narrow current-v1 reconciliation; no historical ledger or observation rewrite. */
+async function dispatchRepair(kind: string, args: string[], onPhase: ReconcileOptions['onPhase']) {
+  const contract = reconcileCliContracts[kind];
+  required(contract !== undefined, 'unsupported artifact repair kind');
+  const phaseOptions = onPhase === undefined ? {} : { onPhase };
+
+  const handlerTable: RepairHandlerTable = {
+    native: async (argv) =>
+      (await import('./repair-native-delivery-evidence.ts')).runNativeDeliveryEvidenceRepair(argv, phaseOptions),
+    delivered: async (argv) =>
+      (await import('./repair-delivered-work-continuation.ts')).runDeliveredWorkContinuationRepair(argv),
+    retarget: async (argv) => (await import('./repair-release-retarget.ts')).runReleaseRetarget(argv, phaseOptions),
+    preparation: async (argv) => (await import('./release-preparation.ts')).runReleasePreparation(argv),
+    workState: async (argv) => (await import('./repair-work-state.ts')).runWorkStateRepair(argv),
+    documentationPolicy: async (argv) =>
+      (await import('./documentation-policy-transition.ts')).runDocumentationPolicyTransition(argv, phaseOptions),
+    synthesisQualification: async (argv) =>
+      (await import('./reconcile-synthesis-qualification.ts')).runSynthesisQualificationRepair(argv, phaseOptions),
+    synthesisObservation: async (argv) =>
+      (await import('./synthesis-observation-correction.ts')).runSynthesisObservationCorrection(argv),
+    runtimeCode: async (argv) => (await import('./runtime-code-rebind.ts')).runRuntimeCodeRebind(argv),
+    readonlyDispatch: async (argv) =>
+      (await import('./reconcile-readonly-dispatch.ts')).runReadOnlyDispatchRepair(argv),
+  };
+
+  const handlerName = contract.handler;
+  required(isStringValue(handlerName), 'artifact repair handler is unavailable');
+  const handler = handlerTable[handlerName];
+  required(handler !== undefined, 'artifact repair handler is unavailable');
+
+  return handler(args);
+}
+
+function hasRepairLock(workRoot: string) {
+  try {
+    return lstatSync(path.join(workRoot, 'repair-lock.v1.json')).isFile();
+  } catch (error: unknown) {
+    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
+
+    return false;
+  }
+}
+
 export async function runReconcileArtifacts(args: string[], { onPhase }: ReconcileOptions = {}): Promise<unknown> {
   const kindIndex = args.indexOf('--kind');
   const kind = kindIndex >= 0 ? args[kindIndex + 1] : undefined;
 
-  if (kind !== undefined) {
-    const contract = reconcileCliContracts[kind];
-    required(contract !== undefined, 'unsupported artifact repair kind');
-    const phaseOptions = onPhase === undefined ? {} : { onPhase };
-
-    const handlerTable: RepairHandlerTable = {
-      native: async (argv) =>
-        (await import('./repair-native-delivery-evidence.ts')).runNativeDeliveryEvidenceRepair(argv, phaseOptions),
-      delivered: async (argv) =>
-        (await import('./repair-delivered-work-continuation.ts')).runDeliveredWorkContinuationRepair(argv),
-      retarget: async (argv) => (await import('./repair-release-retarget.ts')).runReleaseRetarget(argv, phaseOptions),
-      preparation: async (argv) => (await import('./release-preparation.ts')).runReleasePreparation(argv),
-      workState: async (argv) => (await import('./repair-work-state.ts')).runWorkStateRepair(argv),
-      documentationPolicy: async (argv) =>
-        (await import('./documentation-policy-transition.ts')).runDocumentationPolicyTransition(argv, phaseOptions),
-      synthesisQualification: async (argv) =>
-        (await import('./reconcile-synthesis-qualification.ts')).runSynthesisQualificationRepair(argv, phaseOptions),
-      synthesisObservation: async (argv) =>
-        (await import('./synthesis-observation-correction.ts')).runSynthesisObservationCorrection(argv),
-      runtimeCode: async (argv) => (await import('./runtime-code-rebind.ts')).runRuntimeCodeRebind(argv),
-      readonlyDispatch: async (argv) =>
-        (await import('./reconcile-readonly-dispatch.ts')).runReadOnlyDispatchRepair(argv),
-    };
-
-    const handlerName = contract.handler;
-    required(isStringValue(handlerName), 'artifact repair handler is unavailable');
-    const handler = handlerTable[handlerName];
-    required(handler !== undefined, 'artifact repair handler is unavailable');
-
-    return handler(args);
-  }
+  if (kind !== undefined) return dispatchRepair(kind, args, onPhase);
 
   const values = parse(args);
 
@@ -337,23 +348,15 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, verifier, root);
     const receipt = store.acquireMaintenanceFenceWithRecordedToken(binding, token);
     store.assertMaintenanceFence(receipt);
-    const lock = path.join(workRoot, 'repair-lock.v1.json');
-    let hasLock = false;
 
-    try {
-      hasLock = lstatSync(lock).isFile();
-    } catch (error: unknown) {
-      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
-    }
-
-    const repairOptions = {
+    const repairOptions: Parameters<typeof applyResearchSourceIdentityRepair>[0] = {
       root,
       repairId,
-      resume: hasLock,
+      manifestDigest: binding.manifest_digest,
+      resume: hasRepairLock(workRoot),
     };
 
-    if (onPhase !== undefined) Object.assign(repairOptions, { onPhase });
-
+    if (onPhase !== undefined) repairOptions.onPhase = onPhase;
     const result = applyResearchSourceIdentityRepair(repairOptions);
 
     evidenceComplete(root, plan);

@@ -383,6 +383,35 @@ function replaceReferences(result: ResearchResult, oldId: string, newId: string)
   return next;
 }
 
+type ResearchSource = ResearchResult['source_refs'][number];
+
+function sourceIdentity(source: ResearchSource) {
+  return { source_kind: source.source_kind, locator: source.locator, digest: source.digest ?? null };
+}
+
+function conflictingSourceId(first: ResearchResult, second: ResearchResult) {
+  if (
+    first.work_item_id !== second.work_item_id ||
+    first.scope_id !== second.scope_id ||
+    first.source_revision !== second.source_revision ||
+    first.result_id === second.result_id
+  )
+    fail('repair records do not share one distinct-result scope');
+  const sources = new Map(first.source_refs.map((item) => [item.source_id, item]));
+
+  const conflicts = second.source_refs.filter((item) => {
+    const other = sources.get(item.source_id);
+
+    return other !== undefined && stable(sourceIdentity(item)) !== stable(sourceIdentity(other));
+  });
+
+  const [conflict] = conflicts;
+
+  if (conflicts.length !== 1 || !conflict) fail('expected exactly one source-ID provenance conflict');
+
+  return conflict.source_id;
+}
+
 function deriveRepairPlan({
   repairId,
   actor,
@@ -413,54 +442,30 @@ function deriveRepairPlan({
 
   const [first, second] = exactPair(checkedRecords, 'repair records disappeared during validation');
 
-  if (
-    first.value.work_item_id !== second.value.work_item_id ||
-    first.value.scope_id !== second.value.scope_id ||
-    first.value.source_revision !== second.value.source_revision ||
-    first.value.result_id === second.value.result_id
-  )
-    fail('repair records do not share one distinct-result scope');
-  const firstSources = new Map(first.value.source_refs.map((item) => [item.source_id, item]));
-
-  const conflicts = second.value.source_refs.filter(
-    (item) =>
-      firstSources.has(item.source_id) &&
-      stable({ source_kind: item.source_kind, locator: item.locator, digest: item.digest ?? null }) !==
-        stable({
-          source_kind: firstSources.get(item.source_id)?.source_kind,
-          locator: firstSources.get(item.source_id)?.locator,
-          digest: firstSources.get(item.source_id)?.digest ?? null,
-        }),
-  );
-
-  if (conflicts.length !== 1) fail('expected exactly one source-ID provenance conflict');
-  const conflict = conflicts[0];
-
-  if (!conflict) throw new Error('vida research repair: source conflict disappeared');
-  const oldId = conflict.source_id;
+  const oldId = conflictingSourceId(first.value, second.value);
 
   const changes = checkedRecords.map(({ path: relative, raw, value }) => {
     const source = value.source_refs.find((item) => item.source_id === oldId);
 
     if (!source) throw new Error('vida research repair: both results must bind conflicting source ID');
-    const identity = { source_kind: source.source_kind, locator: source.locator, digest: source.digest ?? null };
-    const newId = `src-${digest(identity)}`;
+    const newId = `src-${digest(sourceIdentity(source))}`;
 
     if (value.source_refs.some((item) => item.source_id === newId && item.source_id !== oldId))
       fail('derived source identity collides with existing source');
     const next = replaceReferences(value, oldId, newId);
-    validateRecord(json(next), 'ResearchResult/v1', runtimeRoot);
+    const after = json(next);
+    validateRecord(after, 'ResearchResult/v1', runtimeRoot);
 
     return {
       path: relative,
       before_sha256: sha(raw),
-      after_sha256: sha(json(next)),
+      after_sha256: sha(after),
       before_digest: value.digest,
       after_digest: next.digest,
       old_source_id: oldId,
       new_source_id: newId,
       before: raw.toString('utf8'),
-      after: json(next).toString('utf8'),
+      after: after.toString('utf8'),
       result_id: value.result_id,
     };
   });
@@ -648,34 +653,17 @@ export function parseResearchRepairPlan(raw: Buffer): ResearchRepairPlan {
   return value;
 }
 
-function readResearchRepairPlan(file: string): ResearchRepairPlan {
-  return parseResearchRepairPlan(bytes(file));
-}
+function boundRepairPlan(
+  project: string,
+  workRoot: string,
+  repairId: string,
+  runtimeRoot: string,
+  manifestDigest: string,
+) {
+  const raw = bytes(path.join(workRoot, 'repair-plan.v1.json'));
 
-function repairRecordPhase(index: number): RecordPhase {
-  if (index === 0) return 'record_0';
-
-  if (index === 1) return 'record_1';
-  fail('repair record phase is outside the exact two-record plan');
-}
-
-/** Journaled exact-byte CAS; the caller must provide a quiesced isolated work root. */
-export function applyResearchSourceIdentityRepair({
-  root,
-  repairId,
-  runtimeRoot = runtimePackageAccess().repository_root,
-  resume = false,
-  onPhase,
-}: {
-  root: string;
-  repairId: string;
-  runtimeRoot?: string;
-  resume?: boolean;
-  onPhase?: (phase: string) => void;
-}) {
-  const project = projectRoot(root);
-  const workRoot = at(project, `.agent/work/${repairId}`);
-  const plan = readResearchRepairPlan(path.join(workRoot, 'repair-plan.v1.json'));
+  if (sha(raw) !== manifestDigest) fail('repair plan differs from maintenance binding');
+  const plan = parseResearchRepairPlan(raw);
 
   if (plan.repair_id !== repairId || plan.changes.length !== 2 || plan.dependent_synthesis_paths.length)
     fail('repair plan scope invalid');
@@ -697,6 +685,11 @@ export function applyResearchSourceIdentityRepair({
   });
 
   if (!json(rebuilt).equals(json(plan))) fail('repair plan differs from deterministic transformation');
+
+  return plan;
+}
+
+function validateRepairTargets(project: string, plan: ResearchRepairPlan) {
   const allowedRoot = at(project, plan.records_root);
   const allowedInfo = stat(allowedRoot);
 
@@ -708,6 +701,35 @@ export function applyResearchSourceIdentityRepair({
   const allPaths = [plan.changelog_path, ...plan.changes.map((item) => item.path)];
 
   if (new Set(allPaths).size !== allPaths.length) fail('repair path aliases another target');
+}
+
+function repairRecordPhase(index: number): RecordPhase {
+  if (index === 0) return 'record_0';
+
+  if (index === 1) return 'record_1';
+  fail('repair record phase is outside the exact two-record plan');
+}
+
+/** Journaled exact-byte CAS; the caller must provide a quiesced isolated work root. */
+export function applyResearchSourceIdentityRepair({
+  root,
+  repairId,
+  manifestDigest,
+  runtimeRoot = runtimePackageAccess().repository_root,
+  resume = false,
+  onPhase,
+}: {
+  root: string;
+  repairId: string;
+  manifestDigest: string;
+  runtimeRoot?: string;
+  resume?: boolean;
+  onPhase?: (phase: string) => void;
+}) {
+  const project = projectRoot(root);
+  const workRoot = at(project, `.agent/work/${repairId}`);
+  const plan = boundRepairPlan(project, workRoot, repairId, runtimeRoot, manifestDigest);
+  validateRepairTargets(project, plan);
   const lockPath = path.join(workRoot, 'repair-lock.v1.json');
   const lock = { schema: 'VidaResearchRepairLock/v1', repair_id: repairId, plan_digest: plan.digest };
 

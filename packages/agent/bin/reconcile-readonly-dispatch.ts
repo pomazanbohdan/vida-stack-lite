@@ -139,7 +139,7 @@ function requiredOption(values: Record<string, string>, key: string): string {
 
 const planFile = (repairId: string): string => `.agent/work/${repairId}/read-only-dispatch-plan.v1.json`;
 
-function argsObject(args: string[]) {
+function dispatchOptions(args: string[]) {
   requireCommand(args.length % 2 === 0, 'read-only dispatch arguments must be paired');
   const values: Record<string, string> = {};
 
@@ -157,6 +157,11 @@ function argsObject(args: string[]) {
     values[key] = value;
   }
 
+  return values;
+}
+
+function argsObject(args: string[]) {
+  const values = dispatchOptions(args);
   const mode = requiredOption(values, '--mode');
   const projectRoot = requiredOption(values, '--project-root');
   const repairId = requiredOption(values, '--repair-id');

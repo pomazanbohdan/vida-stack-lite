@@ -240,6 +240,19 @@ function readRecoveryState(store: Store, request: RecoveryRequest): RecoveryStat
   return store.readCompletedSourceReportRecoveryState(request.identity, request.attempt);
 }
 
+function controllerSource(source: RecoveryJsonValue | undefined) {
+  requireRecovery(
+    isStringValue(source) &&
+      source.length > 0 &&
+      source.length <= 256 &&
+      source.trim() === source &&
+      !/\p{Cc}/u.test(source),
+    'controller provenance is invalid',
+  );
+
+  return source;
+}
+
 function readControllerCommand(root: string, access: SafeRepositoryAccess, request: RecoveryRequest) {
   const receipt = readStrictJson(
     access,
@@ -252,14 +265,7 @@ function readControllerCommand(root: string, access: SafeRepositoryAccess, reque
   const command = receipt.command_observation;
   requireRecord(command, 'controller command observation');
   requireRecovery(receipt.schema === 'ObservedControllerCommand/v1', 'controller command receipt schema differs');
-  requireRecovery(
-    isStringValue(receipt.source) &&
-      receipt.source.length > 0 &&
-      receipt.source.length <= 256 &&
-      receipt.source.trim() === receipt.source &&
-      !/\p{Cc}/u.test(receipt.source),
-    'controller provenance is invalid',
-  );
+  const source = controllerSource(receipt.source);
   requireRecovery(isStringValue(receipt.thread_id) && receipt.thread_id.length > 0, 'controller thread ID is missing');
   requireRecovery(isStringValue(receipt.turn_id) && receipt.turn_id.length > 0, 'controller turn ID is missing');
   requireRecovery(
@@ -293,7 +299,7 @@ function readControllerCommand(root: string, access: SafeRepositoryAccess, reque
   const validatedReceipt: ControllerReceipt = {
     ...receipt,
     schema: 'ObservedControllerCommand/v1',
-    source: receipt.source,
+    source,
     thread_id: receipt.thread_id,
     turn_id: receipt.turn_id,
     caller_observation_ref: receipt.caller_observation_ref,
@@ -355,8 +361,7 @@ function validateReportedJournalBinding(
   return reservation;
 }
 
-function validateRetainedSourcePermission(
-  root: string,
+function retainedSourceLineage(
   request: RecoveryRequest,
   state: RecoveryState,
   reservation: NonNullable<ReturnType<typeof findJournalItem>>['host_reservation'],
@@ -389,6 +394,17 @@ function validateRetainedSourcePermission(
     'original Source reservation digest differs',
   );
 
+  return { initialReceipt, reference, work };
+}
+
+function validateRetainedSourcePermission(
+  root: string,
+  request: RecoveryRequest,
+  state: RecoveryState,
+  reservation: NonNullable<ReturnType<typeof findJournalItem>>['host_reservation'],
+) {
+  const { initialReceipt, reference, work } = retainedSourceLineage(request, state, reservation);
+
   const retained = readLocalSourceWriteAuthorization(root, reference.path),
     authority = retained.authorization;
 
@@ -416,7 +432,7 @@ function validateRetainedSourcePermission(
     'retained Source authorization scope or owner differs',
   );
   requireRecovery(
-    authority.config_digest === state.initialReceipt.request.configDigest &&
+    authority.config_digest === initialReceipt.request.configDigest &&
       authority.workflow_id === work.binding.workflow_id,
     'retained Source authorization config or workflow differs',
   );
