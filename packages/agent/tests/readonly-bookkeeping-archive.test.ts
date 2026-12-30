@@ -41,24 +41,34 @@ async function rejectReusedTicket(
   ledger: CoordinationLedger,
   ticket: CoordinationLedger['tickets'][number],
 ) {
-  writeFixtureLedger(db, {
-    ...ledger,
-    next_sequence: ledger.next_sequence + 1,
-    tickets: [
-      {
-        ...ticket,
-        work_id: 'competing-work',
-        thread_id: 'competing-thread',
-        sequence: ledger.next_sequence,
-        status: 'blocked',
-        claim_ids: [],
-        active_resources: [],
-        blocked_resources: [...ticket.exclusive_resources],
-        expires_at: null,
-      },
-    ],
-  });
-  await expectPlanRefusal(f, /scope has a current overlapping owner/);
+  const file = ticket.exclusive_resources.find((resource) => resource.startsWith('file:'));
+
+  if (!file) throw Error('missing archived file resource');
+  const alias = 'file:' + file.slice(5).toUpperCase();
+  expect(ticket.exclusive_resources).not.toContain(alias);
+
+  for (const resources of [ticket.exclusive_resources, [alias]]) {
+    writeFixtureLedger(db, {
+      ...ledger,
+      next_sequence: ledger.next_sequence + 1,
+      tickets: [
+        {
+          ...ticket,
+          work_id: 'competing-work',
+          thread_id: 'competing-thread',
+          sequence: ledger.next_sequence,
+          status: 'blocked',
+          claim_ids: [],
+          active_resources: [],
+          exclusive_resources: [...resources],
+          blocked_resources: [...resources],
+          expires_at: null,
+        },
+      ],
+    });
+    await expectPlanRefusal(f, /scope has a current overlapping owner/);
+  }
+
   writeFixtureLedger(db, ledger);
 }
 

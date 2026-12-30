@@ -10,7 +10,7 @@ import path from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { openRootFileSync, sameFileIdentity } from '@openclaw/fs-safe/advanced';
 import { canonicalJsonDigest, isPlainRecord, MAX_CANONICAL_BYTES } from '../src/contracts/public-ingress.ts';
-import { validateCoordinationLedgerV1 } from '../src/contracts/envelopes.ts';
+import { coordinationResourceOverlap, validateCoordinationLedgerV1 } from '../src/contracts/envelopes.ts';
 import {
   activeRuntimeConfigurationSource,
   capturedRuntimeConfigurationBinding,
@@ -1980,16 +1980,11 @@ function readonlyUnknownFrozenEngine(
   }
 }
 
-function readonlyBookkeepingUnknown(
-  root: string,
-  config: RebindAgentRuntimeConfig,
+function readonlyBookkeepingRows(
   row: CheckedMastraLedgerRow,
   item: RebindMastraSessionLedgerState['items'][number],
   host: readonly CheckedHostStateRow[],
-  store: RebindHostStateStore,
 ) {
-  if (!item.research_activation) return null;
-
   const state = row.value,
     ownerRows = host
       .filter(isCheckedWorkRow)
@@ -2001,11 +1996,11 @@ function readonlyBookkeepingUnknown(
 
   requireRebind(ownerEntry !== undefined && ledgerEntry !== undefined, 'readonly bookkeeping Host rows are missing');
   requireRebind(
-    item.issue_id !== null &&
-      item.observation === null &&
-      !item.host_reservation &&
-      !item.research_normalization &&
-      ownerRows.length === 1 &&
+    item.issue_id !== null && item.observation === null && !item.host_reservation && !item.research_normalization,
+    'readonly bookkeeping UNKNOWN owner or Journal differs',
+  );
+  requireRebind(
+    ownerRows.length === 1 &&
       ledgerRows.length === 1 &&
       validateReadonlyOwner(ownerEntry.value) &&
       ownerEntry.workspace_id === row.workspace_id &&
@@ -2022,6 +2017,17 @@ function readonlyBookkeepingUnknown(
       work_id: state.work_id,
     };
 
+  return { ownerEntry, ledgerEntry, owner, identity, state };
+}
+
+function readonlyBookkeepingContext(
+  root: string,
+  row: CheckedMastraLedgerRow,
+  item: RebindMastraSessionLedgerState['items'][number],
+  host: readonly CheckedHostStateRow[],
+  store: RebindHostStateStore,
+) {
+  const { ownerEntry, ledgerEntry, owner, identity, state } = readonlyBookkeepingRows(row, item, host);
   requireRebind(
     HostStateStore.isHostStateStore(store) && store.workspaceId === row.workspace_id,
     'readonly bookkeeping inspector Host workspace differs',
@@ -2053,36 +2059,80 @@ function readonlyBookkeepingUnknown(
       work_version: snapshot.workVersion,
       journal_version: { revision: row.revision, digest: row.digest },
     }),
-    history = archive?.ledger ?? snapshot.ledger,
-    currentReleaseCandidates = history.operations.flatMap((operation) => {
-      if (
-        operation.kind !== 'release' ||
-        operation.work_id !== state.work_id ||
-        operation.thread_id !== nativeSessionHandle ||
-        operation.decided_by !== nativeSessionHandle ||
-        !isStringValue(operation.operation_id) ||
-        !isStringValue(operation.decision_pointer) ||
-        operation.decision_pointer.length === 0 ||
-        operation.decision_pointer.length > 2048 ||
-        /\p{Cc}/u.test(operation.decision_pointer)
-      )
-        return [];
+    history = archive?.ledger ?? snapshot.ledger;
 
-      const matchingIntents = requestIntents.filter(
-        (requestIntent) =>
-          operation.operation_id ===
-          'readonly-bookkeeping-release-' +
-            canonicalJsonDigest({
-              work_id: state.work_id,
-              nativeSessionHandle,
-              userRequestPointer: operation.decision_pointer,
-              requestIntent,
-              journal: row.digest,
-            }).slice(0, 40),
-      );
+  return {
+    row,
+    state,
+    identity,
+    owner,
+    store,
+    nativeSessionHandle,
+    requestIntents,
+    archive,
+    history,
+    ledger: snapshot.ledger,
+    workVersion: snapshot.workVersion,
+    ledgerVersion: snapshot.ledgerVersion,
+    maintenanceGeneration: snapshot.maintenanceGeneration,
+  };
+}
 
-      return matchingIntents.length > 0 ? [{ operation, matchingIntents }] : [];
-    });
+type ReadonlyBookkeepingContext = ReturnType<typeof readonlyBookkeepingContext>;
+
+type ReleaseOperation = RebindCoordinationLedger['operations'][number];
+
+type ReadonlyRelease = ReleaseOperation & {
+  from_ledger_revision: number;
+  to_ledger_revision: number;
+  created_at: string;
+  decision_pointer: string;
+  ticket_id: string;
+  resources: readonly unknown[];
+};
+
+function validReleasePointer(operation: ReleaseOperation) {
+  const pointer = operation.decision_pointer;
+
+  return isStringValue(pointer) && pointer.length > 0 && pointer.length <= 2048 && !/\p{Cc}/u.test(pointer);
+}
+
+function matchingReleaseIntents(
+  context: ReadonlyBookkeepingContext,
+  operation: RebindCoordinationLedger['operations'][number],
+) {
+  const { state, row, nativeSessionHandle, requestIntents } = context;
+
+  if (
+    operation.kind !== 'release' ||
+    operation.work_id !== state.work_id ||
+    operation.thread_id !== nativeSessionHandle ||
+    operation.decided_by !== nativeSessionHandle ||
+    !isStringValue(operation.operation_id) ||
+    !validReleasePointer(operation)
+  )
+    return [];
+
+  const matchingIntents = requestIntents.filter(
+    (requestIntent) =>
+      operation.operation_id ===
+      'readonly-bookkeeping-release-' +
+        canonicalJsonDigest({
+          work_id: state.work_id,
+          nativeSessionHandle,
+          userRequestPointer: operation.decision_pointer,
+          requestIntent,
+          journal: row.digest,
+        }).slice(0, 40),
+  );
+
+  return matchingIntents.length > 0 ? [{ operation, matchingIntents }] : [];
+}
+
+function readonlyReleaseCandidate(context: ReadonlyBookkeepingContext) {
+  const currentReleaseCandidates = context.history.operations.flatMap((operation) =>
+    matchingReleaseIntents(context, operation),
+  );
 
   requireRebind(
     currentReleaseCandidates.length === 1,
@@ -2092,37 +2142,41 @@ function readonlyBookkeepingUnknown(
   requireRebind(releaseCandidate, 'readonly bookkeeping original release operation is missing');
   const { operation: release, matchingIntents } = releaseCandidate;
   requireRebind(matchingIntents.length === 1, 'readonly bookkeeping original release intent is ambiguous');
+  requireReleaseFields(release);
+
+  return { release, matchingIntents };
+}
+
+function requireReleaseFields(release: ReleaseOperation): asserts release is ReadonlyRelease {
   requireRebind(
     isNumberValue(release.from_ledger_revision) &&
       isNumberValue(release.to_ledger_revision) &&
       isStringValue(release.created_at) &&
       isStringValue(release.decision_pointer) &&
       isStringValue(release.ticket_id) &&
-      Array.isArray(release.resources) &&
-      snapshot.ledgerVersion !== null,
+      Array.isArray(release.resources),
     'readonly bookkeeping original release operation fields are invalid',
   );
+}
+
+function requireReleaseIdentity(context: ReadonlyBookkeepingContext, release: ReadonlyRelease) {
+  const { owner, nativeSessionHandle } = context;
 
   const releaseKeys = [
-      'schema',
-      'operation_id',
-      'kind',
-      'ticket_id',
-      'work_id',
-      'thread_id',
-      'source_revision',
-      'resources',
-      'from_ledger_revision',
-      'to_ledger_revision',
-      'decided_by',
-      'decision_pointer',
-      'created_at',
-    ],
-    validPointer =
-      isStringValue(release.decision_pointer) &&
-      release.decision_pointer.length > 0 &&
-      release.decision_pointer.length <= 2048 &&
-      !/\p{Cc}/u.test(release.decision_pointer);
+    'schema',
+    'operation_id',
+    'kind',
+    'ticket_id',
+    'work_id',
+    'thread_id',
+    'source_revision',
+    'resources',
+    'from_ledger_revision',
+    'to_ledger_revision',
+    'decided_by',
+    'decision_pointer',
+    'created_at',
+  ];
 
   requireRebind(
     hasExactKeys(release, releaseKeys) &&
@@ -2131,18 +2185,27 @@ function readonlyBookkeepingUnknown(
       isStringValue(release.operation_id) &&
       release.source_revision === owner.binding.work_source_revision &&
       release.thread_id === nativeSessionHandle &&
-      release.decided_by === nativeSessionHandle &&
-      validPointer &&
-      Number.isSafeInteger(release.from_ledger_revision) &&
+      release.decided_by === nativeSessionHandle,
+    'readonly bookkeeping original release operation differs',
+  );
+}
+
+function requireReleaseHistory(context: ReadonlyBookkeepingContext, release: ReadonlyRelease) {
+  const { history, archive, ledger } = context;
+  requireRebind(
+    Number.isSafeInteger(release.from_ledger_revision) &&
       release.from_ledger_revision > 0 &&
       release.to_ledger_revision === release.from_ledger_revision + 1 &&
       history.revision >= release.to_ledger_revision &&
-      (!archive || !snapshot.ledger.operations.some((op) => op.operation_id === release.operation_id)) &&
-      Array.isArray(release.resources) &&
+      (!archive || !ledger.operations.some((op) => op.operation_id === release.operation_id)) &&
       release.resources.length > 0 &&
       Number.isFinite(Date.parse(release.created_at)),
     'readonly bookkeeping original release operation differs',
   );
+}
+
+function readonlyReleaseOwnership(context: ReadonlyBookkeepingContext, release: ReadonlyRelease) {
+  const { history, archive } = context;
 
   const ticketRows = history.tickets.filter((ticket) => ticket.ticket_id === release.ticket_id),
     claimRows = history.claims.filter((claim) => claim.ticket_id === release.ticket_id);
@@ -2162,23 +2225,17 @@ function readonlyBookkeepingUnknown(
 
   requireRebind(ticket !== undefined && claim !== undefined, 'readonly bookkeeping ticket or claim is missing');
 
-  const activationBinding = item.research_activation.plan?.binding,
-    resources = [...(ticket.exclusive_resources ?? [])].sort();
+  return { ticket, claim, resources: [...ticket.exclusive_resources].sort() };
+}
 
-  requireRebind(
-    isReadonlyBookkeepingActivationBinding(
-      activationBinding,
-      ticket,
-      claim,
-      release,
-      owner,
-      state,
-      identity,
-      nativeSessionHandle,
-      resources,
-    ),
-    'readonly bookkeeping exact released ticket or claim differs from activation',
-  );
+function requireUniqueInspection(
+  root: string,
+  config: RebindAgentRuntimeConfig,
+  context: ReadonlyBookkeepingContext,
+  candidate: ReturnType<typeof readonlyReleaseCandidate>,
+) {
+  const { identity, row, state, store, requestIntents, nativeSessionHandle } = context;
+  const { release, matchingIntents } = candidate;
   const inspections = [];
   const projectId = identity.project_ids[0];
   requireRebind(projectId, 'readonly bookkeeping project identity is missing');
@@ -2193,9 +2250,9 @@ function readonlyBookkeepingUnknown(
           version: { revision: row.revision, digest: row.digest },
           resume_status: 'issued_outcome_uncertain',
         },
-        expectedWork: snapshot.workVersion,
-        expectedLedger: snapshot.ledgerVersion,
-        expectedMaintenanceGeneration: snapshot.maintenanceGeneration,
+        expectedWork: context.workVersion,
+        expectedLedger: context.ledgerVersion,
+        expectedMaintenanceGeneration: context.maintenanceGeneration,
         nativeSessionHandle,
         userRequestPointer: release.decision_pointer,
         requestIntent,
@@ -2210,8 +2267,8 @@ function readonlyBookkeepingUnknown(
       });
 
       if (
-        canonicalJsonDigest(inspected.workVersion) === canonicalJsonDigest(snapshot.workVersion) &&
-        canonicalJsonDigest(inspected.ledgerVersion) === canonicalJsonDigest(snapshot.ledgerVersion)
+        canonicalJsonDigest(inspected.workVersion) === canonicalJsonDigest(context.workVersion) &&
+        canonicalJsonDigest(inspected.ledgerVersion) === canonicalJsonDigest(context.ledgerVersion)
       )
         inspections.push(requestIntent);
     } catch {
@@ -2224,14 +2281,55 @@ function readonlyBookkeepingUnknown(
     'readonly bookkeeping predicate inspection did not uniquely validate the retained release',
   );
 
-  const overlapping = snapshot.ledger.tickets.filter(
+  return inspections[0];
+}
+
+function requireNoCurrentOwner(context: ReadonlyBookkeepingContext, ticketId: string, resources: readonly string[]) {
+  const overlaps = coordinationResourceOverlap(resources);
+
+  const conflict = context.ledger.tickets.some(
     (other) =>
-      (archive || other.ticket_id !== ticket.ticket_id) &&
+      (context.archive || other.ticket_id !== ticketId) &&
       ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(other.status) &&
-      other.exclusive_resources.some((resource) => resources.includes(resource)),
+      other.exclusive_resources.some(overlaps),
   );
 
-  requireRebind(overlapping.length === 0, 'readonly bookkeeping scope has a current overlapping owner');
+  requireRebind(!conflict, 'readonly bookkeeping scope has a current overlapping owner');
+}
+
+function readonlyBookkeepingUnknown(
+  root: string,
+  config: RebindAgentRuntimeConfig,
+  row: CheckedMastraLedgerRow,
+  item: RebindMastraSessionLedgerState['items'][number],
+  host: readonly CheckedHostStateRow[],
+  store: RebindHostStateStore,
+) {
+  if (!item.research_activation) return null;
+  const context = readonlyBookkeepingContext(root, row, item, host, store);
+  const { owner, state, identity, nativeSessionHandle, archive } = context;
+  const candidate = readonlyReleaseCandidate(context);
+  const { release } = candidate;
+  requireReleaseIdentity(context, release);
+  requireReleaseHistory(context, release);
+  const { ticket, claim, resources } = readonlyReleaseOwnership(context, release);
+  const activationBinding = item.research_activation.plan?.binding;
+  requireRebind(
+    isReadonlyBookkeepingActivationBinding(
+      activationBinding,
+      ticket,
+      claim,
+      release,
+      owner,
+      state,
+      identity,
+      nativeSessionHandle,
+      resources,
+    ),
+    'readonly bookkeeping exact released ticket or claim differs from activation',
+  );
+  const requestIntent = requireUniqueInspection(root, config, context, candidate);
+  requireNoCurrentOwner(context, ticket.ticket_id, resources);
   const engine = readonlyUnknownFrozenEngine(root, config, row, item, host);
 
   const custody = {
@@ -2242,7 +2340,7 @@ function readonlyBookkeepingUnknown(
     release,
     ticket,
     claim,
-    request_intent: inspections[0],
+    request_intent: requestIntent,
   };
 
   return {
