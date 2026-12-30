@@ -1,8 +1,4 @@
-import {
-  expectFrontierBindingDenials,
-  nativeTarget,
-  verifyFrontierCli,
-} from './helpers/initial-source-frontier-cli.ts';
+import * as frontier from './helpers/initial-source-frontier-cli.ts';
 import { qualifiedRuntimeCodeEndpointFixture } from './helpers/qualified-runtime-code-fixture.ts';
 import * as fixture from './helpers/initial-source-work-fixture.ts';
 import {
@@ -42,6 +38,8 @@ type Fixture = fixture.InitialWorkFixture;
 
 /** Pure request fixtures establish no Host authority or native qualification. */
 if (!fixtureChild) {
+  test('frontier copy avoids CAS reads and rejects same-size drift', frontier.verifyPackageCopy);
+
   test('prepared code refresh permits only the current native target fields', () => {
     const prior = validateQualifiedRuntimeCodeContinuationRequest({
       schema: 'QualifiedRuntimeCodeContinuationRequest/v1',
@@ -65,10 +63,10 @@ if (!fixtureChild) {
       oldManifestRef: '.tmp/parent/manifest.json',
       oldManifestDigest: '2'.repeat(64),
       oldInstallRef: '.tmp/parent/install.json',
-      ...nativeTarget('current', ['bin/run.mjs']),
+      ...frontier.nativeTarget('current', ['bin/run.mjs']),
     });
 
-    const target = { ...prior, ...nativeTarget('next', ['bin/run.mjs', 'src/host-state.ts']) };
+    const target = { ...prior, ...frontier.nativeTarget('next', ['bin/run.mjs', 'src/host-state.ts']) };
 
     expect(validateQualifiedRuntimeCodePreparedPlanRefresh(prior, target)).toEqual(target);
     expect(validateQualifiedRuntimeCodePreparedPlanRefresh(prior, prior)).toEqual(prior);
@@ -141,7 +139,7 @@ function checkSession(f: Fixture, after: State, receipt: Receipt, scopeDigest: s
   };
 
   expect(after.journal.source_scope?.digest).toBe(initialReceipt.request.currentSourceScope.digest);
-  expectFrontierBindingDenials(after, initialReceipt, receipt);
+  frontier.expectFrontierBindingDenials(after, initialReceipt, receipt);
   const engineJournal = fixture.currentJournal(f);
   const engineHost = fixture.hostStore(f).readHostStateSnapshot(f.identity);
 
@@ -180,7 +178,7 @@ function continueCode(f: Fixture, after: State, request: ReturnType<typeof fixtu
     oldManifestRef: request.successorManifestRef,
     oldManifestDigest: request.successorManifestDigest,
     oldInstallRef: request.systemUpdateRef,
-    ...nativeTarget('later-code', request.runtimeCodePaths),
+    ...frontier.nativeTarget('later-code', request.runtimeCodePaths),
   });
 
   fixture.hostStore(f).commitQualifiedRuntimeCodeContinuation(codeRequest, qualifiedRuntimeCodeEndpointFixture);
@@ -494,6 +492,6 @@ test(
 
 test(
   'frontier CLI verifies release ownership and applies a frozen plan exactly once',
-  ownedFixture(import.meta.path, verifyFrontierCli),
+  ownedFixture(import.meta.path, frontier.verifyFrontierCli),
   fixtureTimeout,
 );

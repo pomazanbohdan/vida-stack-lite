@@ -8,6 +8,7 @@ import type {
   InitialSourceContinuationState,
 } from '../../src/orchestration/initial-source-continuation.ts';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { expect, spyOn } from 'bun:test';
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
@@ -34,6 +35,36 @@ function put(root: string, relative: string, bytes: string | Buffer) {
   return file;
 }
 
+function verifiedFixtureBytes(
+  access: Parameters<typeof snapshots.readRuntimePackageSourceResourceBytes>[0],
+  input: Pick<snapshots.ScopedSourceEntry, 'path' | 'bytes' | 'sha256'>,
+) {
+  const bytes = snapshots.readRuntimePackageSourceResourceBytes(access, input.path, 'frontier CLI fixture');
+
+  if (bytes.length !== input.bytes || sha256Hex(bytes) !== input.sha256)
+    throw new Error('frontier CLI package changed during copy: ' + input.path);
+
+  return bytes;
+}
+
+export function verifyPackageCopy() {
+  const original = Buffer.from('original');
+  const input = { path: 'src/module.ts', bytes: original.length, sha256: sha256Hex(original) };
+  let current = original;
+
+  const reader = {
+    fileExists: () => true,
+    readBytes: () => {
+      throw new Error('shared package CAS read');
+    },
+    readVerifiedCaptureBytes: () => current,
+  };
+
+  expect(verifiedFixtureBytes(reader, input)).toEqual(original);
+  current = Buffer.from('modified');
+  expect(() => verifiedFixtureBytes(reader, input)).toThrow('package changed during copy');
+}
+
 function preparePackage(f: InitialWorkFixture, paths: readonly string[]) {
   const bundle = f.config.runtime.bundle;
   const access = runtimePackageAccess();
@@ -46,21 +77,18 @@ function preparePackage(f: InitialWorkFixture, paths: readonly string[]) {
     sha256: entry.sha256,
   }));
 
+  const changed = inputs.find((input) => input.path.endsWith('.ts') || input.path.endsWith('.js'));
+
+  if (!changed) throw new Error('fixture requires a runtime module');
+
   for (const input of inputs) {
-    const bytes = access.readBytes(input.path, 'frontier CLI fixture');
-    put(root, input.path, bytes);
+    const bytes = verifiedFixtureBytes(access, input);
+
+    put(root, input.path, input === changed ? Buffer.concat([bytes, Buffer.from('\n// fixture successor\n')]) : bytes);
   }
 
   put(root, 'package.json', JSON.stringify({ name: 'vida-agent', version: '0.1.2' }));
   put(root, '.bun-version', process.versions.bun);
-  const changed = inputs.find((input) => input.path.endsWith('.ts') || input.path.endsWith('.js'));
-
-  if (!changed) throw new Error('fixture requires a runtime module');
-  put(
-    root,
-    changed.path,
-    Buffer.concat([access.readBytes(changed.path, 'frontier CLI change'), Buffer.from('\n// fixture successor\n')]),
-  );
   const successor = snapshots.snapshotRuntimePackageSources(requireSafeRepositoryAccess(root), bundle, paths);
   const executable = put(f.root, '.tmp/fixture/vida-agent', 'fixture executable');
 
