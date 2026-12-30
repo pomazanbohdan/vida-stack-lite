@@ -788,33 +788,29 @@ export async function verifyDevelopmentController({ controllerRoot }: { readonly
 }
 
 export async function executeDevelopmentController({ controllerRoot, command, args = [] }: ExecuteInput) {
+  const qualificationError = 'A qualified controller and supported target command are required.';
+  const targetError = 'Controlled execution requires the exact original target.';
+
+  if (!commands.has(command)) throw new Error(qualificationError);
+  const forwarded = args.slice();
+  const index = forwarded.indexOf('--project-root');
+  const target = forwarded[index + 1];
+
+  if (index < 0 || !target || forwarded.lastIndexOf('--project-root') !== index) throw new Error(targetError);
   const state = await inspectDevelopmentController({ controllerRoot });
 
-  if (
-    state.status !== 'ready' ||
-    state.qualification?.package_binding !== state.package_binding.digest ||
-    !commands.has(command)
-  )
-    throw new Error('A qualified controller and supported target command are required.');
+  if (state.status !== 'ready' || state.qualification?.package_binding !== state.package_binding.digest)
+    throw new Error(qualificationError);
 
-  const roots = args.flatMap((value, index) =>
-    isProjectRootArgument(value, args[index + 1]) ? [args[index + 1]] : [],
-  );
-
-  if (roots.length !== 1 || roots[0] !== state.target)
-    throw new Error('Controlled execution requires the exact original target.');
+  if (target !== state.target) throw new Error(targetError);
 
   return invoke({
     executable: state.engine,
     packageRoot: state.package_root,
-    args: [path.join(state.package_root, 'bin', cliCommandEntrypoint(command)), ...args],
+    args: [path.join(state.package_root, 'bin', cliCommandEntrypoint(command)), ...forwarded],
     controllerRoot,
     cwd: state.target,
   });
-}
-
-function isProjectRootArgument(value: string, next: string | undefined) {
-  return value === '--project-root' && next !== undefined;
 }
 
 export function developmentControllerBinding(root: string) {

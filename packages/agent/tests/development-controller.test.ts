@@ -147,6 +147,12 @@ test('controller CLI rejects malformed options and absent commands before creati
     [['inspect', '--controller-root', '/unused', '--', 'scope'], /Unexpected controller arguments/],
     [['exec', '--controller-root', '/unused', '--'], /Controlled command is missing/],
     [['exec', '--controller-root', '/unused', '--', 'vida-agent'], /Controlled command is missing/],
+    [['exec', '--controller-root', '/unused', '--', 'unsupported'], /supported target command/],
+    [['exec', '--controller-root', '/unused', '--', 'scope'], /exact original target/],
+    [
+      ['exec', '--controller-root', '/unused', '--', 'scope', '--project-root', '/target', '--project-root'],
+      /exact original target/,
+    ],
   ];
 
   await fixture.withOutput(async (output) => {
