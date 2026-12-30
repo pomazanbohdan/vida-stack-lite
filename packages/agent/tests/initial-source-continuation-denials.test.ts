@@ -20,7 +20,6 @@ import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { runtimePackageCodePaths } from '../src/config/runtime-config.ts';
 import {
   type InitialSourceFrontierCodeRebindReceipt as Receipt,
-  initialSourceFrontierCodeRebindRecord,
   validateInitialSourceFrontierCodeRebindReceipt as validateReceipt,
 } from '../src/orchestration/initial-source-frontier-code-rebind.ts';
 import {
@@ -214,11 +213,12 @@ test(
       expect(receipt.record.prior_journal).toEqual(before.journal);
 
       const endpointProof = { ...receipt.record.endpoint_proof, systemUpdateOperationId: 'foreign-system-update' };
-      const record = { ...receipt.record, endpoint_proof: endpointProof };
-      const digest = initialSourceFrontierCodeRebindRecord(record).digest;
-      expect(() => validateReceipt({ ...receipt, record, record_digest: digest })).toThrow(
+      expect(() => validateReceipt(frontier.resealFrontier(receipt, { endpoint_proof: endpointProof }))).toThrow(
         /endpoint proof differs from request/u,
       );
+
+      for (const change of frontier.changedFrontierOwners(receipt))
+        expect(() => validateReceipt(frontier.resealFrontier(receipt, change))).toThrow(/record binding differs/);
       const workVersion = { ...receipt.record.work_version, extra: true };
       expect(() => validateReceipt({ ...receipt, record: { ...receipt.record, work_version: workVersion } })).toThrow();
       const after = fixture.continuationState(f);

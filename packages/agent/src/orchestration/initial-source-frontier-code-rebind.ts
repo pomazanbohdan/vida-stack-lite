@@ -15,6 +15,7 @@ import { validateWorkState } from '../contracts/work-state-schema.js';
 import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state-types.js';
 import type { InitialSourceContinuationReceipt } from './initial-source-continuation.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
+import { workIdentity } from './completed-source-journal.js';
 import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
 import { parseRuntimeRebindStateVersion } from './runtime-code-rebind-contract.js';
 import { z } from 'zod';
@@ -454,6 +455,56 @@ export function initialSourceFrontierCodeRebindRecord(
   return { payload, digest: sha256Hex(payload) };
 }
 
+function matchesRebindRequest(record: InitialSourceFrontierCodeRebindRecord): boolean {
+  const { request } = record;
+
+  return (
+    same(record.identity, request.identity) &&
+    record.attempt === request.attempt &&
+    record.original_receipt_id === request.initialContinuationId &&
+    record.request_digest === canonicalJsonDigest(request) &&
+    same(record.prior_work_version, request.expectedWork) &&
+    same(record.prior_ledger_version, request.expectedLedger) &&
+    same(record.prior_journal_version, request.expectedJournal)
+  );
+}
+
+function matchesPriorFrontier(record: InitialSourceFrontierCodeRebindRecord): boolean {
+  return (
+    same(record.identity, workIdentity(record.prior_work)) &&
+    record.prior_journal.work_id === record.identity.work_id &&
+    record.prior_journal.attempt === record.attempt &&
+    record.prior_work.schema === 'WorkState/v1' &&
+    record.prior_work.revision === record.prior_work_version.revision &&
+    canonicalJsonDigest(record.prior_work) === record.prior_work_version.digest &&
+    record.prior_ledger.revision === record.prior_ledger_version.revision &&
+    coordinationLedgerDigest(record.prior_ledger) === record.prior_ledger_version.digest &&
+    canonicalJsonDigest(record.prior_journal) === record.prior_journal_version.digest
+  );
+}
+
+function isCodeOnlySuccessor(record: InitialSourceFrontierCodeRebindRecord): boolean {
+  return (
+    record.successor_work.schema === 'WorkState/v1' &&
+    record.work_version.revision === record.prior_work_version.revision + 1 &&
+    record.successor_work.revision === record.work_version.revision &&
+    record.successor_work.lifecycle.revision === record.prior_work.lifecycle.revision + 1 &&
+    canonicalJsonDigest(record.successor_work) === record.work_version.digest &&
+    same(
+      initialSourceFrontierCodeRebindWorkProjection(record.prior_work),
+      initialSourceFrontierCodeRebindWorkProjection(record.successor_work),
+    )
+  );
+}
+
+export function matchesRuntimeDigest(work: WorkState, digest: string): boolean {
+  return (
+    work.binding.runtime_code_digest === digest &&
+    work.binding.runtime_source_revision === digest &&
+    work.lifecycle.config_binding.runtime_code_digest === digest
+  );
+}
+
 function validateInitialSourceFrontierCodeRebindRecord(value: unknown): InitialSourceFrontierCodeRebindRecord {
   assertExactEnvelope(value, recordKeys, 'record');
   assertExactEnvelope(value.request, requestKeys, 'request');
@@ -466,33 +517,11 @@ function validateInitialSourceFrontierCodeRebindRecord(value: unknown): InitialS
   requireMatchingEndpointProof(record.endpoint_proof, request);
 
   requireFrontier(
-    same(record.identity, request.identity) &&
-      record.attempt === request.attempt &&
-      record.original_receipt_id === request.initialContinuationId &&
-      record.request_digest === canonicalJsonDigest(request) &&
-      same(record.prior_work_version, request.expectedWork) &&
-      same(record.prior_ledger_version, request.expectedLedger) &&
-      same(record.prior_journal_version, request.expectedJournal) &&
-      record.prior_work.schema === 'WorkState/v1' &&
-      record.prior_work.revision === record.prior_work_version.revision &&
-      canonicalJsonDigest(record.prior_work) === record.prior_work_version.digest &&
-      record.prior_ledger.revision === record.prior_ledger_version.revision &&
-      coordinationLedgerDigest(record.prior_ledger) === record.prior_ledger_version.digest &&
-      canonicalJsonDigest(record.prior_journal) === record.prior_journal_version.digest &&
-      record.successor_work.schema === 'WorkState/v1' &&
-      record.work_version.revision === record.prior_work_version.revision + 1 &&
-      record.successor_work.revision === record.work_version.revision &&
-      record.successor_work.lifecycle.revision === record.prior_work.lifecycle.revision + 1 &&
-      canonicalJsonDigest(record.successor_work) === record.work_version.digest &&
-      same(
-        initialSourceFrontierCodeRebindWorkProjection(record.prior_work),
-        initialSourceFrontierCodeRebindWorkProjection(record.successor_work),
-      ) &&
-      record.prior_work.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
-      record.prior_work.binding.runtime_source_revision === request.oldRuntimeCodeDigest &&
-      record.successor_work.binding.runtime_code_digest === request.newRuntimeCodeDigest &&
-      record.successor_work.binding.runtime_source_revision === request.newRuntimeCodeDigest &&
-      record.successor_work.lifecycle.config_binding.runtime_code_digest === request.newRuntimeCodeDigest,
+    matchesRebindRequest(record) &&
+      matchesPriorFrontier(record) &&
+      isCodeOnlySuccessor(record) &&
+      matchesRuntimeDigest(record.prior_work, request.oldRuntimeCodeDigest) &&
+      matchesRuntimeDigest(record.successor_work, request.newRuntimeCodeDigest),
     'record binding differs',
   );
 

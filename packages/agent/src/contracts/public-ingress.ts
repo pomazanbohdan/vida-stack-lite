@@ -210,38 +210,36 @@ const utcLeapSecondDates = new Set(UTC_LEAP_SECOND_DATES);
 const RFC3339_TIMESTAMP =
   /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T((?:[01]\d|2[0-3])):([0-5]\d):([0-5]\d|60)(?:\.\d{1,9})?(Z|[+-](?:0\d|1\d|2[0-3]):[0-5]\d)$/;
 
-export function rfc3339TimestampMilliseconds(value: unknown): number | null {
-  if (!isStringValue(value)) return null;
-  const match = RFC3339_TIMESTAMP.exec(value);
-
-  if (!match) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const second = Number(match[6]);
+function validCalendarDay(year: number, month: number, day: number): boolean {
   const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   // The matched month is 01..12, so this index always selects a calendar month.
   const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
 
-  if (day > daysInMonth) return null;
-  const leapSecond = second === 60;
+  return day <= daysInMonth;
+}
+
+function isPublishedLeapSecond(parsed: number): boolean {
+  const utc = new Date(parsed);
+
+  return (
+    utc.getUTCHours() === 23 && utc.getUTCMinutes() === 59 && utcLeapSecondDates.has(utc.toISOString().slice(0, 10))
+  );
+}
+
+export function rfc3339TimestampMilliseconds(value: unknown): number | null {
+  if (!isStringValue(value)) return null;
+  const match = RFC3339_TIMESTAMP.exec(value);
+
+  if (!match || !validCalendarDay(Number(match[1]), Number(match[2]), Number(match[3]))) return null;
+  const leapSecond = match[6] === '60';
   const normalized = leapSecond ? value.replace(':60', ':59') : value;
   const parsed = Date.parse(normalized);
 
   if (!Number.isFinite(parsed)) return null;
 
-  if (leapSecond) {
-    const utc = new Date(parsed);
+  if (!leapSecond) return parsed;
 
-    if (
-      !utcLeapSecondDates.has(utc.toISOString().slice(0, 10)) ||
-      utc.getUTCHours() !== 23 ||
-      utc.getUTCMinutes() !== 59
-    )
-      return null;
-  }
-
-  return parsed + (leapSecond ? 1_000 : 0);
+  return isPublishedLeapSecond(parsed) ? parsed + 1_000 : null;
 }
 
 export function isStrictRfc3339Timestamp(value: unknown): value is string {

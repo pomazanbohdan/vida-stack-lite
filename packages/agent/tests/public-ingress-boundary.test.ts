@@ -71,6 +71,7 @@ describe('direct maintained-source completeness', () => {
     {
       using parse = spyOn(Date, 'parse').mockReturnValue(parserResult);
       assert.deepEqual([millis('x' + timestamp), millis(timestamp + 'x')], [null, null]);
+      expect(millis('2100-02-29T23:59:59Z')).toBeNull();
       assert.deepEqual(parse.mock.calls, []);
       assert.equal(millis(timestamp), parserResult);
       assert.deepEqual(parse.mock.calls, [[timestamp]]);

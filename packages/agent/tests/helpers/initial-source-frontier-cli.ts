@@ -274,6 +274,25 @@ export function nativeTarget(name: string, currentRuntimeCodePaths: readonly str
   };
 }
 
+export function resealFrontier(
+  receipt: InitialSourceFrontierCodeRebindReceipt,
+  changes: Partial<InitialSourceFrontierCodeRebindReceipt['record']>,
+) {
+  const record = { ...receipt.record, ...changes };
+
+  return { ...receipt, record, record_digest: initialSourceFrontierCodeRebindRecord(record).digest };
+}
+
+export function changedFrontierOwners({ record }: InitialSourceFrontierCodeRebindReceipt) {
+  const identity = { ...record.identity, work_id: 'foreign-work' };
+
+  return [{ identity }, { attempt: record.attempt + 1 }].map((change) => {
+    const request = { ...record.request, ...change };
+
+    return { ...change, request, request_digest: canonicalJsonDigest(request) };
+  });
+}
+
 export function expectFrontierBindingDenials(
   after: InitialSourceContinuationState,
   initialReceipt: InitialSourceContinuationReceipt,
@@ -287,8 +306,7 @@ export function expectFrontierBindingDenials(
     { actionId: canonicalJsonDigest('other-action') },
   ]) {
     const request = { ...receipt.record.request, ...mismatch };
-    const record = { ...receipt.record, request, request_digest: canonicalJsonDigest(request) };
-    const changed = { ...receipt, record, record_digest: initialSourceFrontierCodeRebindRecord(record).digest };
+    const changed = resealFrontier(receipt, { request, request_digest: canonicalJsonDigest(request) });
     expect(() => validateInitialSourceContinuationLineage(after.work, initialReceipt, after.journal, changed)).toThrow(
       /Host code rebind does not prove/,
     );

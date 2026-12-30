@@ -37,6 +37,7 @@ import {
   type InitialSourceContinuationReceipt,
 } from './initial-source-receipt-validation.js';
 import {
+  matchesRuntimeDigest,
   validateInitialSourceFrontierCodeRebindReceipt,
   type InitialSourceFrontierCodeRebindReceipt,
 } from './initial-source-frontier-code-rebind.js';
@@ -443,14 +444,6 @@ function matchesFrontierSuccessor(record: FrontierRecord, work: WorkState) {
     record.accepted_result === false &&
     record.runtime_acceptance === false &&
     record.status === 'rebound'
-  );
-}
-
-function matchesRuntimeDigest(work: WorkState, digest: string) {
-  return (
-    work.binding.runtime_code_digest === digest &&
-    work.binding.runtime_source_revision === digest &&
-    work.lifecycle.config_binding.runtime_code_digest === digest
   );
 }
 
