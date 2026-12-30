@@ -4,6 +4,53 @@ import { expectReturned } from './expect-rejection.ts';
 import { loadFreshEnvelopes, assertLedgerRejection, coordinationLedgerFixture } from './envelopes-boundary-fixture.ts';
 
 export const budgetsCases = {
+  async 'reserves claim references for every queued promotion without blocking cancellation'() {
+    const { requireLedgerWriteCapacity, validateCoordinationLedgerV1 } = loadFreshEnvelopes();
+    const base = coordinationLedgerFixture();
+    const keys = Array.from({ length: 128 }, (_, index) => 'file:src/' + index);
+
+    const ticket = (sequence: number): CoordinationTicket => ({
+      ...base.tickets[0]!,
+      ticket_id: 'ticket-' + sequence,
+      sequence,
+      status: 'released',
+      active_resources: [],
+      expires_at: null,
+      claim_ids: [],
+      contour_keys: keys,
+      exclusive_resources: keys,
+    });
+
+    const history = Array.from({ length: 255 }, (_, index) => ticket(index + 1));
+
+    const waiter = (sequence: number, contours: number): CoordinationTicket => ({
+      ...ticket(sequence),
+      status: 'queued',
+      contour_keys: keys.slice(0, contours),
+      exclusive_resources: keys.slice(0, 31),
+      blocked_resources: keys.slice(0, 31),
+    });
+
+    // 255 × 256 historical references plus two waiters with 96 stored and 32 pending each.
+    const queued = (size: number) => ({
+      ...base,
+      tickets: [...history, waiter(256, 34), waiter(257, size)],
+      claims: [],
+      next_sequence: 258,
+    });
+
+    const exact = queued(34);
+    const over = queued(35);
+    assert.equal(validateCoordinationLedgerV1(over).ok, true);
+    const check = () => requireLedgerWriteCapacity(over, exact);
+    assert.throws(check, /promotion reference capacity/);
+    assert.doesNotThrow(() => requireLedgerWriteCapacity(exact));
+    assert.doesNotThrow(() => requireLedgerWriteCapacity(over, over));
+
+    const released = { ...waiter(257, 35), status: 'released' as const, blocked_resources: [] };
+    const cancelled = { ...over, tickets: [...history, waiter(256, 34), released] };
+    assert.doesNotThrow(() => requireLedgerWriteCapacity(cancelled, over));
+  },
   async 'enforces aggregate coordination ledger record and resource budgets'() {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const base = coordinationLedgerFixture();

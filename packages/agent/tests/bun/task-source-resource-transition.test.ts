@@ -13,7 +13,7 @@ import {
 } from '../helpers/task-source-resource-transition-fixture.ts';
 import { withFixtureCleanup } from '../helpers/host-state-test-shared.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
-import { coordinationLedgerDigest, requireReleaseRecordCapacity } from '../../src/contracts/envelopes.ts';
+import { coordinationLedgerDigest, requireLedgerWriteCapacity } from '../../src/contracts/envelopes.ts';
 import { withReleasedTicketHistory } from '../helpers/ledger-rollover-fixture.ts';
 import { taskSourceResourcePair } from '../../src/orchestration/task-source-binding.ts';
 import {
@@ -348,16 +348,16 @@ test('TaskSource resource reservation keeps queued ownership and promotes an exi
   const denial = 'coordination ledger lacks release record capacity';
 
   for (const candidate of [atLimit, reserve(atLimit, target), withReleasedTicketHistory(input.nextLedger, history)]) {
-    expect(() => requireReleaseRecordCapacity(candidate)).not.toThrow();
+    expect(() => requireLedgerWriteCapacity(candidate)).not.toThrow();
   }
 
-  const check = (next: typeof ledger) => requireReleaseRecordCapacity(next, tooFull);
+  const check = (next: typeof ledger) => requireLedgerWriteCapacity(next, tooFull);
   const release = { kind: 'release', ticket_id: queued.ticket_id };
   const operations = [...tooFull.operations, release];
   const cancelled = { ...queued, status: 'released' as const, blocked_resources: [] };
   const tickets = tooFull.tickets.map((ticket) => (ticket === queued ? cancelled : ticket));
-  expect(() => requireReleaseRecordCapacity(tooFull)).toThrow(denial);
-  expect(() => requireReleaseRecordCapacity(withReleasedTicketHistory(input.nextLedger, history + 1))).toThrow(denial);
+  expect(() => requireLedgerWriteCapacity(tooFull)).toThrow(denial);
+  expect(() => requireLedgerWriteCapacity(withReleasedTicketHistory(input.nextLedger, history + 1))).toThrow(denial);
   expect(() => check(reserve(tooFull, target))).toThrow(denial);
   expect(() => check({ ...tooFull, operations })).toThrow(denial);
   expect(() => check({ ...tooFull, revision: tooFull.revision + 1 })).not.toThrow();

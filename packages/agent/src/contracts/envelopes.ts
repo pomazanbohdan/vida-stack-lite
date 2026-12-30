@@ -514,6 +514,26 @@ function remainingLedgerRecords(ledger: CoordinationLedger | CoordinationLedgerS
   );
 }
 
+function referenceHeadroom(
+  ledger: CoordinationLedger | CoordinationLedgerSemanticView,
+  reservePromotions: boolean,
+): number {
+  let remaining = 65_536;
+
+  for (const ticket of ledger.tickets) {
+    const resources = ticket.exclusive_resources.length;
+    remaining -= ticket.contour_keys.length + resources + ticket.claim_ids.length;
+
+    // Promotion replaces blocked references with active resources and adds one claim and its resources.
+    if (reservePromotions && ticket.status === 'queued') remaining -= 2 * resources + 1;
+    else remaining -= ticket.active_resources.length + ticket.blocked_resources.length;
+  }
+
+  for (const claim of ledger.claims) remaining -= claim.resources.length;
+
+  return remaining;
+}
+
 function releaseRecordHeadroom(ledger: CoordinationLedger): number {
   let remaining = remainingLedgerRecords(ledger);
 
@@ -528,23 +548,18 @@ function releaseRecordHeadroom(ledger: CoordinationLedger): number {
 }
 
 /** Check live writes only. Allow an existing deficit to drain without admitting another owner. */
-export function requireReleaseRecordCapacity(
-  ledger: CoordinationLedger,
-  prior: CoordinationLedger | null = null,
-): void {
-  const available = releaseRecordHeadroom(ledger);
+export function requireLedgerWriteCapacity(ledger: CoordinationLedger, prior: CoordinationLedger | null = null): void {
+  const records = releaseRecordHeadroom(ledger);
+  const references = referenceHeadroom(ledger, true);
 
-  if (available >= 0) return;
+  const draining =
+    prior && ledger.tickets.length <= prior.tickets.length && ledger.claims.length <= prior.claims.length;
 
-  if (
-    prior &&
-    ledger.tickets.length <= prior.tickets.length &&
-    ledger.claims.length <= prior.claims.length &&
-    available >= releaseRecordHeadroom(prior)
-  )
-    return;
+  if (records < 0 && !(draining && records >= releaseRecordHeadroom(prior)))
+    throw new Error('coordination ledger lacks release record capacity');
 
-  throw new Error('coordination ledger lacks release record capacity');
+  if (references < 0 && !(draining && references >= referenceHeadroom(prior, true)))
+    throw new Error('coordination ledger lacks promotion reference capacity');
 }
 
 function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, currentTimeMs: number | null): void {
@@ -555,18 +570,7 @@ function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, current
     'coordination ledger aggregate record limit exceeded',
   );
   ledgerRequire(
-    ledger.tickets.reduce(
-      (total, ticket) =>
-        total +
-        ticket.contour_keys.length +
-        ticket.exclusive_resources.length +
-        ticket.active_resources.length +
-        ticket.blocked_resources.length +
-        ticket.claim_ids.length,
-      0,
-    ) +
-      ledger.claims.reduce((total, claim) => total + claim.resources.length, 0) <=
-      65536,
+    referenceHeadroom(ledger, false) >= 0,
     'AGGREGATE_RESOURCE_LIMIT',
     '$',
     'coordination ledger aggregate resource limit exceeded',

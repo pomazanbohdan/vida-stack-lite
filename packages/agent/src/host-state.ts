@@ -10,7 +10,7 @@ import {
   coordinationLedgerDigest,
   coordinationLedgerJson,
   coordinationComponentJson,
-  requireReleaseRecordCapacity,
+  requireLedgerWriteCapacity,
 } from './contracts/envelopes.js';
 import {
   canonicalJsonWithDigest,
@@ -4861,7 +4861,7 @@ function ledgerWrite<V extends StateVersion | null>(
   next: CoordinationLedger,
   expected: V,
 ) {
-  requireReleaseRecordCapacity(next, prior);
+  requireLedgerWriteCapacity(next, prior);
 
   return ['ledger', 'shared', next, expected] as const;
 }
@@ -19636,7 +19636,7 @@ export class HostStateStore {
       updates: readonly WorkUpdate[],
       ledger: CoordinationLedger,
     ): void => {
-      requireReleaseRecordCapacity(ledger, before.ledger);
+      requireLedgerWriteCapacity(ledger, before.ledger);
 
       for (const entry of [...updates, { before, next: nextSuccessor }]) {
         const id = identityKey(workIdentity(entry.next));
