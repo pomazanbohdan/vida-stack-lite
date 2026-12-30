@@ -9426,8 +9426,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
       | import('../src/orchestration/mastra-session-bridge-contract.ts').SessionBridgeObservation
       | null = null;
 
-    try {
-      if ((values.issue_wave || values.report) && !values.intake) {
+    const runPausedReplacement = async () => {
+      const findReplacement = () => {
         const paused = ledger.resume(context.work_id, context.attempt);
 
         const replacement = paused?.state.items.find((item) =>
@@ -9456,258 +9456,295 @@ export async function run(args: string[] = process.argv.slice(2)) {
             )
           : undefined;
 
-        if (paused && (replacement || activeReplacement || issuedReplacement)) {
-          if (
-            paused.version.revision !== Number(values.expected_revision) ||
-            paused.version.digest !== values.expected_digest
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Replacement research journal version is stale.');
-          const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+        if (!paused || !(replacement || activeReplacement || issuedReplacement)) return null;
 
-          const project = loadProjectSetContext(
-            values.project_root,
-            config,
-            config.repository.repository_id,
-            values.projects,
+        return { paused, replacement, replacementPlan, replacementReport, activeReplacement, issuedReplacement };
+      };
+
+      const match = findReplacement();
+
+      if (!match) return null;
+
+      const { paused, replacement, replacementPlan, replacementReport, activeReplacement, issuedReplacement } = match;
+
+      if (
+        paused.version.revision !== Number(values.expected_revision) ||
+        paused.version.digest !== values.expected_digest
+      )
+        fail('GAP-VIDA-RUN-CONTEXT-001', 'Replacement research journal version is stale.');
+      const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
+      const project = loadProjectSetContext(
+        values.project_root,
+        config,
+        config.repository.repository_id,
+        values.projects,
+      );
+
+      const identity = {
+        repository_id: project.repository_id,
+        project_ids: project.project_ids,
+        integrations_digest: project.integrations_digest,
+        work_id: context.work_id,
+      };
+
+      const ownerSnapshot = ledger.hostState.readHostStateSnapshot(identity);
+      const owner = ownerSnapshot.work;
+
+      const readReplacementScope = () => {
+        const currentReplacement = replacement ?? activeReplacement ?? issuedReplacement;
+
+        if (!currentReplacement) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement action is missing.');
+        const currentRequest = currentReplacement.request;
+        const stored = paused.state.source_scope;
+
+        const fresh =
+          stored &&
+          snapshotDeclaredSources(
+            requireSafeRepositoryAccess(values.project_root),
+            stored.entries.map((entry) => entry.path),
           );
 
-          const identity = {
-            repository_id: project.repository_id,
-            project_ids: project.project_ids,
-            integrations_digest: project.integrations_digest,
-            work_id: context.work_id,
-          };
+        return { currentReplacement, currentRequest, stored, fresh };
+      };
 
-          const ownerSnapshot = ledger.hostState.readHostStateSnapshot(identity);
-          const owner = ownerSnapshot.work;
-          const currentReplacement = replacement ?? activeReplacement ?? issuedReplacement;
+      const { currentReplacement, currentRequest, stored, fresh } = readReplacementScope();
 
-          if (!currentReplacement) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement action is missing.');
-          const currentRequest = currentReplacement.request;
-          const stored = paused.state.source_scope;
+      const ownerAllowsReplacement = (work: import('../src/host-state.ts').WorkState) => {
+        if (activeReplacement) return work.lease && work.execution.status === 'active';
 
-          const fresh =
-            stored &&
-            snapshotDeclaredSources(
-              requireSafeRepositoryAccess(values.project_root),
-              stored.entries.map((entry) => entry.path),
-            );
+        return (
+          (work.lease === null && work.execution.status === 'suspended') ||
+          (issuedReplacement && work.lease && work.execution.status === 'active')
+        );
+      };
+
+      const requireReplacementOwner = () => {
+        if (
+          !owner ||
+          !ownerAllowsReplacement(owner) ||
+          owner.binding.workflow_id !== values.workflow ||
+          owner.binding.team_id !== values.team ||
+          owner.binding.work_source_revision !== stored?.digest ||
+          stored?.digest !== fresh?.digest ||
+          currentRequest.scope_digest !== values.scope_digest ||
+          currentRequest.config_digest !== configDigest
+        )
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement research binding changed.');
+
+        return { boundWork: owner, boundSource: stored };
+      };
+
+      const { boundWork, boundSource } = requireReplacementOwner();
+
+      const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
+
+      try {
+        assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, identity);
+      } catch {
+        fail(
+          'GAP-VIDA-RUN-CONTEXT-001',
+          'Admitted runtime code changed; an exact forward-bound rebind is required before issue.',
+        );
+      }
+
+      requireConfiguredContext(currentRequest);
+
+      const reportReplacement = async (replacementReport: RunSessionObservation, actionId: string) => {
+        const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
+
+        let summary: unknown;
+
+        try {
+          summary = parseRunJsonUnknown(replacementReport.summary);
+        } catch {
+          fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research summary must be structured JSON.');
+        }
+
+        const parsedOutput = summary;
+
+        const validateOutput = () => {
+          const required = researchObservationOutputContract.required_fields;
 
           if (
-            !owner ||
-            (activeReplacement
-              ? !owner.lease || owner.execution.status !== 'active'
-              : !(
-                  (owner.lease === null && owner.execution.status === 'suspended') ||
-                  (issuedReplacement && owner.lease && owner.execution.status === 'active')
-                )) ||
-            owner.binding.workflow_id !== values.workflow ||
-            owner.binding.team_id !== values.team ||
-            owner.binding.work_source_revision !== stored?.digest ||
-            stored?.digest !== fresh?.digest ||
-            currentRequest.scope_digest !== values.scope_digest ||
-            currentRequest.config_digest !== configDigest
+            !isRecord(parsedOutput) ||
+            parsedOutput.schema !== researchObservationOutputContract.summary_json_schema ||
+            Object.keys(parsedOutput).length !== required.length ||
+            required.some((key) => !Object.hasOwn(parsedOutput, key)) ||
+            !Array.isArray(parsedOutput.source_refs) ||
+            !parsedOutput.source_refs.every(isResearchSourceReference) ||
+            canonicalJsonDigest(parsedOutput.source_refs.map((entry) => entry.source_id).sort()) !==
+              canonicalJsonDigest([...replacementReport.evidence_refs].sort()) ||
+            !isStringArray(parsedOutput.ac_ids) ||
+            canonicalJsonDigest([...parsedOutput.ac_ids].sort()) !==
+              canonicalJsonDigest([...boundWork.binding.ac_ids].sort())
           )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement research binding changed.');
+            fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research output differs from required scope.');
+        };
 
-          const { assertAdmittedRuntimeCodeCurrent } =
-            await import('../src/orchestration/admitted-session-execution.ts');
+        validateOutput();
 
-          try {
-            assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, identity);
-          } catch {
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Admitted runtime code changed; an exact forward-bound rebind is required before issue.',
-            );
-          }
+        const { readAdmittedSessionExecutionContext } =
+          await import('../src/orchestration/admitted-session-execution.ts');
 
-          requireConfiguredContext(currentRequest);
+        const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
 
-          if (activeReplacement && replacementReport) {
-            const { researchObservationOutputContract } =
-              await import('../src/orchestration/observed-research-result.ts');
-            /** @type {unknown} */
+        const execution = readAdmittedSessionExecutionContext(
+          values.project_root,
+          ledger.hostState,
+          pathProject.project_id,
+          context.work_id,
+        );
 
-            let output: unknown;
+        const currentItem = paused.state.items.find((item) => item.request.action_id === actionId);
 
-            try {
-              output = parseRunJsonUnknown(replacementReport.summary);
-            } catch {
-              fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research summary must be structured JSON.');
-            }
-            /** @type {unknown} */
+        if (!currentItem?.research_activation || !currentItem.issue_id)
+          fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research activation is missing.');
+        const access = requireSafeRepositoryAccess(values.project_root);
+        const replacementWorkItem = workflowWorkItemSchema.parse(execution.workItem);
+        buildObservedResearchResult({
+          config,
+          observation: { ...replacementReport, action_id: currentItem.request.action_id },
+          request: currentItem.request,
+          issueId: currentItem.issue_id,
+          activationUse: currentItem.research_activation.use,
+          work: boundWork,
+          scopeBytes: access.readBytes(boundWork.contracts.scope.path, 'research accepted scope'),
+          acceptanceBytes: access.readBytes(boundWork.contracts.acceptance.path, 'research accepted acceptance'),
+          workItem: replacementWorkItem,
+        });
 
-            const parsedOutput: unknown = output;
-            const required = researchObservationOutputContract.required_fields;
+        const observed = ledger.reportReadOnlyReplacement(
+          context.work_id,
+          context.attempt,
+          paused.version,
+          replacementReport,
+          boundSource,
+        );
 
-            if (
-              !isRecord(parsedOutput) ||
-              parsedOutput.schema !== researchObservationOutputContract.summary_json_schema ||
-              Object.keys(parsedOutput).length !== required.length ||
-              required.some((key) => !Object.hasOwn(parsedOutput, key)) ||
-              !Array.isArray(parsedOutput.source_refs) ||
-              !parsedOutput.source_refs.every(isResearchSourceReference) ||
-              canonicalJsonDigest(parsedOutput.source_refs.map((entry) => entry.source_id).sort()) !==
-                canonicalJsonDigest([...replacementReport.evidence_refs].sort()) ||
-              !isStringArray(parsedOutput.ac_ids) ||
-              canonicalJsonDigest([...parsedOutput.ac_ids].sort()) !==
-                canonicalJsonDigest([...owner.binding.ac_ids].sort())
-            )
-              fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research output differs from required scope.');
+        const normalized = await normalizeObservedResearch(observed);
 
-            const { readAdmittedSessionExecutionContext } =
-              await import('../src/orchestration/admitted-session-execution.ts');
+        return {
+          schema: 'VidaAgentRunResult/v1',
+          status: 'replacement_observed',
+          workflow: values.workflow,
+          mastra_run_id: normalized.state.run_id,
+          mastra_step_id: normalized.state.step_id,
+          resume_status: normalized.resume_status,
+          state_version: normalized.version,
+          prior_issue_outcome: 'unknown',
+          issued_actions: [],
+          next_actions: [],
+        };
+      };
 
-            const { buildObservedResearchResult } = await import('../src/orchestration/observed-research-result.ts');
+      if (activeReplacement && replacementReport)
+        return reportReplacement(replacementReport, activeReplacement.request.action_id);
 
-            const execution = readAdmittedSessionExecutionContext(
-              values.project_root,
-              ledger.hostState,
-              pathProject.project_id,
-              context.work_id,
-            );
-
-            const currentItem = paused.state.items.find(
-              (item) => item.request.action_id === activeReplacement.request.action_id,
-            );
-
-            if (!currentItem?.research_activation || !currentItem.issue_id)
-              fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research activation is missing.');
-            const access = requireSafeRepositoryAccess(values.project_root);
-            const replacementWorkItem = workflowWorkItemSchema.parse(execution.workItem);
-            buildObservedResearchResult({
-              config,
-              observation: { ...replacementReport, action_id: currentItem.request.action_id },
-              request: currentItem.request,
-              issueId: currentItem.issue_id,
-              activationUse: currentItem.research_activation.use,
-              work: owner,
-              scopeBytes: access.readBytes(owner.contracts.scope.path, 'research accepted scope'),
-              acceptanceBytes: access.readBytes(owner.contracts.acceptance.path, 'research accepted acceptance'),
-              workItem: replacementWorkItem,
-            });
-
-            const observed = ledger.reportReadOnlyReplacement(
+      const activated = replacement
+        ? ledger.activateReadOnlyReplacement(
+            context.work_id,
+            context.attempt,
+            paused.version,
+            replacement.request.action_id,
+          )
+        : {
+            snapshot: paused,
+            dispatch: ledger.replacementDispatch(
               context.work_id,
               context.attempt,
-              paused.version,
-              replacementReport,
-              stored,
-            );
+              currentReplacement.request.action_id,
+            ),
+          };
 
-            const normalized = await normalizeObservedResearch(observed);
+      const { resumePausedLocalWork } = await import('../src/orchestration/resume-paused-local-work.ts');
 
-            return {
-              schema: 'VidaAgentRunResult/v1',
-              status: 'replacement_observed',
-              workflow: values.workflow,
-              mastra_run_id: normalized.state.run_id,
-              mastra_step_id: normalized.state.step_id,
-              resume_status: normalized.resume_status,
-              state_version: normalized.version,
-              prior_issue_outcome: 'unknown',
-              issued_actions: [],
-              next_actions: [],
-            };
-          }
+      const ensureLease = () => {
+        const nativeHandle =
+          replacementPlan?.native_session_handle ??
+          ledger.replacementNativeHandle(context.work_id, context.attempt, currentReplacement.request.action_id);
 
-          const activated = replacement
-            ? ledger.activateReadOnlyReplacement(
-                context.work_id,
-                context.attempt,
-                paused.version,
-                replacement.request.action_id,
-              )
-            : {
-                snapshot: paused,
-                dispatch: ledger.replacementDispatch(
-                  context.work_id,
-                  context.attempt,
-                  currentReplacement.request.action_id,
-                ),
-              };
+        if (!nativeHandle || !ownerSnapshot.workVersion || !ownerSnapshot.ledgerVersion || !stored || !owner)
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease context is incomplete.');
 
-          const { resumePausedLocalWork } = await import('../src/orchestration/resume-paused-local-work.ts');
-
-          const nativeHandle =
-            replacementPlan?.native_session_handle ??
-            ledger.replacementNativeHandle(context.work_id, context.attempt, currentReplacement.request.action_id);
-
-          if (!nativeHandle || !ownerSnapshot.workVersion || !ownerSnapshot.ledgerVersion || !stored || !owner)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease context is incomplete.');
-
-          if (owner.lease === null) {
-            const resumed = resumePausedLocalWork({
-              store: ledger.hostState,
-              ledger,
-              identity,
-              attempt: context.attempt,
-              expectedWork: ownerSnapshot.workVersion,
-              expectedLedger: ownerSnapshot.ledgerVersion,
-              expectedJournal: activated.snapshot.version,
-              nativeSessionHandle: nativeHandle,
-              configDigest,
-              sourceDigest: stored.digest,
-            });
-
-            if (resumed.status !== 'resumed')
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease needs current-state inspection.');
-          } else if (owner.lease.thread_id !== nativeHandle) {
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Replacement lease belongs to another native owner.');
-          }
-
-          if (!activated.dispatch) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement dispatch is missing.');
-
-          const { readAdmittedSessionExecutionContext } =
-            await import('../src/orchestration/admitted-session-execution.ts');
-
-          const { issueObservedResearchActivation } =
-            await import('../src/orchestration/observed-research-activation.ts');
-
-          const execution = readAdmittedSessionExecutionContext(
-            values.project_root,
-            ledger.hostState,
-            pathProject.project_id,
-            context.work_id,
-          );
-
-          const research = await issueObservedResearchActivation({
-            repositoryRoot: values.project_root,
-            config,
+        if (owner.lease === null) {
+          const resumed = resumePausedLocalWork({
+            store: ledger.hostState,
             ledger,
-            identity: execution.identity,
-            journal: activated.snapshot,
-            actionId: currentRequest.action_id,
+            identity,
+            attempt: context.attempt,
+            expectedWork: ownerSnapshot.workVersion,
+            expectedLedger: ownerSnapshot.ledgerVersion,
+            expectedJournal: activated.snapshot.version,
+            nativeSessionHandle: nativeHandle,
+            configDigest,
+            sourceDigest: stored.digest,
           });
 
-          const { researchObservationOutputContract } =
-            await import('../src/orchestration/observed-research-result.ts');
-
-          return {
-            schema: 'VidaAgentRunResult/v1',
-            status: issuedReplacement ? 'wave_retrieved' : 'wave_issued',
-            workflow: values.workflow,
-            mastra_run_id: research.journal.state.run_id,
-            mastra_step_id: research.journal.state.step_id,
-            resume_status: research.journal.resume_status,
-            state_version: research.journal.version,
-            prior_issue_outcome: 'unknown',
-            issued_actions: [
-              {
-                request: { ...currentRequest, action_id: activated.dispatch.dispatch_action_id },
-                issue_id: activated.dispatch.issue_id,
-                logical_action_id: currentRequest.action_id,
-                instruction_activation: research.journal.state.items.find(
-                  (item) => item.request.action_id === currentRequest.action_id,
-                )?.research_activation?.use,
-                instruction_bindings: research.bindings,
-                research_output_contract: researchObservationOutputContract,
-              },
-            ],
-            next_actions: [],
-          };
+          if (resumed.status !== 'resumed')
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Paused replacement lease needs current-state inspection.');
+        } else if (owner.lease.thread_id !== nativeHandle) {
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Replacement lease belongs to another native owner.');
         }
+      };
+
+      ensureLease();
+
+      if (!activated.dispatch) fail('GAP-VIDA-RUN-EXECUTION-001', 'Paused replacement dispatch is missing.');
+
+      const { readAdmittedSessionExecutionContext } =
+        await import('../src/orchestration/admitted-session-execution.ts');
+
+      const { issueObservedResearchActivation } = await import('../src/orchestration/observed-research-activation.ts');
+
+      const execution = readAdmittedSessionExecutionContext(
+        values.project_root,
+        ledger.hostState,
+        pathProject.project_id,
+        context.work_id,
+      );
+
+      const research = await issueObservedResearchActivation({
+        repositoryRoot: values.project_root,
+        config,
+        ledger,
+        identity: execution.identity,
+        journal: activated.snapshot,
+        actionId: currentRequest.action_id,
+      });
+
+      const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
+
+      return {
+        schema: 'VidaAgentRunResult/v1',
+        status: issuedReplacement ? 'wave_retrieved' : 'wave_issued',
+        workflow: values.workflow,
+        mastra_run_id: research.journal.state.run_id,
+        mastra_step_id: research.journal.state.step_id,
+        resume_status: research.journal.resume_status,
+        state_version: research.journal.version,
+        prior_issue_outcome: 'unknown',
+        issued_actions: [
+          {
+            request: { ...currentRequest, action_id: activated.dispatch.dispatch_action_id },
+            issue_id: activated.dispatch.issue_id,
+            logical_action_id: currentRequest.action_id,
+            instruction_activation: research.journal.state.items.find(
+              (item) => item.request.action_id === currentRequest.action_id,
+            )?.research_activation?.use,
+            instruction_bindings: research.bindings,
+            research_output_contract: researchObservationOutputContract,
+          },
+        ],
+        next_actions: [],
+      };
+    };
+
+    try {
+      if ((values.issue_wave || values.report) && !values.intake) {
+        const replacementResult = await runPausedReplacement();
+
+        if (replacementResult) return replacementResult;
       }
 
       let admittedSource = null;
