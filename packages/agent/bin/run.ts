@@ -10282,6 +10282,31 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
       return receipts;
     };
+
+    type TesterInput = Parameters<
+      typeof import('../src/orchestration/observed-testing.ts').issueObservedTestReceipt
+    >[0];
+
+    const testerReceiptFor = async (
+      journal: SourceJournal,
+      evidence: Awaited<ReturnType<typeof admittedEvidence>>,
+      implementationResult: TesterInput['implementationResult'],
+      authority: TesterInput['authority'],
+    ) => {
+      const { issueObservedTestReceipt } = await import('../src/orchestration/observed-testing.ts');
+
+      return issueObservedTestReceipt({
+        repositoryRoot: values.project_root,
+        config,
+        packet: evidence.packet,
+        implementationResult,
+        journal,
+        authority,
+        host: evidence.host,
+        sourceStore: ledger.hostState,
+      });
+    };
+
     /**
      * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} currentJournal
      * @param {import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot} [evidenceJournal]
@@ -10298,22 +10323,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
       requireRunValue(authority, 'Prepared delivery requires current admitted implementation authority.');
       requireRunValue(evidence.host.work, 'Prepared delivery requires current admitted implementation authority.');
       const receipts = await completedValidationReceipts(evidenceJournal, evidence);
-      const { issueObservedTestReceipt } = await import('../src/orchestration/observed-testing.ts');
 
       const {
         instruction: testerInstruction,
         receipt: testReceipt,
         evidence: testerEvidence,
-      } = issueObservedTestReceipt({
-        repositoryRoot: values.project_root,
-        config,
-        packet: evidence.packet,
-        implementationResult,
-        journal: evidenceJournal,
-        authority,
-        host: evidence.host,
-        sourceStore: ledger.hostState,
-      });
+      } = await testerReceiptFor(evidenceJournal, evidence, implementationResult, authority);
 
       const { prepareObservedDeliveryInstruction } = await import('../src/orchestration/observed-delivery.ts');
 
@@ -10954,16 +10969,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
       /** @type {RunIssuedAction[]} */
       let issuedActions: RunIssuedAction[] = [];
       let issuedEvidence: Awaited<ReturnType<typeof admittedEvidence>> | null = null;
-      /** @type {ReturnType<typeof import('../src/orchestration/observed-validation.ts').issueObservedValidationReceipt>[]} */
-
-      let validationReceipts: ReturnType<
-        typeof import('../src/orchestration/observed-validation.ts').issueObservedValidationReceipt
-      >[] = [];
+      let validationReceipts: Awaited<ReturnType<typeof completedValidationReceipts>> = [];
 
       let testerInstruction = null;
       let testReceipt = null;
       let testEvidence = null;
-      let deliveryInstruction = null;
 
       const actionsForSnapshot = (snapshot: RunSessionSnapshot, current: SourceJournal): WaveActions => {
         const actionWave = snapshot.requests[0]?.wave_index;
@@ -11028,6 +11038,252 @@ export async function run(args: string[] = process.argv.slice(2)) {
         };
       };
 
+      const evidenceForIssue = async (
+        journal: SourceJournal,
+        requests: RunSessionSnapshot['requests'],
+        issuedStages: (ReportStage | undefined)[],
+      ) => {
+        let issuedEvidence = null;
+        let validationReceipts: Awaited<ReturnType<typeof completedValidationReceipts>> = [];
+        let testerInstruction = null;
+        let testReceipt = null;
+        let testEvidence = null;
+
+        const issueKinds = new Set(issuedStages.map((stage) => stage?.kind));
+
+        if (issueKinds.has('develop')) {
+          const developerRequest = requests.find((_, index) => issuedStages[index]?.kind === 'develop');
+
+          issuedEvidence = await admittedEvidence(journal, false, developerRequest);
+        }
+
+        if (!issuedEvidence && issuedStages.some(isPacketOnlyDevelopmentStage))
+          issuedEvidence = await admittedEvidence(journal, false);
+
+        if (issuedStages.some((stage) => stage?.consumes.includes('ImplementationResult/v1'))) {
+          const implementationEvidence = await admittedEvidence(journal);
+          requireRunValue(implementationEvidence.implementationResult, 'Implementation authority is unavailable.');
+          requireRunValue(implementationEvidence.authority, 'Delivery evidence authority is unavailable.');
+          issuedEvidence = implementationEvidence;
+
+          if (
+            issueKinds.has('deliver') ||
+            issuedStages.some((stage) => stage?.kind === 'test' && stage.consumes.includes('ValidationReceipt/v1'))
+          )
+            validationReceipts = await completedValidationReceipts(journal, issuedEvidence);
+
+          if (issueKinds.has('test')) {
+            const { buildObservedTesterInstruction } = await import('../src/orchestration/observed-testing.ts');
+            testerInstruction = buildObservedTesterInstruction(
+              issuedEvidence.packet,
+              implementationEvidence.implementationResult,
+            );
+          }
+
+          if (issueKinds.has('deliver')) {
+            ({
+              instruction: testerInstruction,
+              receipt: testReceipt,
+              evidence: testEvidence,
+            } = await testerReceiptFor(
+              journal,
+              implementationEvidence,
+              implementationEvidence.implementationResult,
+              implementationEvidence.authority,
+            ));
+
+            if (testReceipt.status !== 'pass')
+              fail('GAP-VIDA-RUN-EXECUTION-001', 'Configured tester receipt is not passing.');
+          }
+        }
+
+        return { issuedEvidence, validationReceipts, testerInstruction, testReceipt, testEvidence };
+      };
+
+      const issuePreparedWave = async (journal: SourceJournal, workflowSnapshot: RunSessionSnapshot) => {
+        await assertWaveIssueAllowed(
+          waveRun,
+          journal,
+          Boolean(initialSourceContinuation),
+          Boolean(reconciliationRequired),
+        );
+
+        for (const request of workflowSnapshot.requests) requireConfiguredContext(request);
+
+        const issuedStages = workflowSnapshot.requests.map((request) =>
+          activeWorkflow.stages.find((stage) => stage.id === request.stage_id),
+        );
+
+        const recoveryIds = researchRecoveryIds(config, journal);
+
+        const evidence = await evidenceForIssue(journal, workflowSnapshot.requests, issuedStages);
+
+        const researchBindings: ResearchBindings = new Map();
+
+        let status: string;
+
+        if (recoveryIds) {
+          journal = recoverResearchJournal(waveRun, journal);
+          journal = await activateResearchWave(waveRun, journal, researchBindings, {
+            kind: 'recover',
+            ids: recoveryIds,
+          });
+          status = 'wave_recovered';
+        } else {
+          const writers = actionsForSnapshot(workflowSnapshot, journal).filter(
+            (action) => action.mutation_scope === 'repository_source',
+          );
+
+          const reservations = writers.length
+            ? await reserveSourceWriter(waveRun, journal, writers, sourceSnapshot)
+            : {};
+
+          journal = ledger.issueWave(context.work_id, context.attempt, journal.version, reservations);
+
+          if (issuedStages.some(isResearchOutputStage))
+            journal = await activateResearchWave(waveRun, journal, researchBindings, {
+              kind: 'issue',
+              stages: activeWorkflow.stages,
+            });
+          status = 'wave_issued';
+        }
+
+        const issuedActions = journal.state.items.map((item) =>
+          describeIssuedAction(item, researchBindings, activeWorkflow.stages),
+        );
+
+        return { journal, status, issuedActions, ...evidence };
+      };
+
+      const validatePreparedReport = async (journal: SourceJournal) => {
+        const observation = requireRunData(reportObservation, 'Current report is unavailable.');
+        const issued = journal.state.items.find((item) => item.request.action_id === observation.action_id);
+
+        const executionInput = {
+          root: values.project_root,
+          ledger,
+          projectId: pathProject.project_id,
+          workId: context.work_id,
+          observation,
+        };
+
+        const reportedStage = issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id);
+
+        if (issued && reportedStage)
+          await validateReportedStage(reportedStage, {
+            ...executionInput,
+            config,
+            workflow: values.workflow,
+            workflowWorkItemSchema,
+            journal,
+            issued,
+            preparedDelivery,
+          });
+
+        if (issued?.host_reservation) {
+          const { changedPaths, reportedPaths } = validateReservationChanges(
+            issued.host_reservation,
+            observation,
+            storedScope,
+            sourceSnapshot,
+            compareScopedSourceSnapshots,
+          );
+
+          requireConfiguredContext(issued.request, reportedPaths);
+
+          if (writerReport && capturedWriterSource) {
+            const { completeAdmittedTaskSourceWriterReport } =
+              await import('../src/orchestration/admitted-session-execution.ts');
+
+            await completeAdmittedTaskSourceWriterReport(
+              values.project_root,
+              ledger.hostState,
+              pathProject.project_id,
+              issued.host_reservation,
+              writerReport,
+              capturedWriterSource,
+            );
+          } else await settleLiveAssignment(executionInput, issued.host_reservation, changedPaths);
+        } else if (issued) requireConfiguredContext(issued.request);
+
+        return observation;
+      };
+
+      const resolveWaveOutcome = async (
+        journal: SourceJournal,
+        workflowSnapshot: RunSessionSnapshot,
+        status: string,
+      ) => {
+        let delivery = null;
+
+        if (journal.resume_status === 'ready_to_resume') {
+          if (hasDeliveryRequest(journal.state.items, activeWorkflow.stages))
+            delivery = await preparedDelivery(journal);
+          ({ journal, workflowSnapshot, status } = await resumeReportedWave(
+            journal,
+            openBridge,
+            sourceSnapshot,
+            ledger,
+            context,
+          ));
+        }
+
+        const terminalDeliveryStages = activeWorkflow.stages.filter(
+          (stage) => activeWorkflow.terminal_stages.includes(stage.id) && stage.kind === 'deliver',
+        );
+
+        const terminalDeliveryComplete = hasCompletedTerminalStage(
+          journal,
+          workflowSnapshot,
+          terminalDeliveryStages.length === 1 ? terminalDeliveryStages[0] : undefined,
+          expectedRunId,
+          Boolean(reconciliationRequired),
+        );
+
+        if (!delivery?.instruction && needsTerminalDelivery(journal, terminalDeliveryComplete, activeWorkflow.stages))
+          delivery = await preparedDelivery(journal);
+        let researchSynthesis = null;
+        const terminalStage = terminalSynthesisStage(activeWorkflow);
+
+        const terminalSynthesisComplete = hasCompletedTerminalStage(
+          journal,
+          workflowSnapshot,
+          terminalStage,
+          expectedRunId,
+          Boolean(reconciliationRequired),
+        );
+
+        if (terminalSynthesisComplete && terminalStage) {
+          const { readAdmittedSessionExecutionContext } =
+            await import('../src/orchestration/admitted-session-execution.ts');
+
+          const execution = readAdmittedSessionExecutionContext(
+            values.project_root,
+            ledger.hostState,
+            pathProject.project_id,
+            context.work_id,
+          );
+
+          const host = ledger.hostState.readHostStateSnapshot(execution.identity);
+          researchSynthesis = await readTerminalSynthesisArtifact(
+            values.project_root,
+            journal,
+            host.work,
+            values.workflow,
+            terminalStage.id,
+          );
+        }
+
+        return {
+          journal,
+          workflowSnapshot,
+          status,
+          delivery,
+          researchSynthesis,
+          complete: terminalSynthesisComplete || terminalDeliveryComplete,
+        };
+      };
+
       if (requiresPrepared) {
         assertRunJournalVersion(journal, values, 'The Mastra session ledger version is stale.');
 
@@ -11036,157 +11292,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
           reconciliationRequired = await unresolvedHostEffect(journal);
           status = 'reconciled';
         } else if (values.issue_wave && journal.resume_status !== 'ready_to_resume') {
-          await assertWaveIssueAllowed(
-            waveRun,
+          ({
             journal,
-            Boolean(initialSourceContinuation),
-            Boolean(reconciliationRequired),
-          );
-
-          for (const request of workflowSnapshot.requests) requireConfiguredContext(request);
-
-          const issuedStages = workflowSnapshot.requests.map((request) =>
-            activeWorkflow.stages.find((stage) => stage.id === request.stage_id),
-          );
-
-          const issueKinds = new Set(issuedStages.map((stage) => stage?.kind));
-
-          const recoveryIds = researchRecoveryIds(config, journal);
-
-          if (issueKinds.has('develop')) {
-            const developerRequest = workflowSnapshot.requests.find(
-              (_, index) => issuedStages[index]?.kind === 'develop',
-            );
-
-            issuedEvidence = await admittedEvidence(journal, false, developerRequest);
-          }
-
-          if (!issuedEvidence && issuedStages.some(isPacketOnlyDevelopmentStage))
-            issuedEvidence = await admittedEvidence(journal, false);
-
-          if (issuedStages.some((stage) => stage?.consumes.includes('ImplementationResult/v1'))) {
-            const implementationEvidence = await admittedEvidence(journal);
-            requireRunValue(implementationEvidence.implementationResult, 'Implementation authority is unavailable.');
-            requireRunValue(implementationEvidence.authority, 'Delivery evidence authority is unavailable.');
-            issuedEvidence = implementationEvidence;
-
-            if (
-              issueKinds.has('deliver') ||
-              issuedStages.some((stage) => stage?.kind === 'test' && stage.consumes.includes('ValidationReceipt/v1'))
-            )
-              validationReceipts = await completedValidationReceipts(journal, issuedEvidence);
-
-            if (issueKinds.has('test')) {
-              const { buildObservedTesterInstruction } = await import('../src/orchestration/observed-testing.ts');
-              testerInstruction = buildObservedTesterInstruction(
-                issuedEvidence.packet,
-                implementationEvidence.implementationResult,
-              );
-            }
-
-            if (issueKinds.has('deliver')) {
-              const { issueObservedTestReceipt } = await import('../src/orchestration/observed-testing.ts');
-              ({
-                instruction: testerInstruction,
-                receipt: testReceipt,
-                evidence: testEvidence,
-              } = issueObservedTestReceipt({
-                repositoryRoot: values.project_root,
-                config,
-                packet: issuedEvidence.packet,
-                implementationResult: implementationEvidence.implementationResult,
-                journal,
-                authority: implementationEvidence.authority,
-                host: implementationEvidence.host,
-                sourceStore: ledger.hostState,
-              }));
-
-              if (testReceipt.status !== 'pass')
-                fail('GAP-VIDA-RUN-EXECUTION-001', 'Configured tester receipt is not passing.');
-            }
-          }
-
-          const researchBindings: ResearchBindings = new Map();
-
-          if (recoveryIds) {
-            journal = recoverResearchJournal(waveRun, journal);
-            journal = await activateResearchWave(waveRun, journal, researchBindings, {
-              kind: 'recover',
-              ids: recoveryIds,
-            });
-            status = 'wave_recovered';
-          } else {
-            const writers = actionsForSnapshot(workflowSnapshot, journal).filter(
-              (action) => action.mutation_scope === 'repository_source',
-            );
-
-            const reservations = writers.length
-              ? await reserveSourceWriter(waveRun, journal, writers, sourceSnapshot)
-              : {};
-
-            journal = ledger.issueWave(context.work_id, context.attempt, journal.version, reservations);
-
-            if (issuedStages.some(isResearchOutputStage))
-              journal = await activateResearchWave(waveRun, journal, researchBindings, {
-                kind: 'issue',
-                stages: activeWorkflow.stages,
-              });
-            status = 'wave_issued';
-          }
-
-          issuedActions = journal.state.items.map((item) =>
-            describeIssuedAction(item, researchBindings, activeWorkflow.stages),
-          );
+            status,
+            issuedActions,
+            issuedEvidence,
+            validationReceipts,
+            testerInstruction,
+            testReceipt,
+            testEvidence,
+          } = await issuePreparedWave(journal, workflowSnapshot));
         } else {
-          const observation = requireRunData(reportObservation, 'Current report is unavailable.');
-          const issued = journal.state.items.find((item) => item.request.action_id === observation.action_id);
-
-          const executionInput = {
-            root: values.project_root,
-            ledger,
-            projectId: pathProject.project_id,
-            workId: context.work_id,
-            observation,
-          };
-
-          const reportedStage = issued && activeWorkflow.stages.find((stage) => stage.id === issued.request.stage_id);
-
-          if (issued && reportedStage)
-            await validateReportedStage(reportedStage, {
-              ...executionInput,
-              config,
-              workflow: values.workflow,
-              workflowWorkItemSchema,
-              journal,
-              issued,
-              preparedDelivery,
-            });
-
-          if (issued?.host_reservation) {
-            const { changedPaths, reportedPaths } = validateReservationChanges(
-              issued.host_reservation,
-              observation,
-              storedScope,
-              sourceSnapshot,
-              compareScopedSourceSnapshots,
-            );
-
-            requireConfiguredContext(issued.request, reportedPaths);
-
-            if (writerReport && capturedWriterSource) {
-              const { completeAdmittedTaskSourceWriterReport } =
-                await import('../src/orchestration/admitted-session-execution.ts');
-
-              await completeAdmittedTaskSourceWriterReport(
-                values.project_root,
-                ledger.hostState,
-                pathProject.project_id,
-                issued.host_reservation,
-                writerReport,
-                capturedWriterSource,
-              );
-            } else await settleLiveAssignment(executionInput, issued.host_reservation, changedPaths);
-          } else if (issued) requireConfiguredContext(issued.request);
+          const observation = await validatePreparedReport(journal);
 
           try {
             journal = ledger.report(
@@ -11207,79 +11324,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
           }
 
           committedReport = { observation };
+
           status = 'reported';
         }
       }
 
       journal = await normalizeObservedResearch(journal);
 
-      if (journal.resume_status === 'ready_to_resume') {
-        if (hasDeliveryRequest(journal.state.items, activeWorkflow.stages))
-          ({
-            instruction: deliveryInstruction,
-            evidence: testEvidence,
-            validationReceipts,
-            testReceipt,
-          } = await preparedDelivery(journal));
-        ({ journal, workflowSnapshot, status } = await resumeReportedWave(
-          journal,
-          openBridge,
-          sourceSnapshot,
-          ledger,
-          context,
-        ));
+      const terminal = await resolveWaveOutcome(journal, workflowSnapshot, status);
+      ({ journal, workflowSnapshot, status } = terminal);
+
+      if (terminal.delivery) {
+        ({ evidence: testEvidence, validationReceipts, testReceipt } = terminal.delivery);
       }
 
-      const terminalDeliveryStages = activeWorkflow.stages.filter(
-        (stage) => activeWorkflow.terminal_stages.includes(stage.id) && stage.kind === 'deliver',
-      );
-
-      const terminalDeliveryComplete = hasCompletedTerminalStage(
-        journal,
-        workflowSnapshot,
-        terminalDeliveryStages.length === 1 ? terminalDeliveryStages[0] : undefined,
-        expectedRunId,
-        Boolean(reconciliationRequired),
-      );
-
-      if (!deliveryInstruction && needsTerminalDelivery(journal, terminalDeliveryComplete, activeWorkflow.stages))
-        ({
-          instruction: deliveryInstruction,
-          evidence: testEvidence,
-          validationReceipts,
-          testReceipt,
-        } = await preparedDelivery(journal));
-      let researchSynthesis = null;
-      const terminalStage = terminalSynthesisStage(activeWorkflow);
-
-      const terminalSynthesisComplete = hasCompletedTerminalStage(
-        journal,
-        workflowSnapshot,
-        terminalStage,
-        expectedRunId,
-        Boolean(reconciliationRequired),
-      );
-
-      if (terminalSynthesisComplete && terminalStage) {
-        const { readAdmittedSessionExecutionContext } =
-          await import('../src/orchestration/admitted-session-execution.ts');
-
-        const execution = readAdmittedSessionExecutionContext(
-          values.project_root,
-          ledger.hostState,
-          pathProject.project_id,
-          context.work_id,
-        );
-
-        const host = ledger.hostState.readHostStateSnapshot(execution.identity);
-        researchSynthesis = await readTerminalSynthesisArtifact(
-          values.project_root,
-          journal,
-          host.work,
-          values.workflow,
-          terminalStage.id,
-        );
-      }
+      const deliveryInstruction = terminal.delivery?.instruction ?? null;
 
       reconciliationRequired = await unresolvedHostEffect(journal);
 
@@ -11288,11 +11347,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
       const describeAction = await describeWaveActions(journal, actions, issuedActions.length > 0);
 
-      const progress = waveProgress(
-        journal,
-        Boolean(reconciliationRequired),
-        terminalSynthesisComplete || terminalDeliveryComplete,
-      );
+      const progress = waveProgress(journal, Boolean(reconciliationRequired), terminal.complete);
 
       const result = {
         schema: 'VidaAgentRunResult/v1',
@@ -11343,7 +11398,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           : null,
         delivery_instruction: deliveryInstruction,
         delivery_evidence: deliveryInstruction ? testEvidence : null,
-        research_synthesis: researchSynthesis,
+        research_synthesis: terminal.researchSynthesis,
         action_statuses: progress.actionStatuses,
         completed_observations: journal.state.completed.flatMap((entry) => entry.items.map((item) => item.observation)),
         initialization_status: initialization.workspace_binding_status,

@@ -411,6 +411,10 @@ const validateProposal = async () => {
       destination: deliveryProposal.destination,
       order: deliveryProposal.order,
     });
+    expect(terminal.delivery_evidence).toEqual({
+      classification: 'caller_report_consistency',
+      test_execution_verified: false,
+    });
     expectTerminalUnchanged();
     const currentSourcePath = path.join(fixture.root, 'AGENT.sidecar.md');
     const currentSourceBytes = readFileSync(currentSourcePath);
@@ -426,6 +430,7 @@ const validateProposal = async () => {
     expect(readFileSync(currentSourcePath)).toEqual(currentSourceBytes);
     const terminalRetry = await publicRun([]);
     expect(terminalRetry.delivery_instruction).toEqual(instruction);
+    expect(terminalRetry.delivery_evidence).toEqual(terminal.delivery_evidence);
     expect(terminalRetry.state_version).toEqual(terminalJournal.version);
     expectTerminalUnchanged();
     assert.ok(work.execution.run_id);
