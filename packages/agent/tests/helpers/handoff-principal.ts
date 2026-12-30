@@ -23,7 +23,9 @@ import {
   type PrincipalRetryReceipt,
 } from './handoff-fixture.ts';
 
-const checkPrincipalRace = async () => {
+const checkPrincipalRace = async (
+  checkApprovals: (seed: PrincipalRetryReceipt, retry: PrincipalRetryReceipt) => void,
+) => {
   await withAdmittedHandoffFixture(
     async (fixture) => {
       const host = initialSourceHostStore(fixture);
@@ -208,7 +210,7 @@ const checkPrincipalRace = async () => {
             result: null,
             result_digest: null,
           });
-          expect(nested.approval).not.toBeNull();
+          checkApprovals(seed, nested);
           expect(nested.actualCompositionPrincipal).toBe(
             'local-session:' + canonicalJsonDigest(seed.retryLease.thread_id),
           );

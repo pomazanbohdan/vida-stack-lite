@@ -75,6 +75,194 @@ function activeApprovalExpiry(current: HostStateSnapshot, request: WorkflowAttem
   return expiresAt;
 }
 
+type SourceWork = NonNullable<HostStateSnapshot['work']>;
+
+type ApprovalRequest = WorkflowAttemptApprovalRequest;
+
+const principal = 'trusted-local-session-source-write';
+
+function matchesActiveWork(work: SourceWork, request: ApprovalRequest) {
+  return (
+    Boolean(work.lease) &&
+    work.execution.status === 'active' &&
+    work.binding.config_digest === request.config_digest &&
+    work.binding.workflow_id === request.workflow_id &&
+    canonicalJsonDigest(work.lease) === canonicalJsonDigest(request.lease)
+  );
+}
+
+function matchesSession(work: SourceWork, request: ApprovalRequest, handle: string) {
+  if (handle === request.lease.thread_id) return true;
+
+  return work.execution.assignment_attempts.some(
+    (entry) =>
+      entry.status === 'no_effect' &&
+      entry.lease.thread_id === handle &&
+      canonicalJsonDigest(entry.reconciliation?.retry_lease) === canonicalJsonDigest(request.lease),
+  );
+}
+
+function matchesRun(
+  work: SourceWork,
+  workspaceId: HostStateStore['workspaceId'],
+  authorization: LocalSourceWriteAuthorization,
+) {
+  return (
+    work.execution.run_id ===
+    sessionBridgeRunId(
+      workspaceId,
+      {
+        work_id: authorization.work_id,
+        attempt: authorization.attempt,
+        scope_digest: authorization.scope_digest,
+      },
+      authorization.workflow_id,
+    )
+  );
+}
+
+function readBoundAuthorization(
+  repositoryRoot: string,
+  work: SourceWork,
+  journal: ReturnType<HostStateStore['readWorkSessionJournal']>,
+  initialContinuation: ReturnType<typeof readInitialSourceContinuationLineageView> | null,
+) {
+  const references = work.lifecycle.references.filter(isCurrentLocalSourceAuthorizationReference);
+
+  if (references.length !== 1) return null;
+  const reference = references[0]!;
+
+  try {
+    const authorizationSourceRevision = acceptedSourceAuthorizationRevision(
+      work,
+      journal?.state,
+      reference,
+      initialContinuation,
+    );
+
+    if (reference.scope_id !== work.binding.scope_id || reference.source_revision !== authorizationSourceRevision)
+      return null;
+    const { authorization, sha256 } = readLocalSourceWriteAuthorization(repositoryRoot, reference.path);
+
+    if (
+      sha256 !== reference.sha256 ||
+      authorization.scope_digest !== authorizationSourceRevision ||
+      reference.record_id !== authorization.user_instruction_ref ||
+      reference.principal !== 'local-session:' + canonicalJsonDigest(authorization.native_session_handle)
+    )
+      return null;
+
+    return { authorization, sha256 };
+  } catch {
+    return null;
+  }
+}
+
+function readApprovalLineage(store: HostStateStore, request: ApprovalRequest) {
+  const journal = store.readWorkSessionJournal(request.identity);
+
+  const initialContinuation = journal
+    ? readInitialSourceContinuationLineageView(store, request.identity, journal.attempt)
+    : null;
+  // Historical corrective successor join: the retained A-bound scoped
+  // authorization may join the B request only through the Host-stored
+  // successor receipt. A successor coexisting with an initial or
+  // configured-frontier continuation is ambiguous and joins nothing.
+
+  let successorReceipt: ReturnType<HostStateStore['readHistoricalCorrectiveSuccessor']>;
+
+  try {
+    successorReceipt = journal ? store.readHistoricalCorrectiveSuccessor(request.identity, journal.attempt) : null;
+
+    if (
+      successorReceipt &&
+      (initialContinuation || store.readConfiguredFrontierRecoveryView(request.identity, journal!.attempt))
+    )
+      return null;
+  } catch {
+    return null;
+  }
+
+  return { journal, initialContinuation, successorReceipt };
+}
+
+function matchesSourceRequest(
+  work: SourceWork,
+  request: ApprovalRequest,
+  authorization: LocalSourceWriteAuthorization,
+) {
+  return (
+    authorization.work_id === request.identity.work_id &&
+    authorization.workflow_id === request.workflow_id &&
+    authorization.stage_ids.includes(request.stage_id) &&
+    matchesSession(work, request, authorization.native_session_handle) &&
+    canonicalJsonDigest([...authorization.implementation_paths].sort()) ===
+      canonicalJsonDigest([...work.binding.implementation_paths].sort())
+  );
+}
+
+function authorizedSourceDigest(
+  repositoryRoot: string,
+  store: HostStateStore,
+  work: SourceWork,
+  request: ApprovalRequest,
+) {
+  const lineage = readApprovalLineage(store, request);
+
+  if (!lineage) return null;
+  const { journal, initialContinuation, successorReceipt } = lineage;
+  const bound = readBoundAuthorization(repositoryRoot, work, journal, initialContinuation);
+
+  if (!bound) return null;
+  const { authorization, sha256 } = bound;
+
+  const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
+    receipt: successorReceipt,
+    identity: request.identity,
+    attempt: journal?.attempt ?? authorization.attempt,
+    work,
+    authorization,
+    currentConfigDigest: request.config_digest,
+    correctionAuthorized: journal !== null && hasFreshCorrectiveGeneration(work, journal.state, successorReceipt),
+  });
+
+  if (
+    !authorizationConfigMatches ||
+    !matchesSourceRequest(work, request, authorization) ||
+    (journal !== null && authorization.attempt !== journal.attempt) ||
+    !matchesRun(work, store.workspaceId, authorization)
+  )
+    return null;
+
+  return sha256;
+}
+
+function permitsSourceAssignment(repositoryRoot: string, request: ApprovalRequest) {
+  const config = loadRuntimeConfig(repositoryRoot);
+
+  if (runtimeConfigDigest(config) !== request.config_digest) return false;
+  const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
+  const assignment = stage?.assignments[request.assignment_index];
+
+  return !!assignment && config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source';
+}
+
+function approvalReceipt(request: ApprovalRequest, sha256: string, expiresAt: number) {
+  const unsigned = {
+    schema: 'EdictumWorkflowApproval/v1' as const,
+    stage_id: request.stage_id,
+    approval_id: 'local-' + canonicalJsonDigest({ sha256, operation: request.operation_hash }),
+    approver: principal,
+    operation_hash: request.operation_hash,
+    tenant: request.identity.repository_id,
+    project: request.identity.project_ids[0]!,
+    approved_at: new Date().toISOString(),
+    expires_at: new Date(expiresAt).toISOString(),
+  };
+
+  return { ...unsigned, evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(unsigned) };
+}
+
 /** Check a trusted local controller's scoped cooperative declaration.
  * The controller establishes user authorization in the current conversation;
  * this verifier checks binding consistency, not human-directive authenticity.
@@ -84,8 +272,6 @@ export function createLocalSourceWriteApprovalVerifier(
   getStore: () => HostStateStore,
   resolvePreflightContext: SourceWritePreflightContextResolver,
 ): WorkflowAttemptApprovalVerifier {
-  const principal = 'trusted-local-session-source-write';
-
   return {
     principal,
     verify: async (request) => {
@@ -94,155 +280,47 @@ export function createLocalSourceWriteApprovalVerifier(
       const current = store.readHostStateSnapshot(request.identity);
       const work = current.work;
 
-      if (
-        !work ||
-        !work.lease ||
-        work.execution.status !== 'active' ||
-        work.binding.config_digest !== request.config_digest ||
-        work.binding.workflow_id !== request.workflow_id ||
-        canonicalJsonDigest(work.lease) !== canonicalJsonDigest(request.lease)
-      )
-        return null;
-      const journal = store.readWorkSessionJournal(request.identity);
+      if (!work || !matchesActiveWork(work, request)) return null;
+      const sha256 = authorizedSourceDigest(repositoryRoot, store, work, request);
 
-      const initialContinuation = journal
-        ? readInitialSourceContinuationLineageView(store, request.identity, journal.attempt)
-        : null;
-      // Historical corrective successor join: the retained A-bound scoped
-      // authorization may join the B request only through the Host-stored
-      // successor receipt. A successor coexisting with an initial or
-      // configured-frontier continuation is ambiguous and joins nothing.
-
-      let successorReceipt: ReturnType<HostStateStore['readHistoricalCorrectiveSuccessor']>;
-
-      try {
-        successorReceipt = journal ? store.readHistoricalCorrectiveSuccessor(request.identity, journal.attempt) : null;
-
-        if (
-          successorReceipt &&
-          (initialContinuation || store.readConfiguredFrontierRecoveryView(request.identity, journal!.attempt))
-        )
-          return null;
-      } catch {
-        return null;
-      }
-
-      const references = work.lifecycle.references.filter((item) => isCurrentLocalSourceAuthorizationReference(item));
-
-      if (references.length !== 1) return null;
-      const reference = references[0]!;
-      let authorizationSourceRevision: string;
-
-      try {
-        authorizationSourceRevision = acceptedSourceAuthorizationRevision(
-          work,
-          journal?.state,
-          reference,
-          initialContinuation,
-        );
-      } catch {
-        return null;
-      }
-
-      if (reference.scope_id !== work.binding.scope_id || reference.source_revision !== authorizationSourceRevision)
-        return null;
-      let bound;
-
-      try {
-        bound = readLocalSourceWriteAuthorization(repositoryRoot, reference.path);
-      } catch {
-        return null;
-      }
-
-      const { authorization, sha256 } = bound;
-
-      const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
-        receipt: successorReceipt,
-        identity: request.identity,
-        attempt: journal?.attempt ?? authorization.attempt,
-        work,
-        authorization,
-        currentConfigDigest: request.config_digest,
-        correctionAuthorized: journal !== null && hasFreshCorrectiveGeneration(work, journal.state, successorReceipt),
-      });
-
-      if (
-        sha256 !== reference.sha256 ||
-        authorization.work_id !== request.identity.work_id ||
-        authorization.scope_digest !== authorizationSourceRevision ||
-        !authorizationConfigMatches ||
-        authorization.workflow_id !== request.workflow_id ||
-        !authorization.stage_ids.includes(request.stage_id) ||
-        (authorization.native_session_handle !== request.lease.thread_id &&
-          !work.execution.assignment_attempts.some(
-            (entry) =>
-              entry.status === 'no_effect' &&
-              entry.lease.thread_id === authorization.native_session_handle &&
-              canonicalJsonDigest(entry.reconciliation?.retry_lease) === canonicalJsonDigest(request.lease),
-          )) ||
-        reference.record_id !== authorization.user_instruction_ref ||
-        reference.principal !== 'local-session:' + canonicalJsonDigest(authorization.native_session_handle) ||
-        canonicalJsonDigest([...authorization.implementation_paths].sort()) !==
-          canonicalJsonDigest([...work.binding.implementation_paths].sort()) ||
-        (journal !== null && authorization.attempt !== journal.attempt) ||
-        work.execution.run_id !==
-          sessionBridgeRunId(
-            store.workspaceId,
-            {
-              work_id: authorization.work_id,
-              attempt: authorization.attempt,
-              scope_digest: authorization.scope_digest,
-            },
-            authorization.workflow_id,
-          )
-      )
-        return null;
-      const config = loadRuntimeConfig(repositoryRoot);
-
-      if (runtimeConfigDigest(config) !== request.config_digest) return null;
-      const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
-      const assignment = stage?.assignments[request.assignment_index];
-
-      if (!assignment || config.agents.profiles[assignment.profile]?.mutation_scope !== 'repository_source')
-        return null;
+      if (!sha256 || !permitsSourceAssignment(repositoryRoot, request)) return null;
       const expiresAt = activeApprovalExpiry(current, request);
 
       if (expiresAt === null) return null;
+      const receipt = approvalReceipt(request, sha256, expiresAt);
 
-      const unsigned = {
-        schema: 'EdictumWorkflowApproval/v1' as const,
-        stage_id: request.stage_id,
-        approval_id: 'local-' + canonicalJsonDigest({ sha256, operation: request.operation_hash }),
-        approver: 'trusted-local-session-source-write',
-        operation_hash: request.operation_hash,
-        tenant: request.identity.repository_id,
-        project: request.identity.project_ids[0]!,
-        approved_at: new Date().toISOString(),
-        expires_at: new Date(expiresAt).toISOString(),
-      };
-
-      const receipt = { ...unsigned, evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(unsigned) };
-      const hostApproval = canonicalHostSourceWriteApproval(request, principal, receipt);
-
-      try {
-        const context = await resolvePreflightContext(request, current);
-
-        if (!context || canonicalJsonDigest(context.hostSnapshot) !== canonicalJsonDigest(current)) return null;
-        await produceSourceWritePreflightApproval({
-          repositoryRoot,
-          context,
-          request,
-          hostApprovalPrincipal: principal,
-          hostApproval,
-        });
-        const latest = store.readHostStateSnapshot(request.identity);
-
-        if (canonicalJsonDigest(latest) !== canonicalJsonDigest(current)) return null;
-
-        return receipt;
-      } catch {
-        return null;
-      }
+      return verifyPreflight(repositoryRoot, store, resolvePreflightContext, request, current, receipt);
     },
   };
+}
+
+async function verifyPreflight(
+  repositoryRoot: string,
+  store: HostStateStore,
+  resolvePreflightContext: SourceWritePreflightContextResolver,
+  request: ApprovalRequest,
+  current: HostStateSnapshot,
+  receipt: ReturnType<typeof approvalReceipt>,
+) {
+  const hostApproval = canonicalHostSourceWriteApproval(request, principal, receipt);
+
+  try {
+    const context = await resolvePreflightContext(request, current);
+
+    if (!context || canonicalJsonDigest(context.hostSnapshot) !== canonicalJsonDigest(current)) return null;
+    await produceSourceWritePreflightApproval({
+      repositoryRoot,
+      context,
+      request,
+      hostApprovalPrincipal: principal,
+      hostApproval,
+    });
+    const latest = store.readHostStateSnapshot(request.identity);
+
+    if (canonicalJsonDigest(latest) !== canonicalJsonDigest(current)) return null;
+
+    return receipt;
+  } catch {
+    return null;
+  }
 }

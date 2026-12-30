@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import type { WorkItemSelection } from '../../src/config/runtime-config.ts';
 import {
   openConfiguredMastraSessionLedger,
@@ -51,7 +51,7 @@ import {
   verifyFreshSourceRefusal,
   verifyFreshTaskSourceRefusal,
 } from '../helpers/handoff-refusal.ts';
-import { checkPrincipalRace } from '../helpers/handoff-principal.ts';
+import { checkPrincipalRace as runPrincipalRace } from '../helpers/handoff-principal.ts';
 import { checkRetainedContinuation } from '../helpers/handoff-continuation.ts';
 import { checkPolicyProposal, checkQueuedApproval } from '../helpers/handoff-policy.ts';
 import { checkSynthesisRetry } from '../helpers/handoff-synthesis.ts';
@@ -294,3 +294,14 @@ describe('Mastra configured-wave ledger projections', () => {
     5000,
   );
 });
+
+function checkPrincipalRace() {
+  return runPrincipalRace((seed, retry) => {
+    const original = seed.approval?.binding;
+    const renewed = retry.approval?.binding;
+    expect(original?.stage_id).toBe(seed.stageId);
+    expect(renewed?.stage_id).toBe(retry.stageId);
+    expect(renewed?.operation_hash).not.toBe(original?.operation_hash);
+    expect(renewed?.approval_id).not.toBe(original?.approval_id);
+  });
+}
