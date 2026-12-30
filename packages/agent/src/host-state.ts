@@ -12055,12 +12055,7 @@ export class HostStateStore {
     );
   }
 
-  #assertSessionProducerContext(
-    ledger: MastraSessionLedger,
-    input: SessionProducerInput,
-    journalExpected: StateVersion | null,
-  ) {
-    const bound = MastraSessionLedger.prototype.sessionProducerBinding.call(ledger);
+  #assertProducerDatabase() {
     const physical = lstatSync(this.#database.filename, { bigint: true });
     requireState(
       physical.isFile() &&
@@ -12070,6 +12065,11 @@ export class HostStateStore {
         physical.ino === this.#producerDatabaseIdentity?.ino,
       'session producer Host database was substituted',
     );
+  }
+
+  #producerProjectBinding(ledger: MastraSessionLedger, input: SessionProducerInput) {
+    const bound = MastraSessionLedger.prototype.sessionProducerBinding.call(ledger);
+    this.#assertProducerDatabase();
     requireState(
       bound.host === this &&
         bound.database === this.#database &&
@@ -12082,9 +12082,9 @@ export class HostStateStore {
       'session producer ledger/root/database differs',
     );
     const currentConfig = loadRuntimeConfig(input.repositoryRoot);
+    const configDigest = runtimeConfigDigest(currentConfig);
     requireState(
-      runtimeConfigDigest(currentConfig) === runtimeConfigDigest(input.config) &&
-        runtimeConfigDigest(bound.config) === runtimeConfigDigest(currentConfig),
+      configDigest === runtimeConfigDigest(input.config) && runtimeConfigDigest(bound.config) === configDigest,
       'session producer configuration changed',
     );
     requireState(
@@ -12111,50 +12111,38 @@ export class HostStateStore {
       work_id: input.context.work_id,
     };
 
-    const host = this.#read(identity);
-    matchesExpected(host.workVersion, input.expectedWork);
-    matchesExpected(host.ledgerVersion, input.expectedLedger);
-    this.#assertMaintenanceGeneration(input.maintenanceGeneration);
-    const journal = MastraSessionLedger.prototype.resume.call(ledger, input.context.work_id, input.context.attempt);
-    matchesExpected(journal?.version, journalExpected);
-    requireState(
-      Number.isSafeInteger(input.context.attempt) &&
-        input.context.attempt > 0 &&
-        hashPattern.test(input.context.scope_digest),
-      'session producer context is invalid',
+    return { currentConfig, identity };
+  }
+
+  #producerRunId(input: SessionProducerInput) {
+    return (
+      'vida-' +
+      canonicalJsonDigest({
+        workspaceId: this.#workspaceId,
+        context: input.context,
+        workflowId: input.workflowId,
+      })
     );
+  }
 
-    if (!host.work) {
-      const other = this.#database
-        .query<{ id: string }, [string]>("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-        .all(this.#workspaceId);
+  #assertMechanicalProducer(input: SessionProducerInput, journal: ProducerJournal) {
+    const other = this.#database
+      .query<{ id: string }, [string]>("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
+      .all(this.#workspaceId);
 
-      requireState(
-        !other.some((row) => {
-          const loaded = this.#load('work', row.id);
+    requireState(
+      !other.some((row) => {
+        const loaded = this.#load('work', row.id);
 
-          return loaded?.schema === 'WorkState/v1' && loaded.binding.lifecycle_work_id === input.context.work_id;
-        }),
-        'mechanical producer conflicts with admitted Work',
-      );
-      requireState(!journal?.state.corrective_execution, 'mechanical producer cannot own correction');
-      requireState(
-        input.runId ===
-          'vida-' +
-            canonicalJsonDigest({
-              workspaceId: this.#workspaceId,
-              context: input.context,
-              workflowId: input.workflowId,
-            }),
-        'mechanical producer run differs',
-      );
+        return loaded?.schema === 'WorkState/v1' && loaded.binding.lifecycle_work_id === input.context.work_id;
+      }),
+      'mechanical producer conflicts with admitted Work',
+    );
+    requireState(!journal?.state.corrective_execution, 'mechanical producer cannot own correction');
+    requireState(input.runId === this.#producerRunId(input), 'mechanical producer run differs');
+  }
 
-      return { config: currentConfig, journal, host, identity, continuation: undefined, initialContinuation: null };
-    }
-
-    const work = host.work,
-      lease = work.lease;
-
+  #assertProducerIntake(input: SessionProducerInput, work: WorkState) {
     const intakeRef = work.artifacts.find(
       (item) => item.artifact_id === 'local-session-intake' && item.schema === 'VidaLocalSessionIntake/v1',
     );
@@ -12185,6 +12173,110 @@ export class HostStateStore {
       work.binding.work_item_digest,
       input.selection,
     );
+  }
+
+  #assertInitialProducerContinuation(
+    input: SessionProducerInput,
+    work: WorkState,
+    journal: ProducerJournal,
+    initialContinuation: InitialSourceContinuationReceipt,
+    identity: WorkIdentity,
+    host: HostStateSnapshot,
+    currentConfig: ReturnType<typeof loadRuntimeConfig>,
+  ) {
+    if (!(journal && !journal.state.corrective_execution))
+      throw new HostStateError('initial-source producer requires its current noncorrective Journal');
+    validateInitialSourceContinuationLineage(
+      work,
+      initialContinuation,
+      journal.state,
+      this.#readInitialSourceFrontierCodeRebindReceipt(
+        identity,
+        input.context.attempt,
+        initialContinuation.continuation_id,
+        host,
+      ),
+      this.#readCompletedSourceReportRecoveryReceiptRow(identity, input.context.attempt),
+      host.runtimeCodeContinuations,
+      host.initialSourceBindingCheckpoints?.find(
+        (value) => value.continuation_id === initialContinuation.continuation_id,
+      ),
+    );
+    requireState(
+      initialContinuation.request.currentSourceScope.digest === input.context.scope_digest &&
+        initialContinuation.request.currentInitialRequest.run_id === input.runId &&
+        initialContinuation.request.currentInitialRequest.workflow_id === input.workflowId &&
+        initialContinuation.request.configDigest === runtimeConfigDigest(currentConfig),
+      'initial-source producer receipt differs from the current same-attempt binding',
+    );
+  }
+
+  #assertProducerClaim(
+    lease: NonNullable<WorkState['lease']>,
+    ticket: CoordinationTicket,
+    claims: readonly CoordinationClaim[],
+  ) {
+    if (
+      !(
+        claims.length === 1 &&
+        timestamp(claims[0]!.lease_expires_at) > Date.now() &&
+        claims[0]!.thread_id === lease.thread_id &&
+        claims[0]!.generation === lease.generation &&
+        ticket.claim_ids.includes(claims[0]!.claim_id) &&
+        sameCoordinationStrings(claims[0]!.resources, ticket.active_resources)
+      )
+    )
+      throw new HostStateError('session producer owner claim/FIFO/expiry differs');
+  }
+
+  #assertProducerOwner(lease: NonNullable<WorkState['lease']>, ledger: CoordinationLedger) {
+    const ticket = ledger.tickets.find((row) => row.ticket_id === lease.ticket_id);
+    const claims = ledger.claims.filter((row) => row.status === 'active' && row.ticket_id === lease.ticket_id);
+
+    if (
+      !(
+        ticket?.status === 'active' &&
+        ticket.thread_id === lease.thread_id &&
+        ticket.generation === lease.generation &&
+        ticket.expires_at &&
+        timestamp(ticket.expires_at) > Date.now()
+      )
+    )
+      throw new HostStateError('session producer owner claim/FIFO/expiry differs');
+    this.#assertProducerClaim(lease, ticket, claims);
+    this.#assertNoOverlappingActiveSourceOwner(ledger, ticket);
+  }
+
+  #assertProducerAttempt(
+    input: SessionProducerInput,
+    work: WorkState,
+    currentConfig: ReturnType<typeof loadRuntimeConfig>,
+    configuredContinuation: DeliveredWorkContinuationReceipt | null,
+    initialContinuation: InitialSourceContinuationReceipt | null,
+  ) {
+    requireState(
+      work.execution.run_id === this.#producerRunId(input) ||
+        (configuredContinuation !== null &&
+          configuredContinuation.prior_work.execution.run_id === work.execution.run_id &&
+          configuredContinuation.request.action.request.run_id === input.runId &&
+          configuredContinuation.request.currentSourceScope.digest === input.context.scope_digest &&
+          configuredContinuation.request.targetConfigDigest === runtimeConfigDigest(currentConfig)) ||
+        (initialContinuation !== null &&
+          initialContinuation.prior_work.execution.run_id === work.execution.run_id &&
+          initialContinuation.request.currentSourceScope.digest === input.context.scope_digest &&
+          initialContinuation.request.currentInitialRequest.run_id === input.runId),
+      'session producer original attempt differs',
+    );
+  }
+
+  #requireAdmittedProducer(
+    input: SessionProducerInput,
+    work: WorkState,
+    host: HostStateSnapshot,
+    currentConfig: ReturnType<typeof loadRuntimeConfig>,
+  ) {
+    const lease = work.lease;
+    this.#assertProducerIntake(input, work);
 
     if (
       !(
@@ -12198,6 +12290,37 @@ export class HostStateStore {
       )
     )
       throw new HostStateError('session producer admitted work binding or live owner unavailable');
+
+    return { lease, ledger: host.ledger };
+  }
+
+  #assertSessionProducerContext(
+    ledger: MastraSessionLedger,
+    input: SessionProducerInput,
+    journalExpected: StateVersion | null,
+  ) {
+    const { currentConfig, identity } = this.#producerProjectBinding(ledger, input);
+    const host = this.#read(identity);
+    matchesExpected(host.workVersion, input.expectedWork);
+    matchesExpected(host.ledgerVersion, input.expectedLedger);
+    this.#assertMaintenanceGeneration(input.maintenanceGeneration);
+    const journal = MastraSessionLedger.prototype.resume.call(ledger, input.context.work_id, input.context.attempt);
+    matchesExpected(journal?.version, journalExpected);
+    requireState(
+      Number.isSafeInteger(input.context.attempt) &&
+        input.context.attempt > 0 &&
+        hashPattern.test(input.context.scope_digest),
+      'session producer context is invalid',
+    );
+
+    if (!host.work) {
+      this.#assertMechanicalProducer(input, journal);
+
+      return { config: currentConfig, journal, host, identity, continuation: undefined, initialContinuation: null };
+    }
+
+    const work = host.work;
+    const owner = this.#requireAdmittedProducer(input, work, host, currentConfig);
     requireState(
       input.runId === (journal?.state.corrective_execution?.engine_run_id ?? work.execution.run_id),
       'session producer base/corrective run differs',
@@ -12213,76 +12336,15 @@ export class HostStateStore {
     );
 
     if (initialContinuation) {
-      if (!(journal && !journal.state.corrective_execution))
-        throw new HostStateError('initial-source producer requires its current noncorrective Journal');
-      validateInitialSourceContinuationLineage(
-        work,
-        initialContinuation,
-        journal.state,
-        this.#readInitialSourceFrontierCodeRebindReceipt(
-          identity,
-          input.context.attempt,
-          initialContinuation.continuation_id,
-          host,
-        ),
-        this.#readCompletedSourceReportRecoveryReceiptRow(identity, input.context.attempt),
-        host.runtimeCodeContinuations,
-        host.initialSourceBindingCheckpoints?.find(
-          (value) => value.continuation_id === initialContinuation.continuation_id,
-        ),
-      );
-      requireState(
-        initialContinuation.request.currentSourceScope.digest === input.context.scope_digest &&
-          initialContinuation.request.currentInitialRequest.run_id === input.runId &&
-          initialContinuation.request.currentInitialRequest.workflow_id === input.workflowId &&
-          initialContinuation.request.configDigest === runtimeConfigDigest(currentConfig),
-        'initial-source producer receipt differs from the current same-attempt binding',
-      );
+      this.#assertInitialProducerContinuation(input, work, journal, initialContinuation, identity, host, currentConfig);
     }
 
-    requireState(
-      work.execution.run_id ===
-        'vida-' +
-          canonicalJsonDigest({
-            workspaceId: this.#workspaceId,
-            context: input.context,
-            workflowId: input.workflowId,
-          }) ||
-        (configuredContinuation !== null &&
-          configuredContinuation.prior_work.execution.run_id === work.execution.run_id &&
-          configuredContinuation.request.action.request.run_id === input.runId &&
-          configuredContinuation.request.currentSourceScope.digest === input.context.scope_digest &&
-          configuredContinuation.request.targetConfigDigest === runtimeConfigDigest(currentConfig)) ||
-        (initialContinuation !== null &&
-          initialContinuation.prior_work.execution.run_id === work.execution.run_id &&
-          initialContinuation.request.currentSourceScope.digest === input.context.scope_digest &&
-          initialContinuation.request.currentInitialRequest.run_id === input.runId),
-      'session producer original attempt differs',
-    );
+    this.#assertProducerAttempt(input, work, currentConfig, configuredContinuation, initialContinuation);
     requireState(
       !journal?.state.corrective_execution || journal.state.corrective_execution.base_run_id === work.execution.run_id,
       'session producer corrective base differs',
     );
-    const ticket = host.ledger.tickets.find((row) => row.ticket_id === lease.ticket_id);
-    const claims = host.ledger.claims.filter((row) => row.status === 'active' && row.ticket_id === lease.ticket_id);
-
-    if (
-      !(
-        ticket?.status === 'active' &&
-        ticket.thread_id === lease.thread_id &&
-        ticket.generation === lease.generation &&
-        ticket.expires_at &&
-        timestamp(ticket.expires_at) > Date.now() &&
-        claims.length === 1 &&
-        timestamp(claims[0]!.lease_expires_at) > Date.now() &&
-        claims[0]!.thread_id === lease.thread_id &&
-        claims[0]!.generation === lease.generation &&
-        ticket.claim_ids.includes(claims[0]!.claim_id) &&
-        sameCoordinationStrings(claims[0]!.resources, ticket.active_resources)
-      )
-    )
-      throw new HostStateError('session producer owner claim/FIFO/expiry differs');
-    this.#assertNoOverlappingActiveSourceOwner(host.ledger, ticket);
+    this.#assertProducerOwner(owner.lease, owner.ledger);
 
     return { config: currentConfig, journal, host, identity, continuation, initialContinuation };
   }
@@ -20720,6 +20782,123 @@ export class HostStateStore {
       };
     };
 
+    const requireFrontierSource = (
+      work: WorkState,
+      item: MastraSessionLedgerState['items'][number] | undefined,
+      currentConfig: ReturnType<typeof loadRuntimeConfig>,
+      root: string,
+    ) => {
+      const actualSource = snapshotDeclaredSources(
+        requireSafeRepositoryAccess(root),
+        work.lifecycle.scope.allowed_paths,
+      );
+
+      requireState(actualSource.digest === request.sourceScopeDigest, 'frontier Source bytes changed');
+
+      const assignment =
+        item &&
+        currentConfig.workflows[work.binding.workflow_id]?.stages.find((entry) => entry.id === item.request.stage_id)
+          ?.assignments[item.request.assignment_index];
+
+      const profile = assignment && currentConfig.agents.profiles[assignment.profile];
+      requireState(
+        profile?.mutation_scope === 'none' &&
+          currentConfig.agents.tool_policies[profile.tools_policy]?.source_write === false,
+        'frontier action is not configured readonly',
+      );
+    };
+
+    const hasFrontierConflict = (
+      ledger: CoordinationLedger,
+      ticket: CoordinationTicket,
+      resources: readonly string[],
+    ) =>
+      ledger.claims.some(
+        (entry) =>
+          entry.status === 'active' &&
+          entry.ticket_id !== ticket.ticket_id &&
+          entry.resources.some((resource) => resources.includes(resource)),
+      ) ||
+      ledger.tickets.some(
+        (entry) =>
+          entry.status === 'queued' &&
+          entry.sequence < ledger.next_sequence &&
+          entry.exclusive_resources.some((resource) => resources.includes(resource)),
+      );
+
+    const matchesFrontierResources = (
+      ledger: CoordinationLedger,
+      ticket: CoordinationTicket,
+      claim: CoordinationClaim,
+      work: WorkState,
+    ) => {
+      const resources = ['execution:' + request.identity.work_id];
+
+      const ownerClaims = ledger.claims.filter(
+        (entry) => entry.ticket_id === work.lease?.ticket_id && entry.status === 'active',
+      );
+
+      const leaseEnd = ticket.expires_at ? Date.parse(ticket.expires_at) : NaN;
+      const claimEnd = Date.parse(claim.lease_expires_at);
+
+      return (
+        ownerClaims.length === 1 &&
+        Number.isFinite(leaseEnd) &&
+        leaseEnd === claimEnd &&
+        sameCoordinationStrings(ticket.active_resources, resources) &&
+        sameCoordinationStrings(ticket.exclusive_resources, resources) &&
+        sameCoordinationStrings(claim.resources, resources) &&
+        !hasFrontierConflict(ledger, ticket, resources)
+      );
+    };
+
+    const matchesFrontierBinding = (work: WorkState) =>
+      work.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
+      work.binding.runtime_source_revision === request.oldRuntimeCodeDigest &&
+      work.binding.config_digest === request.configDigest &&
+      work.binding.work_source_revision === request.sourceScopeDigest &&
+      work.lifecycle.phase === 'INTAKE' &&
+      work.lifecycle.seal === null &&
+      work.lifecycle.assurance.review_generation === 0 &&
+      work.lifecycle.assurance.delivery_cycle_id === null &&
+      work.execution.status === 'active' &&
+      work.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status));
+
+    const matchesFrontierLease = (work: WorkState, ticket: CoordinationTicket) =>
+      work.lease?.thread_id === request.nativeSessionHandle &&
+      work.lease.generation === request.leaseGeneration &&
+      ticket?.status === 'active' &&
+      ticket.thread_id === request.nativeSessionHandle &&
+      ticket.generation === request.leaseGeneration &&
+      ticket.expires_at !== null &&
+      Number.isFinite(Date.parse(ticket.expires_at));
+
+    const matchesFrontierJournal = (work: WorkState, journal: MastraSessionLedgerState) =>
+      journal.run_id === work.execution.run_id &&
+      journal.workspace_id === this.#workspaceId &&
+      journal.work_id === request.identity.work_id &&
+      journal.attempt === request.attempt &&
+      journal.source_scope?.digest === request.sourceScopeDigest;
+
+    const isUnissuedFrontierAction = (item: MastraSessionLedgerState['items'][number] | undefined) =>
+      item?.request.action_id === request.actionId &&
+      item.request.config_digest === request.configDigest &&
+      item.request.scope_digest === request.sourceScopeDigest &&
+      item.issue_id === null &&
+      item.observation === null &&
+      item.research_activation === undefined &&
+      item.research_normalization === undefined &&
+      item.host_reservation === undefined;
+
+    const matchesOriginalFrontier = (
+      work: WorkState,
+      initial: InitialSourceFrontierCodeRebindState['initialReceipt'],
+    ) =>
+      initial.continuation_id === request.initialContinuationId &&
+      initial.request_digest === request.initialContinuationRequestDigest &&
+      initial.request.currentRuntimeCodeDigest === request.oldRuntimeCodeDigest &&
+      sameJson(work.binding, initial.successor_work.binding);
+
     const verifyState = (state: InitialSourceFrontierCodeRebindState) => {
       const { host, journal: journalSnapshot, initialReceipt: initial } = state,
         work = host.work,
@@ -20740,53 +20919,12 @@ export class HostStateStore {
       requireState(runtimeConfigDigest(currentConfig) === request.configDigest, 'frontier configuration bytes changed');
       requireState(work !== null, 'frontier Work is missing');
 
-      const actualSource = snapshotDeclaredSources(
-        requireSafeRepositoryAccess(this.#repositoryRoot),
-        work.lifecycle.scope.allowed_paths,
-      );
-
-      requireState(actualSource.digest === request.sourceScopeDigest, 'frontier Source bytes changed');
-
-      const assignment =
-        item &&
-        currentConfig.workflows[work.binding.workflow_id]?.stages.find((entry) => entry.id === item.request.stage_id)
-          ?.assignments[item.request.assignment_index];
-
-      const profile = assignment && currentConfig.agents.profiles[assignment.profile];
-      requireState(
-        profile?.mutation_scope === 'none' &&
-          currentConfig.agents.tool_policies[profile.tools_policy]?.source_write === false,
-        'frontier action is not configured readonly',
-      );
-      const resources = ['execution:' + request.identity.work_id];
-
-      const ownerClaims =
-        ledger?.claims.filter((entry) => entry.ticket_id === work.lease?.ticket_id && entry.status === 'active') ?? [];
-
-      const leaseEnd = ticket?.expires_at ? Date.parse(ticket.expires_at) : NaN;
-      const claimEnd = claim ? Date.parse(claim.lease_expires_at) : NaN;
+      requireFrontierSource(work, item, currentConfig, this.#repositoryRoot);
       requireState(
         ledger !== null &&
           ticket !== undefined &&
           claim !== undefined &&
-          ownerClaims.length === 1 &&
-          Number.isFinite(leaseEnd) &&
-          leaseEnd === claimEnd &&
-          sameCoordinationStrings(ticket.active_resources, resources) &&
-          sameCoordinationStrings(ticket.exclusive_resources, resources) &&
-          sameCoordinationStrings(claim.resources, resources) &&
-          !ledger.claims.some(
-            (entry) =>
-              entry.status === 'active' &&
-              entry.ticket_id !== ticket.ticket_id &&
-              entry.resources.some((resource) => resources.includes(resource)),
-          ) &&
-          !ledger.tickets.some(
-            (entry) =>
-              entry.status === 'queued' &&
-              entry.sequence < ledger.next_sequence &&
-              entry.exclusive_resources.some((resource) => resources.includes(resource)),
-          ),
+          matchesFrontierResources(ledger, ticket, claim, work),
         'frontier recovery control owner resources or FIFO changed',
       );
       matchesExpected(host.workVersion, request.expectedWork);
@@ -20794,44 +20932,11 @@ export class HostStateStore {
       matchesExpected(journalSnapshot.version, request.expectedJournal);
       requireState(
         host.maintenanceGeneration === request.expectedMaintenanceGeneration &&
-          work !== null &&
-          ledger !== null &&
-          work.binding.runtime_code_digest === request.oldRuntimeCodeDigest &&
-          work.binding.runtime_source_revision === request.oldRuntimeCodeDigest &&
-          work.binding.config_digest === request.configDigest &&
-          work.binding.work_source_revision === request.sourceScopeDigest &&
-          work.lifecycle.phase === 'INTAKE' &&
-          work.lifecycle.seal === null &&
-          work.lifecycle.assurance.review_generation === 0 &&
-          work.lifecycle.assurance.delivery_cycle_id === null &&
-          work.execution.status === 'active' &&
-          work.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status)) &&
-          work.lease?.thread_id === request.nativeSessionHandle &&
-          work.lease.generation === request.leaseGeneration &&
-          ticket?.status === 'active' &&
-          ticket.thread_id === request.nativeSessionHandle &&
-          ticket.generation === request.leaseGeneration &&
-          ticket.expires_at !== null &&
-          Number.isFinite(Date.parse(ticket.expires_at)) &&
-          claim !== undefined &&
-          Number.isFinite(Date.parse(claim.lease_expires_at)) &&
-          journal.run_id === work.execution.run_id &&
-          journal.workspace_id === this.#workspaceId &&
-          journal.work_id === request.identity.work_id &&
-          journal.attempt === request.attempt &&
-          journal.source_scope?.digest === request.sourceScopeDigest &&
-          item?.request.action_id === request.actionId &&
-          item.request.config_digest === request.configDigest &&
-          item.request.scope_digest === request.sourceScopeDigest &&
-          item.issue_id === null &&
-          item.observation === null &&
-          item.research_activation === undefined &&
-          item.research_normalization === undefined &&
-          item.host_reservation === undefined &&
-          initial.continuation_id === request.initialContinuationId &&
-          initial.request_digest === request.initialContinuationRequestDigest &&
-          initial.request.currentRuntimeCodeDigest === request.oldRuntimeCodeDigest &&
-          sameJson(work.binding, initial.successor_work.binding),
+          matchesFrontierBinding(work) &&
+          matchesFrontierLease(work, ticket) &&
+          matchesFrontierJournal(work, journal) &&
+          isUnissuedFrontierAction(item) &&
+          matchesOriginalFrontier(work, initial),
         'frontier Work, lease, Journal or original receipt changed',
       );
 
