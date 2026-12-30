@@ -231,19 +231,34 @@ test('issued readonly release: completed official-docs predecessor does not bloc
   };
   journal.state.completed.push({ step_id: 'completed-docs', items: [prior] });
   journal.version = { revision: 2, digest: canonicalJsonDigest(journal.state) };
-  suite.database
-    .query<never, [number, string, string]>('UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=?')
-    .run(2, canonicalJson(journal.state), journal.version.digest);
-  const beforeRow = sessionLedgerRow(suite.database);
-  const failed = clone(journal);
-  const completedStep = atIndex(failed.state.completed, 0, 'completed docs step');
-  const completedItem = atIndex(completedStep.items, 0, 'completed docs item');
 
-  if (!isPlainRecord(completedItem.observation)) throw new Error('completed docs observation fixture is missing');
-  setFixtureField(completedItem.observation, 'status', 'reported_failed');
-  setFixtureField(failed.version, 'digest', canonicalJsonDigest(failed.state));
-  expect(() => suspendLocalWork({ ...request, journal: failed })).toThrow('uncertain');
-  expect(readPresentSnapshot(suite.store, identity).workVersion).toEqual(initial.workVersion);
+  const persist = suite.database.query<never, [number, string, string]>(
+    'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=?',
+  );
+
+  for (const [field, value] of [
+    ['status', 'reported_failed'],
+    ['action_id', 'foreign-action'],
+    ['issue_id', 'foreign-issue'],
+  ] as const) {
+    const failed = clone(journal);
+    const completedStep = atIndex(failed.state.completed, 0, 'completed docs step');
+    const completedItem = atIndex(completedStep.items, 0, 'completed docs item');
+
+    if (!isPlainRecord(completedItem.observation)) throw new Error('completed docs observation fixture is missing');
+    setFixtureField(completedItem.observation, field, value);
+    setFixtureField(failed.version, 'digest', canonicalJsonDigest(failed.state));
+    persist.run(2, canonicalJson(failed.state), failed.version.digest);
+    const before = sessionLedgerRow(suite.database);
+    expect(() => suspendLocalWork({ ...request, journal: failed })).toThrow('uncertain');
+    const current = readPresentSnapshot(suite.store, identity);
+    expect(current.workVersion).toEqual(initial.workVersion);
+    expect(current.ledgerVersion).toEqual(initial.ledgerVersion);
+    expect(sessionLedgerRow(suite.database)).toEqual(before);
+  }
+
+  persist.run(2, canonicalJson(journal.state), journal.version.digest);
+  const beforeRow = sessionLedgerRow(suite.database);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent({ ...request, journal });
     expect(released.work.lease).toBeNull();

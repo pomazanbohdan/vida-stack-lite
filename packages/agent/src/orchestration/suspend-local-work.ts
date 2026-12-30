@@ -1654,21 +1654,16 @@ function hasUnissuedFrontier(work: WorkState, journal: MastraSessionLedgerSnapsh
           (item) =>
             item.issue_id !== null &&
             item.observation !== null &&
-            item.observation.action_id === item.request.action_id &&
-            item.observation.issue_id === item.issue_id &&
+            matchesObservationIdentity(item, item.observation) &&
             ['reported_complete', 'reported_failed'].includes(item.observation.status),
         ),
     )
   );
 }
 
-function hasExpiredPreparationTicket(
-  identity: WorkIdentity,
-  work: WorkState,
-  ticket: CoordinationTicket | undefined,
-): ticket is CoordinationTicket {
+function hasExpiredPreparationTicket(identity: WorkIdentity, work: WorkState, ticket: CoordinationTicket) {
   return (
-    ticket?.source_revision === work.binding.work_source_revision &&
+    ticket.source_revision === work.binding.work_source_revision &&
     ticket.repository_id === identity.repository_id &&
     sameCoordinationStrings(ticket.project_ids, identity.project_ids) &&
     ticket.integrations_digest === identity.integrations_digest &&
@@ -1715,32 +1710,16 @@ function permitsExpiredRelease(options: SuspensionOptions, expiredUnissued: bool
   );
 }
 
-function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions = {}): HostStateSnapshot {
-  const {
-    store,
-    identity,
-    journal,
-    expectedWork,
-    expectedLedger,
-    nativeSessionHandle,
-    userRequestPointer,
-    requestIntent,
-    documentationContext,
-  } = input;
+type SuspensionHost = HostStateSnapshot & {
+  readonly work: WorkState;
+  readonly ledger: CoordinationLedger;
+  readonly workVersion: StateVersion;
+  readonly ledgerVersion: StateVersion;
+};
 
-  const {
-    capturedHost,
-    completedReadonly,
-    settledWriter,
-    inspectOnly,
-    unissuedPrepared,
-    settledResearch,
-    readonlyBookkeeping,
-    terminalSynthesisCapture,
-    terminalOwner,
-    settledDeliveryFailure,
-  } = options;
-
+function readSuspensionHost(input: SuspensionInput, options: SuspensionOptions) {
+  const { store, identity, journal, nativeSessionHandle, userRequestPointer, documentationContext } = input;
+  const { capturedHost } = options;
   requireSuspension(
     canonicalJsonDigest(journal.state) === journal.version.digest,
     'session journal evidence differs from its version',
@@ -1767,50 +1746,73 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
       documentationContext.work_id === identity.work_id,
     'documentation verification context differs from the admitted work',
   );
+  requireAdmittedHost(host);
+
+  return host;
+}
+
+function requireAdmittedHost(host: HostStateSnapshot): asserts host is SuspensionHost {
   requireSuspension(
     host.work && host.ledger && host.workVersion && host.ledgerVersion,
     'admitted work or ledger is missing',
   );
-  const work = host.work;
-  requireSuspension(
-    [...journal.state.items, ...journal.state.completed.flatMap((wave) => wave.items)].every(
-      (item) => !item.host_reservation || completedSourceJournalObservationMatches(work, item),
-    ),
-    'source observation is not an authoritative completed host result',
+}
+
+function permittedReadonlyItem(
+  item: SettledWorkflowItem,
+  pending: SettledWorkflowItem,
+  config: AgentRuntimeConfig,
+  work: WorkState,
+) {
+  const request = item.request;
+
+  const assignment = config.workflows[work.binding.workflow_id]?.stages.find((stage) => stage.id === request.stage_id)
+    ?.assignments[request.assignment_index];
+
+  const profile = assignment && config.agents.profiles[assignment.profile];
+
+  return (
+    matchesLocalRequest(work, item) &&
+    assignment?.role === request.role &&
+    (item === pending
+      ? permitsPendingReadonly(config, request, profile)
+      : item.issue_id !== null &&
+        item.observation?.status === 'reported_complete' &&
+        matchesObservationIdentity(item, item.observation) &&
+        configuredReadonlyAssignment(config, request))
   );
-  requireSuspensionIdentity(input, work, terminalOwner);
-  const issues = [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items];
-  const pending = issues.filter((item) => item.issue_id !== null && item.observation === null);
+}
 
-  const config = input.config;
+function unknownReadonlyRelease(
+  input: SuspensionInput,
+  work: WorkState,
+  issues: readonly SettledWorkflowItem[],
+  pending: readonly SettledWorkflowItem[],
+) {
+  const { config, journal } = input;
 
-  const unknownReadonly =
+  return (
     pending.length === 1 &&
     config !== undefined &&
-    canonicalJsonDigest(journal.state) === journal.version.digest &&
     runtimeConfigDigest(config) === work.binding.config_digest &&
     journal.resume_status === 'issued_outcome_uncertain' &&
     journal.state.source_scope?.digest === work.binding.work_source_revision &&
     work.lifecycle.source_revision === work.binding.work_source_revision &&
-    issues.every((item) => {
-      const request = item.request;
+    issues.every((item) => permittedReadonlyItem(item, pending[0]!, config, work))
+  );
+}
 
-      const assignment = config.workflows[work.binding.workflow_id]?.stages.find(
-        (stage) => stage.id === request.stage_id,
-      )?.assignments[request.assignment_index];
-
-      const profile = assignment && config.agents.profiles[assignment.profile];
-
-      return (
-        matchesLocalRequest(work, item) &&
-        assignment?.role === request.role &&
-        (item === pending[0]
-          ? permitsPendingReadonly(config, request, profile)
-          : item.issue_id !== null &&
-            item.observation?.status === 'reported_complete' &&
-            configuredReadonlyAssignment(config, request))
-      );
-    });
+function validateSuspensionActivity(input: SuspensionInput, options: SuspensionOptions, work: WorkState) {
+  const { journal } = input;
+  const { terminalOwner, readonlyBookkeeping } = options;
+  const issues = [...journal.state.completed.flatMap((step) => step.items), ...journal.state.items];
+  const pending = issues.filter((item) => item.issue_id !== null && item.observation === null);
+  requireSuspension(
+    issues.every((item) => !item.host_reservation || completedSourceJournalObservationMatches(work, item)),
+    'source observation is not an authoritative completed host result',
+  );
+  requireSuspensionIdentity(input, work, terminalOwner);
+  const unknownReadonly = unknownReadonlyRelease(input, work, issues, pending);
 
   if (unknownReadonly) {
     requireSuspension(
@@ -1830,86 +1832,114 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     'native action or host assignment is still active or uncertain',
   );
 
-  const operationId =
-    terminalOwner === undefined
-      ? `${terminalSynthesisCapture ? 'historical-terminal-synthesis-capture' : readonlyBookkeeping ? 'readonly-bookkeeping-release' : settledResearch ? 'settled-research-release' : unissuedPrepared ? 'unissued-owner-release' : settledWriter ? 'settled-writer-release' : completedReadonly ? 'completed-readonly-release' : 'session-release'}-${canonicalJsonDigest(
-          {
-            work_id: identity.work_id,
-            nativeSessionHandle,
-            userRequestPointer,
-            requestIntent,
-            journal: journal.version.digest,
-          },
-        ).slice(0, 40)}`
-      : terminalReleaseId({
-          work_id: identity.work_id,
-          attempt: journal.state.attempt,
-          nativeSessionHandle,
-          userRequestPointer,
-          requestIntent,
-          journal: journal.version.digest,
-          kind: terminalOwner.kind,
-          requestDigest: terminalOwner.requestDigest,
-          ownerTicketId: terminalOwner.ownerTicketId,
-          ownerClaimId: terminalOwner.ownerClaimId,
-          ownerGeneration: terminalOwner.ownerGeneration,
-        });
+  return unknownReadonly;
+}
 
-  if (work.lease === null) {
-    if (terminalOwner) {
-      const history =
-        readTerminalReleaseHistory(input, work, host.workVersion, terminalOwner, operationId) ?? host.ledger;
+function releasePrefix(options: SuspensionOptions) {
+  if (options.terminalSynthesisCapture) return 'historical-terminal-synthesis-capture';
 
-      requireTerminalReplay(input, work, history, terminalOwner, operationId);
-    } else {
-      const replay =
-        operationId.startsWith('session-release-') &&
-        journal.state.source_scope &&
-        journal.state.source_scope.digest !== work.binding.work_source_revision
-          ? store.matchesWriterSuspension(
-              {
-                identity: { ...identity, project_ids: [...identity.project_ids] },
-                attempt: journal.state.attempt,
-                run_id: journal.state.run_id,
-                work_version: host.workVersion,
-                journal_version: journal.version,
-              },
-              host.ledgerVersion,
-              host.maintenanceGeneration,
-              { operationId, nativeSessionHandle, userRequestPointer },
-            )
-          : undefined;
+  if (options.readonlyBookkeeping) return 'readonly-bookkeeping-release';
 
-      requireSuspension(
-        work.execution.status === 'suspended' &&
-          (replay ??
-            (options.bookkeepingHistory ?? host.ledger).operations.some(
-              (operation) =>
-                operation.kind === 'release' &&
-                operation.operation_id === operationId &&
-                operation.decision_pointer === userRequestPointer,
-            )),
-        'prior suspension is not the same attributed request',
-      );
-    }
+  if (options.settledResearch) return 'settled-research-release';
 
-    return host;
+  if (options.unissuedPrepared) return 'unissued-owner-release';
+
+  if (options.settledWriter) return 'settled-writer-release';
+
+  return options.completedReadonly ? 'completed-readonly-release' : 'session-release';
+}
+
+function suspensionOperationId(input: SuspensionInput, options: SuspensionOptions) {
+  const { identity, journal, nativeSessionHandle, userRequestPointer, requestIntent } = input;
+  const { terminalOwner } = options;
+
+  return terminalOwner === undefined
+    ? `${releasePrefix(options)}-${canonicalJsonDigest({
+        work_id: identity.work_id,
+        nativeSessionHandle,
+        userRequestPointer,
+        requestIntent,
+        journal: journal.version.digest,
+      }).slice(0, 40)}`
+    : terminalReleaseId({
+        work_id: identity.work_id,
+        attempt: journal.state.attempt,
+        nativeSessionHandle,
+        userRequestPointer,
+        requestIntent,
+        journal: journal.version.digest,
+        kind: terminalOwner.kind,
+        requestDigest: terminalOwner.requestDigest,
+        ownerTicketId: terminalOwner.ownerTicketId,
+        ownerClaimId: terminalOwner.ownerClaimId,
+        ownerGeneration: terminalOwner.ownerGeneration,
+      });
+}
+
+function replaySuspension(
+  input: SuspensionInput,
+  options: SuspensionOptions,
+  host: SuspensionHost,
+  operationId: string,
+) {
+  const { work } = host;
+  const { store, identity, journal, nativeSessionHandle, userRequestPointer } = input;
+  const { terminalOwner } = options;
+
+  if (terminalOwner) {
+    const history =
+      readTerminalReleaseHistory(input, work, host.workVersion, terminalOwner, operationId) ?? host.ledger;
+
+    requireTerminalReplay(input, work, history, terminalOwner, operationId);
+  } else {
+    const replay =
+      operationId.startsWith('session-release-') &&
+      journal.state.source_scope &&
+      journal.state.source_scope.digest !== work.binding.work_source_revision
+        ? store.matchesWriterSuspension(
+            {
+              identity: { ...identity, project_ids: [...identity.project_ids] },
+              attempt: journal.state.attempt,
+              run_id: journal.state.run_id,
+              work_version: host.workVersion,
+              journal_version: journal.version,
+            },
+            host.ledgerVersion,
+            host.maintenanceGeneration,
+            { operationId, nativeSessionHandle, userRequestPointer },
+          )
+        : undefined;
+
+    requireSuspension(
+      work.execution.status === 'suspended' &&
+        (replay ??
+          (options.bookkeepingHistory ?? host.ledger).operations.some(
+            (operation) =>
+              operation.kind === 'release' &&
+              operation.operation_id === operationId &&
+              operation.decision_pointer === userRequestPointer,
+          )),
+      'prior suspension is not the same attributed request',
+    );
   }
 
-  requireSuspension(
-    canonicalJsonDigest(host.workVersion) === canonicalJsonDigest(expectedWork) &&
-      canonicalJsonDigest(host.ledgerVersion) === canonicalJsonDigest(expectedLedger),
-    'work or ledger compare-and-swap version changed',
-  );
-  const lease = work.lease;
-  const ticket = host.ledger.tickets.find((item) => item.ticket_id === lease.ticket_id);
-  const claims = host.ledger.claims.filter((item) => item.ticket_id === lease.ticket_id && item.status === 'active');
-  const expectedResources = [...(ticket?.exclusive_resources ?? [])].sort();
+  return host;
+}
+
+function expiredPreparationRelease(
+  input: SuspensionInput,
+  host: SuspensionHost,
+  lease: NonNullable<WorkState['lease']>,
+  ticket: CoordinationTicket,
+  claims: CoordinationLedger['claims'],
+  expectedResources: readonly string[],
+) {
+  const { identity, journal } = input;
+  const { work } = host;
+
   // An expired preparation may be released, never renewed or treated as an issued no-effect action.
   // Completed waves must already be terminally observed; only the current frontier may be unissued.
-
-  const expiredUnissued =
-    !completedReadonly &&
+  return (
     isUnissuedPreparation(work, journal) &&
     hasUnissuedFrontier(work, journal) &&
     hasExpiredPreparationTicket(identity, work, ticket) &&
@@ -1919,69 +1949,121 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
         other.ticket_id !== lease.ticket_id &&
         other.status === 'active' &&
         other.resources.some((resource) => expectedResources.includes(resource)),
-    );
+    )
+  );
+}
 
-  const allowExpired = permitsExpiredRelease(options, expiredUnissued, unknownReadonly);
+function ticketMatchesWork(ticket: CoordinationTicket, input: SuspensionInput, work: WorkState) {
+  const { identity } = input;
+
+  return (
+    ticket.repository_id === identity.repository_id &&
+    sameCoordinationStrings(ticket.project_ids, identity.project_ids) &&
+    ticket.integrations_digest === identity.integrations_digest &&
+    ticket.source_revision === work.binding.work_source_revision
+  );
+}
+
+function matchesReleaseTicket(
+  input: SuspensionInput,
+  options: SuspensionOptions,
+  work: WorkState,
+  lease: NonNullable<WorkState['lease']>,
+  ticket: CoordinationTicket,
+  allowExpired: boolean,
+) {
+  const { identity, nativeSessionHandle } = input;
+
+  return (
+    ticket.status === 'active' &&
+    ticket.thread_id === nativeSessionHandle &&
+    ticket.work_id === identity.work_id &&
+    ticket.generation === lease.generation &&
+    (!options.terminalOwner || ticketMatchesWork(ticket, input, work)) &&
+    ticket.expires_at !== null &&
+    (allowExpired || Date.parse(ticket.expires_at) > Date.now())
+  );
+}
+
+function terminalClaimMatches(
+  owner: SuspensionOptions['terminalOwner'],
+  lease: NonNullable<WorkState['lease']>,
+  claimId: string,
+) {
+  return (
+    !owner ||
+    (lease.ticket_id === owner.ownerTicketId &&
+      claimId === owner.ownerClaimId &&
+      lease.generation === owner.ownerGeneration)
+  );
+}
+
+function matchesReleaseClaim(
+  input: SuspensionInput,
+  options: SuspensionOptions,
+  lease: NonNullable<WorkState['lease']>,
+  claim: CoordinationLedger['claims'][number],
+  ticket: CoordinationTicket,
+  expectedResources: readonly string[],
+  allowExpired: boolean,
+) {
+  const { identity, nativeSessionHandle } = input;
+  const { terminalOwner } = options;
+
+  return (
+    claim.thread_id === nativeSessionHandle &&
+    claim.work_id === identity.work_id &&
+    claim.generation === lease.generation &&
+    terminalClaimMatches(terminalOwner, lease, claim.claim_id) &&
+    (allowExpired || Date.parse(claim.lease_expires_at) > Date.now()) &&
+    claim.lease_expires_at === ticket.expires_at &&
+    sameCoordinationStrings([...claim.resources].sort(), expectedResources)
+  );
+}
+
+function requireReleaseLease(condition: boolean): asserts condition {
+  if (!condition)
+    throw new Error('local work suspension: exact active same-thread lease is missing, expired or incomplete');
+}
+
+function releaseQueue(
+  input: SuspensionInput,
+  options: SuspensionOptions,
+  host: SuspensionHost,
+  lease: NonNullable<WorkState['lease']>,
+  ticket: CoordinationTicket,
+  expectedResources: readonly string[],
+) {
+  const {
+    terminalSynthesisCapture,
+    terminalOwner,
+    settledDeliveryFailure,
+    completedReadonly,
+    readonlyBookkeeping,
+    settledResearch,
+    settledWriter,
+  } = options;
+
+  const { identity, nativeSessionHandle } = input;
 
   const isOwnedQueued = (item: CoordinationTicket) =>
     item.status === 'queued' &&
     item.work_id === identity.work_id &&
     item.thread_id === nativeSessionHandle &&
     item.generation === lease.generation &&
-    item.repository_id === identity.repository_id &&
-    sameCoordinationStrings(item.project_ids, identity.project_ids) &&
-    item.integrations_digest === identity.integrations_digest &&
-    item.source_revision === work.binding.work_source_revision;
+    ticketMatchesWork(item, input, host.work);
 
-  requireSuspension(
-    work.execution.status === 'active' &&
-      work.lifecycle.phase !== 'COMPLETE' &&
-      expectedResources.length > 0 &&
-      lease.thread_id === nativeSessionHandle &&
-      ticket?.status === 'active' &&
-      ticket.thread_id === nativeSessionHandle &&
-      ticket.work_id === identity.work_id &&
-      ticket.generation === lease.generation &&
-      (!terminalOwner ||
-        (ticket.repository_id === identity.repository_id &&
-          sameCoordinationStrings(ticket.project_ids, identity.project_ids) &&
-          ticket.integrations_digest === identity.integrations_digest &&
-          ticket.source_revision === work.binding.work_source_revision)) &&
-      ticket.expires_at !== null &&
-      (allowExpired || Date.parse(ticket.expires_at) > Date.now()) &&
-      claims.length === 1 &&
-      claims[0]!.thread_id === nativeSessionHandle &&
-      claims[0]!.work_id === identity.work_id &&
-      claims[0]!.generation === lease.generation &&
-      (!terminalOwner ||
-        (lease.ticket_id === terminalOwner.ownerTicketId &&
-          claims[0]!.claim_id === terminalOwner.ownerClaimId &&
-          lease.generation === terminalOwner.ownerGeneration)) &&
-      (allowExpired || Date.parse(claims[0]!.lease_expires_at) > Date.now()) &&
-      claims[0]!.lease_expires_at === ticket.expires_at &&
-      sameCoordinationStrings([...claims[0]!.resources].sort(), expectedResources) &&
-      sameCoordinationStrings([...ticket.exclusive_resources].sort(), expectedResources) &&
-      sameCoordinationStrings([...ticket.active_resources].sort(), expectedResources) &&
-      !host.ledger.tickets.some(
-        (other) =>
-          other.ticket_id !== ticket.ticket_id &&
-          !(terminalSynthesisCapture && isOwnedQueued(other)) &&
-          (completedReadonly ||
-            readonlyBookkeeping ||
-            settledResearch ||
-            settledWriter ||
-            other.sequence < ticket.sequence) &&
-          ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(other.status) &&
-          other.exclusive_resources.some((resource) => expectedResources.includes(resource)),
-      ),
-    'exact active same-thread lease is missing, expired or incomplete',
+  const checkLater = completedReadonly || readonlyBookkeeping || settledResearch || settledWriter;
+  requireReleaseLease(
+    !host.ledger.tickets.some(
+      (other) =>
+        other.ticket_id !== ticket.ticket_id &&
+        !(terminalSynthesisCapture && isOwnedQueued(other)) &&
+        (checkLater || other.sequence < ticket.sequence) &&
+        ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(other.status) &&
+        other.exclusive_resources.some((resource) => expectedResources.includes(resource)),
+    ),
   );
-  const now = new Date().toISOString();
-  requireSuspension(
-    !terminalOwner || !host.ledger.operations.some((operation) => operation.operation_id === operationId),
-    'terminal owner release operation already exists while its ticket is active',
-  );
-
   const ownedQueued = host.ledger.tickets.filter(isOwnedQueued);
 
   requireSuspension(
@@ -1993,13 +2075,75 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     'terminal owner has queued rights outside the exact released ticket',
   );
 
-  const releasedIds = new Set([
-    ticket.ticket_id,
-    ...(terminalSynthesisCapture || terminalOwner || settledDeliveryFailure
-      ? []
-      : ownedQueued.map((item) => item.ticket_id)),
-  ]);
+  return terminalSynthesisCapture || terminalOwner || settledDeliveryFailure ? [] : ownedQueued;
+}
 
+function releaseOwner(
+  input: SuspensionInput,
+  options: SuspensionOptions,
+  host: SuspensionHost,
+  lease: NonNullable<WorkState['lease']>,
+  unknownReadonly: boolean,
+) {
+  const { work } = host;
+  const { expectedWork, expectedLedger, nativeSessionHandle } = input;
+  requireSuspension(
+    canonicalJsonDigest(host.workVersion) === canonicalJsonDigest(expectedWork) &&
+      canonicalJsonDigest(host.ledgerVersion) === canonicalJsonDigest(expectedLedger),
+    'work or ledger compare-and-swap version changed',
+  );
+  const ticket = host.ledger.tickets.find((item) => item.ticket_id === lease.ticket_id);
+  requireReleaseLease(ticket !== undefined);
+  const claims = host.ledger.claims.filter((item) => item.ticket_id === lease.ticket_id && item.status === 'active');
+  const expectedResources = [...ticket.exclusive_resources].sort();
+
+  const expiredUnissued =
+    !options.completedReadonly && expiredPreparationRelease(input, host, lease, ticket, claims, expectedResources);
+
+  const allowExpired = permitsExpiredRelease(options, expiredUnissued, unknownReadonly);
+  requireReleaseLease(
+    work.execution.status === 'active' &&
+      work.lifecycle.phase !== 'COMPLETE' &&
+      expectedResources.length > 0 &&
+      lease.thread_id === nativeSessionHandle &&
+      matchesReleaseTicket(input, options, work, lease, ticket, allowExpired) &&
+      claims.length === 1 &&
+      matchesReleaseClaim(input, options, lease, claims[0]!, ticket, expectedResources, allowExpired) &&
+      sameCoordinationStrings([...ticket.active_resources].sort(), expectedResources),
+  );
+
+  return { ticket, expectedResources };
+}
+
+function suspendedNextAction(input: SuspensionInput, options: SuspensionOptions) {
+  const {
+    terminalSynthesisCapture,
+    terminalOwner,
+    settledDeliveryFailure,
+    readonlyBookkeeping,
+    unissuedPrepared,
+    settledResearch,
+  } = options;
+
+  const { requestIntent } = input;
+
+  return terminalSynthesisCapture
+    ? 'The synthesis body is known terminal but unaccepted; the task remains unfinished and continuation needs normal admission.'
+    : terminalOwner
+      ? 'Only the original owner rights were released; the journal and lifecycle phase remain unchanged and continuation needs normal admission.'
+      : settledDeliveryFailure
+        ? 'Only the expired settled delivery owner rights were released; the journal, lifecycle phase and assurance remain unchanged and continuation needs normal admission.'
+        : readonlyBookkeeping
+          ? 'Readonly observations, canonical artifact GAPs and pending UNKNOWN remain frozen; continuation needs normal admission.'
+          : unissuedPrepared || settledResearch
+            ? 'The original unissued frontier remains inert; continuation needs normal admission.'
+            : requestIntent === 'linked_correction'
+              ? 'Attributable correction may acquire a fresh fence; Runtime acceptance remains pending.'
+              : 'Prior work awaits user testing; new work must be admitted separately.';
+}
+
+function suspendedWork(input: SuspensionInput, options: SuspensionOptions, work: WorkState) {
+  const { completedReadonly, settledWriter, settledDeliveryFailure, terminalOwner } = options;
   const nextExecution = { ...work.execution };
 
   if (!(completedReadonly || settledWriter || settledDeliveryFailure || terminalOwner))
@@ -2009,7 +2153,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     status: 'suspended' as const,
   });
 
-  const nextWork = {
+  return {
     ...work,
     revision: work.revision + 1,
     lease: null,
@@ -2017,23 +2161,40 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     lifecycle: {
       ...work.lifecycle,
       revision: work.revision + 1,
-      next_action: terminalSynthesisCapture
-        ? 'The synthesis body is known terminal but unaccepted; the task remains unfinished and continuation needs normal admission.'
-        : terminalOwner
-          ? 'Only the original owner rights were released; the journal and lifecycle phase remain unchanged and continuation needs normal admission.'
-          : settledDeliveryFailure
-            ? 'Only the expired settled delivery owner rights were released; the journal, lifecycle phase and assurance remain unchanged and continuation needs normal admission.'
-            : readonlyBookkeeping
-              ? 'Readonly observations, canonical artifact GAPs and pending UNKNOWN remain frozen; continuation needs normal admission.'
-              : unissuedPrepared || settledResearch
-                ? 'The original unissued frontier remains inert; continuation needs normal admission.'
-                : requestIntent === 'linked_correction'
-                  ? 'Attributable correction may acquire a fresh fence; Runtime acceptance remains pending.'
-                  : 'Prior work awaits user testing; new work must be admitted separately.',
+      next_action: suspendedNextAction(input, options),
     },
   };
+}
 
-  const nextLedger = {
+function suspendedLedger(
+  input: SuspensionInput,
+  host: SuspensionHost,
+  ticket: CoordinationTicket,
+  expectedResources: readonly string[],
+  ownedQueued: readonly CoordinationTicket[],
+  operationId: string,
+) {
+  const { nativeSessionHandle, userRequestPointer } = input;
+  const now = new Date().toISOString();
+  const releasedIds = new Set([ticket.ticket_id, ...ownedQueued.map((item) => item.ticket_id)]);
+
+  const release = (owner: CoordinationTicket, id: string, resources: readonly string[]) => ({
+    schema: 'CoordinationOperation/v1' as const,
+    operation_id: id,
+    kind: 'release' as const,
+    ticket_id: owner.ticket_id,
+    work_id: owner.work_id,
+    thread_id: owner.thread_id,
+    source_revision: owner.source_revision,
+    resources,
+    from_ledger_revision: host.ledger.revision,
+    to_ledger_revision: host.ledger.revision + 1,
+    decided_by: nativeSessionHandle,
+    decision_pointer: userRequestPointer,
+    created_at: now,
+  });
+
+  return {
     ...host.ledger,
     revision: host.ledger.revision + 1,
     tickets: host.ledger.tickets.map((item) =>
@@ -2048,40 +2209,40 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     ),
     operations: [
       ...host.ledger.operations,
-      {
-        schema: 'CoordinationOperation/v1' as const,
-        operation_id: operationId,
-        kind: 'release' as const,
-        ticket_id: ticket.ticket_id,
-        work_id: ticket.work_id,
-        thread_id: ticket.thread_id,
-        source_revision: ticket.source_revision,
-        resources: expectedResources,
-        from_ledger_revision: host.ledger.revision,
-        to_ledger_revision: host.ledger.revision + 1,
-        decided_by: nativeSessionHandle,
-        decision_pointer: userRequestPointer,
-        created_at: now,
-      },
-      ...(terminalSynthesisCapture || terminalOwner || settledDeliveryFailure
-        ? []
-        : ownedQueued.map((item) => ({
-            schema: 'CoordinationOperation/v1' as const,
-            operation_id: operationId + '-' + item.ticket_id,
-            kind: 'release' as const,
-            ticket_id: item.ticket_id,
-            work_id: item.work_id,
-            thread_id: item.thread_id,
-            source_revision: item.source_revision,
-            resources: item.exclusive_resources,
-            from_ledger_revision: host.ledger!.revision,
-            to_ledger_revision: host.ledger!.revision + 1,
-            decided_by: nativeSessionHandle,
-            decision_pointer: userRequestPointer,
-            created_at: now,
-          }))),
+      release(ticket, operationId, expectedResources),
+      ...ownedQueued.map((item) => release(item, operationId + '-' + item.ticket_id, item.exclusive_resources)),
     ],
   };
+}
+
+function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions = {}): HostStateSnapshot {
+  const {
+    store,
+    identity,
+    journal,
+    expectedWork,
+    expectedLedger,
+    nativeSessionHandle,
+    userRequestPointer,
+    requestIntent,
+    documentationContext,
+  } = input;
+
+  const { terminalOwner, terminalSynthesisCapture, inspectOnly } = options;
+  const host = readSuspensionHost(input, options);
+  const { work } = host;
+  const unknownReadonly = validateSuspensionActivity(input, options, work);
+  const operationId = suspensionOperationId(input, options);
+
+  if (!work.lease) return replaySuspension(input, options, host, operationId);
+  const { ticket, expectedResources } = releaseOwner(input, options, host, work.lease, unknownReadonly);
+  const ownedQueued = releaseQueue(input, options, host, work.lease, ticket, expectedResources);
+  requireSuspension(
+    !terminalOwner || !host.ledger.operations.some((operation) => operation.operation_id === operationId),
+    'terminal owner release operation already exists while its ticket is active',
+  );
+  const nextWork = suspendedWork(input, options, work);
+  const nextLedger = suspendedLedger(input, host, ticket, expectedResources, ownedQueued, operationId);
 
   if (inspectOnly) {
     // Match the nextLedger depth in the Host commit envelope.
