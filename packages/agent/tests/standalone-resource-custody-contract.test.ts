@@ -89,35 +89,41 @@ test('failed prepublication materialization drains writes and removes only its o
 });
 
 test('prepublication cleanup retains a replaced stage and its foreign contents', async () => {
-  const value = fixture();
-  let stagePath: string | undefined;
-  let replacement: string | undefined;
+  for (const phase of ['loader-error', 'unpack', 'publish']) {
+    const value = fixture();
+    let stagePath: string | undefined;
+    let replacement: string | undefined;
 
-  try {
-    await assert.rejects(
-      materializeResources({
-        ...value,
-        loadFiles: async () => {
-          const stageName = readdirSync(value.cache).find((name) => name.startsWith('.pending-'));
-          assert.ok(stageName);
-          const stage = path.join(value.cache, stageName);
-          stagePath = stage;
-          replacement = path.join(value.cache, '.pending-foreign-replacement');
-          renameSync(stage, replacement);
-          mkdirSync(stage);
-          writeFileSync(path.join(stage, 'foreign.txt'), 'foreign owner');
-          throw new Error('loader stopped before publication');
-        },
-      }),
-      /loader stopped before publication/,
-    );
-    assert.ok(stagePath && replacement);
-    assert.equal(readFileSync(path.join(stagePath, 'foreign.txt'), 'utf8'), 'foreign owner');
-    assert.equal(readdirSync(value.cache).filter((name) => name.endsWith('.lock')).length, 0);
-    assert.ok(lstatSync(stagePath).isDirectory());
-    assert.ok(lstatSync(replacement).isDirectory());
-  } finally {
-    rmSync(value.cache, { recursive: true, force: true });
+    try {
+      await assert.rejects(
+        materializeResources({
+          ...value,
+          onPhase(current) {
+            if (current !== (phase === 'loader-error' ? 'unpack' : phase)) return;
+            const stageName = readdirSync(value.cache).find((name) => name.startsWith('.pending-'));
+            assert.ok(stageName);
+            const stage = path.join(value.cache, stageName);
+            stagePath = stage;
+            replacement = path.join(value.cache, '.pending-foreign-replacement');
+            renameSync(stage, replacement);
+            mkdirSync(stage, { mode: 0o700 });
+            writeFileSync(path.join(stage, 'foreign.txt'), 'foreign owner');
+
+            if (phase === 'loader-error') throw new Error('loader stopped before publication');
+          },
+        }),
+        phase === 'loader-error' ? /loader stopped before publication/ : /Resource staging directory changed/,
+      );
+      assert.ok(stagePath && replacement);
+      assert.deepEqual(readdirSync(stagePath), ['foreign.txt']);
+      assert.ok(!fs.existsSync(path.join(value.cache, value.version + '-' + value.payloadId)));
+      assert.equal(readFileSync(path.join(stagePath, 'foreign.txt'), 'utf8'), 'foreign owner');
+      assert.equal(readdirSync(value.cache).filter((name) => name.endsWith('.lock')).length, 0);
+      assert.ok(lstatSync(stagePath).isDirectory());
+      assert.ok(lstatSync(replacement).isDirectory());
+    } finally {
+      rmSync(value.cache, { recursive: true, force: true });
+    }
   }
 });
 
@@ -154,6 +160,21 @@ test('prepublication failures preserve falsy rejection values', async () => {
 });
 
 test('unknown stage identity and cleanup custody retains stages and locks', async () => {
+  const uncertain = fixture();
+
+  try {
+    using sync = spyOn(fs, 'fsyncSync').mockImplementationOnce(() => {
+      throw new Error('lock sync failed');
+    });
+
+    using closed = spyOn(fs, 'closeSync');
+    await assert.rejects(materializeResources(uncertain), /lock sync failed/);
+    assert.deepEqual(closed.mock.calls, sync.mock.calls);
+    assert.deepEqual(readdirSync(uncertain.cache), [uncertain.version + '-' + uncertain.payloadId + '.lock']);
+  } finally {
+    rmSync(uncertain.cache, { recursive: true, force: true });
+  }
+
   const identityFailure = fixture();
   let identityFailureRoot: string | undefined = identityFailure.cache;
   let cleanupFailureRoot: string | undefined;

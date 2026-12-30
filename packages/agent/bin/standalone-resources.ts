@@ -343,6 +343,104 @@ export interface MaterializeResourcesOptions {
   onPhase?: (phase: ResourceStartupPhase) => void;
 }
 
+async function acquireResourceLock(
+  destination: string,
+  lock: string,
+  waitMs: number,
+  checkCache: () => void,
+  onPhase: MaterializeResourcesOptions['onPhase'],
+): Promise<number | undefined> {
+  const started = performance.now();
+  let preparing = false;
+
+  for (;;) {
+    if (resourceEntryExists(destination)) return undefined;
+
+    if (!preparing) {
+      onPhase?.('prepare-cache');
+      preparing = true;
+    }
+
+    try {
+      return openSync(lock, 'wx', 0o600);
+    } catch (error) {
+      if (!hasErrorCode(error, 'EEXIST')) throw error;
+      const info = lstatSync(lock, { throwIfNoEntry: false });
+
+      if (!info) continue;
+      assert.ok(info.isFile() && !info.isSymbolicLink() && info.nlink === 1, 'Resource lock is unsafe');
+
+      if (performance.now() - started >= waitMs)
+        throw Error('Resource publication remains in progress or uncertain; retain it for inspection', {
+          cause: error,
+        });
+      await Bun.sleep(Math.min(25, waitMs));
+      checkCache();
+    }
+  }
+}
+
+function initializeResourceLock(descriptor: number) {
+  try {
+    const lockInfo = fstatSync(descriptor, { bigint: true });
+    const marker = randomUUID();
+    writeFileSync(descriptor, marker);
+    fsyncSync(descriptor);
+
+    return { lockInfo, marker };
+  } catch (error) {
+    completeOwnedCleanup(
+      [
+        () => {
+          closeSync(descriptor);
+        },
+      ],
+      { error },
+    );
+    throw error;
+  }
+}
+
+async function unpackResources(
+  ownedStage: string,
+  expected: ReturnType<typeof inventory>,
+  loadFiles: MaterializeResourcesOptions['loadFiles'],
+  checkStage: () => void,
+) {
+  const loadedFiles = await loadFiles();
+  checkStage();
+
+  if (!isEmbeddedResourceFiles(loadedFiles) || loadedFiles.size !== expected.files.size)
+    throw new Error('Embedded archive inventory differs');
+  const files = loadedFiles;
+
+  const writeEntry = async (entry: ResourceIndexEntry): Promise<void> => {
+    const blob = files.get(entry.path);
+    assert.ok(blob, 'Embedded resource is missing');
+    const bytes = Buffer.from(await blob.arrayBuffer());
+    assert.ok(bytes.length === entry.bytes && resourceDigest(bytes) === entry.sha256, 'Embedded resource differs');
+    const file = path.join(ownedStage, entry.path);
+    checkStage();
+    resourceDirectory(path.dirname(file), true);
+    const output = await openAsync(file, 'wx', 0o600);
+
+    try {
+      await output.writeFile(bytes);
+    } finally {
+      await output.close();
+    }
+  };
+
+  const entries = [...expected.files.values()];
+
+  for (let offset = 0; offset < entries.length; offset += 8) {
+    const outcomes = await Promise.allSettled(entries.slice(offset, offset + 8).map(writeEntry));
+    const failed = outcomes.find((result) => result.status === 'rejected');
+
+    if (failed) throw failed.reason;
+  }
+}
+
 export async function materializeResources({
   cache,
   privateRoot = cache,
@@ -385,42 +483,10 @@ export async function materializeResources({
     return verifyResourceInventory(destination, expected);
   };
 
-  const started = performance.now();
-  let descriptor;
-  let preparing = false;
+  const descriptor = await acquireResourceLock(destination, lock, waitMs, checkCache, onPhase);
 
-  for (;;) {
-    if (resourceEntryExists(destination)) return verifyCache();
-
-    if (!preparing) {
-      onPhase?.('prepare-cache');
-      preparing = true;
-    }
-
-    try {
-      descriptor = openSync(lock, 'wx', 0o600);
-      break;
-    } catch (error) {
-      if (!hasErrorCode(error, 'EEXIST')) throw error;
-      const info = lstatSync(lock, { throwIfNoEntry: false });
-
-      if (!info) continue;
-      assert.ok(info.isFile() && !info.isSymbolicLink() && info.nlink === 1, 'Resource lock is unsafe');
-
-      if (performance.now() - started >= waitMs)
-        throw Error('Resource publication remains in progress or uncertain; retain it for inspection', {
-          cause: error,
-        });
-      await Bun.sleep(Math.min(25, waitMs));
-      checkCache();
-    }
-  }
-
-  const lockInfo = fstatSync(descriptor, { bigint: true }),
-    marker = randomUUID();
-
-  writeFileSync(descriptor, marker);
-  fsyncSync(descriptor);
+  if (descriptor === undefined) return verifyCache();
+  const { lockInfo, marker } = initializeResourceLock(descriptor);
   let stage: string | undefined;
   let stageIdentity: OwnedDirectoryIdentity | undefined;
   let primaryFailure: { error: unknown } | undefined;
@@ -429,47 +495,27 @@ export async function materializeResources({
   let retainLock = false;
 
   try {
+    checkCache();
+
     if (resourceEntryExists(destination)) return verifyCache();
     stage = mkdtempSync(path.join(cache, '.pending-' + version + '-'));
-    stageIdentity = ownedDirectoryIdentity(stage);
+    const identity = ownedDirectoryIdentity(stage);
+    stageIdentity = identity;
     const ownedStage = stage;
-    onPhase?.('unpack');
-    const loadedFiles = await loadFiles();
 
-    if (!isEmbeddedResourceFiles(loadedFiles) || loadedFiles.size !== expected.files.size)
-      throw new Error('Embedded archive inventory differs');
-    const files = loadedFiles;
-
-    const writeEntry = async (entry: ResourceIndexEntry): Promise<void> => {
-      const blob = files.get(entry.path);
-      assert.ok(blob, 'Embedded resource is missing');
-      const bytes = Buffer.from(await blob.arrayBuffer());
-      assert.ok(bytes.length === entry.bytes && resourceDigest(bytes) === entry.sha256, 'Embedded resource differs');
-      const file = path.join(ownedStage, entry.path);
-      resourceDirectory(path.dirname(file), true);
+    const checkStage = () => {
       checkCache();
-      const output = await openAsync(file, 'wx', 0o600);
-
-      try {
-        await output.writeFile(bytes);
-      } finally {
-        await output.close();
-      }
+      const current = ownedDirectoryIdentity(ownedStage);
+      assert.ok(current.dev === identity.dev && current.ino === identity.ino, 'Resource staging directory changed');
     };
 
-    const entries = [...expected.files.values()];
-
-    for (let offset = 0; offset < entries.length; offset += 8) {
-      const outcomes = await Promise.allSettled(entries.slice(offset, offset + 8).map(writeEntry));
-      const failed = outcomes.find((result) => result.status === 'rejected');
-
-      if (failed) throw failed.reason;
-    }
-
+    onPhase?.('unpack');
+    await unpackResources(ownedStage, expected, loadFiles, checkStage);
     onPhase?.('verify-stage');
+    checkStage();
     verifyResourceInventory(ownedStage, expected);
     onPhase?.('publish');
-    checkCache();
+    checkStage();
 
     if (resourceEntryExists(destination)) throw Error('Conflicting resource publication; no replacement permitted');
     stagingCleanupAllowed = false;
