@@ -1,5 +1,7 @@
 import { fixtureSha256 as sha } from './helpers/fixture-sha256.ts';
-import { test, expect } from 'bun:test';
+import { test, expect, spyOn } from 'bun:test';
+import * as fs from 'node:fs';
+import { observeReadFileSync } from './helpers/install-toolchain-fixture.ts';
 import {
   cpSync,
   existsSync,
@@ -273,6 +275,30 @@ function expectDirectAdmission({ f, admissionInput, bundle, payload, targetPolic
   unchanged();
 }
 
+function expectChangedEntrypoint({ bundle, admissionInput, unchanged }: Authority) {
+  const file = path.join(bundle, 'bin/documentation-policy-transition.ts');
+  const original = readFileSync(file);
+  let changed = false;
+
+  const reader = observeReadFileSync((name) => {
+    if (name === file && !changed) {
+      changed = true;
+      writeFileSync(file, Buffer.concat([original, Buffer.from('\n')]));
+    }
+  });
+
+  const spy = spyOn(fs, 'readFileSync').mockImplementation(reader);
+
+  try {
+    expect(() => verifyForwardCandidateAdmission(admissionInput)).toThrow('sealed payload bytes differ');
+    expect(changed).toBe(true);
+    unchanged();
+  } finally {
+    spy.mockRestore();
+    writeFileSync(file, original);
+  }
+}
+
 function expectRootDenials({ f, admissionInput, payload, unchanged }: Authority) {
   const denyWithChangedRootFile = (relative: string, replacement: Buffer, reason: string): void => {
     const file = path.join(f.root, relative);
@@ -343,17 +369,24 @@ function expectClosureDenials({
   ];
 
   for (const [imported, reason] of [
+    [null, 'manifest entry shape invalid'],
     ['./missing-closure.ts', 'local dependency escapes sealed bundle'],
     ['undeclared-fixture-dependency', 'external dependency is not declared and locked'],
   ] as const) {
     const originals = new Map(resealFiles.map((file) => [file, readFileSync(file)]));
 
     try {
-      const changed = Buffer.concat([originals.get(closurePath)!, Buffer.from(`\nimport '${imported}';\n`)]);
+      const original = originals.get(closurePath)!;
+
+      const changed =
+        imported === null ? original : Buffer.concat([original, Buffer.from(`\nimport '${imported}';\n`)]);
+
       writeFileSync(closurePath, changed);
 
+      const size = imported === null ? -1 : changed.length;
+
       const updatedFiles = files.map((file) =>
-        file.path === closureEntry ? { ...file, size: changed.length, sha256: sha(changed) } : file,
+        file.path === closureEntry ? { ...file, size, sha256: sha(changed) } : file,
       );
 
       seal(updatedFiles);
@@ -441,6 +474,7 @@ test('sealed public admin denies altered authority, root, closure and target bef
 
   expectControl();
   expectDirectAdmission(fixture);
+  expectChangedEntrypoint(fixture);
   expectRootDenials(fixture);
   expectClosureDenials(fixture);
 

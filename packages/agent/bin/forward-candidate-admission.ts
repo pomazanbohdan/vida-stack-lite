@@ -62,12 +62,13 @@ function read(root: string, file: string): Buffer {
   requireAdmission(relative(file), 'relative path invalid');
   let current = root;
 
-  for (const [index, part] of file.split('/').entries()) {
+  const parts = file.split('/');
+
+  for (const [index, part] of parts.entries()) {
     current = path.join(current, part);
     const info = lstatSync(current);
     requireAdmission(
-      !info.isSymbolicLink() &&
-        (index === file.split('/').length - 1 ? info.isFile() && info.nlink === 1 : info.isDirectory()),
+      !info.isSymbolicLink() && (index === parts.length - 1 ? info.isFile() && info.nlink === 1 : info.isDirectory()),
       'unsafe sealed path',
     );
   }
@@ -381,25 +382,11 @@ function requireTargetPath(value: string | undefined): string {
   return value;
 }
 
-function requireQueuedModule(queue: string[]): string {
-  const file = queue.shift();
-  requireAdmission(isStringValue(file), 'module queue entry is missing');
-
-  return file;
-}
-
 function isMissingAdmissionFile(error: unknown): boolean {
   return error !== null && isObjectValue(error) && 'code' in error && error.code === 'ENOENT';
 }
 
-export function verifyForwardCandidateAdmission({
-  root,
-  payloadRoot,
-  operationId,
-  moduleUrl,
-  targetPath,
-  purpose = 'documentation-policy',
-}: AdmissionInput): ForwardAdmissionResult {
+function validateAdmissionLocation(root: string, payloadRoot: string, operationId: string, purpose: AdmissionPurpose) {
   requireAdmission(
     ['documentation-policy', 'completed-readonly-capture'].includes(purpose),
     'administrative purpose invalid',
@@ -419,6 +406,9 @@ export function verifyForwardCandidateAdmission({
       path.resolve(realpathSync(payloadRoot)) === payloadRoot,
     'sealed payload root is redirected or unsafe',
   );
+}
+
+function readForwardIntent(root: string, operationId: string) {
   const selected = record(root, '.agent/active-runtime-selector.v1.json');
   const selectedGeneration = requireString(selected.value, 'generation', 'selected generation invalid');
 
@@ -468,6 +458,13 @@ export function verifyForwardCandidateAdmission({
   );
   const cutoff = read(root, `.agent/cutover/${parentGeneration}/cutoff-witness.json`);
   requireAdmission(sha(cutoff) === cutoffSha, 'parent cutoff differs');
+
+  return { directory, intent, operator, parentSelectorSha, oldPayloadManifestSha, successorManifestSha };
+}
+
+function authorizeIntent(root: string, operationId: string, context: ReturnType<typeof readForwardIntent>) {
+  const { directory, intent, operator } = context;
+  const intentSha = sha(intent.bytes);
   const authorization = record(root, `${directory}/forward-authorization.v1.json`);
   const approved = authorization.value;
   const authorizationPlanSha = requireString(approved, 'plan_sha256', 'forward authorization plan digest invalid');
@@ -479,34 +476,22 @@ export function verifyForwardCandidateAdmission({
       approved.operator === operator &&
       approved.outcome === 'approved' &&
       hasNonEmptyPointer(approved.pointer) &&
-      authorizationPlanSha === sha(intent.bytes),
+      authorizationPlanSha === intentSha,
     'forward authorization differs',
   );
   verifyForwardReviewSet(root, operationId, authorizationPlanSha, approved.evidence);
-  const manifestBytes = read(payloadRoot, 'vida-agent-payload.manifest.v1.json');
-  const parsedManifest: unknown = JSON.parse(manifestBytes.toString('utf8'));
-  requireAdmission(isRecord(parsedManifest), 'successor manifest shape invalid');
-  const manifest = parsedManifest;
-  requireAdmission(
-    sha(manifestBytes) === lock.new_payload_manifest_sha256 &&
-      manifest.schema === 'VidaAgentPreparedPayload/v1' &&
-      isUnknownArray(manifest.files) &&
-      isUnknownArray(manifest.unresolved_integration_paths) &&
-      manifest.unresolved_integration_paths.length === 0,
-    'successor manifest differs',
-  );
-  const manifestFiles = manifest.files;
-  requireAdmission(isUnknownArray(manifestFiles), 'successor manifest files are invalid');
-  const files = new Map<string, SealedPayloadFile>();
 
-  for (const candidate of manifestFiles) {
-    requireAdmission(isSealedPayloadFile(candidate), 'manifest entry shape invalid');
-    requireAdmission(relative(candidate.path) && !files.has(candidate.path), 'manifest entry invalid');
-    const bytes = read(payloadRoot, candidate.path);
-    requireAdmission(bytes.length === candidate.size && sha(bytes) === candidate.sha256, 'sealed payload bytes differ');
-    files.set(candidate.path, candidate);
-  }
+  return { intent_sha256: intentSha, authorization_sha256: sha(authorization.bytes) };
+}
 
+function readSealedFile(payloadRoot: string, candidate: SealedPayloadFile) {
+  const bytes = read(payloadRoot, candidate.path);
+  requireAdmission(bytes.length === candidate.size && sha(bytes) === candidate.sha256, 'sealed payload bytes differ');
+
+  return bytes;
+}
+
+function verifyPayloadInventory(payloadRoot: string, files: Map<string, SealedPayloadFile>) {
   const observed: string[] = [];
 
   const walk = (prefix: string): void => {
@@ -526,10 +511,43 @@ export function verifyForwardCandidateAdmission({
 
   walk('');
   requireAdmission(
-    observed.sort().join('\n') === [...files.keys(), 'vida-agent-payload.manifest.v1.json'].sort().join('\n'),
+    isDeepStrictEqual(observed.sort(), [...files.keys(), 'vida-agent-payload.manifest.v1.json'].sort()),
     'unmanifested payload bytes',
   );
-  const sourcePackageValue: unknown = JSON.parse(read(payloadRoot, 'vida-agent/package.json').toString('utf8'));
+}
+
+function readSuccessorFiles(payloadRoot: string, successorManifestSha: string) {
+  const manifestBytes = read(payloadRoot, 'vida-agent-payload.manifest.v1.json');
+  const parsedManifest: unknown = JSON.parse(manifestBytes.toString('utf8'));
+  requireAdmission(isRecord(parsedManifest), 'successor manifest shape invalid');
+  const manifest = parsedManifest;
+  requireAdmission(
+    sha(manifestBytes) === successorManifestSha &&
+      manifest.schema === 'VidaAgentPreparedPayload/v1' &&
+      isUnknownArray(manifest.files) &&
+      isUnknownArray(manifest.unresolved_integration_paths) &&
+      manifest.unresolved_integration_paths.length === 0,
+    'successor manifest differs',
+  );
+  const manifestFiles = manifest.files;
+  requireAdmission(isUnknownArray(manifestFiles), 'successor manifest files are invalid');
+  const files = new Map<string, SealedPayloadFile>();
+
+  for (const candidate of manifestFiles) {
+    requireAdmission(isSealedPayloadFile(candidate), 'manifest entry shape invalid');
+    requireAdmission(relative(candidate.path) && !files.has(candidate.path), 'manifest entry invalid');
+    readSealedFile(payloadRoot, candidate);
+    files.set(candidate.path, candidate);
+  }
+
+  verifyPayloadInventory(payloadRoot, files);
+
+  return files;
+}
+
+function verifiedPackage(root: string, payloadRoot: string, files: Map<string, SealedPayloadFile>) {
+  const sealed = (file: string) => readSealedFile(payloadRoot, requiredPayloadFile(files, file));
+  const sourcePackageValue: unknown = JSON.parse(sealed('vida-agent/package.json').toString('utf8'));
   const rootPackageValue: unknown = JSON.parse(read(root, 'vida-agent/package.json').toString('utf8'));
   requireAdmission(isRecord(sourcePackageValue) && isRecord(rootPackageValue), 'package metadata shape invalid');
   const sourcePackage = sourcePackageValue;
@@ -541,10 +559,41 @@ export function verifyForwardCandidateAdmission({
       'installed dependency inputs differ from admitted source',
     );
   requireAdmission(
-    read(root, 'vida-agent/bun.lock').equals(read(payloadRoot, 'vida-agent/bun.lock')) &&
-      read(root, 'vida-agent/.bun-version').equals(read(payloadRoot, 'vida-agent/.bun-version')),
+    read(root, 'vida-agent/bun.lock').equals(sealed('vida-agent/bun.lock')) &&
+      read(root, 'vida-agent/.bun-version').equals(sealed('vida-agent/.bun-version')),
     'installed dependency lock/pin differs',
   );
+
+  return sourcePackage;
+}
+
+function requireExternalPackage(imported: string, sourcePackage: JsonRecord) {
+  const packageName = imported.startsWith('@') ? imported.split('/').slice(0, 2).join('/') : imported.split('/')[0];
+
+  requireAdmission(
+    imported.startsWith('node:') ||
+      imported.startsWith('bun:') ||
+      (isStringValue(packageName) && isDeclaredExternalPackage(sourcePackage, packageName)),
+    'external dependency is not declared and locked',
+  );
+}
+
+function localModule(file: string, imported: string, files: Map<string, SealedPayloadFile>) {
+  let dependency = path.posix.normalize(path.posix.join(path.posix.dirname(file), imported));
+
+  if (!files.has(dependency) && dependency.endsWith('.js') && files.has(dependency.slice(0, -3) + '.ts'))
+    dependency = dependency.slice(0, -3) + '.ts';
+  requireAdmission(
+    dependency.startsWith('vida-agent/') && files.has(dependency),
+    `local dependency escapes sealed bundle: ${file} -> ${imported}`,
+  );
+
+  return dependency;
+}
+
+function verifyModuleClosure(input: AdmissionInput, purpose: AdmissionPurpose, files: Map<string, SealedPayloadFile>) {
+  const { root, payloadRoot, moduleUrl } = input;
+  const sourcePackage = verifiedPackage(root, payloadRoot, files);
 
   const entrypoint =
     purpose === 'completed-readonly-capture'
@@ -561,22 +610,16 @@ export function verifyForwardCandidateAdmission({
   requireAdmission(isBabelParser(parserValue), 'admitted source parser is unavailable');
   const parser = parserValue;
 
-  const queue = [
+  const queue = new Set([
     entrypoint,
     'vida-agent/package.json',
     'vida-agent/bun.lock',
     ...(purpose === 'documentation-policy' ? ['vida-agent/bin/reconcile-artifacts.ts'] : []),
-  ];
+  ]);
 
-  const checked = new Set<string>();
-
-  while (queue.length) {
-    const file = requireQueuedModule(queue);
-
-    if (checked.has(file)) continue;
-    checked.add(file);
+  for (const file of queue) {
     requireAdmission(files.has(file), 'module dependency is not sealed');
-    const bytes = read(payloadRoot, file);
+    const bytes = readSealedFile(payloadRoot, requiredPayloadFile(files, file));
 
     if (origin !== stageEntry)
       requireAdmission(read(root, file).equals(bytes), 'installed administrative dependency differs');
@@ -585,40 +628,36 @@ export function verifyForwardCandidateAdmission({
     const source = bytes.toString('utf8').replace(/^#![^\r\n]*/, (line) => ' '.repeat(line.length));
 
     for (const imported of scanAdmittedRuntimeImports(source, parser, file)) {
-      if (!imported.startsWith('.')) {
-        const packageName = imported.startsWith('@')
-          ? imported.split('/').slice(0, 2).join('/')
-          : imported.split('/')[0];
-
-        requireAdmission(
-          imported.startsWith('node:') ||
-            imported.startsWith('bun:') ||
-            (isStringValue(packageName) && isDeclaredExternalPackage(sourcePackage, packageName)),
-          'external dependency is not declared and locked',
-        );
-        continue;
-      }
-
-      let dependency = path.posix.normalize(path.posix.join(path.posix.dirname(file), imported));
-
-      if (!files.has(dependency) && dependency.endsWith('.js') && files.has(dependency.slice(0, -3) + '.ts'))
-        dependency = dependency.slice(0, -3) + '.ts';
-      requireAdmission(
-        dependency.startsWith('vida-agent/') && files.has(dependency),
-        `local dependency escapes sealed bundle: ${file} -> ${imported}`,
-      );
-      queue.push(dependency);
+      if (imported.startsWith('.')) queue.add(localModule(file, imported, files));
+      else requireExternalPackage(imported, sourcePackage);
     }
   }
+
+  return entrypoint;
+}
+
+export function verifyForwardCandidateAdmission({
+  root,
+  payloadRoot,
+  operationId,
+  moduleUrl,
+  targetPath,
+  purpose = 'documentation-policy',
+}: AdmissionInput): ForwardAdmissionResult {
+  validateAdmissionLocation(root, payloadRoot, operationId, purpose);
+  const context = readForwardIntent(root, operationId);
+  const authorization = authorizeIntent(root, operationId, context);
+  const files = readSuccessorFiles(payloadRoot, context.successorManifestSha);
+  const entrypoint = verifyModuleClosure({ root, payloadRoot, moduleUrl, operationId }, purpose, files);
 
   if (purpose === 'completed-readonly-capture')
     return {
       operation_id: operationId,
       purpose,
-      parent_selector_sha256: sha(selected.bytes),
-      successor_manifest_sha256: successorManifestSha,
-      intent_sha256: sha(intent.bytes),
-      authorization_sha256: sha(authorization.bytes),
+      parent_selector_sha256: context.parentSelectorSha,
+      successor_manifest_sha256: context.successorManifestSha,
+      intent_sha256: authorization.intent_sha256,
+      authorization_sha256: authorization.authorization_sha256,
       entrypoint_sha256: requiredPayloadFile(files, entrypoint).sha256,
     };
   targetPath = requireTargetPath(targetPath);
@@ -627,11 +666,11 @@ export function verifyForwardCandidateAdmission({
   return {
     operation_id: operationId,
     payload_root: payloadRoot,
-    parent_selector_sha256: sha(selected.bytes),
-    parent_manifest_sha256: oldPayloadManifestSha,
-    successor_manifest_sha256: successorManifestSha,
-    intent_sha256: sha(intent.bytes),
-    authorization_sha256: sha(authorization.bytes),
+    parent_selector_sha256: context.parentSelectorSha,
+    parent_manifest_sha256: context.oldPayloadManifestSha,
+    successor_manifest_sha256: context.successorManifestSha,
+    intent_sha256: authorization.intent_sha256,
+    authorization_sha256: authorization.authorization_sha256,
     target_path: targetPath,
     target_sha256: targetEntry.sha256,
   };

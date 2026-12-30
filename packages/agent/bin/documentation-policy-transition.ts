@@ -493,6 +493,87 @@ function expectedOptionKeys(mode: string, values: CliValues): string[] {
   return reconcileExpectedOptions('documentation-policy', mode, values) ?? [];
 }
 
+function planningBaseline(
+  values: PlanningCliValues,
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+  scope: ScopeEvidence,
+  configDigest: string,
+  projectContextDigest: string,
+) {
+  const workId = values['--work-id'];
+  const baselinePath = values['--baseline'];
+  const suffix = checkpointSuffix(baselinePath, workId, 'baseline');
+  const baselineBytes = access.readBytes(baselinePath, 'genuine pre-edit baseline');
+  const baseline = readBaselineEvidence(baselineBytes);
+  const { digest, ...baselineBody } = baseline;
+  const scopeDigest = canonicalJsonDigest([...new Set(scope.allowed_paths)].sort());
+  requireTransition(
+    baseline.clear_id === `documentation-clear-${workId}-baseline-${suffix}` &&
+      digest === canonicalJsonDigest(baselineBody) &&
+      baseline.phase === 'baseline' &&
+      baseline.status === 'pass' &&
+      canonicalJson([baseline.repository_id, baseline.project_id, baseline.work_id]) ===
+        canonicalJson([values['--repository'], values['--project'], workId]) &&
+      baseline.source_revision === scope.source_revision &&
+      baseline.scope_digest === scopeDigest &&
+      baseline.config_digest === configDigest &&
+      baseline.project_context_digest === projectContextDigest,
+    'baseline is not current actual authorized scope',
+  );
+
+  return { baseline, baselineBytes, baselinePath, scopeDigest };
+}
+
+function planningTarget(
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+  authoredTargetPath: string | undefined,
+  sourceAdmission: VerifiedForwardAdmission | null,
+) {
+  if (!sourceAdmission) return access.readBytes(requiredTargetPath(authoredTargetPath), 'authored target policy');
+  const bytes = readFileSync(path.join(sourceAdmission.payload_root, sourceAdmission.target_path));
+  requireTransition(sha(bytes) === sourceAdmission.target_sha256, 'admitted target policy bytes differ');
+
+  return bytes;
+}
+
+function requirePolicyBaseline(
+  baseline: BaselineEvidence,
+  oldPolicy: PolicyEvidence,
+  scope: ScopeEvidence,
+  policyPath: string,
+  oldBytes: Uint8Array,
+) {
+  requireTransition(
+    canonicalJson([baseline.policy_id, baseline.policy_path]) === canonicalJson([oldPolicy.policy_id, policyPath]) &&
+      sha(oldBytes) === baseline.policy_digest &&
+      scope.allowed_paths.includes(policyPath) &&
+      oldPolicy.source_path === policyPath &&
+      oldPolicy.changelog_required &&
+      oldPolicy.changelog_path,
+    'policy schema/path/baseline differs',
+  );
+}
+
+function planningChangelog(access: ReturnType<typeof requireSafeRepositoryAccess>, oldPolicy: PolicyEvidence) {
+  const changelog = access.readBytes(oldPolicy.changelog_path, 'changelog preimage');
+  requireTransition(!changelog.length || changelog.at(-1) === 10, 'changelog preimage incomplete');
+  requireTransition(
+    changelog
+      .toString('utf8')
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .every((line) => {
+        const event: unknown = JSON.parse(line);
+
+        return validEvent(event);
+      }),
+    'changelog schema invalid',
+  );
+
+  return changelog.toString('utf8');
+}
+
 function planning(
   values: CliValues,
   root: string,
@@ -517,47 +598,25 @@ function planning(
       snapshotDeclaredSources(access, scope.allowed_paths).digest === scope.source_revision,
     'actual source scope/attribution differs',
   );
-  const baselinePath = values['--baseline'];
-  const suffix = checkpointSuffix(baselinePath, workId, 'baseline');
-  const baselineBytes = access.readBytes(baselinePath, 'genuine pre-edit baseline');
-  const baseline = readBaselineEvidence(baselineBytes);
-  const { digest, ...baselineBody } = baseline;
-  const scopeDigest = canonicalJsonDigest([...new Set(scope.allowed_paths)].sort());
-  requireTransition(
-    baseline.clear_id === `documentation-clear-${workId}-baseline-${suffix}` &&
-      digest === canonicalJsonDigest(baselineBody) &&
-      baseline.phase === 'baseline' &&
-      baseline.status === 'pass' &&
-      canonicalJson([baseline.repository_id, baseline.project_id, baseline.work_id]) ===
-        canonicalJson([values['--repository'], values['--project'], workId]) &&
-      baseline.source_revision === scope.source_revision &&
-      baseline.scope_digest === scopeDigest &&
-      baseline.config_digest === runtimeConfigDigest(config) &&
-      baseline.project_context_digest === context.project_context_digest,
-    'baseline is not current actual authorized scope',
+  const configDigest = runtimeConfigDigest(config);
+
+  const { baseline, baselineBytes, baselinePath, scopeDigest } = planningBaseline(
+    values,
+    access,
+    scope,
+    configDigest,
+    context.project_context_digest,
   );
 
   const policyPath = project.path_profile.paths.documentation_policy_path,
     oldBytes = access.readBytes(policyPath, 'old policy');
 
-  const authoredTargetPath = values['--target-policy'];
-
-  const targetBytes = sourceAdmission
-    ? readFileSync(path.join(sourceAdmission.payload_root, sourceAdmission.target_path))
-    : access.readBytes(requiredTargetPath(authoredTargetPath), 'authored target policy');
+  const targetBytes = planningTarget(access, values['--target-policy'], sourceAdmission);
 
   const oldPolicy = readPolicyEvidence(oldBytes),
     target = readPolicyEvidence(targetBytes);
 
-  requireTransition(
-    canonicalJson([baseline.policy_id, baseline.policy_path]) === canonicalJson([oldPolicy.policy_id, policyPath]) &&
-      sha(oldBytes) === baseline.policy_digest &&
-      scope.allowed_paths.includes(policyPath) &&
-      oldPolicy.source_path === policyPath &&
-      oldPolicy.changelog_required &&
-      oldPolicy.changelog_path,
-    'policy schema/path/baseline differs',
-  );
+  requirePolicyBaseline(baseline, oldPolicy, scope, policyPath, oldBytes);
   const added = validatePolicyMapAddition(oldBytes.toString('utf8'), targetBytes.toString('utf8'));
 
   const governed = new Set(baseline.documents.map((entry) => entry.path));
@@ -582,25 +641,10 @@ function planning(
     return { path: file, bytes: bytes.toString('utf8'), sha256: sha(bytes), size: bytes.length };
   });
 
-  const changelog = access.readBytes(oldPolicy.changelog_path, 'changelog preimage');
-  requireTransition(!changelog.length || changelog.at(-1) === 10, 'changelog preimage incomplete');
+  const changelog = planningChangelog(access, oldPolicy);
+  const timestamp = Date.parse(values['--timestamp']);
   requireTransition(
-    changelog
-      .toString('utf8')
-      .trim()
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .every((line) => {
-        const event: unknown = JSON.parse(line);
-
-        return validEvent(event);
-      }),
-    'changelog schema invalid',
-  );
-  requireTransition(
-    Number.isFinite(Date.parse(values['--timestamp'])) &&
-      Date.parse(values['--timestamp']) >= Date.parse(baseline.created_at) &&
-      Date.parse(values['--timestamp']) <= Date.now(),
+    Number.isFinite(timestamp) && timestamp >= Date.parse(baseline.created_at) && timestamp <= Date.now(),
     'planning time predates baseline or is future',
   );
   const selectedBytes = access.readBytes('.agent/active-runtime-selector.v1.json', 'selected runtime');
@@ -618,16 +662,16 @@ function planning(
     scope_digest: scopeDigest,
     scope_file_digest: sha(scopeBytes),
     project_context_digest: context.project_context_digest,
-    config_digest: runtimeConfigDigest(config),
+    config_digest: configDigest,
     baseline_path: baselinePath,
-    baseline_digest: digest,
+    baseline_digest: baseline.digest,
     baseline_file_digest: sha(baselineBytes),
     policy_path: policyPath,
     old_policy_bytes: oldBytes.toString('utf8'),
     target_policy_bytes: targetBytes.toString('utf8'),
     added_maps: addedMaps,
     changelog_path: oldPolicy.changelog_path,
-    changelog_preimage: changelog.toString('utf8'),
+    changelog_preimage: changelog,
     actor: values['--actor'],
     instruction_ref: values['--instruction-ref'],
     created_at: values['--timestamp'],
