@@ -231,8 +231,14 @@ describe('vida-agent run risk, scope and frontier observations', () => {
         let reported = initial;
         const bridgeOpenSpy = spyOn(MastraSessionBridge, 'open');
 
+        const closeSpy = spyOn(MastraSessionBridge.prototype, 'close').mockResolvedValue(undefined);
+
+        const resumeSpy = spyOn(MastraSessionBridge.prototype, 'resume').mockRejectedValue(
+          new Error('configured-frontier-resume-sentinel'),
+        );
+
         try {
-          if (complete) bridgeOpenSpy.mockRejectedValue(new Error('configured-frontier-resume-sentinel'));
+          if (complete) bridgeOpenSpy.mockResolvedValue(MastraSessionBridge.prototype);
 
           for (const [index, item] of initial.items.entries()) {
             if (!isStringValue(item.issue_id)) throw new Error('Configured-frontier issue is missing its retained ID');
@@ -278,6 +284,8 @@ describe('vida-agent run risk, scope and frontier observations', () => {
                 expect(run(reportArguments)).rejects.toThrow('configured-frontier-resume-sentinel'),
               );
               expect(bridgeOpenSpy).toHaveBeenCalledTimes(1);
+              expect(resumeSpy).toHaveBeenCalledTimes(1);
+              expect(closeSpy).toHaveBeenCalledTimes(1);
               expect(bridgeOpenSpy.mock.calls[0]?.[0]).toMatchObject({
                 configuredFrontier: { identity: request.identity, attempt: request.attempt },
               });
@@ -290,6 +298,8 @@ describe('vida-agent run risk, scope and frontier observations', () => {
             stateVersion = current.journal.version;
           }
         } finally {
+          resumeSpy.mockRestore();
+          closeSpy.mockRestore();
           bridgeOpenSpy.mockRestore();
         }
 

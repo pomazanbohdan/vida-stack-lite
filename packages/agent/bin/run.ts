@@ -7296,6 +7296,21 @@ function matchesRunBinding(
   );
 }
 
+function expectedDeliveryVersion(values: StandardRunOptions, lookup: DeliveredReview, message: string) {
+  const expected = readExpectedStateVersion(values.expected_revision, values.expected_digest);
+
+  if (values.issue_wave || values.report) {
+    requireRunValue(expected, message);
+
+    const { version } = lookup.journal;
+
+    if (version.revision !== expected.revision || version.digest !== expected.digest)
+      fail('GAP-VIDA-RUN-CONTEXT-001', message);
+  }
+
+  return expected;
+}
+
 function deliveredReviewBinding(
   lookup: DeliveredReview,
   host: import('../src/host-state.ts').HostStateSnapshot,
@@ -7993,271 +8008,301 @@ export async function run(args: string[] = process.argv.slice(2)) {
     }
 
     if (continuationLookup?.receipt.request.action.kind === 'configured_frontier') {
-      let prewriterCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+      const runPrewriter = async () => {
+        let prewriterCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
 
-      try {
-        const admissionWork = requireHostWork(
-          admissionHost,
-          'Delivered prewriter continuation has no current Host work.',
-        );
+        try {
+          const admissionWork = requireHostWork(
+            admissionHost,
+            'Delivered prewriter continuation has no current Host work.',
+          );
 
-        const intake = assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
+          const intake = assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
 
-        if (values.prepare_assurance || values.correct || values.reconcile)
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'The current prewriter wave must finish before dependent execution.');
-        let current = continuationLookup;
-        const expected = readExpectedStateVersion(values.expected_revision, values.expected_digest);
+          if (values.prepare_assurance || values.correct || values.reconcile)
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'The current prewriter wave must finish before dependent execution.');
+          let current = continuationLookup;
+          const expected = expectedDeliveryVersion(values, current, 'Delivered prewriter Journal version is stale.');
 
-        if (values.issue_wave || values.report) {
-          requireRunValue(expected, 'Delivered prewriter Journal version is stale.');
+          const snapshotSource = () => {
+            const effectiveScope = current.receipt.request.currentSourceScope;
 
-          if (
-            current.journal.version.revision !== expected.revision ||
-            current.journal.version.digest !== expected.digest
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter Journal version is stale.');
-        }
+            const sourcePaths = effectiveScope.entries.map((entry) => entry.path);
+            const owner = admissionWork.lease?.thread_id;
 
-        const effectiveScope = current.receipt.request.currentSourceScope;
+            if (!owner) fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter has no original owner lease.');
 
-        const sourcePaths = effectiveScope.entries.map((entry) => entry.path);
-        const owner = admissionWork.lease?.thread_id;
+            const source = ledger.hostState.snapshotCurrentTaskSourceSources(
+              admissionIdentity,
+              owner,
+              sourcePaths,
+              context.attempt,
+            );
 
-        if (!owner) fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter has no original owner lease.');
+            if (source.digest !== effectiveScope.digest || source.digest !== context.scope_digest)
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter current Source differs.');
 
-        const source = ledger.hostState.snapshotCurrentTaskSourceSources(
-          admissionIdentity,
-          owner,
-          sourcePaths,
-          context.attempt,
-        );
-
-        if (source.digest !== effectiveScope.digest || source.digest !== context.scope_digest)
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter current Source differs.');
-        const { buildAdmittedDevelopmentPacket } = await import('../src/orchestration/admitted-development-packet.ts');
-        const currentLedger = ledger.resume(context.work_id, context.attempt);
-
-        if (
-          !currentLedger ||
-          currentLedger.version.revision !== current.journal.version.revision ||
-          currentLedger.version.digest !== current.journal.version.digest
-        )
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter Journal changed before packet construction.');
-        const continuedWorkItem = workflowWorkItemSchema.parse(intake.work_item);
-
-        const packet = buildAdmittedDevelopmentPacket({
-          repositoryRoot: values.project_root,
-          config,
-          host: admissionHost,
-          sourceStore: ledger.hostState,
-          ledger: currentLedger,
-          workItem: continuedWorkItem,
-          selection,
-          configuredContext: configuredContextForStage(
-            values.project_root,
-            config,
-            values.workflow,
-            current.item.request.stage_id,
-            context,
-          ),
-        });
-
-        let status = 'continuation_prewrite_ready';
-        let issuedNow = false;
-
-        if (values.report) {
-          const observed = parseSessionBridgeObservation(reportValue);
-          const issued = current.items.find((item) => item.request.action_id === observed.action_id);
-
-          if (!issued && ledger.hostState.findArchivedReportedObservation(context.work_id, context.attempt, observed))
-            return {
-              schema: 'VidaAgentRunResult/v1',
-              status: 'archived_report_retained',
-              state_version: current.journal.version,
-              accepted_result: false,
-              runtime_accepted: false,
-              issued_actions: [],
-              next_actions: [],
-            };
-
-          if (!issued?.issue_id || issued.issue_id !== observed.issue_id)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Prewriter report has no matching retained issuance.');
-          requireRunValue(expected, 'Prewriter report has no expected Journal version.');
-          ledger.report(context.work_id, context.attempt, expected, observed, source);
-          const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
-          requireRunValue(updated, 'Delivered prewriter continuation disappeared after report.');
-          current = updated;
-          status = 'continuation_prewrite_reported';
-        } else if (values.issue_wave && current.action_status === 'unissued') {
-          requireRunValue(expected, 'Prewriter issue has no expected Journal version.');
-          ledger.issueWave(context.work_id, context.attempt, expected);
-          const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
-          requireRunValue(updated, 'Delivered prewriter continuation disappeared after issue.');
-          current = updated;
-          status = 'issued';
-          issuedNow = true;
-        } else if (current.action_status === 'issued') status = 'wave_retrieved';
-        else if (current.action_status === 'reported') status = 'continuation_prewrite_reported';
-        const wave = current.items[0]?.request.wave_index;
-
-        const actions =
-          wave === undefined
-            ? []
-            : sessionActionsForWave(
-                config,
-                selection,
-                context,
-                values.workflow,
-                wave,
-                [],
-                undefined,
-                admissionWork.lifecycle.risk,
-              );
-        /** @param {import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]} item */
-
-        const describe = (item: import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]) => {
-          const action = actions.find((candidate) => candidate.action_id === item.request.action_id);
-
-          if (
-            !action ||
-            action.stage_id !== 'review_source_prewrite' ||
-            action.resolved_profile.tools_policy.source_write
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter is not a current read-only configured action.');
-
-          const described = {
-            request: item.request,
-            action,
-            development_packet: packet,
-            configured_context: configuredContextForStage(
-              values.project_root,
-              config,
-              values.workflow,
-              item.request.stage_id,
-              context,
-            ),
+            return source;
           };
 
-          if (item.issue_id)
-            Object.assign(described, { issue_id: item.issue_id, logical_action_id: item.request.action_id });
+          const source = snapshotSource();
 
-          return described;
-        };
+          const preparePacket = async () => {
+            const { buildAdmittedDevelopmentPacket } =
+              await import('../src/orchestration/admitted-development-packet.ts');
 
-        if (!values.inspect && current.action_status === 'reported') {
-          const observations = current.items.map((item) => {
-            const observation = item.observation;
-            requireReportedCompleteObservation(observation);
+            const currentLedger = ledger.resume(context.work_id, context.attempt);
 
-            return observation;
-          });
+            if (
+              !currentLedger ||
+              currentLedger.version.revision !== current.journal.version.revision ||
+              currentLedger.version.digest !== current.journal.version.digest
+            )
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter Journal changed before packet construction.');
+            const continuedWorkItem = workflowWorkItemSchema.parse(intake.work_item);
 
-          const { MastraSessionBridge } = await import('../src/orchestration/mastra-session-bridge.ts');
+            return buildAdmittedDevelopmentPacket({
+              repositoryRoot: values.project_root,
+              config,
+              host: admissionHost,
+              sourceStore: ledger.hostState,
+              ledger: currentLedger,
+              workItem: continuedWorkItem,
+              selection,
+              configuredContext: configuredContextForStage(
+                values.project_root,
+                config,
+                values.workflow,
+                current.item.request.stage_id,
+                context,
+              ),
+            });
+          };
 
-          const bridge = await MastraSessionBridge.open({
-            repositoryRoot: values.project_root,
-            config,
-            selection,
-            context,
-            workflowId: values.workflow,
-            workspaceId: initialization.workspace_id,
-            ledger,
-            projectIds: admissionProject.project_ids,
-            lifecycleRisk: admissionWork.lifecycle.risk,
-            configuredFrontier: { identity: admissionIdentity, attempt: context.attempt },
-          });
+          const packet = await preparePacket();
+          let status = 'continuation_prewrite_ready';
+          let issuedNow = false;
 
-          const prewriterStepId = current.journal.state.step_id;
-          requireRunValue(prewriterStepId, 'Reported delivered prewriter has no retained step identifier.');
-          const resumed = await bridge.resume(prewriterStepId, observations, source);
-          const resumedLedger = ledger.resume(context.work_id, context.attempt);
-          requireRunValue(resumedLedger, 'Delivered prewriter Journal disappeared after resume.');
-          const nextWave = resumed.requests[0]?.wave_index;
+          const reportPrewriter = () => {
+            const observed = parseSessionBridgeObservation(reportValue);
+            const issued = current.items.find((item) => item.request.action_id === observed.action_id);
 
-          const nextActions =
-            nextWave === undefined
+            if (!issued && ledger.hostState.findArchivedReportedObservation(context.work_id, context.attempt, observed))
+              return {
+                schema: 'VidaAgentRunResult/v1',
+                status: 'archived_report_retained',
+                state_version: current.journal.version,
+                accepted_result: false,
+                runtime_accepted: false,
+                issued_actions: [],
+                next_actions: [],
+              };
+
+            if (!issued?.issue_id || issued.issue_id !== observed.issue_id)
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Prewriter report has no matching retained issuance.');
+            requireRunValue(expected, 'Prewriter report has no expected Journal version.');
+            ledger.report(context.work_id, context.attempt, expected, observed, source);
+            const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
+            requireRunValue(updated, 'Delivered prewriter continuation disappeared after report.');
+            current = updated;
+            status = 'continuation_prewrite_reported';
+
+            return undefined;
+          };
+
+          const advancePrewriter = () => {
+            if (values.report) return reportPrewriter();
+
+            if (values.issue_wave && current.action_status === 'unissued') {
+              requireRunValue(expected, 'Prewriter issue has no expected Journal version.');
+              ledger.issueWave(context.work_id, context.attempt, expected);
+              const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
+              requireRunValue(updated, 'Delivered prewriter continuation disappeared after issue.');
+              current = updated;
+              status = 'issued';
+              issuedNow = true;
+            } else if (current.action_status === 'issued') status = 'wave_retrieved';
+            else if (current.action_status === 'reported') status = 'continuation_prewrite_reported';
+
+            return undefined;
+          };
+
+          const archived = advancePrewriter();
+
+          if (archived) return archived;
+          const wave = current.items[0]?.request.wave_index;
+
+          const actions =
+            wave === undefined
               ? []
               : sessionActionsForWave(
                   config,
                   selection,
                   context,
                   values.workflow,
-                  nextWave,
+                  wave,
                   [],
                   undefined,
                   admissionWork.lifecycle.risk,
                 );
+          /** @param {import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]} item */
 
-          return {
-            schema: 'VidaAgentRunResult/v1',
-            status: 'continuation_resumed',
-            workflow: values.workflow,
-            mastra_run_id: resumed.run_id,
-            mastra_step_id: resumed.step_id,
-            execution_status: resumed.status,
-            state_version: resumedLedger.version,
-            next_actions: resumed.requests.map((request) => ({
-              request,
-              action: nextActions.find((action) => action.action_id === request.action_id),
+          const describe = (item: import('../src/host-state.ts').DeliveredWorkContinuationLookup['items'][number]) => {
+            const action = actions.find((candidate) => candidate.action_id === item.request.action_id);
+
+            if (
+              !action ||
+              action.stage_id !== 'review_source_prewrite' ||
+              action.resolved_profile.tools_policy.source_write
+            )
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered prewriter is not a current read-only configured action.');
+
+            const described = {
+              request: item.request,
+              action,
               development_packet: packet,
               configured_context: configuredContextForStage(
                 values.project_root,
                 config,
                 values.workflow,
-                request.stage_id,
+                item.request.stage_id,
                 context,
               ),
+            };
+
+            if (item.issue_id)
+              Object.assign(described, { issue_id: item.issue_id, logical_action_id: item.request.action_id });
+
+            return described;
+          };
+
+          const resumePrewriter = async () => {
+            const observations = current.items.map((item) => {
+              const observation = item.observation;
+              requireReportedCompleteObservation(observation);
+
+              return observation;
+            });
+
+            const { MastraSessionBridge } = await import('../src/orchestration/mastra-session-bridge.ts');
+
+            const bridge = await MastraSessionBridge.open({
+              repositoryRoot: values.project_root,
+              config,
+              selection,
+              context,
+              workflowId: values.workflow,
+              workspaceId: initialization.workspace_id,
+              ledger,
+              projectIds: admissionProject.project_ids,
+              lifecycleRisk: admissionWork.lifecycle.risk,
+              configuredFrontier: { identity: admissionIdentity, attempt: context.attempt },
+            });
+
+            const resumed = await withWorkspaceDatabaseCloseAsync(
+              bridge,
+              () => {
+                const prewriterStepId = current.journal.state.step_id;
+                requireRunValue(prewriterStepId, 'Reported delivered prewriter has no retained step identifier.');
+
+                return bridge.resume(prewriterStepId, observations, source);
+              },
+              (owner) => owner.close(),
+              'Prewriter resume and owned bridge close both failed',
+            );
+
+            const resumedLedger = ledger.resume(context.work_id, context.attempt);
+            requireRunValue(resumedLedger, 'Delivered prewriter Journal disappeared after resume.');
+            const nextWave = resumed.requests[0]?.wave_index;
+
+            const nextActions =
+              nextWave === undefined
+                ? []
+                : sessionActionsForWave(
+                    config,
+                    selection,
+                    context,
+                    values.workflow,
+                    nextWave,
+                    [],
+                    undefined,
+                    admissionWork.lifecycle.risk,
+                  );
+
+            return {
+              schema: 'VidaAgentRunResult/v1',
+              status: 'continuation_resumed',
+              workflow: values.workflow,
+              mastra_run_id: resumed.run_id,
+              mastra_step_id: resumed.step_id,
+              execution_status: resumed.status,
+              state_version: resumedLedger.version,
+              next_actions: resumed.requests.map((request) => ({
+                request,
+                action: nextActions.find((action) => action.action_id === request.action_id),
+                development_packet: packet,
+                configured_context: configuredContextForStage(
+                  values.project_root,
+                  config,
+                  values.workflow,
+                  request.stage_id,
+                  context,
+                ),
+              })),
+              issued_actions: [],
+              completed_observations: resumed.observations,
+              accepted_result: false,
+              runtime_accepted: false,
+            };
+          };
+
+          if (!values.inspect && current.action_status === 'reported') return await resumePrewriter();
+          const responseLedger = ledger.resume(context.work_id, context.attempt);
+          requireRunValue(responseLedger, 'Delivered prewriter Journal is unavailable for response construction.');
+
+          return {
+            schema: 'VidaAgentRunResult/v1',
+            status,
+            workflow: values.workflow,
+            mastra_run_id: current.journal.state.run_id,
+            mastra_step_id: current.journal.state.step_id,
+            execution_status: 'configured_prewrite',
+            resume_status: responseLedger.resume_status,
+            state_version: current.journal.version,
+            continuation_id: current.receipt.continuation_id,
+            source_snapshot_digest: source.digest,
+            reconciliation_required: false,
+            next_actions: current.items.filter((item) => item.issue_id === null).map(describe),
+            issued_actions: current.items
+              .filter(isIssuedWithoutObservation)
+              .map((item) => describeUncertainIssuedAction(item, issuedNow, describe)),
+            action_statuses: current.items.map((item, index) => ({
+              action_id: item.request.action_id,
+              status:
+                current.item_statuses[index] === 'issued' ? 'issued_outcome_uncertain' : current.item_statuses[index],
             })),
-            issued_actions: [],
-            completed_observations: resumed.observations,
+            completed_observations: [
+              ...current.journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
+              ...current.items.flatMap(observationList),
+            ],
             accepted_result: false,
             runtime_accepted: false,
+            initialization_status: initialization.workspace_binding_status,
           };
+        } catch (error) {
+          prewriterCloseOutcome = { ok: false, error };
+          throw error;
+        } finally {
+          finishWorkspaceDatabaseClose(
+            ledger,
+            prewriterCloseOutcome,
+            (owner) => owner.close(),
+            'Run operation and owned ledger close both failed',
+          );
         }
+      };
 
-        const responseLedger = ledger.resume(context.work_id, context.attempt);
-        requireRunValue(responseLedger, 'Delivered prewriter Journal is unavailable for response construction.');
-
-        return {
-          schema: 'VidaAgentRunResult/v1',
-          status,
-          workflow: values.workflow,
-          mastra_run_id: current.journal.state.run_id,
-          mastra_step_id: current.journal.state.step_id,
-          execution_status: 'configured_prewrite',
-          resume_status: responseLedger.resume_status,
-          state_version: current.journal.version,
-          continuation_id: current.receipt.continuation_id,
-          source_snapshot_digest: source.digest,
-          reconciliation_required: false,
-          next_actions: current.items.filter((item) => item.issue_id === null).map(describe),
-          issued_actions: current.items
-            .filter(isIssuedWithoutObservation)
-            .map((item) => describeUncertainIssuedAction(item, issuedNow, describe)),
-          action_statuses: current.items.map((item, index) => ({
-            action_id: item.request.action_id,
-            status:
-              current.item_statuses[index] === 'issued' ? 'issued_outcome_uncertain' : current.item_statuses[index],
-          })),
-          completed_observations: [
-            ...current.journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
-            ...current.items.flatMap(observationList),
-          ],
-          accepted_result: false,
-          runtime_accepted: false,
-          initialization_status: initialization.workspace_binding_status,
-        };
-      } catch (error) {
-        prewriterCloseOutcome = { ok: false, error };
-        throw error;
-      } finally {
-        finishWorkspaceDatabaseClose(
-          ledger,
-          prewriterCloseOutcome,
-          (owner) => owner.close(),
-          'Run operation and owned ledger close both failed',
-        );
-      }
+      return runPrewriter();
     }
 
     if (continuationLookup) {
@@ -8291,11 +8336,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
             context,
           );
 
-          const configuredFiles = configuredContext
-            ? configuredContext.entries
-                .filter((entry) => entry.sha256 !== null)
-                .map((entry) => ({ path: entry.location, sha256: entry.sha256 }))
-            : [];
+          const matchesConfiguredFiles = () => {
+            const configuredFiles = configuredContext
+              ? configuredContext.entries
+                  .filter((entry) => entry.sha256 !== null)
+                  .map((entry) => ({ path: entry.location, sha256: entry.sha256 }))
+              : [];
+
+            return (
+              canonicalJsonDigest(configuredFiles) === canonicalJsonDigest(actionRequest.configured_context_files ?? [])
+            );
+          };
 
           const reviewAction = candidates[0];
           requireRunValue(reviewAction, 'Delivered-work review action is unavailable.');
@@ -8306,7 +8357,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             reviewAction.assignment_index !== actionRequest.assignment_index ||
             reviewAction.role !== actionRequest.role ||
             (configuredContext?.digest ?? undefined) !== actionRequest.configured_context_digest ||
-            canonicalJsonDigest(configuredFiles) !== canonicalJsonDigest(actionRequest.configured_context_files ?? [])
+            !matchesConfiguredFiles()
           ) {
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review action or configured context is stale.');
           }
@@ -8319,192 +8370,197 @@ export async function run(args: string[] = process.argv.slice(2)) {
       );
 
       if (values.issue_wave || values.report || values.inspect || !(values.prepare_assurance || values.correct)) {
-        let continuationCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+        return withWorkspaceDatabaseClose(
+          ledger,
+          () => {
+            let reviewLookup = continuationLookup,
+              reviewStatus = 'continuation_review_ready';
 
-        try {
-          let reviewLookup = continuationLookup,
-            reviewStatus = 'continuation_review_ready';
-
-          const expected = readExpectedStateVersion(values.expected_revision, values.expected_digest);
-
-          if (values.issue_wave || values.report) {
-            requireRunValue(expected, 'Delivered-work review Journal version is stale.');
-
-            if (
-              reviewLookup.journal.version.revision !== expected.revision ||
-              reviewLookup.journal.version.digest !== expected.digest
-            )
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review Journal version is stale.');
-          }
-
-          if (values.report) {
-            const observation = parseSessionBridgeObservation(reportValue);
-
-            if (
-              reviewLookup.action_status === 'unissued' ||
-              observation.action_id !== actionRequest.action_id ||
-              observation.issue_id !== reviewLookup.item.issue_id
-            )
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Review report does not match the persisted delivered-work issuance.');
-
-            const sourcePaths = continuationLookup.receipt.request.currentSourceScope.entries.map(
-              (entry) => entry.path,
+            const expected = expectedDeliveryVersion(
+              values,
+              reviewLookup,
+              'Delivered-work review Journal version is stale.',
             );
 
-            const leaseThread = admissionHost.work?.lease?.thread_id;
+            const advanceReview = () => {
+              if (values.report) return reportReview();
 
-            if (!leaseThread)
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review has no current Host execution lease.');
+              if (values.issue_wave && reviewLookup.action_status === 'unissued') {
+                requireRunValue(expected, 'Review issue has no expected Journal version.');
+                const issuedJournal = ledger.issueWave(context.work_id, context.attempt, expected);
 
-            const currentSourceScope = ledger.hostState.snapshotCurrentTaskSourceSources(
-              admissionIdentity,
-              leaseThread,
-              sourcePaths,
-              context.attempt,
-            );
+                if (issuedJournal.state.items.length !== 1)
+                  fail('GAP-VIDA-RUN-EXECUTION-001', 'Delivered-work review did not issue exactly one action.');
+                const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
+                requireRunValue(updated, 'Delivered-work review disappeared after issue.');
+                reviewLookup = updated;
+                reviewStatus = 'issued';
+              } else if (reviewLookup.action_status === 'issued') {
+                reviewStatus = 'wave_retrieved';
+              } else if (reviewLookup.action_status === 'reported') {
+                reviewStatus = 'continuation_review_reported';
+              }
+            };
 
-            if (currentSourceScope.digest !== continuationLookup.receipt.request.currentSourceScope.digest)
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Current Source changed after delivered-work review preparation.');
-            requireRunValue(expected, 'Review report has no expected Journal version.');
-            ledger.report(context.work_id, context.attempt, expected, observation, currentSourceScope);
-            const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
-            requireRunValue(updated, 'Delivered-work review disappeared after report.');
-            reviewLookup = updated;
-            reviewStatus = 'continuation_review_reported';
-          } else if (values.issue_wave && reviewLookup.action_status === 'unissued') {
-            requireRunValue(expected, 'Review issue has no expected Journal version.');
-            const issuedJournal = ledger.issueWave(context.work_id, context.attempt, expected);
+            const reportReview = () => {
+              const observation = parseSessionBridgeObservation(reportValue);
 
-            if (issuedJournal.state.items.length !== 1)
-              fail('GAP-VIDA-RUN-EXECUTION-001', 'Delivered-work review did not issue exactly one action.');
-            const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
-            requireRunValue(updated, 'Delivered-work review disappeared after issue.');
-            reviewLookup = updated;
-            reviewStatus = 'issued';
-          } else if (reviewLookup.action_status === 'issued') {
-            reviewStatus = 'wave_retrieved';
-          } else if (reviewLookup.action_status === 'reported') {
-            reviewStatus = 'continuation_review_reported';
-          }
+              if (
+                reviewLookup.action_status === 'unissued' ||
+                observation.action_id !== actionRequest.action_id ||
+                observation.issue_id !== reviewLookup.item.issue_id
+              )
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Review report does not match the persisted delivered-work issuance.');
 
-          const currentRequest = reviewLookup.item.request;
-          const capture = reviewLookup.receipt.historical_capture;
-          const reviewActionReceipt = reviewLookup.receipt.request.action;
-          requireRunValue(capture, 'Retained review body bytes differ from Host custody.');
-          requireHistoricalReviewAction(reviewActionReceipt);
-          const captureBytes = Buffer.from(capture.body_base64, 'base64');
+              const sourcePaths = continuationLookup.receipt.request.currentSourceScope.entries.map(
+                (entry) => entry.path,
+              );
 
-          if (
-            captureBytes.byteLength !== capture.body_byte_length ||
-            digest(captureBytes) !== capture.body_sha256 ||
-            capture.body_sha256 !== reviewActionReceipt.capture.body_sha256 ||
-            reviewActionReceipt.original_request_pointer !== capture.request.user_request_pointer
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Retained review body bytes differ from Host custody.');
+              const leaseThread = admissionHost.work?.lease?.thread_id;
 
-          const historicalReviewInput = {
-            body_base64: capture.body_base64,
-            body_sha256: capture.body_sha256,
-            body_byte_length: capture.body_byte_length,
-            body_ref: reviewActionReceipt.capture.body_ref,
-            original_request_pointer: reviewActionReceipt.original_request_pointer,
-          };
+              if (!leaseThread)
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review has no current Host execution lease.');
 
-          const currentJournal = ledger.resume(context.work_id, context.attempt);
+              const currentSourceScope = ledger.hostState.snapshotCurrentTaskSourceSources(
+                admissionIdentity,
+                leaseThread,
+                sourcePaths,
+                context.attempt,
+              );
 
-          if (
-            !currentJournal ||
-            currentJournal.version.revision !== reviewLookup.journal.version.revision ||
-            currentJournal.version.digest !== reviewLookup.journal.version.digest
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review changed before response construction.');
-          const currentItem = reviewLookup.item;
+              if (currentSourceScope.digest !== continuationLookup.receipt.request.currentSourceScope.digest)
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Current Source changed after delivered-work review preparation.');
+              requireRunValue(expected, 'Review report has no expected Journal version.');
+              ledger.report(context.work_id, context.attempt, expected, observation, currentSourceScope);
+              const updated = ledger.hostState.readDeliveredWorkContinuation(admissionIdentity, context.attempt);
+              requireRunValue(updated, 'Delivered-work review disappeared after report.');
+              reviewLookup = updated;
+              reviewStatus = 'continuation_review_reported';
+            };
 
-          let issued = [];
+            advanceReview();
+            const currentRequest = reviewLookup.item.request;
 
-          if (currentItem.issue_id) {
-            const issuedAction = {
-              request: currentRequest,
-              issue_id: currentItem.issue_id,
-              logical_action_id: currentRequest.action_id,
-              action: reviewAction,
-              configured_context: configuredContext,
-              historical_review_input: historicalReviewInput,
+            const retainedReviewInput = () => {
+              const capture = reviewLookup.receipt.historical_capture;
+              const reviewActionReceipt = reviewLookup.receipt.request.action;
+              requireRunValue(capture, 'Retained review body bytes differ from Host custody.');
+              requireHistoricalReviewAction(reviewActionReceipt);
+              const captureBytes = Buffer.from(capture.body_base64, 'base64');
+
+              if (
+                captureBytes.byteLength !== capture.body_byte_length ||
+                digest(captureBytes) !== capture.body_sha256 ||
+                capture.body_sha256 !== reviewActionReceipt.capture.body_sha256 ||
+                reviewActionReceipt.original_request_pointer !== capture.request.user_request_pointer
+              )
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Retained review body bytes differ from Host custody.');
+
+              return {
+                body_base64: capture.body_base64,
+                body_sha256: capture.body_sha256,
+                body_byte_length: capture.body_byte_length,
+                body_ref: reviewActionReceipt.capture.body_ref,
+                original_request_pointer: reviewActionReceipt.original_request_pointer,
+              };
+            };
+
+            const historicalReviewInput = retainedReviewInput();
+
+            const responseJournal = () => {
+              const currentJournal = ledger.resume(context.work_id, context.attempt);
+
+              if (
+                !currentJournal ||
+                currentJournal.version.revision !== reviewLookup.journal.version.revision ||
+                currentJournal.version.digest !== reviewLookup.journal.version.digest
+              )
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Delivered-work review changed before response construction.');
+
+              return currentJournal;
+            };
+
+            const currentJournal = responseJournal();
+            const currentItem = reviewLookup.item;
+
+            let issued = [];
+
+            if (currentItem.issue_id) {
+              const issuedAction = {
+                request: currentRequest,
+                issue_id: currentItem.issue_id,
+                logical_action_id: currentRequest.action_id,
+                action: reviewAction,
+                configured_context: configuredContext,
+                historical_review_input: historicalReviewInput,
+              };
+
+              if (reviewLookup.action_status === 'issued')
+                Object.assign(issuedAction, { prior_issue_outcome: 'unknown' });
+
+              issued.push(issuedAction);
+            }
+
+            const completedObservations = [
+              ...currentJournal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
+              ...(currentItem.observation ? [currentItem.observation] : []),
+            ];
+
+            const continuationReview = {
+              action_id: currentRequest.action_id,
+              status: reviewLookup.action_status,
             };
 
             if (reviewLookup.action_status === 'issued')
-              Object.assign(issuedAction, { prior_issue_outcome: 'unknown' });
+              Object.assign(continuationReview, { prior_issue_outcome: 'unknown' });
 
-            issued.push(issuedAction);
-          }
-
-          const completedObservations = [
-            ...currentJournal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
-            ...(currentItem.observation ? [currentItem.observation] : []),
-          ];
-
-          const continuationReview = {
-            action_id: currentRequest.action_id,
-            status: reviewLookup.action_status,
-          };
-
-          if (reviewLookup.action_status === 'issued')
-            Object.assign(continuationReview, { prior_issue_outcome: 'unknown' });
-
-          const response = {
-            schema: 'VidaAgentRunResult/v1',
-            status: reviewStatus,
-            workflow: values.workflow,
-            mastra_run_id: currentJournal.state.run_id,
-            mastra_step_id: currentJournal.state.step_id,
-            execution_status: 'historical_review',
-            resume_status: currentJournal.resume_status,
-            reconciliation_required: false,
-            source_snapshot_digest: reviewLookup.receipt.request.currentSourceScope.digest,
-            state_version: reviewLookup.journal.version,
-            continuation_id: reviewLookup.receipt.continuation_id,
-            continuation_review: Object.assign(continuationReview, {
+            const response = {
+              schema: 'VidaAgentRunResult/v1',
+              status: reviewStatus,
+              workflow: values.workflow,
+              mastra_run_id: currentJournal.state.run_id,
+              mastra_step_id: currentJournal.state.step_id,
+              execution_status: 'historical_review',
+              resume_status: currentJournal.resume_status,
+              reconciliation_required: false,
+              source_snapshot_digest: reviewLookup.receipt.request.currentSourceScope.digest,
+              state_version: reviewLookup.journal.version,
+              continuation_id: reviewLookup.receipt.continuation_id,
+              continuation_review: Object.assign(continuationReview, {
+                accepted_result: false,
+                runtime_accepted: false,
+              }),
+              next_actions:
+                reviewLookup.action_status === 'unissued'
+                  ? [
+                      {
+                        request: currentRequest,
+                        action: reviewAction,
+                        configured_context: configuredContext,
+                        historical_review_input: historicalReviewInput,
+                      },
+                    ]
+                  : [],
+              issued_actions: issued,
+              action_statuses: [
+                {
+                  action_id: currentRequest.action_id,
+                  status:
+                    reviewLookup.action_status === 'issued' ? 'issued_outcome_uncertain' : reviewLookup.action_status,
+                },
+              ],
+              completed_observations: completedObservations,
+              reported_observation: currentItem.observation,
               accepted_result: false,
               runtime_accepted: false,
-            }),
-            next_actions:
-              reviewLookup.action_status === 'unissued'
-                ? [
-                    {
-                      request: currentRequest,
-                      action: reviewAction,
-                      configured_context: configuredContext,
-                      historical_review_input: historicalReviewInput,
-                    },
-                  ]
-                : [],
-            issued_actions: issued,
-            action_statuses: [
-              {
-                action_id: currentRequest.action_id,
-                status:
-                  reviewLookup.action_status === 'issued' ? 'issued_outcome_uncertain' : reviewLookup.action_status,
-              },
-            ],
-            completed_observations: completedObservations,
-            reported_observation: currentItem.observation,
-            accepted_result: false,
-            runtime_accepted: false,
-            initialization_status: initialization.workspace_binding_status,
-          };
+              initialization_status: initialization.workspace_binding_status,
+            };
 
-          return response;
-        } catch (error) {
-          continuationCloseOutcome = { ok: false, error };
-          throw error;
-        } finally {
-          finishWorkspaceDatabaseClose(
-            ledger,
-            continuationCloseOutcome,
-            (owner) => owner.close(),
-            'Run operation and owned ledger close both failed',
-          );
-        }
+            return response;
+          },
+          (owner) => owner.close(),
+          'Run operation and owned ledger close both failed',
+        );
       }
     }
 
