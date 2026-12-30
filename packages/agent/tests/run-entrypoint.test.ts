@@ -140,6 +140,26 @@ test(
 
 test('repair and forward authority validate evidence without mutating inputs', checkAuthorityInputIntegrity);
 
+test(
+  'interrupted source retirement decoders reject malformed requests before database access',
+  checkInterruptedRetirement,
+);
+
+test(
+  'run special helper request decoders refuse empty records before opening a workspace database',
+  checkEmptyRequests,
+);
+
+test(
+  'recovery review caller-history decoder refuses malformed nested shapes before workspace effects',
+  checkRecoveryCallerHistory,
+);
+
+test(
+  'historical owner release decoders reject malformed requests before authority or effects',
+  checkHistoricalOwnerDecoders,
+);
+
 if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   test(
     'forward authority parses an admitted CLEAR journal and rejects a noncanonical mapped-document identity',
@@ -150,26 +170,6 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   test(
     'forward authority refuses linked malformed records before reading review receipts or writing',
     checkLinkedForwardRecords,
-  );
-
-  test(
-    'interrupted source retirement decoders reject malformed requests before database access',
-    checkInterruptedRetirement,
-  );
-
-  test(
-    'run special helper request decoders refuse empty records before opening a workspace database',
-    checkEmptyRequests,
-  );
-
-  test(
-    'recovery review caller-history decoder refuses malformed nested shapes before workspace effects',
-    checkRecoveryCallerHistory,
-  );
-
-  test(
-    'historical owner release decoders reject malformed requests before authority or effects',
-    checkHistoricalOwnerDecoders,
   );
 
   test(

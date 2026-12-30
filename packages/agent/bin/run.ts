@@ -2494,8 +2494,6 @@ type WorkItem = import('../src/runtime-kernel.ts').WorkExecutionContextRequest['
 
 type UnpreparedWorkRecoveryRequest = import('../src/host-state.ts').UnpreparedWorkRecoveryRequest;
 
-type ScopedSourceSnapshot = import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot;
-
 type HistoricalOwnerSuspension = Parameters<
   typeof import('../src/orchestration/suspend-local-work.ts').inspectHistoricalOwnerWork
 >[0];
@@ -3429,6 +3427,31 @@ async function readLocalSessionIntake(file: string): Promise<LocalSessionIntake>
   }
 }
 
+const reportLimit = 32768;
+
+function isBoundedReport(stat: import('node:fs').BigIntStats) {
+  return (
+    stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && stat.size >= 1n && stat.size <= BigInt(reportLimit)
+  );
+}
+
+function parseReportDescriptor(fd: number) {
+  const bytes = Buffer.alloc(reportLimit + 1);
+  let length = 0;
+
+  while (length < bytes.length) {
+    const count = readSync(fd, bytes, length, bytes.length - length, null);
+
+    if (count === 0) break;
+    length += count;
+  }
+
+  if (length < 1 || length > reportLimit) fail('GAP-VIDA-RUN-REPORT-001', 'Report size changed.');
+  const parsed: unknown = JSON.parse(bytes.subarray(0, length).toString('utf8'));
+
+  return structuredJsonValue(parsed);
+}
+
 /** @param {string} file @returns {CanonicalJsonValue} */
 function readBoundedReport(file: string): CanonicalJsonValue {
   let fd;
@@ -3436,34 +3459,14 @@ function readBoundedReport(file: string): CanonicalJsonValue {
   try {
     const stat = lstatSync(file, { bigint: true });
 
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.size < 1n || stat.size > 32768n)
-      fail('GAP-VIDA-RUN-REPORT-001', 'Report file is unsafe or too large.');
+    if (!isBoundedReport(stat)) fail('GAP-VIDA-RUN-REPORT-001', 'Report file is unsafe or too large.');
     fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd, { bigint: true });
 
-    if (
-      !opened.isFile() ||
-      opened.nlink !== 1n ||
-      opened.dev !== stat.dev ||
-      opened.ino !== stat.ino ||
-      opened.size < 1n ||
-      opened.size > 32768n
-    )
+    if (!isBoundedReport(opened) || opened.dev !== stat.dev || opened.ino !== stat.ino)
       fail('GAP-VIDA-RUN-REPORT-001', 'Report file changed or is unsafe.');
-    const bytes = Buffer.alloc(32769);
-    let length = 0;
 
-    while (length < bytes.length) {
-      const count = readSync(fd, bytes, length, bytes.length - length, null);
-
-      if (count === 0) break;
-      length += count;
-    }
-
-    if (length < 1 || length > 32768) fail('GAP-VIDA-RUN-REPORT-001', 'Report size changed.');
-    const parsed: unknown = JSON.parse(bytes.subarray(0, length).toString('utf8'));
-
-    return structuredJsonValue(parsed);
+    return parseReportDescriptor(fd);
   } catch {
     return fail('GAP-VIDA-RUN-REPORT-001', 'Report file is unavailable or invalid.');
   } finally {
@@ -3471,16 +3474,7 @@ function readBoundedReport(file: string): CanonicalJsonValue {
   }
 }
 
-/** @param {string[]} args */
-async function captureStoppedSource(args: string[]) {
-  const { realpathSync } = await import('node:fs');
-
-  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
-  const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
-  const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
-  const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
-  const base = path.resolve(import.meta.dirname, '../../..');
-
+function stoppedCaptureOptions(args: string[]) {
   if (args.length !== 6 || args[0] !== '--mode' || args[2] !== '--project-root' || args[4] !== '--request')
     throw Error(
       'Usage: run.mjs --capture-stopped-source true --mode inspect|plan|apply|resume --project-root ABS --request REL',
@@ -3491,6 +3485,73 @@ async function captureStoppedSource(args: string[]) {
     requestPath = requireOption(args[5], '--request');
 
   if (!['inspect', 'plan', 'apply', 'resume'].includes(mode)) throw Error('Capture operation mode invalid');
+
+  return { mode, root, requestPath };
+}
+
+function decodeUnpreparedRequest(bytes: Buffer, mode: string) {
+  if (!bytes.length || bytes.length > 262144) throw Error('Unprepared recovery request exceeds bound');
+  /** @type {unknown} */
+  const input: unknown = JSON.parse(bytes.toString('utf8'));
+
+  if (
+    !isUnpreparedRecoveryEnvelope(
+      input,
+      mode === 'inspect'
+        ? ['identity', 'attempt', 'baselinePath', 'decisionPointer']
+        : ['identity', 'attempt', 'baselinePath', 'decisionPointer', 'request'],
+    )
+  )
+    throw Error('Unprepared recovery request shape differs');
+
+  if (
+    mode === 'apply' &&
+    !exactKeys(input.request, [
+      'identity',
+      'attempt',
+      'operatorHandle',
+      'decisionPointer',
+      'expectedWork',
+      'expectedLedger',
+      'expectedMaintenanceGeneration',
+      'originalWork',
+      'originalTicket',
+      'originalClaims',
+    ])
+  )
+    throw Error('Unprepared recovery retained request shape differs');
+
+  return input;
+}
+
+function ownerRecoveryOptions(args: string[], invalidArgs: string, invalidMode: string) {
+  if (
+    args.length !== 8 ||
+    args[0] !== '--mode' ||
+    args[2] !== '--project-root' ||
+    args[4] !== '--native-session-handle' ||
+    args[6] !== '--request'
+  )
+    throw Error(invalidArgs);
+
+  const mode = requireOption(args[1], '--mode'),
+    root = realpathSync(requireOption(args[3], '--project-root')),
+    operatorHandle = requireOption(args[5], '--native-session-handle');
+
+  if (mode !== 'inspect' && mode !== 'apply') throw Error(invalidMode);
+
+  return { mode, root, operatorHandle } as const;
+}
+
+/** @param {string[]} args */
+async function captureStoppedSource(args: string[]) {
+  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+  const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
+  const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
+  const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
+  const base = path.resolve(import.meta.dirname, '../../..');
+
+  const { mode, root, requestPath } = stoppedCaptureOptions(args);
   const fixture = path.dirname(root) === base && path.basename(root).startsWith('fixture-');
   const config = loadRuntimeConfig(root);
   const databasePath = fixture ? path.join(root, 'fixture.sqlite') : sessionHandoffDatabasePath(root, config);
@@ -3626,20 +3687,12 @@ function isRetainedRecoveryRequest(value: unknown): value is UnpreparedWorkRecov
 }
 
 async function recoverUnpreparedWork(args: string[]) {
-  if (
-    args.length !== 8 ||
-    args[0] !== '--mode' ||
-    args[2] !== '--project-root' ||
-    args[4] !== '--native-session-handle' ||
-    args[6] !== '--request'
-  )
-    throw Error('Unprepared recovery requires mode, exact root, original owner handle and request');
+  const { mode, root, operatorHandle } = ownerRecoveryOptions(
+    args,
+    'Unprepared recovery requires mode, exact root, original owner handle and request',
+    'Unprepared recovery mode invalid',
+  );
 
-  const mode = requireOption(args[1], '--mode'),
-    root = realpathSync(requireOption(args[3], '--project-root')),
-    operatorHandle = requireOption(args[5], '--native-session-handle');
-
-  if (!['inspect', 'apply'].includes(mode)) throw Error('Unprepared recovery mode invalid');
   const { loadRuntimeConfig, validateRuntimeConfigRepairTargetBytes } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { loadProjectSetContext } = await import('../src/config/project-context.ts');
@@ -3650,36 +3703,7 @@ async function recoverUnpreparedWork(args: string[]) {
     current = loadRuntimeConfig(root),
     bytes = access.readBytes(requireOption(args[7], '--request'), 'unprepared recovery request');
 
-  if (!bytes.length || bytes.length > 262144) throw Error('Unprepared recovery request exceeds bound');
-  /** @type {unknown} */
-  const input: unknown = JSON.parse(bytes.toString('utf8'));
-
-  if (
-    !isUnpreparedRecoveryEnvelope(
-      input,
-      mode === 'inspect'
-        ? ['identity', 'attempt', 'baselinePath', 'decisionPointer']
-        : ['identity', 'attempt', 'baselinePath', 'decisionPointer', 'request'],
-    )
-  )
-    throw Error('Unprepared recovery request shape differs');
-
-  if (
-    mode === 'apply' &&
-    !exactKeys(input.request, [
-      'identity',
-      'attempt',
-      'operatorHandle',
-      'decisionPointer',
-      'expectedWork',
-      'expectedLedger',
-      'expectedMaintenanceGeneration',
-      'originalWork',
-      'originalTicket',
-      'originalClaims',
-    ])
-  )
-    throw Error('Unprepared recovery retained request shape differs');
+  const input = decodeUnpreparedRequest(bytes, mode);
 
   const original = validateRuntimeConfigRepairTargetBytes(
     access.readBytes(input.baselinePath, 'unprepared original configuration'),
@@ -3694,33 +3718,28 @@ async function recoverUnpreparedWork(args: string[]) {
   )
     throw Error('Unprepared recovery original project or storage differs');
   const { sessionHandoffDatabaseRelativePath } = await import('../src/config/project-paths.ts');
-  const relative = sessionHandoffDatabaseRelativePath(current);
 
-  if (!access.fileExists(relative, 'existing unprepared Host')) throw Error('Unprepared recovery Host unavailable');
+  const requireExistingHost = () => {
+    const relative = sessionHandoffDatabaseRelativePath(current);
 
-  const file = sessionHandoffDatabasePath(root, current),
-    before = lstatSync(file, { bigint: true });
+    if (!access.fileExists(relative, 'existing unprepared Host')) throw Error('Unprepared recovery Host unavailable');
 
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n)
-    throw Error('Unprepared recovery Host path unsafe');
+    const file = sessionHandoffDatabasePath(root, current),
+      before = lstatSync(file, { bigint: true });
 
-  const database = openCliWorkspaceDatabase(
-    root,
-    file,
-    deriveWorkspaceId(project.repository_id, root),
-    mode === 'inspect',
-  );
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n)
+      throw Error('Unprepared recovery Host path unsafe');
+
+    return { file, before };
+  };
+
+  const { file, before } = requireExistingHost();
+  const workspaceId = deriveWorkspaceId(project.repository_id, root);
+
+  const database = openCliWorkspaceDatabase(root, file, workspaceId, mode === 'inspect');
 
   try {
-    const store = createCliHostStateStore(
-      database,
-      deriveWorkspaceId(project.repository_id, root),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      root,
-    );
+    const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
 
     const context = {
       identity: input.identity,
@@ -3886,20 +3905,12 @@ function assertInterruptedSourceRetirementInput(value: unknown): asserts value i
 async function retireInterruptedSourceOwner(args: string[]) {
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
 
-  if (
-    args.length !== 8 ||
-    args[0] !== '--mode' ||
-    args[2] !== '--project-root' ||
-    args[4] !== '--native-session-handle' ||
-    args[6] !== '--request'
-  )
-    throw Error('Interrupted Source retirement requires mode, exact root, current owner handle and request');
+  const { mode, root, operatorHandle } = ownerRecoveryOptions(
+    args,
+    'Interrupted Source retirement requires mode, exact root, current owner handle and request',
+    'Interrupted Source retirement mode invalid',
+  );
 
-  const mode = requireOption(args[1], '--mode'),
-    root = realpathSync(requireOption(args[3], '--project-root')),
-    operatorHandle = requireOption(args[5], '--native-session-handle');
-
-  if (mode !== 'inspect' && mode !== 'apply') throw Error('Interrupted Source retirement mode invalid');
   const { loadRuntimeConfig, runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { loadProjectSetContext } = await import('../src/config/project-context.ts');
@@ -3910,79 +3921,98 @@ async function retireInterruptedSourceOwner(args: string[]) {
     access = requireSafeRepositoryAccess(root),
     requestBytes = access.readBytes(requireOption(args[7], '--request'), 'interrupted Source retirement request');
 
-  if (!requestBytes.length || requestBytes.length > 65536)
-    throw Error('Interrupted Source retirement request exceeds bound');
-  /** @type {unknown} */
-  const parsedInput: unknown = JSON.parse(requestBytes.toString('utf8'));
+  const readRetirementInput = () => {
+    if (!requestBytes.length || requestBytes.length > 65536)
+      throw Error('Interrupted Source retirement request exceeds bound');
+    /** @type {unknown} */
+    const parsedInput: unknown = JSON.parse(requestBytes.toString('utf8'));
 
-  if (!isRecord(parsedInput)) throw Error('Interrupted Source retirement request shape differs');
-  const input = parsedInput;
+    if (!isRecord(parsedInput)) throw Error('Interrupted Source retirement request shape differs');
+    const input = parsedInput;
 
-  if (!boundaryIsInterruptedSourceRetirementModeInput(mode, input))
-    throw Error('Interrupted Source retirement request shape differs');
+    if (!boundaryIsInterruptedSourceRetirementModeInput(mode, input))
+      throw Error('Interrupted Source retirement request shape differs');
 
-  if (
-    input.identity.repository_id !== config.repository.repository_id ||
-    input.identity.project_ids.length !== 1 ||
-    !operatorHandle.trim()
-  )
-    throw Error('Interrupted Source retirement identity differs');
-  const project = loadProjectSetContext(root, config, input.identity.repository_id, input.identity.project_ids);
+    if (
+      input.identity.repository_id !== config.repository.repository_id ||
+      input.identity.project_ids.length !== 1 ||
+      !operatorHandle.trim()
+    )
+      throw Error('Interrupted Source retirement identity differs');
+    const project = loadProjectSetContext(root, config, input.identity.repository_id, input.identity.project_ids);
 
-  if (project.integrations_digest !== input.identity.integrations_digest)
-    throw Error('Interrupted Source retirement ProjectContext differs');
+    if (project.integrations_digest !== input.identity.integrations_digest)
+      throw Error('Interrupted Source retirement ProjectContext differs');
+
+    return input;
+  };
+
+  const input = readRetirementInput();
   const ledger = openConfiguredMastraSessionLedger(root);
   let retirementCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
 
   try {
-    const store = ledger.hostState,
-      snapshot = store.readWorkSessionSnapshot(input.identity, input.attempt),
-      host = snapshot.host,
-      intake = readAdmittedSessionIntake(root, store, input.identity),
-      journalRow = snapshot.journal;
+    const store = ledger.hostState;
 
-    if (
-      !host.work ||
-      !journalRow ||
-      journalRow.attempt !== input.attempt ||
-      !host.workVersion ||
-      !host.ledgerVersion ||
-      host.work.binding.config_digest !== runtimeConfigDigest(config) ||
-      intake.native_session_handle !== operatorHandle ||
-      (host.work.lease && host.work.lease.thread_id !== operatorHandle)
-    )
-      throw Error('Interrupted Source retirement current owner or project binding differs');
+    const readRetirementOwner = () => {
+      const snapshot = store.readWorkSessionSnapshot(input.identity, input.attempt),
+        host = snapshot.host,
+        intake = readAdmittedSessionIntake(root, store, input.identity),
+        journalRow = snapshot.journal;
 
-    const journal = journalRow.state,
-      items = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)],
-      eligible = items.filter(
-        (entry) =>
-          entry.issue_id &&
-          entry.observation === null &&
-          entry.host_reservation?.approvalAction === 'source.write' &&
-          entry.host_reservation.authorization?.receipt?.attempt?.status === 'started' &&
-          entry.host_reservation.authorization?.approval?.status === 'commit_unknown',
-      ),
-      item = eligible.length === 1 ? eligible[0] : null,
-      reservation = item?.host_reservation,
-      authorization = reservation?.authorization;
+      if (
+        !host.work ||
+        !journalRow ||
+        journalRow.attempt !== input.attempt ||
+        !host.workVersion ||
+        !host.ledgerVersion ||
+        host.work.binding.config_digest !== runtimeConfigDigest(config) ||
+        intake.native_session_handle !== operatorHandle ||
+        (host.work.lease && host.work.lease.thread_id !== operatorHandle)
+      )
+        throw Error('Interrupted Source retirement current owner or project binding differs');
 
-    if (!item || !item.issue_id || !authorization || authorization.receipt.attempt.lease.thread_id !== operatorHandle)
-      throw Error('Interrupted Source retirement requires one exact pending Source issue');
+      return { work: host.work, workVersion: host.workVersion, ledgerVersion: host.ledgerVersion, host, journalRow };
+    };
+
+    const { work, workVersion, ledgerVersion, host, journalRow } = readRetirementOwner();
+
+    const pendingWriter = () => {
+      const journal = journalRow.state,
+        items = [...journal.items, ...journal.completed.flatMap((wave) => wave.items)],
+        eligible = items.filter(
+          (entry) =>
+            entry.issue_id &&
+            entry.observation === null &&
+            entry.host_reservation?.approvalAction === 'source.write' &&
+            entry.host_reservation.authorization?.receipt?.attempt?.status === 'started' &&
+            entry.host_reservation.authorization?.approval?.status === 'commit_unknown',
+        ),
+        item = eligible.length === 1 ? eligible[0] : null,
+        reservation = item?.host_reservation,
+        authorization = reservation?.authorization;
+
+      if (!item || !item.issue_id || !authorization || authorization.receipt.attempt.lease.thread_id !== operatorHandle)
+        throw Error('Interrupted Source retirement requires one exact pending Source issue');
+
+      return { item, issueId: item.issue_id, reservation, authorization };
+    };
+
+    const { item, issueId, reservation, authorization } = pendingWriter();
 
     const projection = projectInterruptedSourceRetirementExpectedProjection(
       input.identity,
       input.attempt,
       item.request.action_id,
-      item.issue_id,
-      host.workVersion,
-      host.ledgerVersion,
+      issueId,
+      workVersion,
+      ledgerVersion,
       journalRow.version,
       host.maintenanceGeneration,
     );
 
     if (mode === 'inspect') {
-      if (!host.work.lease) throw Error('Interrupted Source owner already has no active lease');
+      if (!work.lease) throw Error('Interrupted Source owner already has no active lease');
 
       return projectInterruptedSourceRetirementInspectedResult(projection, operatorHandle);
     }
@@ -4784,15 +4814,7 @@ async function completedSourceOwnerEvidence(
 /** @param {string[]} args */
 function terminalOwnerOptions(args: string[]) {
   if (args.length !== 10) throw Error('Terminal owner release requires its exact argument set');
-  const values: Record<string, string> = {};
-
-  for (let index = 0; index < args.length; index += 2) {
-    const key = runOptionKey(args[index]),
-      value = args[index + 1];
-
-    if (Object.hasOwn(values, key) || !value) throw Error('Terminal owner release arguments are invalid');
-    values[key] = value;
-  }
+  const values = collectOwnerOptions(args, 'Terminal owner release arguments are invalid');
 
   const projectRoot = values['--project-root'],
     requestPath = values['--request'];
@@ -5568,26 +5590,25 @@ async function releaseTerminalOwner(args: string[]) {
   }
 }
 
-async function releaseHistoricalOwner(
-  args: string[],
-  unissuedOwner = false,
-  settledResearch = false,
-  readonlyBookkeeping = false,
-) {
-  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
-  /** @type {Record<string, string>} */
+function collectOwnerOptions(args: string[], invalid: string) {
   const values: Record<string, string> = {};
-
-  if (![10, 12].includes(args.length))
-    throw Error('Historical release requires mode, exact root, owner, baseline and request');
 
   for (let index = 0; index < args.length; index += 2) {
     const key = runOptionKey(args[index]),
       value = args[index + 1];
 
-    if (Object.hasOwn(values, key) || !value) throw Error('Historical release arguments invalid');
+    if (Object.hasOwn(values, key) || !value) throw Error(invalid);
     values[key] = value;
   }
+
+  return values;
+}
+
+function historicalOwnerOptions(args: string[]) {
+  if (![10, 12].includes(args.length))
+    throw Error('Historical release requires mode, exact root, owner, baseline and request');
+
+  const values = collectOwnerOptions(args, 'Historical release arguments invalid');
 
   const mode = runOptionKey(values['--mode']),
     projectRoot = runOptionKey(values['--project-root']);
@@ -5608,10 +5629,22 @@ async function releaseHistoricalOwner(
     !path.isAbsolute(projectRoot)
   )
     throw Error('Historical release mode or argument set invalid');
+
+  return { values, mode, projectRoot };
+}
+
+async function releaseHistoricalOwner(
+  args: string[],
+  unissuedOwner = false,
+  settledResearch = false,
+  readonlyBookkeeping = false,
+) {
+  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+  const { values, mode, projectRoot } = historicalOwnerOptions(args);
   const root = realpathSync(projectRoot);
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { inspectHistoricalOwnerContext } = await import('./runtime-config-rebind.ts');
-  const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
+  const { loadRuntimeConfig, runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts');
@@ -5635,38 +5668,41 @@ async function releaseHistoricalOwner(
     !/\p{Cc}/u.test(value) &&
     value.split('/').every((part) => part && part !== '.' && part !== '..');
 
-  if (!relative(requestPath) || !relative(baselinePath))
-    throw Error('Historical release references must be bounded repository-relative paths');
-  const requestBytes = access.readBytes(requestPath, 'historical owner request');
+  const readReleaseRequest = () => {
+    if (!relative(requestPath) || !relative(baselinePath))
+      throw Error('Historical release references must be bounded repository-relative paths');
+    const requestBytes = access.readBytes(requestPath, 'historical owner request');
 
-  if (requestBytes.length > 65536) throw Error('Historical release request exceeds bound');
+    if (requestBytes.length > 65536) throw Error('Historical release request exceeds bound');
 
-  const contract = historicalOwnerReleaseContract(readonlyBookkeeping, settledResearch, unissuedOwner),
-    decodedRequest = parseHistoricalOwnerReleaseRequest(
-      requestBytes.toString('utf8'),
-      contract.schema,
-      contract.predicates,
-      mode,
-    ),
-    { inspection: suppliedInspection, ...base } = decodedRequest;
+    const contract = historicalOwnerReleaseContract(readonlyBookkeeping, settledResearch, unissuedOwner),
+      decodedRequest = parseHistoricalOwnerReleaseRequest(
+        requestBytes.toString('utf8'),
+        contract.schema,
+        contract.predicates,
+        mode,
+      ),
+      { inspection: suppliedInspection, ...base } = decodedRequest;
 
-  const writer = base.predicate === 'settled_writer_failed_validators';
+    const writer = base.predicate === 'settled_writer_failed_validators';
 
-  if (
-    (writer ? !isString(base.preimage_ref) : Object.hasOwn(base, 'preimage_ref')) ||
-    (mode === 'inspect' ? suppliedInspection !== undefined : !suppliedInspection)
-  )
-    throw Error('Historical release request shape or predicate invalid');
+    if (
+      (writer ? !isString(base.preimage_ref) : Object.hasOwn(base, 'preimage_ref')) ||
+      (mode === 'inspect' ? suppliedInspection !== undefined : !suppliedInspection)
+    )
+      throw Error('Historical release request shape or predicate invalid');
+
+    return { writer, requestBytes, base, suppliedInspection };
+  };
+
+  const { writer, requestBytes, base, suppliedInspection } = readReleaseRequest();
   const historyRef = values['--context-history'];
-  /** @type {Buffer | undefined} */
-  let historyBytes: Buffer | undefined;
-  /** @type {unknown} */
-  let originalContexts: unknown;
 
-  if (historyRef !== undefined) {
+  const readHistory = () => {
+    if (historyRef === undefined) return { historyBytes: undefined, originalContexts: undefined };
+
     if (!relative(historyRef)) throw Error('Historical context history path differs');
-    const historyReference = historyRef;
-    historyBytes = access.readBytes(historyReference, 'original caller context export');
+    const historyBytes = access.readBytes(historyRef, 'original caller context export');
 
     if (historyBytes.length > 1024 * 1024) throw Error('Historical context history exceeds bound');
     /** @type {unknown} */
@@ -5703,10 +5739,13 @@ async function releaseHistoricalOwner(
     const contexts = historicalConfiguredContexts(body.next_actions);
 
     if (!contexts.length || contexts.length > 256) throw Error('Historical context history is missing or excessive');
-    originalContexts = contexts.map((context) => {
-      const matches = items.filter((item) => item.request.configured_context_digest === context.digest);
 
-      if (matches.length !== 1) throw Error('Historical context history action differs');
+    const byDigest = Map.groupBy(items, (item) => item.request.configured_context_digest);
+
+    const originalContexts = contexts.map((context) => {
+      const matches = byDigest.get(context.digest);
+
+      if (matches?.length !== 1) throw Error('Historical context history action differs');
       const request = requireHistoricalItem(matches[0]).request;
 
       return {
@@ -5718,17 +5757,17 @@ async function releaseHistoricalOwner(
         context,
       };
     });
-  }
+
+    return { historyBytes, originalContexts };
+  };
+
+  const { historyBytes, originalContexts } = readHistory();
 
   const original = inspectHistoricalOwnerContext(root, baselinePath, base.identity, base.attempt, originalContexts);
-  /** @type {ScopedSourceSnapshot | undefined} */
-  let preimage: ScopedSourceSnapshot | undefined;
-  /** @type {Buffer | undefined} */
-  let preimageBytes: Buffer | undefined;
 
-  if (writer) {
+  const readPreimage = () => {
     if (!relative(base.preimage_ref)) throw Error('Historical preimage reference invalid');
-    preimageBytes = access.readBytes(base.preimage_ref, 'complete original source preimage');
+    const preimageBytes = access.readBytes(base.preimage_ref, 'complete original source preimage');
 
     if (preimageBytes.length > 1024 * 1024) throw Error('Historical preimage exceeds bound');
     /** @type {unknown} */
@@ -5742,45 +5781,57 @@ async function releaseHistoricalOwner(
 
     if (!isHistoricalScopedSnapshot(decodedPreimage, relative))
       throw Error('Historical preimage must be one complete pure scoped snapshot');
-    preimage = decodedPreimage;
+
     const originalScope = original.journal.state.source_scope;
 
     if (!originalScope) throw Error('Historical source preimage has no retained owner scope');
     compareScopedSourceSnapshots(decodedPreimage, originalScope);
-  }
 
-  const expectedLedger = original.workspace.ledger_version;
-
-  if (!expectedLedger) throw Error('Historical release ledger version is unavailable');
-
-  const inspection = {
-    expectedWork: original.owner.version,
-    expectedLedger,
-    expectedJournal: original.journal.version,
-    expectedMaintenanceGeneration: original.maintenanceGeneration,
-    baseline_binding: original.baseline_binding,
-    receipt_binding: original.receipt_binding,
-    current_config_binding: (await import('../src/config/runtime-config.ts')).runtimeConfigDigest(original.current),
-    engine_binding: original.engine_binding,
-    request_binding: canonicalJsonDigest(base),
-    preimage_binding: writer && preimageBytes ? canonicalJsonDigest(preimageBytes.toString('utf8')) : null,
-    nativeSessionHandle,
+    return { preimage: decodedPreimage, preimageBytes };
   };
 
-  const selectedInspection = historicalReleaseInspection(mode, suppliedInspection, inspection);
+  const { preimage, preimageBytes } = writer ? readPreimage() : { preimage: undefined, preimageBytes: undefined };
 
-  if (mode === 'apply') {
-    const prior = original.owner.state.lease === null;
-    /** @param {HistoricalOwnerReleaseInspection} value */
+  const selectInspection = () => {
+    const expectedLedger = original.workspace.ledger_version;
 
-    const comparable = (value: HistoricalOwnerReleaseInspection) =>
-      prior
-        ? Object.fromEntries(Object.entries(value).filter(([key]) => !['expectedWork', 'expectedLedger'].includes(key)))
-        : value;
+    if (!expectedLedger) throw Error('Historical release ledger version is unavailable');
 
-    if (canonicalJsonDigest(comparable(selectedInspection)) !== canonicalJsonDigest(comparable(inspection)))
-      throw Error('Historical frozen configuration/engine/evidence or Work/Ledger/Journal/maintenance CAS changed');
-  }
+    const inspection = {
+      expectedWork: original.owner.version,
+      expectedLedger,
+      expectedJournal: original.journal.version,
+      expectedMaintenanceGeneration: original.maintenanceGeneration,
+      baseline_binding: original.baseline_binding,
+      receipt_binding: original.receipt_binding,
+      current_config_binding: runtimeConfigDigest(original.current),
+      engine_binding: original.engine_binding,
+      request_binding: canonicalJsonDigest(base),
+      preimage_binding: writer && preimageBytes ? canonicalJsonDigest(preimageBytes.toString('utf8')) : null,
+      nativeSessionHandle,
+    };
+
+    const selectedInspection = historicalReleaseInspection(mode, suppliedInspection, inspection);
+
+    if (mode === 'apply') {
+      const prior = original.owner.state.lease === null;
+      /** @param {HistoricalOwnerReleaseInspection} value */
+
+      const comparable = (value: HistoricalOwnerReleaseInspection) =>
+        prior
+          ? Object.fromEntries(
+              Object.entries(value).filter(([key]) => !['expectedWork', 'expectedLedger'].includes(key)),
+            )
+          : value;
+
+      if (canonicalJsonDigest(comparable(selectedInspection)) !== canonicalJsonDigest(comparable(inspection)))
+        throw Error('Historical frozen configuration/engine/evidence or Work/Ledger/Journal/maintenance CAS changed');
+    }
+
+    return { inspection, selectedInspection };
+  };
+
+  const { inspection, selectedInspection } = selectInspection();
 
   const db = openCliWorkspaceDatabase(
     root,
@@ -5839,27 +5890,36 @@ async function releaseHistoricalOwner(
       };
     }
 
-    if (
-      !access.readBytes(requestPath, 'historical request stability').equals(requestBytes) ||
-      (historyBytes &&
-        historyRef &&
-        !access.readBytes(historyRef, 'historical context stability').equals(historyBytes)) ||
-      (writer &&
-        base.preimage_ref &&
-        preimageBytes &&
-        !access.readBytes(base.preimage_ref, 'original preimage stability').equals(preimageBytes))
-    )
-      throw Error('Historical frozen request/preimage changed before CAS');
-    const latest = inspectHistoricalOwnerContext(root, baselinePath, base.identity, base.attempt, originalContexts);
+    const verifyFrozenFiles = () => {
+      if (
+        !access.readBytes(requestPath, 'historical request stability').equals(requestBytes) ||
+        (historyBytes &&
+          historyRef &&
+          !access.readBytes(historyRef, 'historical context stability').equals(historyBytes)) ||
+        (writer &&
+          base.preimage_ref &&
+          preimageBytes &&
+          !access.readBytes(base.preimage_ref, 'original preimage stability').equals(preimageBytes))
+      )
+        throw Error('Historical frozen request/preimage changed before CAS');
+    };
 
-    if (
-      latest.baseline_binding !== original.baseline_binding ||
-      latest.receipt_binding !== original.receipt_binding ||
-      latest.engine_binding !== original.engine_binding ||
-      latest.maintenanceGeneration !== inspection.expectedMaintenanceGeneration ||
-      canonicalJsonDigest(latest.current) !== canonicalJsonDigest(original.current)
-    )
-      throw Error('Historical original authority changed before CAS');
+    verifyFrozenFiles();
+
+    const verifyCurrentAuthority = () => {
+      const latest = inspectHistoricalOwnerContext(root, baselinePath, base.identity, base.attempt, originalContexts);
+
+      if (
+        latest.baseline_binding !== original.baseline_binding ||
+        latest.receipt_binding !== original.receipt_binding ||
+        latest.engine_binding !== original.engine_binding ||
+        latest.maintenanceGeneration !== inspection.expectedMaintenanceGeneration ||
+        canonicalJsonDigest(latest.current) !== canonicalJsonDigest(original.current)
+      )
+        throw Error('Historical original authority changed before CAS');
+    };
+
+    verifyCurrentAuthority();
     const result = suspendHistoricalOwnerWork(suspension);
 
     return {
@@ -5875,20 +5935,10 @@ async function releaseHistoricalOwner(
     closeWorkspaceDatabaseWithAdmission(db);
   }
 }
-/** @param {string[]} args */
 
-async function recoveryReview(args: string[]) {
+function recoveryReviewOptions(args: string[]) {
   if (args.length !== 6) throw Error('Recovery review requires exact mode, root and caller-history export');
-  /** @type {Record<string, string>} */
-  const values: Record<string, string> = {};
-
-  for (let i = 0; i < args.length; i += 2) {
-    const key = runOptionKey(args[i]),
-      value = args[i + 1];
-
-    if (Object.hasOwn(values, key) || !value) throw Error('Recovery review arguments invalid');
-    values[key] = value;
-  }
+  const values = collectOwnerOptions(args, 'Recovery review arguments invalid');
 
   const mode = runOptionKey(values['--mode']);
   const projectRoot = runOptionKey(values['--project-root']);
@@ -5899,6 +5949,14 @@ async function recoveryReview(args: string[]) {
     !path.isAbsolute(projectRoot)
   )
     throw Error('Recovery review mode or argument set invalid');
+
+  return { mode, projectRoot, values };
+}
+
+/** @param {string[]} args */
+
+async function recoveryReview(args: string[]) {
+  const { mode, projectRoot, values } = recoveryReviewOptions(args);
   const root = realpathSync(projectRoot);
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { openInternalRecoveryReview } = await import('./runtime-config-rebind.ts');
