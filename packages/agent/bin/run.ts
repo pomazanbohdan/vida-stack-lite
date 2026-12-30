@@ -7363,25 +7363,64 @@ function retrieveRunReport(
 
     if (!snapshot) throw error;
 
-    let expectedDigest: string | undefined;
+    const recorded = findRecordedReport(snapshot, observation);
 
-    const matches = (item: import('../src/orchestration/persistent-session-handoff.ts').MastraLedgerItem) =>
-      item.request.action_id === observation.action_id &&
-      item.observation !== null &&
-      canonicalJsonDigest(item.observation) === (expectedDigest ??= canonicalJsonDigest(observation));
-
-    const active = snapshot.state.items.find(matches);
-
-    if (active) return { snapshot, item: active };
-
-    for (const wave of snapshot.state.completed) {
-      const item = wave.items.find(matches);
-
-      if (item) return { snapshot, item };
-    }
+    if (recorded) return recorded;
 
     throw error;
   }
+}
+
+function findRecordedReport(snapshot: RunSessionJournal, observation: RunSessionObservation) {
+  let expectedDigest: string | undefined;
+
+  const matches = (item: import('../src/orchestration/persistent-session-handoff.ts').MastraLedgerItem) =>
+    item.request.action_id === observation.action_id &&
+    item.observation !== null &&
+    canonicalJsonDigest(item.observation) === (expectedDigest ??= canonicalJsonDigest(observation));
+
+  const active = snapshot.state.items.find(matches);
+
+  if (active) return { snapshot, item: active };
+
+  for (const wave of snapshot.state.completed) {
+    const item = wave.items.find(matches);
+
+    if (item) return { snapshot, item };
+  }
+
+  return null;
+}
+
+function retrievedReportResponse(
+  recorded: RunSessionJournal,
+  observation: RunSessionObservation,
+  workflow: string,
+  initialization: AdmittedRun['initialization'],
+  researchSynthesis: Awaited<ReturnType<typeof recoverTerminalSynthesisForReport>> = null,
+) {
+  const responseWithSynthesis = {
+    schema: 'VidaAgentRunResult/v1',
+    status: 'report_retrieved',
+    workflow,
+    mastra_run_id: recorded.state.run_id,
+    mastra_step_id: recorded.state.step_id,
+    resume_status: researchSynthesis ? 'complete' : recorded.resume_status,
+  };
+
+  if (researchSynthesis)
+    Object.assign(responseWithSynthesis, {
+      execution_status: 'success',
+      research_synthesis: researchSynthesis,
+    });
+
+  return Object.assign(responseWithSynthesis, {
+    state_version: recorded.version,
+    issued_actions: [],
+    completed_observations: recorded.state.completed.flatMap((wave) => wave.items.map((item) => item.observation)),
+    recorded_observation: observation,
+    initialization_status: initialization.workspace_binding_status,
+  });
 }
 
 function assertReportBinding(
@@ -8400,6 +8439,54 @@ async function settleLiveAssignment(
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Native host attempt needs explicit reconciliation.');
 }
 
+async function resumeReportedWave(
+  journal: RunSessionJournal,
+  openBridge: () => Promise<RunSessionBridge>,
+  sourceSnapshot: RunSourceSnapshot | null,
+  ledger: RunLedger,
+  context: AdmittedRun['context'],
+) {
+  const stepId = journal.state.step_id;
+
+  if (!stepId) fail('GAP-VIDA-RUN-EXECUTION-001', 'The Mastra resume step is missing.');
+
+  const workflowSnapshot = requireRunData(
+    await (
+      await openBridge()
+    ).resume(
+      stepId,
+      journal.state.items.map((item) => requireRunData(item.observation, 'Mastra resume observation is unavailable.')),
+      sourceSnapshot,
+    ),
+    'Resumed Mastra snapshot is unavailable.',
+  );
+
+  const resumed = requireRunData(
+    ledger.resume(context.work_id, context.attempt),
+    'Resumed producer journal is unavailable.',
+  );
+
+  return {
+    workflowSnapshot,
+    journal: resumed,
+    status: resumed.resume_status === 'complete' ? 'all_reports_collected' : 'resumed',
+  };
+}
+
+function needsTerminalDelivery(
+  journal: RunSessionJournal,
+  terminalDeliveryComplete: boolean,
+  stages: readonly ReportStage[],
+) {
+  if (journal.resume_status !== 'complete' && !terminalDeliveryComplete) return false;
+
+  return journal.state.completed.some((entry) => hasDeliveryRequest(entry.items, stages));
+}
+
+function hasDeliveryRequest(items: readonly ReportItem[], stages: readonly ReportStage[]) {
+  return items.some((item) => stages.some((stage) => stage.id === item.request.stage_id && stage.kind === 'deliver'));
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -8565,30 +8652,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             host.work,
           );
 
-          const responseWithSynthesis = {
-            schema: 'VidaAgentRunResult/v1',
-            status: 'report_retrieved',
-            workflow: values.workflow,
-            mastra_run_id: recorded.state.run_id,
-            mastra_step_id: recorded.state.step_id,
-            resume_status: researchSynthesis ? 'complete' : recorded.resume_status,
-          };
-
-          if (researchSynthesis)
-            Object.assign(responseWithSynthesis, {
-              execution_status: 'success',
-              research_synthesis: researchSynthesis,
-            });
-
-          response = Object.assign(responseWithSynthesis, {
-            state_version: recorded.version,
-            issued_actions: [],
-            completed_observations: recorded.state.completed.flatMap((wave) =>
-              wave.items.map((item) => item.observation),
-            ),
-            recorded_observation: observation,
-            initialization_status: initialization.workspace_binding_status,
-          });
+          response = retrievedReportResponse(recorded, observation, values.workflow, initialization, researchSynthesis);
         }
       } catch (error) {
         return finishWorkspaceDatabaseClose(
@@ -9842,9 +9906,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
     let runCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
 
-    let committedReportObservation:
-      | import('../src/orchestration/mastra-session-bridge-contract.ts').SessionBridgeObservation
-      | null = null;
+    let committedReport: { observation: RunSessionObservation; snapshot?: RunSessionJournal } | null = null;
 
     const runPausedReplacement = async () => {
       const findReplacement = () => {
@@ -10859,25 +10921,15 @@ export async function run(args: string[] = process.argv.slice(2)) {
               capturedWriterSource?.binding,
             );
           } catch (error) {
-            // The journal CAS commits before attached post-report processing runs;
-            // a later failure must not masquerade as a rejected report.
-            const persisted = ledger.resume(context.work_id, context.attempt);
+            // Post-report processing may fail after the journal CAS. Keep the snapshot that proves the write.
+            const snapshot = ledger.resume(context.work_id, context.attempt);
 
-            const recorded = persisted
-              ? [...persisted.state.items, ...persisted.state.completed.flatMap((wave) => wave.items)].find(
-                  (item) =>
-                    item.request.action_id === observation.action_id &&
-                    item.observation !== null &&
-                    canonicalJsonDigest(item.observation) === canonicalJsonDigest(observation),
-                )
-              : undefined;
+            if (snapshot && findRecordedReport(snapshot, observation)) committedReport = { observation, snapshot };
 
-            if (!persisted || !recorded) throw error;
-            committedReportObservation = observation;
             throw error;
           }
 
-          committedReportObservation = observation;
+          committedReport = { observation };
           status = 'reported';
         }
       }
@@ -10885,37 +10937,20 @@ export async function run(args: string[] = process.argv.slice(2)) {
       journal = await normalizeObservedResearch(journal);
 
       if (journal.resume_status === 'ready_to_resume') {
-        if (
-          journal.state.items.some((item) =>
-            activeWorkflow.stages.some((stage) => stage.id === item.request.stage_id && stage.kind === 'deliver'),
-          )
-        )
+        if (hasDeliveryRequest(journal.state.items, activeWorkflow.stages))
           ({
             instruction: deliveryInstruction,
             evidence: testEvidence,
             validationReceipts,
             testReceipt,
           } = await preparedDelivery(journal));
-        const stepId = journal.state.step_id;
-
-        if (!stepId) fail('GAP-VIDA-RUN-EXECUTION-001', 'The Mastra resume step is missing.');
-        workflowSnapshot = requireRunData(
-          await (
-            await openBridge()
-          ).resume(
-            stepId,
-            journal.state.items.map((item) =>
-              requireRunData(item.observation, 'Mastra resume observation is unavailable.'),
-            ),
-            sourceSnapshot,
-          ),
-          'Resumed Mastra snapshot is unavailable.',
-        );
-        journal = requireRunData(
-          ledger.resume(context.work_id, context.attempt),
-          'Resumed producer journal is unavailable.',
-        );
-        status = journal.resume_status === 'complete' ? 'all_reports_collected' : 'resumed';
+        ({ journal, workflowSnapshot, status } = await resumeReportedWave(
+          journal,
+          openBridge,
+          sourceSnapshot,
+          ledger,
+          context,
+        ));
       }
 
       const terminalDeliveryStages = activeWorkflow.stages.filter(
@@ -10930,15 +10965,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         Boolean(reconciliationRequired),
       );
 
-      if (
-        (journal.resume_status === 'complete' || terminalDeliveryComplete) &&
-        !deliveryInstruction &&
-        journal.state.completed.some((entry) =>
-          entry.items.some((item) =>
-            activeWorkflow.stages.some((stage) => stage.id === item.request.stage_id && stage.kind === 'deliver'),
-          ),
-        )
-      )
+      if (!deliveryInstruction && needsTerminalDelivery(journal, terminalDeliveryComplete, activeWorkflow.stages))
         ({
           instruction: deliveryInstruction,
           evidence: testEvidence,
@@ -11154,30 +11181,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
       return result;
     } catch (error) {
-      const persisted = committedReportObservation === null ? null : ledger.resume(context.work_id, context.attempt);
+      if (committedReport) {
+        const persisted = committedReport.snapshot ?? ledger.resume(context.work_id, context.attempt);
 
-      if (committedReportObservation !== null && persisted !== null) {
-        // The exact observation is already committed; return its persisted state
-        // instead of a blocked envelope that would read as a rejected report.
-        const response = {
-          schema: 'VidaAgentRunResult/v1',
-          status: 'report_retrieved',
-          workflow: values.workflow,
-          mastra_run_id: persisted.state.run_id,
-          mastra_step_id: persisted.state.step_id,
-          resume_status: persisted.resume_status,
-          state_version: persisted.version,
-          issued_actions: [],
-          completed_observations: persisted.state.completed.flatMap((wave) =>
-            wave.items.map((item) => item.observation),
-          ),
-          recorded_observation: committedReportObservation,
-          initialization_status: initialization.workspace_binding_status,
-        };
+        if (persisted) {
+          const response = retrievedReportResponse(
+            persisted,
+            committedReport.observation,
+            values.workflow,
+            initialization,
+          );
 
-        runCloseOutcome = { ok: true, value: undefined };
+          runCloseOutcome = { ok: true, value: undefined };
 
-        return response;
+          return response;
+        }
       }
 
       runCloseOutcome = { ok: false, error };

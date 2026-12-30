@@ -88,6 +88,52 @@ async function checkRetrievedReportClose(args: string[]) {
   }
 }
 
+async function checkReportCommitBoundary(args: string[]) {
+  const prototype = MastraSessionLedger.prototype;
+  const report = captureMethod(prototype, 'report');
+  const resume = captureMethod(prototype, 'resume');
+  const failure = new Error('injected failure at report boundary');
+  let commit = false;
+  let committed: ReturnType<typeof report> | undefined;
+  let recovered = false;
+
+  const write = spyOn(prototype, 'report').mockImplementation(function (
+    this: MastraSessionLedger,
+    ...params: Parameters<typeof report>
+  ) {
+    if (commit) committed = report.apply(this, params);
+
+    throw failure;
+  });
+
+  const read = spyOn(prototype, 'resume').mockImplementation(function (
+    this: MastraSessionLedger,
+    ...params: Parameters<typeof resume>
+  ) {
+    if (committed) {
+      if (recovered) throw new Error('journal unavailable after confirmed recovery');
+
+      recovered = true;
+    }
+
+    return resume.apply(this, params);
+  });
+
+  try {
+    await assert.rejects(run(args), (error) => error === failure);
+    commit = true;
+    const result = parseTestRunPayload(await runSuccessfully(args));
+    assert.ok(committed);
+    expect(result.status).toBe('report_retrieved');
+    expect(result.state_version).toEqual(committed.version);
+    expect(result.recorded_observation).toEqual(committed.state.items.find((item) => item.observation)?.observation);
+    expect(result.issued_actions).toEqual([]);
+  } finally {
+    read.mockRestore();
+    write.mockRestore();
+  }
+}
+
 const checkTerminalSynthesis = async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-terminal-research-'));
   let completed = false;
@@ -115,6 +161,8 @@ const checkTerminalSynthesis = async () => {
       return raw;
     };
 
+    let firstReport = true;
+
     const report = async (
       item: ReturnType<typeof requireIssuedActions>[number],
       summary: string,
@@ -135,10 +183,17 @@ const checkTerminalSynthesis = async () => {
       const file = path.join(root, `report-${item.request.stage_id}-${item.request.assignment_index}.json`);
       writeFileSync(file, JSON.stringify(observation), { flag: 'wx' });
 
-      const raw = requireRecord(
-        await runSuccessfully([...admitted.args, ...expectedVersionArgs(version), '--report', file]),
-        'Terminal research report result',
-      );
+      const reportArgs = [...admitted.args, ...expectedVersionArgs(version), '--report', file];
+
+      if (firstReport) await checkReportCommitBoundary(reportArgs);
+
+      const raw = requireRecord(await runSuccessfully(reportArgs), 'Terminal research report result');
+
+      if (firstReport) {
+        expect(raw.status).toBe('report_retrieved');
+        expect(raw.recorded_observation).toEqual(observation);
+        firstReport = false;
+      }
 
       version = requireStateVersion(parseTestRunPayload(raw).state_version);
 
