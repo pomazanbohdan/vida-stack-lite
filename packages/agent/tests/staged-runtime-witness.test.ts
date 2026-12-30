@@ -196,6 +196,30 @@ async function expectReadOnlyWitness(
   );
 }
 
+async function expectChangedYamlDenied({ input }: Fixture) {
+  const file = 'agent-runtime.config.v1.yaml';
+  const original = readFileSync(path.join(input.repositoryRoot, file));
+
+  // Change only the serialized source after loading but before the witness captures its bytes.
+  const changed = {
+    ...input.selection,
+    get team() {
+      writeFixtureFile(input.repositoryRoot, file, original.toString('utf8') + '\n# changed during selection\n');
+
+      return input.selection.team;
+    },
+  };
+
+  try {
+    await expectRejection(
+      createStagedRuntimeWitness({ ...input, selection: changed }),
+      /configuration changed during inspection/,
+    );
+  } finally {
+    writeFixtureFile(input.repositoryRoot, file, original);
+  }
+}
+
 async function expectReservedProducerDenied({ input, session, workspaceId }: Fixture, ledger: MastraSessionLedger) {
   const handle = ledger.beginSessionProducer({
     ...session,
@@ -249,6 +273,7 @@ test('staged witness inspects actual completed persistence without producing or 
     await expectAbsent(fixture);
     bridge = await MastraSessionBridge.open({ repositoryRoot: root, config, ledger, workspaceId, ...session });
     const runId = await completeSession(fixture, ledger, bridge);
+    await expectChangedYamlDenied(fixture);
     await expectReadOnlyWitness(fixture, ledger, runId);
     await expectReservedProducerDenied(fixture, ledger);
     await expectSubstitutedObservationDenied(fixture, ledger);
