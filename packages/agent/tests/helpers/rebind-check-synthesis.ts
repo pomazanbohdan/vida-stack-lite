@@ -249,7 +249,12 @@ const denyInvalidReceipt = async (change: string) => {
           },
         };
 
-        altered = { ...receipt, request: changedRequest, request_digest: canonicalJsonDigest(changedRequest) };
+        altered = {
+          ...receipt,
+          journal_version: changedRequest.expected_journal,
+          request: changedRequest,
+          request_digest: canonicalJsonDigest(changedRequest),
+        };
       } else if (change === 'denial provenance') {
         const provenance = { ...receipt.provenance, denial_message: 'foreign denial' },
           changedRequest = { ...receipt.request, provenance };
@@ -439,6 +444,14 @@ const rejectForeignResearch = async () => {
 
   f.put(requestPath, json({ ...inspected.request, action_id: 'foreign-action' }));
   await Promise.resolve(expect(run(resumeArgs('apply'))).rejects.toThrow(/original|inspection|action/i));
+  expect(readFileSync(recordPath, 'utf8')).toBe(beforeForeign.record);
+  expect(readFileSync(changelogPath, 'utf8')).toBe(beforeForeign.changelog);
+  expect(databaseState(f)).toEqual(beforeForeign.database);
+
+  f.put(requestPath, json({ ...inspected.request, identity: { ...request.identity, work_id: 'foreign-work' } }));
+  await Promise.resolve(
+    expect(run(resumeArgs('apply'))).rejects.toThrow(/historical work\/journal missing or ambiguous/i),
+  );
   expect(readFileSync(recordPath, 'utf8')).toBe(beforeForeign.record);
   expect(readFileSync(changelogPath, 'utf8')).toBe(beforeForeign.changelog);
   expect(databaseState(f)).toEqual(beforeForeign.database);

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
@@ -361,6 +362,80 @@ function parseHistoricalRequest(requestBytes: Buffer, mode: ResumeMode) {
   return { suppliedInspection, base: requireHistoricalBase(rawBase, mode, suppliedInspection) };
 }
 
+function historicalJournalAction(original: HistoricalOwnerContext, base: ResumeBaseRequest) {
+  const state = original.journal.state;
+
+  if (!state.source_scope || state.work_id !== base.identity.work_id || state.attempt !== base.attempt)
+    fail('original Journal scope or attempt differs');
+  const items = [...state.completed.flatMap((wave) => wave.items), ...state.items];
+  const matches = items.filter((item) => item.request.action_id === base.action_id);
+
+  if (matches.length !== 1) fail('original action is missing or ambiguous');
+  const item = matches[0];
+
+  if (!item) fail('original action is missing');
+
+  return { item, runId: state.run_id, sourceScope: state.source_scope };
+}
+
+function completedResearchAction(original: HistoricalOwnerContext, base: ResumeBaseRequest, work: WorkState) {
+  const { item, runId, sourceScope } = historicalJournalAction(original, base);
+  const observation = item.observation;
+  const activation = item.research_activation;
+
+  if (
+    !item.issue_id ||
+    !observation ||
+    observation.status !== 'reported_complete' ||
+    !activation ||
+    !item.research_normalization ||
+    item.request.run_id !== runId ||
+    item.request.config_digest !== work.binding.config_digest ||
+    item.request.scope_digest !== sourceScope.digest
+  )
+    fail('original action lacks its completed observation or reserved normalization');
+
+  return {
+    item,
+    runId,
+    sourceScope,
+    observation,
+    activation,
+    issueId: item.issue_id,
+    normalization: item.research_normalization,
+  };
+}
+
+function requireResearchBinding(
+  binding: ObservedResearchRecordPlan['binding'],
+  action: ReturnType<typeof completedResearchAction>,
+  work: WorkState,
+  lease: NonNullable<WorkState['lease']>,
+  original: HistoricalOwnerContext,
+  base: ResumeBaseRequest,
+) {
+  const { item, runId, sourceScope, issueId } = action;
+
+  const expected: ObservedResearchRecordPlan['binding'] = {
+    work_id: base.identity.work_id,
+    attempt: base.attempt,
+    run_id: runId,
+    action_id: item.request.action_id,
+    issue_id: issueId,
+    scope_id: work.binding.scope_id,
+    scope_digest: item.request.scope_digest,
+    source_revision: work.binding.work_source_revision,
+    source_scope_digest: sourceScope.digest,
+    config_digest: item.request.config_digest,
+    maintenance_generation: original.maintenanceGeneration,
+    lease_ticket_id: lease.ticket_id,
+    lease_thread_id: lease.thread_id,
+    lease_generation: lease.generation,
+  };
+
+  if (!isDeepStrictEqual(binding, expected)) fail('reserved normalization binding differs from original owner state');
+}
+
 /** @param {string[]} args */
 export async function resumeHistoricalNormalization(args: string[]): Promise<Record<string, unknown>> {
   const values = parseArgs(args);
@@ -410,53 +485,13 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
       const intake = readAdmittedSessionIntake(root, store, base.identity);
 
       if (intake.native_session_handle !== values.nativeSessionHandle) fail('original native owner handle differs');
-      const state = original.journal.state;
-
-      if (!state.source_scope || state.work_id !== base.identity.work_id || state.attempt !== base.attempt)
-        fail('original Journal scope or attempt differs');
-      const items = [...state.completed.flatMap((wave) => wave.items), ...state.items];
-      const matches = items.filter((item) => item.request.action_id === base.action_id);
-
-      if (matches.length !== 1) fail('original action is missing or ambiguous');
-      const item = matches[0];
-
-      if (!item) fail('original action is missing');
-      const observation = item.observation;
-      const activation = item.research_activation;
-
-      if (
-        !item.issue_id ||
-        !observation ||
-        observation.status !== 'reported_complete' ||
-        !activation ||
-        !item.research_normalization ||
-        item.request.run_id !== state.run_id ||
-        item.request.config_digest !== work.binding.config_digest ||
-        item.request.scope_digest !== state.source_scope.digest
-      )
-        fail('original action lacks its completed observation or reserved normalization');
-      const plan = validateObservedResearchRecordPlan(item.research_normalization);
+      const action = completedResearchAction(original, base, work);
+      const { item, observation, activation, issueId, sourceScope } = action;
+      const plan = validateObservedResearchRecordPlan(action.normalization);
 
       if (plan.schema !== 'ObservedResearchRecordPlan/v1') fail('only the first reserved research record is supported');
       const binding = plan.binding;
-
-      if (
-        binding.work_id !== base.identity.work_id ||
-        binding.attempt !== base.attempt ||
-        binding.run_id !== state.run_id ||
-        binding.action_id !== item.request.action_id ||
-        binding.issue_id !== item.issue_id ||
-        binding.scope_id !== work.binding.scope_id ||
-        binding.scope_digest !== item.request.scope_digest ||
-        binding.source_revision !== work.binding.work_source_revision ||
-        binding.source_scope_digest !== state.source_scope.digest ||
-        binding.config_digest !== item.request.config_digest ||
-        binding.maintenance_generation !== original.maintenanceGeneration ||
-        binding.lease_ticket_id !== lease.ticket_id ||
-        binding.lease_thread_id !== lease.thread_id ||
-        binding.lease_generation !== lease.generation
-      )
-        fail('reserved normalization binding differs from original owner state');
+      requireResearchBinding(binding, action, work, lease, original, base);
       const scopeBytes = access.readBytes(work.contracts.scope.path, 'historical accepted scope');
       const acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'historical accepted criteria');
 
@@ -464,7 +499,7 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
         config: original.config,
         observation,
         request: item.request,
-        issueId: item.issue_id,
+        issueId,
         activationUse: activation.use,
         work,
         workItem: workflowWorkItemSchema.parse(intake.work_item),
@@ -518,7 +553,7 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
           observation_binding: canonicalJsonDigest(item.observation),
           activation_binding: canonicalJsonDigest(item.research_activation),
           result_binding: result.digest,
-          source_scope_binding: state.source_scope.digest,
+          source_scope_binding: sourceScope.digest,
           caller_identity_authenticated: false,
           caller_authorization_required: true,
           original_operation_reference: originalOperationReference,
