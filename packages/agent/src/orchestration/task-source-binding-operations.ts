@@ -18,7 +18,7 @@ import {
   type StateVersion,
   type WorkIdentity,
 } from '../host-state.js';
-import { readLocalSourceWriteAuthorization } from './local-source-authorization.js';
+import { readLocalSourceWriteAuthorization, type LocalSourceWriteAuthorization } from './local-source-authorization.js';
 import {
   configuredHostPreOpenValidator,
   openConfiguredMastraSessionLedger,
@@ -259,28 +259,35 @@ function requireCurrentSourceScope(
   );
 }
 
-function currentSourceAuthority(
-  repositoryRoot: string,
-  request: TaskSourceBindingRequest,
-  currentWork: NonNullable<HostStateSnapshot['work']>,
-  journal: MastraSessionLedgerState,
-  config: ReturnType<typeof loadRuntimeConfig>,
-  identity: WorkIdentity,
-  initialContinuation: InitialSourceContinuationLineageView | null,
-  successorReceipt: HistoricalCorrectiveSuccessorReceipt | null,
-  configuredFrontier?: ReturnType<HostStateStore['readConfiguredFrontierRecoveryView']>,
-) {
-  const work = currentWork;
+type SourceWork = NonNullable<HostStateSnapshot['work']>;
+
+type SourceConfig = ReturnType<typeof loadRuntimeConfig>;
+
+function currentSourceConfig(repositoryRoot: string, request: TaskSourceBindingRequest, identity: WorkIdentity) {
+  const config = loadRuntimeConfig(repositoryRoot);
+  const project = loadProjectSetContext(repositoryRoot, config, request.repository_id, request.project_ids);
   requireOperation(
-    request.canonical_host_root === repositoryRoot &&
-      request.repository_id === config.repository.repository_id &&
-      request.config_digest === runtimeConfigDigest(config) &&
+    runtimeConfigDigest(config) === request.config_digest &&
+      project.project_context_digest === request.project_context_digest &&
+      project.integrations_digest === identity.integrations_digest,
+    'task source configuration or ProjectContext changed during preparation',
+  );
+
+  return config;
+}
+
+function requireSourceOwner(
+  request: TaskSourceBindingRequest,
+  work: SourceWork,
+  journal: MastraSessionLedgerState,
+  config: SourceConfig,
+  identity: WorkIdentity,
+): void {
+  requireOperation(
+    request.repository_id === config.repository.repository_id &&
       request.config_digest === work.binding.config_digest &&
       request.repository_id === work.binding.repository_id &&
       canonicalJsonDigest(request.project_ids) === canonicalJsonDigest(work.binding.project_ids) &&
-      request.project_context_digest ===
-        loadProjectSetContext(repositoryRoot, config, request.repository_id, request.project_ids)
-          .project_context_digest &&
       identity.integrations_digest === work.binding.integrations_digest &&
       request.thread_id === work.lease?.thread_id &&
       request.work_id === work.binding.lifecycle_work_id &&
@@ -289,7 +296,13 @@ function currentSourceAuthority(
     'task source request does not match the current Host configuration, ProjectContext or owner',
   );
   requireCurrentSourceScope(work, journal);
+}
 
+function sourceApproval(
+  work: SourceWork,
+  journal: MastraSessionLedgerState,
+  initialContinuation: InitialSourceContinuationLineageView | null,
+) {
   const approval = work.lifecycle.references.filter(
     (reference) =>
       reference.kind === 'execution_approval' &&
@@ -299,7 +312,6 @@ function currentSourceAuthority(
 
   requireOperation(approval.length === 1, 'task source operation requires one current scoped human authorization');
   const reference = approval[0]!;
-  const { authorization, sha256 } = readLocalSourceWriteAuthorization(repositoryRoot, reference.path);
 
   const authorizationSourceRevision = acceptedSourceAuthorizationRevision(
     work,
@@ -314,7 +326,50 @@ function currentSourceAuthority(
       reference.source_revision === authorizationSourceRevision,
     'task source operation authorization reference is stale or foreign',
   );
-  const implementationPaths = [...work.binding.implementation_paths].sort();
+
+  return { reference, authorizationSourceRevision };
+}
+
+function permitsSourceStages(config: SourceConfig, authorization: LocalSourceWriteAuthorization): boolean {
+  return authorization.stage_ids.every((stageId) => {
+    const stage = config.workflows[authorization.workflow_id]?.stages.find((item) => item.id === stageId);
+
+    return stage?.assignments.some(
+      (assignment) => config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
+    );
+  });
+}
+
+function matchesSourceGrant(
+  authorization: LocalSourceWriteAuthorization,
+  request: TaskSourceBindingRequest,
+  work: SourceWork,
+  config: SourceConfig,
+): boolean {
+  return (
+    authorization.work_id === request.work_id &&
+    authorization.attempt === request.attempt &&
+    authorization.workflow_id === work.binding.workflow_id &&
+    authorization.native_session_handle === request.thread_id &&
+    canonicalJsonDigest([...authorization.implementation_paths].sort()) ===
+      canonicalJsonDigest([...work.binding.implementation_paths].sort()) &&
+    permitsSourceStages(config, authorization)
+  );
+}
+
+function currentSourceAuthority(
+  repositoryRoot: string,
+  request: TaskSourceBindingRequest,
+  work: SourceWork,
+  journal: MastraSessionLedgerState,
+  identity: WorkIdentity,
+  initialContinuation: InitialSourceContinuationLineageView | null,
+  successorReceipt: HistoricalCorrectiveSuccessorReceipt | null,
+  configuredFrontier?: ReturnType<HostStateStore['readConfiguredFrontierRecoveryView']>,
+) {
+  const config = currentSourceConfig(repositoryRoot, request, identity);
+  requireSourceOwner(request, work, journal, config, identity);
+  const { reference, authorizationSourceRevision } = sourceApproval(work, journal, initialContinuation);
   // A successor receipt coexisting with either an initial-lineage or a
   // configured-frontier custody record is ambiguous and joins nothing —
   // the same exclusivity the writer verifier and packet resolvers enforce.
@@ -322,6 +377,8 @@ function currentSourceAuthority(
     !(successorReceipt && (initialContinuation || configuredFrontier)),
     'task source operation authorization continuation is ambiguous',
   );
+
+  const { authorization, sha256 } = readLocalSourceWriteAuthorization(repositoryRoot, reference.path);
 
   const authorizationConfigMatches = historicalCorrectiveAuthorizationConfigMatches({
     receipt: successorReceipt,
@@ -336,25 +393,11 @@ function currentSourceAuthority(
   requireOperation(
     validDigest(reference.sha256) &&
       sha256 === reference.sha256 &&
-      authorization.schema === 'LocalSourceWriteAuthorization/v1' &&
-      authorization.action === 'source.write' &&
       authorization.user_instruction_ref === reference.record_id &&
       reference.principal === 'local-session:' + canonicalJsonDigest(authorization.native_session_handle) &&
-      authorization.work_id === request.work_id &&
-      authorization.attempt === request.attempt &&
       authorization.scope_digest === authorizationSourceRevision &&
       authorizationConfigMatches &&
-      authorization.workflow_id === work.binding.workflow_id &&
-      authorization.native_session_handle === request.thread_id &&
-      canonicalJsonDigest([...authorization.implementation_paths].sort()) ===
-        canonicalJsonDigest(implementationPaths) &&
-      authorization.stage_ids.every((stageId) => {
-        const stage = config.workflows[authorization.workflow_id]?.stages.find((item) => item.id === stageId);
-
-        return stage?.assignments.some(
-          (assignment) => config.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
-        );
-      }),
+      matchesSourceGrant(authorization, request, work, config),
     'task source operation local authorization differs from current Work scope',
   );
 
@@ -445,21 +488,11 @@ export async function executeTaskSourceBindingOperation(input: {
           readonly ledger: NonNullable<HostStateSnapshot['ledger']>;
           readonly journal: MastraSessionLedgerState;
         }) => {
-          const currentConfig = loadRuntimeConfig(root),
-            currentProject = loadProjectSetContext(root, currentConfig, request.repository_id, request.project_ids);
-
-          requireOperation(
-            runtimeConfigDigest(currentConfig) === request.config_digest &&
-              currentProject.project_context_digest === request.project_context_digest,
-            'task source configuration or ProjectContext changed during preparation',
-          );
-
           return currentSourceAuthority(
             root,
             request,
             context.work,
             context.journal,
-            currentConfig,
             identity,
             initialContinuation,
             successorReceipt,

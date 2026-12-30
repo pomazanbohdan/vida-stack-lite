@@ -141,6 +141,13 @@ async function reportBinding(
   const sourceRoot = request.source_root;
   assert(sourceRoot);
   const requestPath = '.agent/work/fixture-task-source-request.json';
+  const stale = { ...request, project_context_digest: '0'.repeat(64) };
+  writeFileSync(path.join(root, requestPath), JSON.stringify(stale));
+  await Promise.resolve(
+    expect(executeTaskSourceBindingOperation({ repositoryRoot: root, mode: 'prepare', requestPath })).rejects.toThrow(
+      'task source configuration or ProjectContext changed during preparation',
+    ),
+  );
   writeFileSync(path.join(root, requestPath), JSON.stringify(request));
   const prepared = await executeTaskSourceBindingOperation({ repositoryRoot: root, mode: 'prepare', requestPath });
   assert.equal(prepared.status, 'prepared');
