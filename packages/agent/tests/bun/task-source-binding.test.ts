@@ -280,6 +280,12 @@ describe('TaskSourceBinding/v1', () => {
         git: gitObservation(sourceRoot, hostCommonDir, null, 'b'.repeat(40)),
       }),
     ).toThrow(/source scope digest/);
+
+    const entries = [{ ...sourceScope.entries[0]!, path: 'src/bad\x7fpath.ts' }];
+    const body = { ...sourceScopeBody, entries };
+    const binding = bindingFor();
+    const source_scope = { ...body, digest: canonicalJsonDigest(body) };
+    expect(() => validateTaskSourceBinding({ ...binding, source_scope })).toThrow(/scope entries/);
   });
 
   test('matches report IDs, operation and Host CAS to the exact request without granting authority', () => {

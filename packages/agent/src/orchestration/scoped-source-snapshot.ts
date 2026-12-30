@@ -6,11 +6,7 @@ import type { HostStateSnapshot, WorkIdentity } from '../host-state-types.js';
 import type { HostStateStore } from '../host-state.js';
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
 import { hasExactKeys, isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import {
-  compareScopedSourceSnapshots,
-  requireSnapshot,
-  scopedSourceChange,
-} from './scoped-source-snapshot-comparison.js';
+import { requireSnapshot, scopedSourceChange } from './scoped-source-snapshot-comparison.js';
 import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 type SourceReader = Pick<SafeRepositoryAccess, 'fileExists' | 'readBytes' | 'readStableBytes'>;
@@ -185,20 +181,19 @@ export function parseScopedSourceSnapshot(candidate: unknown): ScopedSourceSnaps
     candidate.schema === 'ScopedSourceSnapshot/v1' &&
       entries !== null &&
       isStringValue(candidate.digest) &&
-      SHA256_HEX.test(candidate.digest) &&
-      candidate.digest === canonicalJsonDigest({ schema: candidate.schema, entries }),
+      SHA256_HEX.test(candidate.digest),
     'task source journal scope entries are invalid',
   );
+  requireSnapshot(
+    candidate.digest === canonicalJsonDigest({ schema: candidate.schema, entries }),
+    'source scope digest does not match its entries',
+  );
 
-  const scope: ScopedSourceSnapshot = {
+  return {
     schema: 'ScopedSourceSnapshot/v1',
     entries,
     digest: candidate.digest,
   };
-
-  compareScopedSourceSnapshots(scope, scope);
-
-  return scope;
 }
 
 export interface ScopedSourceChange {

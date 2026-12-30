@@ -13,7 +13,7 @@ import type { SessionAgentAction } from './session-handoff.js';
 
 interface ObservedActionInput {
   repositoryRoot: string;
-  journal: MastraSessionLedgerSnapshot;
+  journal: Pick<MastraSessionLedgerSnapshot, 'state'>;
   config: AgentRuntimeConfig;
   packet: DevelopmentTaskPacket;
   host?: HostStateSnapshot;

@@ -9,7 +9,8 @@ import type {
   TaskSourceExpectedHost,
   TaskSourceScope,
 } from '../host-state-types.js';
-import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { parseScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export type { TaskSourceBinding, TaskSourceBindingRequest } from '../host-state-types.js';
@@ -595,83 +596,13 @@ export function parseTaskSourceGitObservation(
   });
 }
 
-function validateScope(scope: TaskSourceBindingInputObject): TaskSourceScope {
-  requireBinding(
-    Object.keys(scope)
-      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
-      .join(',') === ['digest', 'entries', 'schema'].join(','),
-    'source scope contains unexpected fields',
-  );
-  const schema = scope.schema;
-  requireBinding(schema === 'ScopedSourceSnapshot/v1', 'source scope schema is invalid');
-  const entriesCandidate = scope.entries;
-  requireBinding(
-    Array.isArray(entriesCandidate) && entriesCandidate.length > 0 && entriesCandidate.length <= 512,
-    'source scope entries are invalid',
-  );
-  const rawEntries: unknown[] = entriesCandidate;
+function validateScope(candidate: TaskSourceBindingInputObject): TaskSourceScope {
+  const scope = parseScopedSourceSnapshot(candidate);
 
-  const entries: {
-    readonly path: string;
-    readonly exists: boolean;
-    readonly bytes: number | null;
-    readonly sha256: string | null;
-  }[] = [];
+  for (const entry of scope.entries) Object.freeze(entry);
+  Object.freeze(scope.entries);
 
-  let previous = '';
-
-  for (const candidateEntry of rawEntries) {
-    const entry = requireObject(candidateEntry, 'source scope entry contains unexpected fields');
-    requireBinding(
-      Object.keys(entry)
-        .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
-        .join(',') === ['bytes', 'exists', 'path', 'sha256'].join(','),
-      'source scope entry contains unexpected fields',
-    );
-    const entryPath = entry.path;
-    requireBinding(
-      isStringValue(entryPath) &&
-        entryPath.length > 0 &&
-        entryPath.length <= 512 &&
-        !entryPath.includes('\\') &&
-        !entryPath.startsWith('/') &&
-        !/^[A-Za-z]:/.test(entryPath) &&
-        !Array.from(entryPath).some((character) => character.charCodeAt(0) < 32) &&
-        entryPath.split('/').every((part) => part && part !== '.' && part !== '..') &&
-        entryPath > previous,
-      'source scope paths must be canonical, sorted, and unique',
-    );
-    previous = entryPath;
-    const exists = entry.exists;
-    requireBinding(isBooleanValue(exists), 'source scope existence flag is invalid');
-    const bytes = entry.bytes;
-    const sha256 = entry.sha256;
-
-    if (exists) {
-      requireBinding(
-        isNumberValue(bytes) && Number.isSafeInteger(bytes) && bytes >= 0,
-        'source scope byte count is invalid',
-      );
-      requireBinding(isStringValue(sha256) && SHA256_HEX.test(sha256), 'source scope digest is invalid');
-      entries.push({ path: entryPath, exists, bytes, sha256 });
-    } else {
-      requireBinding(bytes === null && sha256 === null, 'absent source entries must have null content fields');
-      entries.push({ path: entryPath, exists, bytes, sha256 });
-    }
-  }
-
-  const digest = scope.digest;
-  const body = { schema, entries: rawEntries };
-  requireBinding(
-    isStringValue(digest) && digest === canonicalJsonDigest(body),
-    'source scope digest does not match its entries',
-  );
-
-  return Object.freeze({
-    schema,
-    entries: Object.freeze(entries.map((entry) => Object.freeze(entry))),
-    digest,
-  });
+  return Object.freeze(scope);
 }
 
 export interface CreateTaskSourceBindingInput {

@@ -248,7 +248,7 @@ test('rejects foreign action, work, report, stale fingerprint, and inconsistent 
 });
 
 // Pure reader fixture. The synthetic reservation grants no Host rights.
-function completedDevelopmentFixture() {
+function completedDevelopmentFixture(writerWorkflow = workflowId) {
   const developer = requestFor('develop');
   const stage = config.workflows[workflowId]?.stages.find((s) => s.id === developer.stage_id);
   const assignment = stage?.assignments[developer.assignment_index];
@@ -402,7 +402,7 @@ function completedDevelopmentFixture() {
   };
 
   const ledger = completed({
-    request: developer,
+    request: { ...developer, workflow_id: writerWorkflow },
     issue_id: report.issue_id,
     observation: report,
     host_reservation: reservation,
@@ -473,13 +473,14 @@ test('builds implementation evidence from a matching persisted completion and re
   const actual = build(host.work);
   expect(actual.implementation_fingerprint).toBe(initial.digest);
   expect(actual.test_refs).toEqual([]);
+  const foreign = completedDevelopmentFixture('foreign');
+  expect(() => admit({ ...evidence, ...foreign })).toThrow(/developer action/);
 
   for (const status of ['started', 'uncertain'] as const) {
     const { execution } = host.work;
     const assignment_attempts = execution.assignment_attempts.map((attempt) => ({ ...attempt, status }));
-    expect(() => build({ ...host.work, execution: { ...execution, assignment_attempts } })).toThrow(
-      /durably completed/,
-    );
+    const work = { ...host.work, execution: { ...execution, assignment_attempts } };
+    expect(() => build(work)).toThrow(/durably completed/);
   }
 });
 
@@ -490,10 +491,8 @@ test('does not issue a validation receipt when admitted source changes after imp
   const snapshot = mock(() => ({ ...changed, digest: digest(changed) }));
   const issueValidationReceipt = mock(authority.issueValidationReceipt);
   const sourceStore = { snapshotCurrentTaskSourceSources: snapshot };
-
-  expect(() => issueWith({ host, sourceStore, authority: { ...authority, issueValidationReceipt } })).toThrow(
-    'observed validation: source changed after implementation evidence',
-  );
+  const changedInput = { host, sourceStore, authority: { ...authority, issueValidationReceipt } };
+  expect(() => issueWith(changedInput)).toThrow('observed validation: source changed after implementation evidence');
   expect(snapshot).toHaveBeenCalledTimes(1);
   expect(snapshot).toHaveBeenCalledWith(identity, 'observed-validator-caller', owned, 1);
   expect(issueValidationReceipt).not.toHaveBeenCalled();

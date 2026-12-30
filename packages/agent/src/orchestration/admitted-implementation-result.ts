@@ -7,6 +7,7 @@ import { buildImplementationResult, type DevelopmentTaskPacket, type Implementat
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { snapshotAdmittedTaskSources, snapshotDeclaredSources } from './scoped-source-snapshot.js';
 import { sessionActionsForWave } from './session-handoff.js';
+import { matchesObservedAction } from './observed-action-binding.js';
 import { validateWorkSessionBinding, type RetainedCorrectiveObservation } from './final-assurance.js';
 
 function requireResult(condition: unknown, message: string): asserts condition {
@@ -57,15 +58,13 @@ function currentImplementationSource(input: AdmittedImplementationInput) {
   return { work, source, config, packet, ledger };
 }
 
-/** The result binds the observed native write to current scoped bytes; tests are proved later. */
-export function buildAdmittedImplementationResult(input: AdmittedImplementationInput): ImplementationResult {
-  const { work, source, config, packet, ledger } = currentImplementationSource(input);
-  const retainedWriter = input.retainedWriter;
+function developerAssignment(input: AdmittedImplementationInput, sourceDigest: string) {
+  const { config, packet, ledger, retainedWriter } = input;
   requireResult(
     !retainedWriter ||
       (ledger.state.corrective_execution &&
         !ledger.state.corrective_execution.stage_ids.includes(retainedWriter.item.request.stage_id) &&
-        retainedWriter.journal.state.source_scope?.digest === source.digest),
+        retainedWriter.journal.state.source_scope?.digest === sourceDigest),
     'retained writer is outside this read-only correction',
   );
   const observedLedger = retainedWriter?.journal ?? ledger;
@@ -82,6 +81,13 @@ export function buildAdmittedImplementationResult(input: AdmittedImplementationI
 
   requireResult(developers.length === 1, 'one completed developer assignment is required');
   const item = developers[0]!;
+
+  return { item, observedLedger };
+}
+
+function observedWrite(input: AdmittedImplementationInput, sourceDigest: string) {
+  const { config, packet, repositoryRoot } = input;
+  const { item, observedLedger } = developerAssignment(input, sourceDigest);
   const observation = item.observation;
   const reservation = item.host_reservation;
 
@@ -100,12 +106,8 @@ export function buildAdmittedImplementationResult(input: AdmittedImplementationI
       (action) =>
         action.action_id === item.request.action_id &&
         action.stage_kind === 'develop' &&
-        action.assignment_index === item.request.assignment_index &&
-        action.role === item.request.role,
+        matchesObservedAction({ config, packet, repositoryRoot, journal: observedLedger }, action, item.request),
     ) &&
-      item.request.run_id === observedLedger.state.run_id &&
-      item.request.config_digest === runtimeConfigDigest(config) &&
-      item.request.scope_digest === packet.source_revision &&
       item.issue_id !== null &&
       observation?.issue_id === item.issue_id &&
       observation.action_id === item.request.action_id &&
@@ -115,17 +117,25 @@ export function buildAdmittedImplementationResult(input: AdmittedImplementationI
       Array.isArray(observation.changed_paths),
     'developer action is not a matching observed source write',
   );
+
+  return { item, observation, changedPaths: observation.changed_paths };
+}
+
+/** The result binds the observed native write to current scoped bytes; tests are proved later. */
+export function buildAdmittedImplementationResult(input: AdmittedImplementationInput): ImplementationResult {
+  const { work, source, packet } = currentImplementationSource(input);
+  const { item, observation, changedPaths: paths } = observedWrite(input, source.digest);
   const attempt = work.execution.assignment_attempts.find((entry) => entry.attempt_id === observation.host_attempt_id);
   requireResult(
     attempt?.status === 'completed' &&
-      (retainedWriter
+      (input.retainedWriter
         ? completedSourceJournalObservationMatches(work, item)
         : attempt.result_digest === canonicalJsonDigest(observation)) &&
       attempt.stage_id === item.request.stage_id &&
       attempt.assignment_index === item.request.assignment_index,
     'native attempt is not durably completed',
   );
-  const changedPaths = [...observation.changed_paths].sort();
+  const changedPaths = [...paths].sort();
   requireResult(
     new Set(changedPaths).size === changedPaths.length &&
       changedPaths.every((entry) => packet.owned_paths.includes(entry)),
