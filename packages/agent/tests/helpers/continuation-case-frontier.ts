@@ -364,7 +364,7 @@ const successorDrift = () => {
   }
 };
 
-const joinHistory = () => {
+function historyFixture() {
   const input = configuredFrontierRepairFixture(true);
 
   const rebind = (
@@ -398,6 +398,18 @@ const joinHistory = () => {
 
   const prior = input.receipt.prior_work,
     next = input.receipt.successor_work;
+
+  return { input, prior, next, rebind };
+}
+
+export function priorRuntimeDrift() {
+  const { prior, next, rebind } = historyFixture();
+  const drift = rebind({ ...prior, binding: { ...prior.binding, runtime_code_digest: '8'.repeat(64) } }, next);
+  expect(() => continuationRepair.validateConfiguredFrontierReceiptStructure(drift)).toThrow(/prior Work binding/);
+}
+
+const joinHistory = () => {
+  const { input, prior, next, rebind } = historyFixture();
 
   expect(() =>
     continuationRepair.validateConfiguredFrontierReceiptStructure(

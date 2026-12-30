@@ -28,6 +28,7 @@ import {
   waveProof,
   leaseExpiry,
   successorDrift,
+  priorRuntimeDrift,
   joinHistory,
   historyRead,
 } from './helpers/continuation-case-frontier.ts';
@@ -185,3 +186,5 @@ test(
   'initial frontier rejects duplicate or unordered projects and unsafe manifest paths before Host changes',
   invalidFrontierInputs,
 );
+
+test('frontier rejects a rehashed prior Work with a different runtime digest', priorRuntimeDrift);

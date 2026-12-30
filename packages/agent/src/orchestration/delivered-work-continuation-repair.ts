@@ -116,19 +116,27 @@ export function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapsho
 
 const same = (a: unknown, b: unknown) => canonicalJsonDigest(a) === canonicalJsonDigest(b);
 
-/** Immutable receipt structure only. Full wave derivation and live dependencies are checked separately. */
-export function validateConfiguredFrontierReceiptStructure(input: FrontierValidationInput) {
-  const receipt = input?.receipt;
-  required(receipt, 'configured-frontier receipt is missing');
-  // Validate descriptors and component bounds before reading any receipt fields.
-  serializeDeliveredWorkContinuationReceipt(receipt);
+function validFrontierSnapshot(receipt: ConfiguredFrontierReceipt) {
+  return (
+    hasExactKeys(receipt.frontier_snapshot, ['snapshot_bytes_base64', 'snapshot_sha256']) &&
+    isStringValue(receipt.frontier_snapshot.snapshot_bytes_base64) &&
+    receipt.frontier_snapshot.snapshot_bytes_base64.length <= 8 * 1024 * 1024 &&
+    SHA256_HEX.test(receipt.frontier_snapshot.snapshot_sha256)
+  );
+}
+
+function validateJournalArrays(receipt: ConfiguredFrontierReceipt) {
   required(
-    Boolean(Array.isArray(receipt.prior_journal?.completed)) &&
-      Boolean(Array.isArray(receipt.prior_journal?.items)) &&
-      Boolean(Array.isArray(receipt.successor_journal?.completed)) &&
-      Boolean(Array.isArray(receipt.successor_journal?.items)),
+    Array.isArray(receipt.prior_journal?.completed) &&
+      Array.isArray(receipt.prior_journal?.items) &&
+      Array.isArray(receipt.successor_journal?.completed) &&
+      Array.isArray(receipt.successor_journal?.items),
     'future configured-frontier receipt exceeds bounds or lacks journal arrays',
   );
+}
+
+function validateReceiptEnvelope(receipt: ConfiguredFrontierReceipt) {
+  validateJournalArrays(receipt);
   required(
     hasExactKeys(receipt, [
       'schema',
@@ -157,19 +165,18 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       'runtime_acceptance',
       'status',
     ]) &&
-      receipt?.schema === 'DeliveredWorkContinuationReceipt/v1' &&
+      receipt.schema === 'DeliveredWorkContinuationReceipt/v1' &&
       receipt.status === 'action_ready' &&
       receipt.rights_granted === false &&
       receipt.accepted_result === false &&
       receipt.runtime_acceptance === false &&
       receipt.historical_capture === null &&
-      hasExactKeys(receipt.frontier_snapshot, ['snapshot_bytes_base64', 'snapshot_sha256']) &&
-      isStringValue(receipt.frontier_snapshot.snapshot_bytes_base64) &&
-      receipt.frontier_snapshot.snapshot_bytes_base64.length <= 8 * 1024 * 1024 &&
-      SHA256_HEX.test(receipt.frontier_snapshot.snapshot_sha256),
+      validFrontierSnapshot(receipt),
     'future configured-frontier receipt or immutable snapshot is malformed',
   );
+}
 
+function readFrontierContext(receipt: ConfiguredFrontierReceipt) {
   const request = validateDeliveredWorkContinuationRequest(receipt.request),
     action = request.action,
     proofBinding = deliveredContinuationProofBinding(request.sourceTransition);
@@ -180,7 +187,14 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       request.expectedMaintenanceGeneration === proofBinding.maintenance_generation,
     'configured-frontier receipt maintenance generation differs from its closed transition fence',
   );
-  required(
+
+  return { receipt, request, action, proofBinding };
+}
+
+type FrontierContext = ReturnType<typeof readFrontierContext>;
+
+function validPrincipal(receipt: ConfiguredFrontierReceipt) {
+  return (
     hasExactKeys(receipt.authorization, [
       'schema',
       'request_digest',
@@ -188,15 +202,22 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       'transition_digest',
       'action_digest',
     ]) &&
-      receipt.authorization.schema === 'VidaDeliveredWorkContinuationAuthorization/v1' &&
-      isStringValue(receipt.authorization.principal) &&
-      receipt.authorization.principal.trim().length > 0 &&
-      receipt.authorization.principal === receipt.authorization.principal.trim() &&
-      !/\p{Cc}/u.test(receipt.authorization.principal) &&
-      receipt.authorization.request_digest === canonicalJsonDigest(request) &&
+    receipt.authorization.schema === 'VidaDeliveredWorkContinuationAuthorization/v1' &&
+    isStringValue(receipt.authorization.principal) &&
+    receipt.authorization.principal.trim().length > 0 &&
+    receipt.authorization.principal === receipt.authorization.principal.trim() &&
+    !/\p{Cc}/u.test(receipt.authorization.principal)
+  );
+}
+
+function validateFrontierAuthorization({ receipt, request, action }: FrontierContext) {
+  const digest = canonicalJsonDigest(request);
+  required(
+    validPrincipal(receipt) &&
+      receipt.authorization.request_digest === digest &&
       receipt.authorization.transition_digest === request.sourceTransition.transition_digest &&
       receipt.authorization.action_digest === canonicalJsonDigest(action) &&
-      receipt.request_digest === canonicalJsonDigest(request) &&
+      receipt.request_digest === digest &&
       receipt.attempt === request.attempt &&
       receipt.continuation_id ===
         canonicalJsonDigest({
@@ -207,6 +228,9 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
         }),
     'future configured-frontier authorization or continuation identity differs',
   );
+}
+
+function readFrontierSnapshot(receipt: ConfiguredFrontierReceipt) {
   const bytes = Buffer.from(receipt.frontier_snapshot.snapshot_bytes_base64, 'base64');
   required(
     bytes.toString('base64') === receipt.frontier_snapshot.snapshot_bytes_base64 &&
@@ -221,6 +245,11 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       Buffer.from(canonicalJson(snapshot)).equals(bytes),
     'future configured-frontier engine snapshot is not canonical JSON',
   );
+
+  return snapshot;
+}
+
+function validateFrontierSource({ receipt, request, action }: FrontierContext) {
   validateCurrentSourceScopeBridge({
     original: receipt.prior_journal.source_scope!,
     current: request.currentSourceScope,
@@ -232,17 +261,18 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       ['low', 'medium', 'high'].includes(receipt.prior_work.lifecycle.risk),
     'future configured-frontier original configuration, scope or lifecycle risk differs',
   );
+  const prior = receipt.prior_work;
+  required(
+    prior.binding.config_digest === request.priorConfigDigest &&
+      prior.binding.runtime_code_digest === request.priorRuntimeCodeDigest &&
+      prior.lifecycle.assurance.review_generation === 0 &&
+      prior.lifecycle.assurance.delivery_cycle_id === null,
+    'configured-frontier prior Work binding or assurance differs',
+  );
+}
 
-  const projected = projectConfiguredFrontierContinuationAction({
-      engine: snapshot,
-      journal: receipt.prior_journal,
-      targetConfigDigest: request.targetConfigDigest,
-      currentSourceScope: request.currentSourceScope,
-    }),
-    completedObservations = receipt.prior_journal.completed.flatMap(
-      (wave: MastraSessionLedgerState['completed'][number]) => wave.items.map((item) => item.observation),
-    ),
-    expectedRequests = receipt.successor_journal.items.map((item) => parseSessionBridgeRequest(item.request));
+function readPrewriterWave({ receipt, request, action }: FrontierContext) {
+  const expectedRequests = receipt.successor_journal.items.map((item) => parseSessionBridgeRequest(item.request));
 
   required(
     expectedRequests.length > 0 &&
@@ -263,77 +293,156 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       ),
     'future configured-frontier current prewriter shape differs',
   );
+
+  return expectedRequests;
+}
+
+type PrewriterWave = ReturnType<typeof readPrewriterWave>;
+
+function priorVersionsMatch({ receipt, request }: FrontierContext) {
+  return (
+    receipt.prior_work_version.revision === request.expectedWork.revision &&
+    receipt.prior_work_version.digest === request.expectedWork.digest &&
+    receipt.prior_ledger_version.revision === request.expectedLedger.revision &&
+    receipt.prior_ledger_version.digest === request.expectedLedger.digest &&
+    receipt.prior_journal_version.revision === receipt.request.expectedJournal.revision &&
+    receipt.prior_journal_version.digest === request.expectedJournal.digest
+  );
+}
+
+function priorDigestsMatch({ receipt }: FrontierContext) {
+  return (
+    receipt.prior_work.revision === receipt.prior_work_version.revision &&
+    canonicalJsonDigest(receipt.prior_work) === receipt.prior_work_version.digest &&
+    receipt.prior_ledger.revision === receipt.prior_ledger_version.revision &&
+    coordinationLedgerDigest(receipt.prior_ledger) === receipt.prior_ledger_version.digest &&
+    canonicalJsonDigest(receipt.prior_journal) === receipt.prior_journal_version.digest
+  );
+}
+
+function priorRunMatches({ receipt, request, proofBinding, action }: FrontierContext) {
+  return (
+    receipt.prior_journal.workspace_id === proofBinding.workspace_id &&
+    receipt.prior_journal.work_id === request.identity.work_id &&
+    receipt.prior_journal.attempt === receipt.attempt &&
+    receipt.prior_journal.run_id === action.run_id &&
+    receipt.prior_work.execution.run_id === action.run_id &&
+    receipt.prior_work.binding.workflow_id === action.workflow_id &&
+    receipt.prior_work.binding.work_source_revision === receipt.prior_journal.source_scope!.digest &&
+    same(
+      [...receipt.prior_work.lifecycle.scope.allowed_paths].sort(),
+      receipt.prior_journal.source_scope!.entries.map((entry) => entry.path).sort(),
+    )
+  );
+}
+
+function successorJournalMatches({ receipt, request, action }: FrontierContext) {
+  return (
+    receipt.successor_journal.workspace_id === receipt.prior_journal.workspace_id &&
+    receipt.successor_journal.work_id === receipt.prior_journal.work_id &&
+    receipt.successor_journal.attempt === receipt.prior_journal.attempt &&
+    receipt.successor_journal.run_id === action.run_id &&
+    receipt.successor_journal.completed.length === receipt.prior_journal.completed.length &&
+    same(receipt.successor_journal.completed, receipt.prior_journal.completed) &&
+    receipt.successor_journal.step_id === action.step_id &&
+    same(receipt.successor_journal.source_scope, request.currentSourceScope)
+  );
+}
+
+function successorIdentitiesMatch({ receipt, request, proofBinding }: FrontierContext) {
+  return (
+    receipt.successor_work.schema === 'WorkState/v1' &&
+    receipt.successor_work.workspace_id === proofBinding.workspace_id &&
+    receipt.successor_work.binding.lifecycle_work_id === request.identity.work_id &&
+    receipt.successor_ledger.schema === 'CoordinationLedger/v1' &&
+    receipt.successor_ledger.workspace_id === proofBinding.workspace_id &&
+    receipt.successor_journal.schema === 'MastraSessionLedger/v1' &&
+    receipt.successor_journal.workspace_id === proofBinding.workspace_id &&
+    receipt.successor_journal.work_id === request.identity.work_id
+  );
+}
+
+function successorVersionsMatch({ receipt }: FrontierContext) {
+  return (
+    receipt.work_version.revision === receipt.successor_work.revision &&
+    canonicalJsonDigest(receipt.successor_work) === receipt.work_version.digest &&
+    receipt.ledger_version.revision === receipt.successor_ledger.revision &&
+    receipt.successor_ledger.revision === receipt.prior_ledger.revision + 1 &&
+    coordinationLedgerDigest(receipt.successor_ledger) === receipt.ledger_version.digest &&
+    canonicalJsonDigest(receipt.successor_binding) === canonicalJsonDigest(receipt.successor_work.binding)
+  );
+}
+
+function assignmentsClosed({ receipt, action }: FrontierContext) {
+  return (
+    action.request.corrective_execution === undefined &&
+    Boolean(Array.isArray(receipt.successor_work.execution.assignment_attempts)) &&
+    receipt.successor_work.execution.assignment_attempts.every((attempt) =>
+      ['completed', 'no_effect'].includes(attempt.status),
+    )
+  );
+}
+
+function pendingWaveMatches(receipt: ConfiguredFrontierReceipt, expectedRequests: PrewriterWave) {
+  return (
+    receipt.successor_journal.items.length === expectedRequests.length &&
+    receipt.successor_journal.items.every(
+      (item, index) =>
+        same(item.request, expectedRequests[index]) &&
+        item.issue_id === null &&
+        item.observation === null &&
+        item.host_reservation === undefined &&
+        item.research_activation === undefined &&
+        item.research_normalization === undefined,
+    )
+  );
+}
+
+function successorWaveMatches(receipt: ConfiguredFrontierReceipt, expectedRequests: PrewriterWave) {
+  return (
+    pendingWaveMatches(receipt, expectedRequests) &&
+    receipt.successor_journal.corrective_execution == null &&
+    receipt.successor_journal.research_wave_exposure === undefined &&
+    receipt.journal_version.revision === receipt.prior_journal_version.revision + 1 &&
+    canonicalJsonDigest(receipt.successor_journal) === receipt.journal_version.digest
+  );
+}
+
+function snapshotMatches({ receipt, request, action }: FrontierContext, snapshot: SessionBridgeSnapshot) {
+  const projected = projectConfiguredFrontierContinuationAction({
+      engine: snapshot,
+      journal: receipt.prior_journal,
+      targetConfigDigest: request.targetConfigDigest,
+      currentSourceScope: request.currentSourceScope,
+    }),
+    completedObservations = receipt.prior_journal.completed.flatMap(
+      (wave: MastraSessionLedgerState['completed'][number]) => wave.items.map((item) => item.observation),
+    );
+
+  return (
+    canonicalJsonDigest(snapshot) === action.engine_snapshot_digest &&
+    same(projected, action) &&
+    same(snapshot.observations, completedObservations)
+  );
+}
+
+function validateFrontierHistory(ctx: FrontierContext, snapshot: SessionBridgeSnapshot) {
+  const wave = readPrewriterWave(ctx);
   required(
-    Buffer.from(canonicalJson(snapshot)).equals(bytes) &&
-      canonicalJsonDigest(snapshot) === action.engine_snapshot_digest &&
-      same(projected, action) &&
-      same(snapshot.observations, completedObservations) &&
-      receipt.prior_work_version.revision === request.expectedWork.revision &&
-      receipt.prior_work_version.digest === request.expectedWork.digest &&
-      receipt.prior_ledger_version.revision === request.expectedLedger.revision &&
-      receipt.prior_ledger_version.digest === request.expectedLedger.digest &&
-      receipt.prior_journal_version.revision === receipt.request.expectedJournal.revision &&
-      receipt.prior_journal_version.digest === request.expectedJournal.digest &&
-      receipt.prior_work.revision === receipt.prior_work_version.revision &&
-      canonicalJsonDigest(receipt.prior_work) === receipt.prior_work_version.digest &&
-      receipt.prior_ledger.revision === receipt.prior_ledger_version.revision &&
-      coordinationLedgerDigest(receipt.prior_ledger) === receipt.prior_ledger_version.digest &&
-      canonicalJsonDigest(receipt.prior_journal) === receipt.prior_journal_version.digest &&
-      receipt.prior_journal.workspace_id === proofBinding.workspace_id &&
-      receipt.prior_journal.work_id === request.identity.work_id &&
-      receipt.prior_journal.attempt === receipt.attempt &&
-      receipt.prior_journal.run_id === action.run_id &&
-      receipt.prior_work.execution.run_id === action.run_id &&
-      receipt.prior_work.binding.workflow_id === action.workflow_id &&
-      receipt.prior_work.binding.work_source_revision === receipt.prior_journal.source_scope!.digest &&
-      same(
-        [...receipt.prior_work.lifecycle.scope.allowed_paths].sort(),
-        receipt.prior_journal.source_scope!.entries.map((entry) => entry.path).sort(),
-      ) &&
-      receipt.successor_journal.workspace_id === receipt.prior_journal.workspace_id &&
-      receipt.successor_journal.work_id === receipt.prior_journal.work_id &&
-      receipt.successor_journal.attempt === receipt.prior_journal.attempt &&
-      receipt.successor_journal.run_id === action.run_id &&
-      receipt.successor_journal.completed.length === receipt.prior_journal.completed.length &&
-      same(receipt.successor_journal.completed, receipt.prior_journal.completed) &&
-      receipt.successor_journal.step_id === action.step_id &&
-      same(receipt.successor_journal.source_scope, request.currentSourceScope) &&
-      receipt.successor_journal.items.length === expectedRequests.length &&
-      receipt.successor_journal.items.every(
-        (item, index) =>
-          same(item.request, expectedRequests[index]) &&
-          item.issue_id === null &&
-          item.observation === null &&
-          item.host_reservation === undefined &&
-          item.research_activation === undefined &&
-          item.research_normalization === undefined,
-      ) &&
-      receipt.successor_journal.corrective_execution == null &&
-      receipt.successor_journal.research_wave_exposure === undefined &&
-      receipt.journal_version.revision === receipt.prior_journal_version.revision + 1 &&
-      canonicalJsonDigest(receipt.successor_journal) === receipt.journal_version.digest &&
-      receipt.successor_work.schema === 'WorkState/v1' &&
-      receipt.successor_work.workspace_id === proofBinding.workspace_id &&
-      receipt.successor_work.binding.lifecycle_work_id === request.identity.work_id &&
-      receipt.successor_ledger.schema === 'CoordinationLedger/v1' &&
-      receipt.successor_ledger.workspace_id === proofBinding.workspace_id &&
-      receipt.successor_journal.schema === 'MastraSessionLedger/v1' &&
-      receipt.successor_journal.workspace_id === proofBinding.workspace_id &&
-      receipt.successor_journal.work_id === request.identity.work_id &&
-      receipt.work_version.revision === receipt.successor_work.revision &&
-      canonicalJsonDigest(receipt.successor_work) === receipt.work_version.digest &&
-      receipt.ledger_version.revision === receipt.successor_ledger.revision &&
-      receipt.successor_ledger.revision === receipt.prior_ledger.revision + 1 &&
-      coordinationLedgerDigest(receipt.successor_ledger) === receipt.ledger_version.digest &&
-      canonicalJsonDigest(receipt.successor_binding) === canonicalJsonDigest(receipt.successor_work.binding) &&
-      action.request.corrective_execution === undefined &&
-      Boolean(Array.isArray(receipt.successor_work.execution.assignment_attempts)) &&
-      receipt.successor_work.execution.assignment_attempts.every((attempt) =>
-        ['completed', 'no_effect'].includes(attempt.status),
-      ),
+    snapshotMatches(ctx, snapshot) &&
+      priorVersionsMatch(ctx) &&
+      priorDigestsMatch(ctx) &&
+      priorRunMatches(ctx) &&
+      successorJournalMatches(ctx) &&
+      successorWaveMatches(ctx.receipt, wave) &&
+      successorIdentitiesMatch(ctx) &&
+      successorVersionsMatch(ctx) &&
+      assignmentsClosed(ctx),
     'future configured-frontier snapshot, prefix or prior CAS differs',
   );
+}
 
+function readOwnerContext({ receipt, request }: FrontierContext) {
   const priorWork = receipt.prior_work,
     priorLedger = receipt.prior_ledger,
     owner = validateConfiguredFrontierOwnerRelease({
@@ -343,47 +452,33 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       nativeSessionHandle: request.nativeSessionHandle,
     }),
     priorTicket = owner.ticket,
-    priorClaims = [owner.claim],
+    priorClaim = owner.claim,
     resources = owner.resources,
     work = receipt.successor_work,
     ledger = receipt.successor_ledger,
     lease = work.lease,
     ticket = lease && ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id),
-    claims = ticket ? ledger.claims.filter((entry) => entry.ticket_id === ticket.ticket_id) : [],
-    nextTicket = ticket &&
-      priorTicket && {
-        ...priorTicket,
-        ticket_id: ticket.ticket_id,
-        generation: ticket.generation,
-        sequence: ticket.sequence,
-        source_revision: ticket.source_revision,
-        status: 'active',
-        claim_ids: ticket.claim_ids,
-        expires_at: ticket.expires_at,
-        active_resources: ticket.active_resources,
-        blocked_resources: ticket.blocked_resources,
-        created_at: ticket.created_at,
-      },
-    nextClaim = claims.length === 1 &&
-      priorClaims?.length === 1 && {
-        ...priorClaims[0]!,
-        claim_id: claims[0]!.claim_id,
-        ticket_id: claims[0]!.ticket_id,
-        generation: claims[0]!.generation,
-        status: 'active',
-        lease_expires_at: claims[0]!.lease_expires_at,
-        created_at: claims[0]!.created_at,
-        renewed_at: claims[0]!.renewed_at,
-      };
+    claims = ticket ? ledger.claims.filter((entry) => entry.ticket_id === ticket.ticket_id) : [];
 
-  const normalizedSuccessorLedger: CoordinationLedger = {
-    ...ledger,
-    revision: priorLedger.revision,
-    next_sequence: priorLedger.next_sequence,
-    tickets: ledger.tickets.filter((entry) => entry.ticket_id !== ticket?.ticket_id),
-    claims: ledger.claims.filter((entry) => entry.claim_id !== claims[0]?.claim_id),
+  return {
+    receipt,
+    request,
+    priorWork,
+    priorLedger,
+    priorTicket,
+    priorClaim,
+    resources,
+    work,
+    ledger,
+    lease,
+    ticket,
+    claims,
   };
+}
 
+type OwnerContext = ReturnType<typeof readOwnerContext>;
+
+function validateSuccessorWork({ priorWork, request, ticket, work, receipt }: OwnerContext) {
   const expectedBinding = {
     ...priorWork.binding,
     config_digest: request.targetConfigDigest,
@@ -417,64 +512,158 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
     same(work, expectedWork) && same(receipt.successor_binding, expectedBinding),
     'configured-frontier successor Work differs from the permitted original-work projection',
   );
-  required(
+}
+
+function releasedPriorWork(priorWork: WorkState) {
+  return (
     priorWork.lease === null &&
-      priorWork.execution.status === 'suspended' &&
-      ['implementation', 'awaiting_followup'].includes(priorWork.execution.phase) &&
-      priorWork.lifecycle.phase === 'INTAKE' &&
-      priorWork.lifecycle.seal === null &&
-      receipt.successor_ledger.next_sequence === priorLedger.next_sequence + 1 &&
-      receipt.successor_ledger.open_generation === priorLedger.open_generation &&
-      receipt.successor_ledger.operations.length === priorLedger.operations.length &&
-      coordinationLedgerDigest(normalizedSuccessorLedger) === coordinationLedgerDigest(priorLedger) &&
-      receipt.successor_ledger.tickets.length === priorLedger.tickets.length + 1 &&
-      receipt.successor_ledger.claims.length === priorLedger.claims.length + 1 &&
-      nextTicket?.sequence === priorLedger.next_sequence &&
-      nextTicket?.generation === priorLedger.open_generation &&
-      coordinationComponentJson(nextTicket) === coordinationComponentJson(ticket) &&
-      coordinationComponentJson(nextClaim) === coordinationComponentJson(claims[0]!),
+    priorWork.execution.status === 'suspended' &&
+    ['implementation', 'awaiting_followup'].includes(priorWork.execution.phase) &&
+    priorWork.lifecycle.phase === 'INTAKE' &&
+    priorWork.lifecycle.seal === null
+  );
+}
+
+function ledgerPrefixMatches({ ledger, priorLedger, ticket, claims }: OwnerContext) {
+  const normalizedSuccessorLedger: CoordinationLedger = {
+    ...ledger,
+    revision: priorLedger.revision,
+    next_sequence: priorLedger.next_sequence,
+    tickets: ledger.tickets.filter((entry) => entry.ticket_id !== ticket?.ticket_id),
+    claims: ledger.claims.filter((entry) => entry.claim_id !== claims[0]?.claim_id),
+  };
+
+  return (
+    ledger.next_sequence === priorLedger.next_sequence + 1 &&
+    ledger.open_generation === priorLedger.open_generation &&
+    ledger.operations.length === priorLedger.operations.length &&
+    coordinationLedgerDigest(normalizedSuccessorLedger) === coordinationLedgerDigest(priorLedger) &&
+    ledger.tickets.length === priorLedger.tickets.length + 1 &&
+    ledger.claims.length === priorLedger.claims.length + 1
+  );
+}
+
+function ownerProjectionMatches({ priorTicket, priorClaim, ticket, claims, priorLedger }: OwnerContext) {
+  const nextTicket = ticket &&
+      priorTicket && {
+        ...priorTicket,
+        ticket_id: ticket.ticket_id,
+        generation: ticket.generation,
+        sequence: ticket.sequence,
+        source_revision: ticket.source_revision,
+        status: 'active',
+        claim_ids: ticket.claim_ids,
+        expires_at: ticket.expires_at,
+        active_resources: ticket.active_resources,
+        blocked_resources: ticket.blocked_resources,
+        created_at: ticket.created_at,
+      },
+    nextClaim = claims.length === 1 && {
+      ...priorClaim,
+      claim_id: claims[0]!.claim_id,
+      ticket_id: claims[0]!.ticket_id,
+      generation: claims[0]!.generation,
+      status: 'active',
+      lease_expires_at: claims[0]!.lease_expires_at,
+      created_at: claims[0]!.created_at,
+      renewed_at: claims[0]!.renewed_at,
+    };
+
+  return (
+    nextTicket?.sequence === priorLedger.next_sequence &&
+    nextTicket?.generation === priorLedger.open_generation &&
+    coordinationComponentJson(nextTicket) === coordinationComponentJson(ticket) &&
+    coordinationComponentJson(nextClaim) === coordinationComponentJson(claims[0]!)
+  );
+}
+
+function noConflictingOwner({ ledger, ticket, resources }: OwnerContext) {
+  return (
+    !!ticket &&
+    !ledger.tickets.some(
+      (candidate) =>
+        candidate.ticket_id !== ticket.ticket_id &&
+        (['active', 'ready_for_handoff', 'blocked'].includes(candidate.status) ||
+          (candidate.status === 'queued' && candidate.sequence < ticket.sequence)) &&
+        candidate.exclusive_resources.some((resource) => resources.includes(resource)),
+    )
+  );
+}
+
+function activeTicketMatches({ ticket, receipt, resources }: OwnerContext) {
+  return (
+    ticket?.status === 'active' &&
+    ticket.work_id === receipt.request.identity.work_id &&
+    ticket.thread_id === receipt.request.nativeSessionHandle &&
+    ticket.source_revision === receipt.request.currentSourceScope.digest &&
+    sameCoordinationStrings(ticket.exclusive_resources, resources) &&
+    sameCoordinationStrings(ticket.active_resources, resources) &&
+    ticket.expires_at !== null &&
+    rfc3339TimestampMilliseconds(ticket.expires_at) !== null
+  );
+}
+
+function activeClaimMatches({ claims, receipt, resources }: OwnerContext) {
+  return (
+    claims.length === 1 &&
+    claims[0]!.status === 'active' &&
+    claims[0]!.thread_id === receipt.request.nativeSessionHandle &&
+    claims[0]!.work_id === receipt.request.identity.work_id &&
+    sameCoordinationStrings(claims[0]!.resources, resources) &&
+    rfc3339TimestampMilliseconds(claims[0]!.lease_expires_at) !== null
+  );
+}
+
+function validateFrontierOwner(ctx: OwnerContext) {
+  const { priorWork, work, lease, receipt } = ctx;
+  validateSuccessorWork(ctx);
+  required(
+    releasedPriorWork(priorWork) && ledgerPrefixMatches(ctx) && ownerProjectionMatches(ctx),
     'future configured-frontier prior owner release or FIFO beforeimage differs',
   );
   required(
     work.execution.status === 'active' &&
       work.execution.phase === 'review' &&
       lease?.thread_id === receipt.request.nativeSessionHandle &&
-      ticket?.status === 'active' &&
-      ticket.work_id === receipt.request.identity.work_id &&
-      ticket.thread_id === receipt.request.nativeSessionHandle &&
-      ticket.source_revision === receipt.request.currentSourceScope.digest &&
-      sameCoordinationStrings(ticket.exclusive_resources, resources) &&
-      sameCoordinationStrings(ticket.active_resources, resources) &&
-      ticket.expires_at !== null &&
-      rfc3339TimestampMilliseconds(ticket.expires_at) !== null &&
-      claims.length === 1 &&
-      claims[0]!.status === 'active' &&
-      claims[0]!.thread_id === receipt.request.nativeSessionHandle &&
-      claims[0]!.work_id === receipt.request.identity.work_id &&
-      sameCoordinationStrings(claims[0]!.resources, resources) &&
-      rfc3339TimestampMilliseconds(claims[0]!.lease_expires_at) !== null &&
-      !ledger.tickets.some(
-        (candidate) =>
-          candidate.ticket_id !== ticket.ticket_id &&
-          (['active', 'ready_for_handoff', 'blocked'].includes(candidate.status) ||
-            (candidate.status === 'queued' && candidate.sequence < ticket.sequence)) &&
-          candidate.exclusive_resources.some((resource) => resources.includes(resource)),
-      ),
+      activeTicketMatches(ctx) &&
+      activeClaimMatches(ctx) &&
+      noConflictingOwner(ctx),
     'future configured-frontier owner or FIFO beforeimage differs',
   );
+}
 
+function validatedSnapshot(input: FrontierValidationInput) {
+  const receipt = input?.receipt;
+  required(receipt, 'configured-frontier receipt is missing');
+  // Validate descriptors and component bounds before reading any receipt fields.
+  serializeDeliveredWorkContinuationReceipt(receipt);
+  validateReceiptEnvelope(receipt);
+  const ctx = readFrontierContext(receipt);
+  validateFrontierAuthorization(ctx);
+  const snapshot = readFrontierSnapshot(receipt);
+  validateFrontierSource(ctx);
+  validateFrontierHistory(ctx, snapshot);
+  validateFrontierOwner(readOwnerContext(ctx));
+
+  return snapshot;
+}
+
+function structureResult(receipt: ConfiguredFrontierReceipt) {
   return { branch: 'configured_frontier' as const, snapshot_sha256: receipt.frontier_snapshot.snapshot_sha256 };
+}
+
+/** Immutable receipt structure only. Full wave derivation and live dependencies are checked separately. */
+export function validateConfiguredFrontierReceiptStructure(input: FrontierValidationInput) {
+  validatedSnapshot(input);
+
+  return structureResult(input.receipt);
 }
 
 /** Current repair dependencies remain exact and live; immutable history never supplies this check. */
 export function validateConfiguredFrontierRepairReceipt(input: FrontierValidationInput) {
-  const structure = validateConfiguredFrontierReceiptStructure(input);
+  const snapshot = validatedSnapshot(input);
   const { receipt, current } = input;
   required(input.prewriterBinding, 'trusted current prewriter binding is required for live repair');
-
-  const snapshot = parseSessionBridgeSnapshot(
-    JSON.parse(Buffer.from(receipt.frontier_snapshot.snapshot_bytes_base64, 'base64').toString('utf8')),
-  );
 
   const expectedRequests = projectConfiguredPrewriterContinuationRequests({
     ...input.prewriterBinding,
@@ -493,6 +682,12 @@ export function validateConfiguredFrontierRepairReceipt(input: FrontierValidatio
       ),
     'future configured-frontier full current prewriter wave differs',
   );
+  validateCurrentDependencies(receipt, current);
+
+  return structureResult(receipt);
+}
+
+function validateCurrentDependencies(receipt: ConfiguredFrontierReceipt, current: FrontierRepairCurrent | undefined) {
   required(
     current?.work &&
       current?.ledger &&
@@ -505,6 +700,10 @@ export function validateConfiguredFrontierRepairReceipt(input: FrontierValidatio
       same(current.journal_version, receipt.journal_version),
     'future configured-frontier current repair dependency differs',
   );
+  validateLiveLease(current);
+}
+
+function validateLiveLease(current: FrontierRepairCurrent) {
   const lease = current.work.lease;
   required(lease, 'future configured-frontier current repair owner lease is missing');
   const ticket = current.ledger.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
@@ -515,8 +714,6 @@ export function validateConfiguredFrontierRepairReceipt(input: FrontierValidatio
     Date.parse(ticket.expires_at) > now && claims.every((claim) => Date.parse(claim.lease_expires_at) > now),
     'future configured-frontier current repair lease expired',
   );
-
-  return structure;
 }
 
 export function assertApplicableRepairBranch(branch: string) {
