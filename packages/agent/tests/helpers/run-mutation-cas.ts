@@ -390,11 +390,19 @@ const checkAttemptBinding = async () => {
       preparedActions.map((item) => item.request.action_id),
     );
     const beforeInvalidReports = inspectHost();
-    await assert.rejects(run([...admitted.args, ...expectedVersionArgs(preparedVersion), '--issue-wave', 'true']), {
-      code: 'GAP-VIDA-RUN-CONTEXT-001',
-      message: 'The Mastra session ledger version is stale.',
-    });
-    expect(inspectHost()).toEqual(beforeInvalidReports);
+
+    for (const stale of [
+      preparedVersion,
+      { ...issuedVersion, revision: preparedVersion.revision },
+      { ...issuedVersion, digest: preparedVersion.digest },
+    ]) {
+      await assert.rejects(run([...admitted.args, ...expectedVersionArgs(stale), '--issue-wave', 'true']), {
+        code: 'GAP-VIDA-RUN-CONTEXT-001',
+        message: 'The Mastra session ledger version is stale.',
+      });
+      expect(inspectHost()).toEqual(beforeInvalidReports);
+    }
+
     const reportFile = path.join(root, 'report.json');
 
     const reportFor = (state: StateVersion) => [

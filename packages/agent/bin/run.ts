@@ -9082,6 +9082,48 @@ async function readWorkflowEngine(
   );
 }
 
+async function prepareWorkflowSnapshot(
+  requiresPrepared: boolean,
+  openBridge: () => Promise<RunSessionBridge>,
+  source: RunSourceSnapshot | null,
+) {
+  if (requiresPrepared) fail('GAP-VIDA-RUN-CONTEXT-001', 'The Mastra run has not been prepared.');
+
+  return requireRunData(await (await openBridge()).start(source), 'Prepared Mastra snapshot is unavailable.');
+}
+
+function readProducerJournal(
+  ledger: RunLedger,
+  context: AdmittedRun['context'],
+  storedScope: RunSourceSnapshot | null | undefined,
+  sourceSnapshot: RunSourceSnapshot | null,
+) {
+  const journal = requireRunData(
+    ledger.resume(context.work_id, context.attempt),
+    'Current producer journal is unavailable.',
+  );
+
+  const pendingSourceEffect = journal.state.items.some(
+    (item) => item.host_reservation && item.issue_id && item.observation === null,
+  );
+
+  const retainedSource =
+    pendingSourceEffect && storedScope?.digest !== sourceSnapshot?.digest ? storedScope : sourceSnapshot;
+
+  if (journal.state.source_scope && journal.state.source_scope.digest !== retainedSource?.digest)
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Current producer journal source differs from the prepared scope.');
+
+  return journal;
+}
+
+function assertRunJournalVersion(journal: SourceJournal, values: StandardRunOptions, message: string) {
+  if (
+    journal.version.revision !== Number(values.expected_revision) ||
+    journal.version.digest !== values.expected_digest
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', message);
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -10250,11 +10292,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
       const { paused, replacement, replacementPlan, replacementReport, activeReplacement, issuedReplacement } = match;
 
-      if (
-        paused.version.revision !== Number(values.expected_revision) ||
-        paused.version.digest !== values.expected_digest
-      )
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Replacement research journal version is stale.');
+      assertRunJournalVersion(paused, values, 'Replacement research journal version is stale.');
       const { loadProjectSetContext } = await import('../src/config/project-context.ts');
 
       const project = loadProjectSetContext(
@@ -10583,42 +10621,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
           await import('../src/orchestration/mastra-session-bridge.ts')
         ).MastraSessionBridge.open(bridgeArgs));
 
-      let workflowSnapshot = await readWorkflowEngine(
+      const retainedSnapshot = await readWorkflowEngine(
         { ...bridgeArgs, runId: expectedRunId },
         recovery,
         workflowHost,
         currentJournal,
       );
 
-      const created = !workflowSnapshot;
+      const requiresPrepared = Boolean(values.issue_wave || values.report || values.reconcile);
 
-      if (!workflowSnapshot) {
-        if (values.issue_wave || values.report || values.reconcile)
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'The Mastra run has not been prepared.');
-        workflowSnapshot = requireRunData(
-          await (await openBridge()).start(sourceSnapshot),
-          'Prepared Mastra snapshot is unavailable.',
-        );
-      }
+      let workflowSnapshot =
+        retainedSnapshot ?? (await prepareWorkflowSnapshot(requiresPrepared, openBridge, sourceSnapshot));
 
-      if (!workflowSnapshot) fail('GAP-VIDA-RUN-CONTEXT-001', 'The prepared Mastra snapshot is unavailable.');
-
-      let journal = requireRunData(
-        ledger.resume(context.work_id, context.attempt),
-        'Current producer journal is unavailable.',
-      );
-
-      const pendingSourceEffect = journal.state.items.some(
-        (item) => item.host_reservation && item.issue_id && item.observation === null,
-      );
-
-      const retainedSource =
-        pendingSourceEffect && storedScope?.digest !== sourceSnapshot?.digest ? storedScope : sourceSnapshot;
-
-      if (journal.state.source_scope && journal.state.source_scope.digest !== retainedSource?.digest)
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Current producer journal source differs from the prepared scope.');
+      let journal = readProducerJournal(ledger, context, storedScope, sourceSnapshot);
       let reconciliationRequired = await unresolvedHostEffect(journal);
-      let status = created ? 'prepared' : 'resumed';
+      let status = retainedSnapshot ? 'resumed' : 'prepared';
       /** @type {RunIssuedAction[]} */
       let issuedActions: RunIssuedAction[] = [];
       let issuedEvidence: Awaited<ReturnType<typeof admittedEvidence>> | null = null;
@@ -10633,12 +10650,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
       let testEvidence = null;
       let deliveryInstruction = null;
 
-      if (values.issue_wave || values.report || values.reconcile) {
-        if (
-          journal.version.revision !== Number(values.expected_revision) ||
-          journal.version.digest !== values.expected_digest
-        )
-          fail('GAP-VIDA-RUN-CONTEXT-001', 'The Mastra session ledger version is stale.');
+      if (requiresPrepared) {
+        assertRunJournalVersion(journal, values, 'The Mastra session ledger version is stale.');
 
         if (values.reconcile) {
           if (!reconciliationRequired || !sourceSnapshot)
@@ -10705,15 +10718,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
           for (const request of workflowSnapshot.requests) requireConfiguredContext(request);
 
-          const issueKinds = new Set(
-            workflowSnapshot.requests.map(
-              (request) => activeWorkflow.stages.find((stage) => stage.id === request.stage_id)?.kind,
-            ),
-          );
-
           const issuedStages = workflowSnapshot.requests.map((request) =>
             activeWorkflow.stages.find((stage) => stage.id === request.stage_id),
           );
+
+          const issueKinds = new Set(issuedStages.map((stage) => stage?.kind));
 
           const researchItems = journal.state.items.filter((item) => {
             const stage = config.workflows[item.request.workflow_id]?.stages.find(
@@ -10728,7 +10737,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
           if (issueKinds.has('develop')) {
             const developerRequest = workflowSnapshot.requests.find(
-              (request) => activeWorkflow.stages.find((stage) => stage.id === request.stage_id)?.kind === 'develop',
+              (_, index) => issuedStages[index]?.kind === 'develop',
             );
 
             issuedEvidence = await admittedEvidence(journal, false, developerRequest);
@@ -11169,8 +11178,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
       reconciliationRequired = await unresolvedHostEffect(journal);
 
-      const actionWave = requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.').requests[0]
-        ?.wave_index;
+      const finalSnapshot = requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.');
+      const actionWave = finalSnapshot.requests[0]?.wave_index;
 
       const actions =
         actionWave === undefined
@@ -11256,9 +11265,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
         schema: 'VidaAgentRunResult/v1',
         status,
         workflow: values.workflow,
-        mastra_run_id: requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.').run_id,
-        mastra_step_id: requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.').step_id,
-        execution_status: requireRunData(workflowSnapshot, 'Prepared Mastra snapshot is unavailable.').status,
+        mastra_run_id: finalSnapshot.run_id,
+        mastra_step_id: finalSnapshot.step_id,
+        execution_status: finalSnapshot.status,
         resume_status: reconciliationRequired
           ? 'reconciliation_required'
           : terminalSynthesisComplete || terminalDeliveryComplete
