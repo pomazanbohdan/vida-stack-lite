@@ -609,6 +609,8 @@ const {LibSQLStore}=await import('@mastra/libsql');traceMethod(LibSQLStore.proto
 const database=new Database(sessionHandoffDatabasePath(value.root,config),{strict:true}); const host=new HostStateStore(database,value.workspaceId,undefined,undefined,undefined,undefined,value.root);
 const ledger=new MastraSessionLedger(database,value.workspaceId,config,value.root,host);
 const args={repositoryRoot:value.root,config,selection:value.selection,context:value.context,workflowId:'task_execution',workspaceId:value.workspaceId,ledger,projectIds:['agent'],lifecycleRisk:'high',configuredFrontier:{identity:value.identity,attempt:1}};
+const {rejects}=await import('node:assert/strict');
+await rejects(MastraSessionBridge.open({...args,configuredFrontier:{identity:value.identity,attempt:2}}),/configured-frontier work identity differs from the producer binding/);
 const bridge=await timedAsync('bridge.open',()=>MastraSessionBridge.open(args)); const before=await timedAsync('bridge.snapshot',()=>bridge.snapshot()); const after=await timedAsync('bridge.resume',()=>bridge.resume(before.step_id,value.observations,ledger.resume(value.identity.work_id,1).state.source_scope));
 const reopened=await timedAsync('bridge.reopen',()=>MastraSessionBridge.open(args)); const restart=await timedAsync('bridge.restart-snapshot',()=>reopened.snapshot());
 fs.writeFileSync(value.root+'/bridge-result.json',JSON.stringify({before,after,restart,retained:host.readDeliveredWorkContinuationReceipt(value.identity,1)})); process.exit(0);`;

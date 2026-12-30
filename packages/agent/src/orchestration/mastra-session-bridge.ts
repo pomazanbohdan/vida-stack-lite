@@ -34,7 +34,11 @@ import { configuredContextForStage } from './configured-context.js';
 export { configuredContextForStage } from './configured-context.js';
 
 import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
-import { createSessionActionProjector, type SessionHandoffContext } from './session-handoff.js';
+import {
+  createSessionActionProjector,
+  type SessionHandoffContext,
+  type SessionAgentAction,
+} from './session-handoff.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 import { MastraSessionLedger } from './persistent-session-handoff.js';
 import {
@@ -222,6 +226,382 @@ async function initializeWorkflowStorage(
   }
 }
 
+type BridgeOpenInput = {
+  repositoryRoot: string;
+  config: AgentRuntimeConfig;
+  selection: WorkItemSelection;
+  context: SessionHandoffContext;
+  workflowId: string;
+  workspaceId: string;
+  ledger: MastraSessionLedger;
+  projectIds: readonly string[];
+  lifecycleRisk?: WorkflowLifecycleRisk;
+  correctiveExecution?: CorrectiveExecution;
+  configuredFrontier?: { readonly identity: WorkIdentity; readonly attempt: number };
+  initialSourceContinuation?: { readonly identity: WorkIdentity; readonly attempt: number };
+};
+
+type BridgeInput = ReturnType<typeof captureBridgeInput>;
+
+type BridgeState = z.infer<typeof runStateSchema>;
+
+type ResumeData = z.infer<typeof resumeSchema>;
+
+function captureBridgeInput(args: BridgeOpenInput) {
+  const repositoryRoot = args.repositoryRoot;
+  const config = args.config;
+  const workflowId = args.workflowId;
+  const workspaceId = args.workspaceId;
+  const ledger = args.ledger;
+
+  const {
+    selection,
+    context,
+    lifecycleRisk,
+    correctiveExecution: suppliedCorrection,
+    configuredFrontier,
+    initialSourceContinuation,
+    projectIds,
+  } = structuredClone({
+    selection: args.selection,
+    context: args.context,
+    lifecycleRisk: args.lifecycleRisk,
+    correctiveExecution: args.correctiveExecution,
+    configuredFrontier: args.configuredFrontier,
+    initialSourceContinuation: args.initialSourceContinuation,
+    projectIds: args.projectIds,
+  });
+
+  requireBridge(ledger instanceof MastraSessionLedger, 'Actual configured producer ledger is required');
+  const bound = MastraSessionLedger.prototype.sessionProducerBinding.call(ledger);
+  const configDigest = runtimeConfigDigest(config);
+  requireBridge(
+    bound.repositoryRoot === repositoryRoot &&
+      bound.workspaceId === workspaceId &&
+      runtimeConfigDigest(bound.config) === configDigest,
+    'Producer ledger binding differs',
+  );
+  const correctiveExecution = suppliedCorrection ? correctiveExecutionSchema.parse(suppliedCorrection) : undefined;
+
+  return {
+    repositoryRoot,
+    config,
+    workflowId,
+    workspaceId,
+    ledger,
+    selection,
+    context,
+    lifecycleRisk,
+    correctiveExecution,
+    configuredFrontier,
+    initialSourceContinuation,
+    projectIds,
+    configDigest,
+  };
+}
+
+function readInitialReceipt(input: BridgeInput) {
+  const {
+    repositoryRoot,
+    config,
+    projectIds,
+    context,
+    ledger,
+    initialSourceContinuation,
+    configuredFrontier,
+    correctiveExecution,
+  } = input;
+
+  let currentIdentity: WorkIdentity | undefined;
+  let initialReceipt: InitialSourceContinuationReceipt | null = null;
+
+  if (configuredFrontier) {
+    requireBridge(!initialSourceContinuation, 'configured and initial-source receipts cannot share one run');
+  } else {
+    const currentProject = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, projectIds);
+    currentIdentity = {
+      repository_id: currentProject.repository_id,
+      project_ids: currentProject.project_ids,
+      integrations_digest: currentProject.integrations_digest,
+      work_id: context.work_id,
+    };
+
+    if (initialSourceContinuation) {
+      requireBridge(
+        initialSourceContinuation.attempt === context.attempt &&
+          canonicalJsonDigest(initialSourceContinuation.identity) === canonicalJsonDigest(currentIdentity),
+        'initial-source continuation identity differs from current ProjectContext',
+      );
+    }
+
+    initialReceipt = ledger.readInitialSourceContinuationReceipt(currentIdentity, context.attempt);
+    requireBridge(!initialSourceContinuation || initialReceipt, 'initial-source Host receipt is missing');
+    requireBridge(!initialReceipt || !correctiveExecution, 'initial-source continuation cannot use a corrective run');
+  }
+
+  return { initialReceipt, currentIdentity };
+}
+
+function resolveBridgeRun(input: BridgeInput) {
+  const { workspaceId, context, workflowId, correctiveExecution, configuredFrontier } = input;
+  const { initialReceipt, currentIdentity } = readInitialReceipt(input);
+  const baseRunId = sessionBridgeRunId(workspaceId, context, workflowId);
+  requireBridge(!correctiveExecution || correctiveExecution.base_run_id === baseRunId, 'corrective base run differs');
+
+  if (initialReceipt) {
+    requireBridge(currentIdentity, 'initial-source ProjectContext identity is missing');
+    const validated = validateInitialSourceContinuationReceipt(initialReceipt);
+    requireBridge(
+      canonicalJsonDigest(validated.request.identity) === canonicalJsonDigest(currentIdentity) &&
+        validated.request.attempt === context.attempt &&
+        validated.request.currentInitialRequest.workflow_id === workflowId,
+      'initial-source Host receipt differs from the current producer identity',
+    );
+  }
+
+  const configuredReceipt = configuredFrontier ? readConfiguredReceipt(input, configuredFrontier) : undefined;
+
+  const runId =
+    configuredReceipt?.prior_work.execution.run_id ??
+    correctiveExecution?.engine_run_id ??
+    initialReceipt?.prior_work.execution.run_id ??
+    baseRunId;
+
+  return { configuredReceipt, initialReceipt, currentIdentity, runId };
+}
+
+function requireFrontierOwner(
+  { context, config, projectIds }: BridgeInput,
+  { identity, attempt }: NonNullable<BridgeInput['configuredFrontier']>,
+) {
+  requireBridge(
+    Number.isSafeInteger(attempt) &&
+      attempt > 0 &&
+      attempt === context.attempt &&
+      identity.work_id === context.work_id &&
+      identity.repository_id === config.repository.repository_id &&
+      identity.project_ids.length === projectIds.length &&
+      identity.project_ids.every((projectId, index) => projectId === projectIds[index]),
+    'configured-frontier work identity differs from the producer binding',
+  );
+}
+
+function requireFrontierHost(
+  ledger: MastraSessionLedger,
+  identity: WorkIdentity,
+  runId: string,
+  effective: ReturnType<typeof effectiveConfiguredFrontier>,
+  diagnostic: string,
+) {
+  const host = ledger.hostState.readHostStateSnapshot(identity);
+  requireBridge(
+    host.work &&
+      host.workVersion &&
+      canonicalJsonDigest(host.work.binding) === canonicalJsonDigest(effective.currentBinding) &&
+      host.work.execution.run_id === runId &&
+      host.work.execution.status === 'active',
+    diagnostic,
+  );
+}
+
+function readConfiguredReceipt(input: BridgeInput, configuredFrontier: NonNullable<BridgeInput['configuredFrontier']>) {
+  const { correctiveExecution, ledger, context, workflowId, configDigest } = input;
+  requireBridge(!correctiveExecution, 'configured frontier cannot use a corrective run');
+  const { identity, attempt } = configuredFrontier;
+  requireFrontierOwner(input, configuredFrontier);
+  const stored = ledger.hostState.readDeliveredWorkContinuationReceipt(identity, attempt);
+  requireBridge(stored, 'configured-frontier Host receipt is missing');
+  requireBridge(stored.request.action.kind === 'configured_frontier', 'configured-frontier receipt kind differs');
+  requireBridge(
+    isConfiguredFrontierReceipt(stored),
+    'configured-frontier receipt binding differs from the current producer request',
+  );
+  const runtimeCodeContinuations = ledger.hostState.readQualifiedRuntimeCodeContinuations(identity, attempt);
+
+  const effective = effectiveConfiguredFrontier({
+    original: stored,
+    runtimeCodeContinuations,
+  });
+
+  requireBridge(
+    stored.attempt === attempt &&
+      canonicalJsonDigest(stored.request.identity) === canonicalJsonDigest(identity) &&
+      stored.request.identity.work_id === context.work_id &&
+      stored.request.action.workflow_id === workflowId &&
+      effective.currentSourceScope.digest === context.scope_digest &&
+      stored.request.targetConfigDigest === configDigest &&
+      stored.request.action.request.run_id === stored.prior_work.execution.run_id &&
+      isStringValue(stored.prior_work.execution.run_id) &&
+      stored.prior_work.execution.run_id.length > 0,
+    'configured-frontier receipt binding differs from the current producer request',
+  );
+  const runId = stored.prior_work.execution.run_id;
+  requireFrontierHost(
+    ledger,
+    identity,
+    runId,
+    effective,
+    'configured-frontier current Work differs from the stored receipt',
+  );
+  const binding = engineBinding(input, runId);
+  const preflight = readConfiguredContinuationSessionEngineSnapshot(binding, stored, runtimeCodeContinuations);
+
+  requireBridge(preflight.status === 'suspended', 'configured-frontier run has no resumable current graph frontier');
+
+  return stored;
+}
+
+function engineBinding(
+  { repositoryRoot, config, selection, context, workflowId, lifecycleRisk }: BridgeInput,
+  runId: string,
+) {
+  const binding: SessionEngineBinding = {
+    repositoryRoot,
+    config,
+    selection,
+    context,
+    workflowId,
+    runId,
+  };
+
+  if (lifecycleRisk !== undefined) Object.assign(binding, { lifecycleRisk });
+
+  return binding;
+}
+
+function preflightInitialReceipt(
+  { ledger, context }: BridgeInput,
+  binding: SessionEngineBinding,
+  initialReceipt: InitialSourceContinuationReceipt,
+  currentIdentity: WorkIdentity | undefined,
+) {
+  const currentJournal = ledger.resume(context.work_id, context.attempt);
+  requireBridge(currentJournal, 'initial-source Host receipt has no current Journal');
+  requireBridge(currentIdentity, 'initial-source current ProjectContext identity is missing');
+  const currentHost = ledger.hostState.readHostStateSnapshot(currentIdentity);
+  requireBridge(currentHost.work, 'initial-source current Host Work is missing');
+
+  const frontierCodeRebind = ledger.hostState.readInitialSourceFrontierCodeRebindReceipt(
+    currentIdentity,
+    context.attempt,
+    initialReceipt.continuation_id,
+  );
+
+  const completedSourceReportRecovery = ledger.hostState.readCompletedSourceReportRecoveryReceipt(
+    currentIdentity,
+    context.attempt,
+  );
+
+  readInitialSourceContinuationSessionEngineSnapshot(
+    binding,
+    initialReceipt,
+    currentJournal,
+    currentHost,
+    frontierCodeRebind,
+    completedSourceReportRecovery,
+  );
+}
+
+function matchesInitialInput(
+  inputData: BridgeState,
+  initialReceipt: InitialSourceContinuationReceipt,
+  input: BridgeInput,
+) {
+  const { context, selection, workflowId } = input;
+
+  return (
+    inputData.work_id === context.work_id &&
+    inputData.attempt === context.attempt &&
+    inputData.workflow_id === workflowId &&
+    inputData.config_digest === initialReceipt.prior_work.binding.config_digest &&
+    inputData.scope_digest === initialReceipt.prior_journal.source_scope?.digest &&
+    isDeepStrictEqual(inputData.selection, selection) &&
+    inputData.observations.length === 0
+  );
+}
+
+function initialResumeItem({ ledger, context }: BridgeInput, receipt: InitialSourceContinuationReceipt | null) {
+  if (!receipt) return undefined;
+  const initialJournal = ledger.resume(context.work_id, context.attempt);
+
+  return initialJournal?.resume_status === 'ready_to_resume' &&
+    initialJournal.state.step_id === 'wave-0' &&
+    initialJournal.state.items.length === 1
+    ? initialJournal.state.items[0]
+    : undefined;
+}
+
+function matchesInitialResume(
+  initialReceipt: InitialSourceContinuationReceipt,
+  resumeData: ResumeData,
+  initialItem: ReturnType<typeof initialResumeItem>,
+) {
+  if (!initialItem) return false;
+
+  return (
+    initialItem.issue_id !== null &&
+    initialItem.observation !== null &&
+    initialItem.observation.status === 'reported_complete' &&
+    initialItem.observation.issue_id === initialItem.issue_id &&
+    initialItem.observation.action_id === initialReceipt.request.currentInitialRequest.action_id &&
+    initialItem.observation.output_digest === canonicalJsonDigest(initialItem.observation.summary) &&
+    isDeepStrictEqual(parseSessionBridgeRequest(initialItem.request), initialReceipt.request.currentInitialRequest) &&
+    isDeepStrictEqual(resumeData.observations, [parseSessionBridgeObservation(initialItem.observation)])
+  );
+}
+
+function matchesConfiguredInput(
+  inputData: BridgeState,
+  receipt: ConfiguredFrontierReceipt | undefined,
+  waveIndex: number,
+) {
+  return (
+    receipt?.request.action.kind === 'configured_frontier' &&
+    receipt.request.action.request.wave_index === waveIndex &&
+    inputData.config_digest === receipt.request.priorConfigDigest &&
+    inputData.scope_digest === receipt.prior_journal.source_scope?.digest
+  );
+}
+
+function requireWaveObservations(
+  requests: readonly SessionBridgeRequest[],
+  resumeData: ResumeData,
+  actions: readonly SessionAgentAction[],
+) {
+  const expected = new Set(requests.map((request) => request.action_id));
+  requireBridge(resumeData.observations.length === expected.size, 'Mastra wave observation count differs');
+  requireBridge(
+    new Set(resumeData.observations.map((entry) => entry.action_id)).size === expected.size &&
+      resumeData.observations.every((entry) => expected.has(entry.action_id)),
+    'Mastra wave observation identities differ',
+  );
+  requireBridge(
+    resumeData.observations.every((entry) => entry.output_digest === canonicalJsonDigest(entry.summary)),
+    'Mastra wave observation digest differs',
+  );
+
+  const byAction = new Map(resumeData.observations.map((entry) => [entry.action_id, entry]));
+
+  for (const action of actions.filter(
+    (entry) => entry.stage_kind === 'validate' && entry.produces.includes('ValidationReceipt/v1'),
+  )) {
+    const observed = byAction.get(action.action_id);
+    requireBridge(observed, 'Mastra validator observation is missing');
+    parseObservedValidatorVerdict(observed);
+  }
+
+  for (const action of actions.filter((entry) => entry.stage_kind === 'test')) {
+    const observed = byAction.get(action.action_id);
+    requireBridge(observed, 'Mastra tester observation is missing');
+    parseObservedTesterVerdict(observed);
+  }
+
+  requireBridge(
+    resumeData.observations.every((entry) => entry.status === 'reported_complete'),
+    'Mastra wave contains a failed agent result',
+  );
+}
+
 export class MastraSessionBridge {
   readonly #workflow: ReturnType<typeof createWorkflow<string, typeof runStateSchema, typeof runStateSchema>>;
   readonly #storage: LibSQLStore;
@@ -275,178 +655,29 @@ export class MastraSessionBridge {
     this.#engineIdentity = { dev: physical.dev, ino: physical.ino };
   }
 
-  static async open(args: {
-    repositoryRoot: string;
-    config: AgentRuntimeConfig;
-    selection: WorkItemSelection;
-    context: SessionHandoffContext;
-    workflowId: string;
-    workspaceId: string;
-    ledger: MastraSessionLedger;
-    projectIds: readonly string[];
-    lifecycleRisk?: WorkflowLifecycleRisk;
-    correctiveExecution?: CorrectiveExecution;
-    configuredFrontier?: { readonly identity: WorkIdentity; readonly attempt: number };
-    initialSourceContinuation?: { readonly identity: WorkIdentity; readonly attempt: number };
-  }): Promise<MastraSessionBridge> {
-    const repositoryRoot = args.repositoryRoot;
-    const config = args.config;
-    const workflowId = args.workflowId;
-    const workspaceId = args.workspaceId;
-    const ledger = args.ledger;
+  static async open(args: BridgeOpenInput): Promise<MastraSessionBridge> {
+    const input = captureBridgeInput(args);
 
     const {
+      repositoryRoot,
+      config,
+      workflowId,
+      ledger,
       selection,
       context,
       lifecycleRisk,
-      correctiveExecution: suppliedCorrection,
+      correctiveExecution,
       configuredFrontier,
-      initialSourceContinuation,
       projectIds,
-    } = structuredClone({
-      selection: args.selection,
-      context: args.context,
-      lifecycleRisk: args.lifecycleRisk,
-      correctiveExecution: args.correctiveExecution,
-      configuredFrontier: args.configuredFrontier,
-      initialSourceContinuation: args.initialSourceContinuation,
-      projectIds: args.projectIds,
-    });
+      configDigest,
+    } = input;
 
-    requireBridge(ledger instanceof MastraSessionLedger, 'Actual configured producer ledger is required');
-    const bound = MastraSessionLedger.prototype.sessionProducerBinding.call(ledger);
-    requireBridge(
-      bound.repositoryRoot === repositoryRoot &&
-        bound.workspaceId === workspaceId &&
-        runtimeConfigDigest(bound.config) === runtimeConfigDigest(config),
-      'Producer ledger binding differs',
-    );
-    const correctiveExecution = suppliedCorrection ? correctiveExecutionSchema.parse(suppliedCorrection) : undefined;
-    let currentIdentity: WorkIdentity | undefined;
-    let initialReceipt: InitialSourceContinuationReceipt | null = null;
-
-    if (configuredFrontier) {
-      requireBridge(!initialSourceContinuation, 'configured and initial-source receipts cannot share one run');
-    } else {
-      const currentProject = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, projectIds);
-      currentIdentity = {
-        repository_id: currentProject.repository_id,
-        project_ids: currentProject.project_ids,
-        integrations_digest: currentProject.integrations_digest,
-        work_id: context.work_id,
-      };
-
-      if (initialSourceContinuation) {
-        requireBridge(
-          initialSourceContinuation.attempt === context.attempt &&
-            canonicalJsonDigest(initialSourceContinuation.identity) === canonicalJsonDigest(currentIdentity),
-          'initial-source continuation identity differs from current ProjectContext',
-        );
-      }
-
-      initialReceipt = ledger.readInitialSourceContinuationReceipt(currentIdentity, context.attempt);
-      requireBridge(!initialSourceContinuation || initialReceipt, 'initial-source Host receipt is missing');
-      requireBridge(!initialReceipt || !correctiveExecution, 'initial-source continuation cannot use a corrective run');
-    }
-
-    const baseRunId = sessionBridgeRunId(workspaceId, context, workflowId);
-    requireBridge(!correctiveExecution || correctiveExecution.base_run_id === baseRunId, 'corrective base run differs');
-
-    if (initialReceipt) {
-      requireBridge(currentIdentity, 'initial-source ProjectContext identity is missing');
-      const validated = validateInitialSourceContinuationReceipt(initialReceipt);
-      requireBridge(
-        canonicalJsonDigest(validated.request.identity) === canonicalJsonDigest(currentIdentity) &&
-          validated.request.attempt === context.attempt &&
-          validated.request.currentInitialRequest.workflow_id === workflowId,
-        'initial-source Host receipt differs from the current producer identity',
-      );
-    }
-
-    let configuredReceipt: ConfiguredFrontierReceipt | undefined;
-    let runId = correctiveExecution?.engine_run_id ?? initialReceipt?.prior_work.execution.run_id ?? baseRunId;
-
-    if (configuredFrontier) {
-      requireBridge(!correctiveExecution, 'configured frontier cannot use a corrective run');
-      const { identity, attempt } = configuredFrontier;
-      requireBridge(
-        Number.isSafeInteger(attempt) &&
-          attempt > 0 &&
-          identity.work_id === context.work_id &&
-          identity.repository_id === bound.config.repository.repository_id &&
-          identity.project_ids.length === projectIds.length &&
-          identity.project_ids.every((projectId, index) => projectId === projectIds[index]),
-        'configured-frontier work identity differs from the producer binding',
-      );
-      const stored = ledger.hostState.readDeliveredWorkContinuationReceipt(identity, attempt);
-      requireBridge(stored, 'configured-frontier Host receipt is missing');
-      requireBridge(stored.request.action.kind === 'configured_frontier', 'configured-frontier receipt kind differs');
-      requireBridge(
-        isConfiguredFrontierReceipt(stored),
-        'configured-frontier receipt binding differs from the current producer request',
-      );
-      const runtimeCodeContinuations = ledger.hostState.readQualifiedRuntimeCodeContinuations(identity, attempt);
-
-      const effective = effectiveConfiguredFrontier({
-        original: stored,
-        runtimeCodeContinuations,
-      });
-
-      requireBridge(
-        stored.request.action.kind === 'configured_frontier' &&
-          stored.attempt === attempt &&
-          canonicalJsonDigest(stored.request.identity) === canonicalJsonDigest(identity) &&
-          stored.request.identity.work_id === context.work_id &&
-          stored.request.action.workflow_id === workflowId &&
-          effective.currentSourceScope.digest === context.scope_digest &&
-          stored.request.targetConfigDigest === runtimeConfigDigest(config) &&
-          stored.request.action.request.run_id === stored.prior_work.execution.run_id &&
-          isStringValue(stored.prior_work.execution.run_id) &&
-          stored.prior_work.execution.run_id.length > 0 &&
-          stored.historical_capture === null &&
-          stored.frontier_snapshot !== undefined,
-        'configured-frontier receipt binding differs from the current producer request',
-      );
-      runId = stored.prior_work.execution.run_id!;
-      const host = ledger.hostState.readHostStateSnapshot(identity);
-      requireBridge(
-        host.work &&
-          host.workVersion &&
-          canonicalJsonDigest(host.work.binding) === canonicalJsonDigest(effective.currentBinding) &&
-          host.work.execution.run_id === runId &&
-          host.work.execution.status === 'active',
-        'configured-frontier current Work differs from the stored receipt',
-      );
-      configuredReceipt = stored;
-
-      const binding: SessionEngineBinding = {
-        repositoryRoot,
-        config,
-        selection,
-        context,
-        workflowId,
-        runId,
-      };
-
-      if (lifecycleRisk !== undefined) Object.assign(binding, { lifecycleRisk });
-
-      const preflight = readConfiguredContinuationSessionEngineSnapshot(
-        binding,
-        configuredReceipt,
-        runtimeCodeContinuations,
-      );
-
-      requireBridge(
-        preflight.status === 'suspended',
-        'configured-frontier run has no resumable current graph frontier',
-      );
-    }
+    const { configuredReceipt, initialReceipt, currentIdentity, runId } = resolveBridgeRun(input);
 
     const effectiveLifecycleRisk =
       configuredReceipt?.prior_work.lifecycle.risk ?? initialReceipt?.prior_work.lifecycle.risk ?? lifecycleRisk;
 
     const actionProjector = createSessionActionProjector(config, selection, workflowId, effectiveLifecycleRisk);
-    const configDigest = runtimeConfigDigest(config);
 
     const workflow = createWorkflow({
       id: workflowId,
@@ -464,47 +695,15 @@ export class MastraSessionBridge {
           suspendSchema,
           resumeSchema,
           execute: async ({ inputData, resumeData, suspend }) => {
-            const configuredBoundary =
-                configuredReceipt?.request.action.kind === 'configured_frontier'
-                  ? configuredReceipt.request.action.request.wave_index === waveIndex
-                  : false,
-              configuredBoundaryInput =
-                configuredBoundary &&
-                inputData.config_digest === configuredReceipt!.request.priorConfigDigest &&
-                inputData.scope_digest === configuredReceipt!.prior_journal.source_scope?.digest,
-              initialBoundaryInput =
-                !!initialReceipt &&
-                waveIndex === 0 &&
-                inputData.work_id === context.work_id &&
-                inputData.attempt === context.attempt &&
-                inputData.workflow_id === workflowId &&
-                inputData.config_digest === initialReceipt.prior_work.binding.config_digest &&
-                inputData.scope_digest === initialReceipt.prior_journal.source_scope?.digest &&
-                isDeepStrictEqual(inputData.selection, selection) &&
-                inputData.observations.length === 0,
-              initialJournal = initialReceipt ? ledger.resume(context.work_id, context.attempt) : null,
-              initialItem =
-                initialJournal?.state.step_id === 'wave-0' && initialJournal.state.items.length === 1
-                  ? initialJournal.state.items[0]
-                  : undefined,
-              initialResumeMatches =
-                initialBoundaryInput &&
-                !!resumeData &&
-                initialJournal?.resume_status === 'ready_to_resume' &&
-                initialItem !== undefined &&
-                initialItem.issue_id !== null &&
-                initialItem.observation !== null &&
-                initialItem.observation.status === 'reported_complete' &&
-                initialItem.observation.issue_id === initialItem.issue_id &&
-                initialItem.observation.action_id === initialReceipt!.request.currentInitialRequest.action_id &&
-                initialItem.observation.output_digest === canonicalJsonDigest(initialItem.observation.summary) &&
-                isDeepStrictEqual(
-                  parseSessionBridgeRequest(initialItem.request),
-                  initialReceipt!.request.currentInitialRequest,
-                ) &&
-                isDeepStrictEqual(resumeData.observations, [parseSessionBridgeObservation(initialItem.observation)]),
-              retainedInputResume =
-                !!resumeData && (configuredBoundaryInput || (initialBoundaryInput && initialResumeMatches));
+            const initialItem = initialResumeItem(input, initialReceipt);
+
+            const retainedInputResume =
+              !!resumeData &&
+              (matchesConfiguredInput(inputData, configuredReceipt, waveIndex) ||
+                (!!initialReceipt &&
+                  waveIndex === 0 &&
+                  matchesInitialInput(inputData, initialReceipt, input) &&
+                  matchesInitialResume(initialReceipt, resumeData, initialItem)));
 
             requireBridge(
               inputData.config_digest === configDigest || retainedInputResume,
@@ -541,36 +740,7 @@ export class MastraSessionBridge {
             });
 
             if (!resumeData) return await suspend({ requests });
-            const expected = new Set(requests.map((request) => request.action_id));
-            requireBridge(resumeData.observations.length === expected.size, 'Mastra wave observation count differs');
-            requireBridge(
-              new Set(resumeData.observations.map((entry) => entry.action_id)).size === expected.size &&
-                resumeData.observations.every((entry) => expected.has(entry.action_id)),
-              'Mastra wave observation identities differ',
-            );
-            requireBridge(
-              resumeData.observations.every((entry) => entry.output_digest === canonicalJsonDigest(entry.summary)),
-              'Mastra wave observation digest differs',
-            );
-
-            for (const action of actions.filter(
-              (entry) => entry.stage_kind === 'validate' && entry.produces.includes('ValidationReceipt/v1'),
-            )) {
-              const observed = resumeData.observations.find((entry) => entry.action_id === action.action_id);
-              requireBridge(observed, 'Mastra validator observation is missing');
-              parseObservedValidatorVerdict(observed);
-            }
-
-            for (const action of actions.filter((entry) => entry.stage_kind === 'test')) {
-              const observed = resumeData.observations.find((entry) => entry.action_id === action.action_id);
-              requireBridge(observed, 'Mastra tester observation is missing');
-              parseObservedTesterVerdict(observed);
-            }
-
-            requireBridge(
-              resumeData.observations.every((entry) => entry.status === 'reported_complete'),
-              'Mastra wave contains a failed agent result',
-            );
+            requireWaveObservations(requests, resumeData, actions);
 
             return {
               ...inputData,
@@ -585,45 +755,7 @@ export class MastraSessionBridge {
 
     workflow.commit();
 
-    if (initialReceipt) {
-      const currentJournal = ledger.resume(context.work_id, context.attempt);
-      requireBridge(currentJournal, 'initial-source Host receipt has no current Journal');
-
-      const binding: SessionEngineBinding = {
-        repositoryRoot,
-        config,
-        selection,
-        context,
-        workflowId,
-        runId,
-      };
-
-      if (lifecycleRisk !== undefined) Object.assign(binding, { lifecycleRisk });
-
-      requireBridge(currentIdentity, 'initial-source current ProjectContext identity is missing');
-      const currentHost = ledger.hostState.readHostStateSnapshot(currentIdentity);
-      requireBridge(currentHost.work, 'initial-source current Host Work is missing');
-
-      const frontierCodeRebind = ledger.hostState.readInitialSourceFrontierCodeRebindReceipt(
-        currentIdentity,
-        context.attempt,
-        initialReceipt.continuation_id,
-      );
-
-      const completedSourceReportRecovery = ledger.hostState.readCompletedSourceReportRecoveryReceipt(
-        currentIdentity,
-        context.attempt,
-      );
-
-      readInitialSourceContinuationSessionEngineSnapshot(
-        binding,
-        initialReceipt,
-        currentJournal,
-        currentHost,
-        frontierCodeRebind,
-        completedSourceReportRecovery,
-      );
-    }
+    if (initialReceipt) preflightInitialReceipt(input, engineBinding(input, runId), initialReceipt, currentIdentity);
 
     const producer = ledger.beginSessionProducer({
       selection,
@@ -719,26 +851,20 @@ export class MastraSessionBridge {
     });
 
     requireBridge(
-      receipt &&
-        receipt.request.action.kind === 'configured_frontier' &&
-        receipt.attempt === key.attempt &&
+      receipt.attempt === key.attempt &&
         canonicalJsonDigest(receipt.request.identity) === canonicalJsonDigest(key.identity) &&
         receipt.prior_work.execution.run_id === this.#runId &&
         receipt.successor_binding.workflow_id === this.#binding.workflowId &&
         receipt.request.action.workflow_id === this.#binding.workflowId &&
         receipt.request.targetConfigDigest === runtimeConfigDigest(this.#binding.config) &&
-        effective.currentSourceScope.digest === this.#context.scope_digest &&
-        receipt.historical_capture === null &&
-        receipt.frontier_snapshot !== undefined,
+        effective.currentSourceScope.digest === this.#context.scope_digest,
       'configured-frontier Host receipt changed or is no longer applicable',
     );
-    const host = this.#ledger.hostState.readHostStateSnapshot(key.identity);
-    requireBridge(
-      host.work &&
-        host.workVersion &&
-        canonicalJsonDigest(host.work.binding) === canonicalJsonDigest(effective.currentBinding) &&
-        host.work.execution.run_id === this.#runId &&
-        host.work.execution.status === 'active',
+    requireFrontierHost(
+      this.#ledger,
+      key.identity,
+      this.#runId,
+      effective,
       'configured-frontier current Work no longer matches its stored receipt',
     );
 
@@ -803,7 +929,7 @@ export class MastraSessionBridge {
     );
   }
 
-  async #assertInitialSourceSynthesisIsCanonical(): Promise<void> {
+  #initialSynthesisReport() {
     const key = this.#initialSourceContinuation;
 
     if (!key) return;
@@ -837,8 +963,34 @@ export class MastraSessionBridge {
     requireBridge(activation, 'initial-source synthesis activation is missing');
     requireBridge(plan, 'initial-source synthesis normalization is missing');
 
-    const identity = key.identity,
-      host = this.#ledger.hostState.readHostStateSnapshot(identity),
+    return { identity: key.identity, request, observation: item.observation, activation, plan };
+  }
+  #readSynthesisArtifact(artifact: { readonly path: string; readonly sha256: string }): CanonicalJsonValue {
+    const bytes = requireSafeRepositoryAccess(this.#binding.repositoryRoot).readBytes(
+      artifact.path,
+      'initial-source normalized synthesis',
+    );
+
+    requireBridge(
+      bytes.length <= 64 * 1024 && sha256Hex(bytes) === artifact.sha256,
+      'initial-source normalized synthesis bytes changed',
+    );
+
+    try {
+      // SAFETY: bytes passed the sha256 recheck above and are JSON text by construction; validateResearchSynthesis rechecks shape and canonical membership.
+      return JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
+    } catch {
+      throw new Error('initial-source normalized synthesis is not JSON');
+    }
+  }
+
+  async #assertInitialSourceSynthesisIsCanonical(): Promise<void> {
+    const report = this.#initialSynthesisReport();
+
+    if (!report) return;
+    const { identity, request, observation, activation, plan } = report;
+
+    const host = this.#ledger.hostState.readHostStateSnapshot(identity),
       work = host.work;
 
     requireBridge(work, 'initial-source synthesis Host work is missing');
@@ -854,23 +1006,7 @@ export class MastraSessionBridge {
     requireBridge(matchingArtifacts.length === 1, 'initial-source synthesis has no unique admitted artifact');
     const artifact = matchingArtifacts[0]!;
 
-    const bytes = requireSafeRepositoryAccess(this.#binding.repositoryRoot).readBytes(
-      artifact.path,
-      'initial-source normalized synthesis',
-    );
-
-    requireBridge(
-      bytes.length <= 64 * 1024 && sha256Hex(bytes) === artifact.sha256,
-      'initial-source normalized synthesis bytes changed',
-    );
-    let raw: CanonicalJsonValue;
-
-    try {
-      // SAFETY: bytes passed the sha256 recheck above and are JSON text by construction; validateResearchSynthesis rechecks shape and canonical membership.
-      raw = JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
-    } catch {
-      throw new Error('initial-source normalized synthesis is not JSON');
-    }
+    const raw = this.#readSynthesisArtifact(artifact);
 
     const { readObservedResearchResult, validateResearchSynthesis } = await import('../research-decision.js');
 
@@ -902,7 +1038,7 @@ export class MastraSessionBridge {
     const checked = await readObservedResearchResult({
       root: this.#binding.repositoryRoot,
       result,
-      observation: item.observation,
+      observation,
       binding,
       host_state: this.#ledger.hostState,
       readCurrent: () => currentObservedResearchBinding(bindingInput),
