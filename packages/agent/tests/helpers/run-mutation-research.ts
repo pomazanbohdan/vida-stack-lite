@@ -1005,6 +1005,30 @@ const reportReplacement = async () => {
       run([...args, ...expectedVersionArgs(requireStateVersion(issued.state_version)), '--report', foreignReportPath]),
       { code: 'GAP-VIDA-RUN-REPORT-001', message: 'Replacement research output differs from required scope.' },
     );
+
+    const invalidReports = [
+      [observation('{'), 'Replacement research summary must be structured JSON.'],
+      [
+        { ...observation(summary), evidence_refs: ['foreign-source'] },
+        'Replacement research output differs from required scope.',
+      ],
+    ] as const;
+
+    for (const [invalid, message] of invalidReports) {
+      writeFileSync(foreignReportPath, JSON.stringify(invalid));
+      await assert.rejects(
+        run([
+          ...args,
+          ...expectedVersionArgs(requireStateVersion(issued.state_version)),
+          '--report',
+          foreignReportPath,
+        ]),
+        { code: 'GAP-VIDA-RUN-REPORT-001', message },
+      );
+      expect(inspectReplacementState()).toEqual(beforeDenied);
+      expect(readFileSync(activationHistoryFile).equals(activationHistory)).toBe(true);
+    }
+
     const afterDenied = inspectReplacementState();
     expect(afterDenied).toEqual(beforeDenied);
     writeFileSync(reportPath, JSON.stringify(observation(summary)), { flag: 'wx' });

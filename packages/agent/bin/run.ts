@@ -8868,6 +8868,119 @@ async function recordRunAdmissionAttempt(
   return admissionIntake;
 }
 
+function workflowSourcePaths(
+  values: StandardRunOptions,
+  admittedSource: RunSourceSnapshot | null,
+  storedScope: RunSourceSnapshot | null | undefined,
+) {
+  return values.scope_paths.length > 0
+    ? values.scope_paths
+    : (admittedSource?.entries.map((entry) => entry.path) ?? storedScope?.entries.map((entry) => entry.path) ?? []);
+}
+
+function readWorkflowSource({
+  values,
+  ledger,
+  context,
+  admissionIdentity,
+  reportValue,
+  parseSessionBridgeObservation,
+  snapshotAdmittedTaskSources,
+  currentJournal,
+  admittedSource,
+}: Pick<
+  DeliveredReviewRun,
+  'values' | 'ledger' | 'context' | 'admissionIdentity' | 'reportValue' | 'parseSessionBridgeObservation'
+> & {
+  snapshotAdmittedTaskSources: typeof import('../src/orchestration/scoped-source-snapshot.ts').snapshotAdmittedTaskSources;
+  currentJournal: RunSessionJournal | null;
+  admittedSource: RunSourceSnapshot | null;
+}) {
+  const scopePaths = workflowSourcePaths(values, admittedSource, currentJournal?.state.source_scope);
+  const workflowHost = ledger.hostState.readHostStateSnapshot(admissionIdentity);
+  const workflowWork = workflowHost.work;
+  requireRunValue(workflowWork, 'Current admitted Work is unavailable for workflow execution.');
+
+  if (!isLifecycleRisk(workflowWork.lifecycle.risk))
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted Work lifecycle risk is unavailable.');
+  const lifecycleRisk = workflowWork.lifecycle.risk;
+  const reportObservation = values.report ? parseSessionBridgeObservation(reportValue) : null;
+
+  const writerReport = currentWriterReport(currentJournal, reportObservation, values, context.attempt);
+
+  const capturedWriterSource = writerReport
+    ? ledger.hostState.readTaskSourceWriterReport(admissionIdentity, writerReport)
+    : null;
+
+  if (
+    capturedWriterSource &&
+    canonicalJsonDigest([...scopePaths].sort()) !==
+      canonicalJsonDigest(capturedWriterSource.source.entries.map((entry) => entry.path))
+  )
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'TaskSource writer report differs from the issued Source scope.');
+
+  const sourceSnapshot =
+    capturedWriterSource?.source ??
+    (scopePaths.length > 0
+      ? snapshotAdmittedTaskSources({
+          store: ledger.hostState,
+          host: workflowHost,
+          canonicalHostRoot: values.project_root,
+          paths: scopePaths,
+          attempt: context.attempt,
+        })
+      : null);
+
+  if (admittedSource && sourceSnapshot?.digest !== admittedSource.digest)
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Accepted source scope changed before workflow start.');
+
+  return {
+    workflowHost,
+    workflowWork,
+    lifecycleRisk,
+    reportObservation,
+    writerReport,
+    capturedWriterSource,
+    sourceSnapshot,
+  };
+}
+
+function parseReplacementSummary(summary: string) {
+  let output: unknown;
+
+  try {
+    output = parseRunJsonUnknown(summary);
+  } catch {
+    fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research summary must be structured JSON.');
+  }
+
+  if (!isRecord(output)) fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research output differs from required scope.');
+
+  return output;
+}
+
+function assertReplacementOutput(
+  replacementReport: RunSessionObservation,
+  boundWork: import('../src/host-state.ts').WorkState,
+  researchObservationOutputContract: typeof import('../src/orchestration/observed-research-result.ts').researchObservationOutputContract,
+) {
+  const parsedOutput = parseReplacementSummary(replacementReport.summary);
+  const required = researchObservationOutputContract.required_fields;
+
+  if (
+    parsedOutput.schema !== researchObservationOutputContract.summary_json_schema ||
+    Object.keys(parsedOutput).length !== required.length ||
+    required.some((key) => !Object.hasOwn(parsedOutput, key)) ||
+    !Array.isArray(parsedOutput.source_refs) ||
+    !parsedOutput.source_refs.every(isResearchSourceReference) ||
+    canonicalJsonDigest(parsedOutput.source_refs.map((entry) => entry.source_id).sort()) !==
+      canonicalJsonDigest([...replacementReport.evidence_refs].sort()) ||
+    !isStringArray(parsedOutput.ac_ids) ||
+    canonicalJsonDigest([...parsedOutput.ac_ids].sort()) !== canonicalJsonDigest([...boundWork.binding.ac_ids].sort())
+  )
+    fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research output differs from required scope.');
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -10122,36 +10235,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       const reportReplacement = async (replacementReport: RunSessionObservation, actionId: string) => {
         const { researchObservationOutputContract } = await import('../src/orchestration/observed-research-result.ts');
 
-        let summary: unknown;
-
-        try {
-          summary = parseRunJsonUnknown(replacementReport.summary);
-        } catch {
-          fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research summary must be structured JSON.');
-        }
-
-        const parsedOutput = summary;
-
-        const validateOutput = () => {
-          const required = researchObservationOutputContract.required_fields;
-
-          if (
-            !isRecord(parsedOutput) ||
-            parsedOutput.schema !== researchObservationOutputContract.summary_json_schema ||
-            Object.keys(parsedOutput).length !== required.length ||
-            required.some((key) => !Object.hasOwn(parsedOutput, key)) ||
-            !Array.isArray(parsedOutput.source_refs) ||
-            !parsedOutput.source_refs.every(isResearchSourceReference) ||
-            canonicalJsonDigest(parsedOutput.source_refs.map((entry) => entry.source_id).sort()) !==
-              canonicalJsonDigest([...replacementReport.evidence_refs].sort()) ||
-            !isStringArray(parsedOutput.ac_ids) ||
-            canonicalJsonDigest([...parsedOutput.ac_ids].sort()) !==
-              canonicalJsonDigest([...boundWork.binding.ac_ids].sort())
-          )
-            fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research output differs from required scope.');
-        };
-
-        validateOutput();
+        assertReplacementOutput(replacementReport, boundWork, researchObservationOutputContract);
 
         const { readAdmittedSessionExecutionContext } =
           await import('../src/orchestration/admitted-session-execution.ts');
@@ -10338,49 +10422,26 @@ export async function run(args: string[] = process.argv.slice(2)) {
       const currentJournal = ledger.resume(context.work_id, context.attempt);
       const storedScope = currentJournal?.state.source_scope;
 
-      const scopePaths =
-        values.scope_paths.length > 0
-          ? values.scope_paths
-          : (admittedSource?.entries.map((entry) => entry.path) ??
-            storedScope?.entries.map((entry) => entry.path) ??
-            []);
+      const {
+        workflowHost,
+        workflowWork,
+        lifecycleRisk,
+        reportObservation,
+        writerReport,
+        capturedWriterSource,
+        sourceSnapshot,
+      } = readWorkflowSource({
+        values,
+        ledger,
+        context,
+        admissionIdentity,
+        reportValue,
+        parseSessionBridgeObservation,
+        snapshotAdmittedTaskSources,
+        currentJournal,
+        admittedSource,
+      });
 
-      const workflowHost = ledger.hostState.readHostStateSnapshot(admissionIdentity);
-      const workflowWork = workflowHost.work;
-      requireRunValue(workflowWork, 'Current admitted Work is unavailable for workflow execution.');
-
-      if (!isLifecycleRisk(workflowWork.lifecycle.risk))
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted Work lifecycle risk is unavailable.');
-      const lifecycleRisk = workflowWork.lifecycle.risk;
-      const reportObservation = values.report ? parseSessionBridgeObservation(reportValue) : null;
-
-      const writerReport = currentWriterReport(currentJournal, reportObservation, values, context.attempt);
-
-      const capturedWriterSource = writerReport
-        ? ledger.hostState.readTaskSourceWriterReport(admissionIdentity, writerReport)
-        : null;
-
-      if (
-        capturedWriterSource &&
-        canonicalJsonDigest([...scopePaths].sort()) !==
-          canonicalJsonDigest(capturedWriterSource.source.entries.map((entry) => entry.path))
-      )
-        fail('GAP-VIDA-RUN-EXECUTION-001', 'TaskSource writer report differs from the issued Source scope.');
-
-      const sourceSnapshot =
-        capturedWriterSource?.source ??
-        (scopePaths.length > 0
-          ? snapshotAdmittedTaskSources({
-              store: ledger.hostState,
-              host: workflowHost,
-              canonicalHostRoot: values.project_root,
-              paths: scopePaths,
-              attempt: context.attempt,
-            })
-          : null);
-
-      if (admittedSource && sourceSnapshot?.digest !== admittedSource.digest)
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Accepted source scope changed before workflow start.');
       const configuredView = ledger.hostState.readConfiguredFrontierRecoveryView(admissionIdentity, context.attempt);
       const configuredContinuation = configuredView?.original ?? null;
 
