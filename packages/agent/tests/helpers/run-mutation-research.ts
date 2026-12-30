@@ -1190,6 +1190,13 @@ const recoverWave = async () => {
     assert.ok(beforeWork);
     expect(beforeWork.state.execution.assignment_attempts).toEqual([]);
 
+    await assert.rejects(run([...args, ...expectedVersionArgs(preparedVersion), '--issue-wave', 'true']), {
+      code: 'GAP-VIDA-RUN-CONTEXT-001',
+      message: 'The Mastra session ledger version is stale.',
+    });
+    expect(readSnapshot()).toEqual(beforeRecovery);
+    expect(readFileSync(historyFile)).toEqual(beforeHistory);
+
     const recoveredRaw = requireRecord(
       await run([...args, ...expectedVersionArgs(beforeJournal.version), '--issue-wave', 'true']),
       'Recovered public research wave result',

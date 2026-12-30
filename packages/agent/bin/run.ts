@@ -9124,6 +9124,181 @@ function assertRunJournalVersion(journal: SourceJournal, values: StandardRunOpti
     fail('GAP-VIDA-RUN-CONTEXT-001', message);
 }
 
+type WaveRun = Pick<AdmittedRun, 'values' | 'config' | 'ledger' | 'context'> & {
+  projectId: string;
+  configDigest: string;
+};
+
+type ResearchBindings = Map<string, readonly import('../src/research-decision.ts').InstructionBinding[]>;
+
+async function reconcileWave(
+  { values, ledger, context, projectId, configDigest }: WaveRun,
+  journal: SourceJournal,
+  proof: string,
+  eligible: boolean,
+) {
+  if (!eligible) fail('GAP-VIDA-RUN-EXECUTION-001', 'No unissued native host attempt is eligible for reconciliation.');
+
+  const { readAdmittedSessionExecutionContext } = await import('../src/orchestration/admitted-session-execution.ts');
+
+  const { reconcileUnissuedLocalSessionAction } = await import('../src/orchestration/local-session-reconciliation.ts');
+
+  const execution = readAdmittedSessionExecutionContext(
+    values.project_root,
+    ledger.hostState,
+    projectId,
+    context.work_id,
+  );
+
+  const relativeProof = path.relative(values.project_root, proof).split(path.sep).join('/');
+  await reconcileUnissuedLocalSessionAction({
+    root: values.project_root,
+    proofPath: relativeProof,
+    store: ledger.hostState,
+    identity: execution.identity,
+    journal,
+    configDigest,
+  });
+}
+
+async function assertWaveIssueAllowed(
+  { values, config, ledger, context }: WaveRun,
+  journal: SourceJournal,
+  initialSourceContinuation: boolean,
+  reconciliationRequired: boolean,
+) {
+  if (initialSourceContinuation && journal.state.items.some(isIssuedWithoutObservation))
+    fail(
+      'GAP-VIDA-RUN-EXECUTION-001',
+      'Initial Source continuation has an issued action with unknown outcome; automatic reissue is forbidden.',
+    );
+
+  if (reconciliationRequired)
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Native host attempt requires explicit reconciliation before issue.');
+  const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+
+  const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
+
+  const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, values.projects);
+
+  try {
+    assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, {
+      repository_id: project.repository_id,
+      project_ids: project.project_ids,
+      integrations_digest: project.integrations_digest,
+      work_id: context.work_id,
+    });
+  } catch {
+    fail(
+      'GAP-VIDA-RUN-CONTEXT-001',
+      'Admitted runtime code changed; an exact forward-bound rebind is required before issue.',
+    );
+  }
+}
+
+function researchRecoveryIds(config: RunConfig, journal: SourceJournal) {
+  if (!journal.state.items.some((item) => item.issue_id !== null)) return null;
+  const ids = new Set<string>();
+
+  for (const { request } of journal.state.items) {
+    const stage = config.workflows[request.workflow_id]?.stages.find((candidate) => candidate.id === request.stage_id);
+
+    if (isResearchOutputStage(stage)) ids.add(request.action_id);
+  }
+
+  return ids.size ? ids : null;
+}
+
+function recoverResearchJournal({ ledger, context }: WaveRun, journal: SourceJournal) {
+  if (journal.state.research_wave_exposure === 'possible')
+    fail(
+      'GAP-VIDA-RUN-EXECUTION-001',
+      'Research batch exposure may already have occurred; report or reconcile the existing issue before any retry.',
+    );
+
+  if (journal.state.research_wave_exposure === undefined)
+    journal = ledger.beginLegacyResearchPreparationRecovery(context.work_id, context.attempt, journal.version);
+
+  if (journal.state.research_wave_exposure !== 'preparing' || journal.state.items.some(isResearchPreparationUnsafe))
+    fail('GAP-VIDA-RUN-EXECUTION-001', 'Research preparation is not safely resumable for the current wave.');
+
+  return journal;
+}
+
+async function activateResearchWave(
+  { values, config, ledger, context, projectId }: WaveRun,
+  journal: SourceJournal,
+  researchBindings: ResearchBindings,
+  wave:
+    | { kind: 'recover'; ids: ReadonlySet<string> }
+    | { kind: 'issue'; stages: readonly { id: string; produces: readonly string[] }[] },
+) {
+  const { readAdmittedSessionExecutionContext } = await import('../src/orchestration/admitted-session-execution.ts');
+  const { issueObservedResearchActivation } = await import('../src/orchestration/observed-research-activation.ts');
+
+  const recovery =
+    wave.kind === 'recover'
+      ? {
+          currentObservedResearchBinding: (await import('../src/orchestration/observed-research-binding.ts'))
+            .currentObservedResearchBinding,
+          applyInstructionActivationUseWriteAsync: (await import('../src/research-decision.ts'))
+            .applyInstructionActivationUseWriteAsync,
+        }
+      : null;
+
+  const execution = readAdmittedSessionExecutionContext(
+    values.project_root,
+    ledger.hostState,
+    projectId,
+    context.work_id,
+  );
+
+  const selected = journal.state.items.filter(({ request }) =>
+    wave.kind === 'recover'
+      ? wave.ids.has(request.action_id)
+      : wave.stages.some((stage) => isResearchOutputForStage(stage, request.stage_id)),
+  );
+
+  for (const item of selected) {
+    if (recovery && item.research_activation) {
+      const { currentObservedResearchBinding, applyInstructionActivationUseWriteAsync } = recovery;
+
+      const bindingInput = {
+        repositoryRoot: values.project_root,
+        ledger,
+        identity: execution.identity,
+        workId: context.work_id,
+        attempt: context.attempt,
+        actionId: item.request.action_id,
+      };
+
+      const binding = currentObservedResearchBinding(bindingInput);
+      await applyInstructionActivationUseWriteAsync({
+        root: values.project_root,
+        use: item.research_activation.use,
+        plan: item.research_activation.plan,
+        binding,
+        host_state: ledger.hostState,
+        readCurrent: () => currentObservedResearchBinding(bindingInput),
+      });
+    }
+
+    const activated = await issueObservedResearchActivation({
+      repositoryRoot: values.project_root,
+      config,
+      ledger,
+      identity: execution.identity,
+      journal,
+      actionId: item.request.action_id,
+    });
+
+    journal = activated.journal;
+    researchBindings.set(item.request.action_id, activated.bindings);
+  }
+
+  return journal;
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -10651,70 +10826,20 @@ export async function run(args: string[] = process.argv.slice(2)) {
       let deliveryInstruction = null;
 
       if (requiresPrepared) {
+        const waveRun = { values, config, ledger, context, projectId: pathProject.project_id, configDigest };
         assertRunJournalVersion(journal, values, 'The Mastra session ledger version is stale.');
 
         if (values.reconcile) {
-          if (!reconciliationRequired || !sourceSnapshot)
-            fail('GAP-VIDA-RUN-EXECUTION-001', 'No unissued native host attempt is eligible for reconciliation.');
-
-          const { readAdmittedSessionExecutionContext } =
-            await import('../src/orchestration/admitted-session-execution.ts');
-
-          const { reconcileUnissuedLocalSessionAction } =
-            await import('../src/orchestration/local-session-reconciliation.ts');
-
-          const execution = readAdmittedSessionExecutionContext(
-            values.project_root,
-            ledger.hostState,
-            pathProject.project_id,
-            context.work_id,
-          );
-
-          const relativeProof = path.relative(values.project_root, values.reconcile).split(path.sep).join('/');
-          await reconcileUnissuedLocalSessionAction({
-            root: values.project_root,
-            proofPath: relativeProof,
-            store: ledger.hostState,
-            identity: execution.identity,
-            journal,
-            configDigest,
-          });
+          await reconcileWave(waveRun, journal, values.reconcile, Boolean(reconciliationRequired && sourceSnapshot));
           reconciliationRequired = await unresolvedHostEffect(journal);
           status = 'reconciled';
         } else if (values.issue_wave && journal.resume_status !== 'ready_to_resume') {
-          if (initialSourceContinuation && journal.state.items.some(isIssuedWithoutObservation))
-            fail(
-              'GAP-VIDA-RUN-EXECUTION-001',
-              'Initial Source continuation has an issued action with unknown outcome; automatic reissue is forbidden.',
-            );
-
-          if (reconciliationRequired)
-            fail('GAP-VIDA-RUN-EXECUTION-001', 'Native host attempt requires explicit reconciliation before issue.');
-          const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-
-          const { assertAdmittedRuntimeCodeCurrent } =
-            await import('../src/orchestration/admitted-session-execution.ts');
-
-          const project = loadProjectSetContext(
-            values.project_root,
-            config,
-            config.repository.repository_id,
-            values.projects,
+          await assertWaveIssueAllowed(
+            waveRun,
+            journal,
+            Boolean(initialSourceContinuation),
+            Boolean(reconciliationRequired),
           );
-
-          try {
-            assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, {
-              repository_id: project.repository_id,
-              project_ids: project.project_ids,
-              integrations_digest: project.integrations_digest,
-              work_id: context.work_id,
-            });
-          } catch {
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Admitted runtime code changed; an exact forward-bound rebind is required before issue.',
-            );
-          }
 
           for (const request of workflowSnapshot.requests) requireConfiguredContext(request);
 
@@ -10724,16 +10849,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
           const issueKinds = new Set(issuedStages.map((stage) => stage?.kind));
 
-          const researchItems = journal.state.items.filter((item) => {
-            const stage = config.workflows[item.request.workflow_id]?.stages.find(
-              (candidate) => candidate.id === item.request.stage_id,
-            );
-
-            return stage?.produces.includes('ResearchResult/v1') || stage?.produces.includes('ResearchSynthesis/v1');
-          });
-
-          const hasIssuedResearchWave =
-            researchItems.length > 0 && journal.state.items.some((item) => item.issue_id !== null);
+          const recoveryIds = researchRecoveryIds(config, journal);
 
           if (issueKinds.has('develop')) {
             const developerRequest = workflowSnapshot.requests.find(
@@ -10787,90 +10903,16 @@ export async function run(args: string[] = process.argv.slice(2)) {
                 fail('GAP-VIDA-RUN-EXECUTION-001', 'Configured tester receipt is not passing.');
             }
           }
-          /** @type {Map<string, readonly import('../src/research-decision.ts').InstructionBinding[]>} */
 
-          const researchBindings: Map<string, readonly import('../src/research-decision.ts').InstructionBinding[]> =
-            new Map();
+          const researchBindings: ResearchBindings = new Map();
 
-          if (hasIssuedResearchWave) {
-            if (journal.state.research_wave_exposure === 'possible')
-              fail(
-                'GAP-VIDA-RUN-EXECUTION-001',
-                'Research batch exposure may already have occurred; report or reconcile the existing issue before any retry.',
-              );
-
-            if (journal.state.research_wave_exposure === undefined)
-              journal = ledger.beginLegacyResearchPreparationRecovery(
-                context.work_id,
-                context.attempt,
-                journal.version,
-              );
-
-            if (
-              journal.state.research_wave_exposure !== 'preparing' ||
-              journal.state.items.some(isResearchPreparationUnsafe)
-            )
-              fail('GAP-VIDA-RUN-EXECUTION-001', 'Research preparation is not safely resumable for the current wave.');
-
-            const { readAdmittedSessionExecutionContext } =
-              await import('../src/orchestration/admitted-session-execution.ts');
-
-            const { currentObservedResearchBinding } =
-              await import('../src/orchestration/observed-research-binding.ts');
-
-            const { applyInstructionActivationUseWriteAsync } = await import('../src/research-decision.ts');
-
-            const execution = readAdmittedSessionExecutionContext(
-              values.project_root,
-              ledger.hostState,
-              pathProject.project_id,
-              context.work_id,
-            );
-
-            for (const item of journal.state.items.filter((entry) =>
-              researchItems.some((candidate) => candidate.request.action_id === entry.request.action_id),
-            )) {
-              if (item.research_activation) {
-                const bindingInput = {
-                  repositoryRoot: values.project_root,
-                  ledger,
-                  identity: execution.identity,
-                  workId: context.work_id,
-                  attempt: context.attempt,
-                  actionId: item.request.action_id,
-                };
-
-                const binding = currentObservedResearchBinding(bindingInput);
-                await applyInstructionActivationUseWriteAsync({
-                  root: values.project_root,
-                  use: item.research_activation.use,
-                  plan: item.research_activation.plan,
-                  binding,
-                  host_state: ledger.hostState,
-                  readCurrent: () => currentObservedResearchBinding(bindingInput),
-                });
-              }
-
-              const { issueObservedResearchActivation } =
-                await import('../src/orchestration/observed-research-activation.ts');
-
-              const activated = await issueObservedResearchActivation({
-                repositoryRoot: values.project_root,
-                config,
-                ledger,
-                identity: execution.identity,
-                journal,
-                actionId: item.request.action_id,
-              });
-
-              journal = activated.journal;
-              researchBindings.set(item.request.action_id, activated.bindings);
-            }
-
+          if (recoveryIds) {
+            journal = recoverResearchJournal(waveRun, journal);
+            journal = await activateResearchWave(waveRun, journal, researchBindings, {
+              kind: 'recover',
+              ids: recoveryIds,
+            });
             status = 'wave_recovered';
-            issuedActions = journal.state.items.map((item) =>
-              describeIssuedAction(item, researchBindings, activeWorkflow.stages),
-            );
           } else {
             const waveIndex = workflowSnapshot.requests[0]?.wave_index;
 
@@ -10996,42 +11038,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
             journal = ledger.issueWave(context.work_id, context.attempt, journal.version, reservations);
 
-            if (issuedStages.some(isResearchOutputStage)) {
-              const { readAdmittedSessionExecutionContext } =
-                await import('../src/orchestration/admitted-session-execution.ts');
-
-              const { issueObservedResearchActivation } =
-                await import('../src/orchestration/observed-research-activation.ts');
-
-              const execution = readAdmittedSessionExecutionContext(
-                values.project_root,
-                ledger.hostState,
-                pathProject.project_id,
-                context.work_id,
-              );
-
-              for (const item of journal.state.items.filter((entry) =>
-                activeWorkflow.stages.some((stage) => isResearchOutputForStage(stage, entry.request.stage_id)),
-              )) {
-                const activated = await issueObservedResearchActivation({
-                  repositoryRoot: values.project_root,
-                  config,
-                  ledger,
-                  identity: execution.identity,
-                  journal,
-                  actionId: item.request.action_id,
-                });
-
-                journal = activated.journal;
-                researchBindings.set(item.request.action_id, activated.bindings);
-              }
-            }
-
+            if (issuedStages.some(isResearchOutputStage))
+              journal = await activateResearchWave(waveRun, journal, researchBindings, {
+                kind: 'issue',
+                stages: activeWorkflow.stages,
+              });
             status = 'wave_issued';
-            issuedActions = journal.state.items.map((item) =>
-              describeIssuedAction(item, researchBindings, activeWorkflow.stages),
-            );
           }
+
+          issuedActions = journal.state.items.map((item) =>
+            describeIssuedAction(item, researchBindings, activeWorkflow.stages),
+          );
         } else {
           const observation = requireRunData(reportObservation, 'Current report is unavailable.');
           const issued = journal.state.items.find((item) => item.request.action_id === observation.action_id);
