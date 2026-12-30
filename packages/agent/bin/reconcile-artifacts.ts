@@ -5,6 +5,7 @@ import { constants, closeSync, fsyncSync, lstatSync, openSync, readFileSync, wri
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reconcileCliContracts, reconcileExpectedOptions } from './reconcile-cli-contracts.ts';
+import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import type { DatabaseWorkOutcome } from '../src/config/workspace-database-raw.js';
 import type { MaintenanceFence, MaintenanceFenceBinding, MaintenanceReleaseVerifier } from '../src/host-state.ts';
 import type { planResearchSourceIdentityRepair } from './repair-research-records.ts';
@@ -224,6 +225,27 @@ function hasRepairLock(workRoot: string) {
   }
 }
 
+function researchFenceToken(access: SafeRepositoryAccess, repairId: string, mode: string): string {
+  const tokenPath = `.agent/work/${repairId}/research-repair-fence-token.txt`;
+  const label = 'research repair fence token';
+
+  if (access.fileExists(tokenPath, label)) {
+    const token = access.readText(tokenPath, label).trim();
+    required(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(token),
+      'saved research repair fence token invalid',
+    );
+
+    return token;
+  }
+
+  required(mode === 'apply', 'research repair fence token must exist for resume');
+  const token = randomUUID();
+  access.writeExclusive(tokenPath, `${token}\n`, label);
+
+  return token;
+}
+
 export async function runReconcileArtifacts(args: string[], { onPhase }: ReconcileOptions = {}): Promise<unknown> {
   const kindIndex = args.indexOf('--kind');
   const kind = kindIndex >= 0 ? args[kindIndex + 1] : undefined;
@@ -231,12 +253,10 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
   if (kind !== undefined) return dispatchRepair(kind, args, onPhase);
 
   const values = parse(args);
+  const mode = selectedOption(values, '--mode');
 
   const { finishWorkspaceDatabaseClose, withWorkspaceDatabaseClose: withOwnedClose } =
     await import('../src/config/workspace-database-raw.js');
-
-  const { createCliHostStateStore, closeWorkspaceDatabaseWithAdmission, openCliHostStateDatabase } =
-    await import('./workspace-database-cli.ts');
 
   const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
@@ -253,7 +273,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
   const repairId = selectedOption(values, '--repair-id');
   const workRoot = path.join(root, '.agent', 'work', repairId);
 
-  if (selectedOption(values, '--mode') === 'restore') {
+  if (mode === 'restore') {
     const selectorValue: unknown = JSON.parse(
       access.readBytes('.agent/active-runtime-selector.v1.json', 'active runtime selector').toString('utf8'),
     );
@@ -269,7 +289,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
     throw new Error('vida reconcile artifacts: pre-cutoff restore requires a separately bound undo plan');
   }
 
-  if (['inspect', 'plan'].includes(selectedOption(values, '--mode'))) {
+  if (['inspect', 'plan'].includes(mode)) {
     const recordPathsValue: unknown = JSON.parse(
       regular(path.resolve(selectedOption(values, '--records'))).toString('utf8'),
     );
@@ -289,7 +309,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
 
     const plan = planResearchSourceIdentityRepair(plannerInput);
 
-    if (selectedOption(values, '--mode') === 'inspect') {
+    if (mode === 'inspect') {
       return {
         status: 'repairable_current_v1',
         repair_id: repairId,
@@ -321,24 +341,14 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
     };
   }
 
+  const { createCliHostStateStore, closeWorkspaceDatabaseWithAdmission, openCliHostStateDatabase } =
+    await import('./workspace-database-cli.ts');
+
   const plan = parseResearchRepairPlan(regular(path.join(workRoot, 'repair-plan.v1.json')));
   required(plan.repair_id === repairId, 'frozen repair identity differs');
   const selectorBytes = access.readBytes('.agent/active-runtime-selector.v1.json', 'active runtime selector');
   const { binding, verifier } = boundMaintenance(root, config, plan, selectorBytes, canonicalJsonDigest);
-  const tokenPath = `.agent/work/${repairId}/research-repair-fence-token.txt`;
-  let token: string;
-
-  if (access.fileExists(tokenPath, 'research repair fence token')) {
-    token = access.readText(tokenPath, 'research repair fence token').trim();
-    required(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(token),
-      'saved research repair fence token invalid',
-    );
-  } else {
-    required(selectedOption(values, '--mode') === 'apply', 'research repair fence token must exist for resume');
-    token = randomUUID();
-    access.writeExclusive(tokenPath, `${token}\n`, 'research repair fence token');
-  }
+  const token = researchFenceToken(access, repairId, mode);
 
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const database = openCliHostStateDatabase(root, sessionHandoffDatabasePath(root, config), workspaceId);

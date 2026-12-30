@@ -154,16 +154,25 @@ export async function resume() {
   expect(readFileSync(path.join(context.root, secondPath), 'utf8')).toBe(secondChange.before);
   expect(readFileSync(path.join(context.root, context.changelog), 'utf8')).toBe('\n');
 
-  const resumed = await runReconcileArtifacts([
-    '--mode',
-    'resume',
-    '--project-root',
-    context.root,
-    '--repair-id',
-    'repair-test',
-  ]);
+  const resumeArgs = ['--mode', 'resume', '--project-root', context.root, '--repair-id', 'repair-test'];
+  const tokenPath = path.join(context.root, '.agent/work/repair-test/research-repair-fence-token.txt');
+  const token = readFileSync(tokenPath);
+  unlinkSync(tokenPath);
+  await Promise.resolve(
+    expect(runReconcileArtifacts(resumeArgs)).rejects.toThrow('research repair fence token must exist for resume'),
+  );
+  expect(existsSync(tokenPath)).toBe(false);
+  writeFileSync(tokenPath, 'invalid');
+  await Promise.resolve(
+    expect(runReconcileArtifacts(resumeArgs)).rejects.toThrow('saved research repair fence token invalid'),
+  );
+  expect(readFileSync(tokenPath, 'utf8')).toBe('invalid');
+  expect(readFileSync(path.join(context.root, secondPath), 'utf8')).toBe(secondChange.before);
+  writeFileSync(tokenPath, token);
+  const resumed = await runReconcileArtifacts(resumeArgs);
 
   expect(resumed.status).toBe('complete');
+  expect(readFileSync(tokenPath)).toEqual(token);
 
   for (const change of plan.changes)
     expect(readFileSync(path.join(context.root, change.path), 'utf8')).toBe(change.after);
