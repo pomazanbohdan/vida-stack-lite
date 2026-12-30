@@ -491,8 +491,7 @@ function selectArchivedPausedLocalOwner(
   return owner;
 }
 
-/** Reacquire exact source rights after a cooperative pause; never infer release from expiry. */
-export function resumePausedLocalWork(input: {
+interface ResumeInput {
   readonly store: HostStateStore;
   readonly ledger: MastraSessionLedger;
   readonly identity: WorkIdentity;
@@ -504,7 +503,9 @@ export function resumePausedLocalWork(input: {
   readonly configDigest: string;
   readonly sourceDigest: string;
   readonly now?: string;
-}) {
+}
+
+function readPausedOwner(input: ResumeInput) {
   const host = input.store.readHostStateSnapshot(input.identity);
   const journal = input.ledger.resume(input.identity.work_id, input.attempt);
   requireResume(
@@ -518,7 +519,17 @@ export function resumePausedLocalWork(input: {
       same(journal.version, input.expectedJournal),
     'exact paused owner CAS tuple changed',
   );
-  const work = host.work;
+
+  return {
+    work: host.work,
+    ledger: host.ledger,
+    workVersion: host.workVersion,
+    maintenanceGeneration: host.maintenanceGeneration,
+    journal,
+  };
+}
+
+function validatePausedAuthority(input: ResumeInput, work: WorkState, journal: MastraSessionLedgerState) {
   requireResume(
     work.request_transition?.successor_work_id == null,
     'superseded predecessor must continue through its admitted successor',
@@ -531,18 +542,25 @@ export function resumePausedLocalWork(input: {
       work.binding.work_source_revision === input.sourceDigest &&
       same(work.binding.project_ids, input.identity.project_ids) &&
       work.binding.integrations_digest === input.identity.integrations_digest &&
-      work.execution.run_id === journal.state.run_id &&
-      journal.state.source_scope?.digest === input.sourceDigest &&
+      work.execution.run_id === journal.run_id &&
+      journal.source_scope?.digest === input.sourceDigest &&
       !work.execution.assignment_attempts.some(
         (attempt) => attempt.status === 'started' || attempt.status === 'uncertain',
       ),
     'paused work authority or scoped source changed',
   );
+}
+
+/** Reacquire exact source rights after a cooperative pause; never infer release from expiry. */
+export function resumePausedLocalWork(input: ResumeInput) {
+  const host = readPausedOwner(input);
+  const { work, journal } = host;
+  validatePausedAuthority(input, work, journal.state);
 
   const archived = input.store.readPausedReleaseArchive({
     identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
     attempt: input.attempt,
-    run_id: work.execution.run_id,
+    run_id: journal.state.run_id,
     work_version: host.workVersion,
     journal_version: journal.version,
   });

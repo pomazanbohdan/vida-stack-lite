@@ -8,6 +8,7 @@ import {
   createSessionActionProjector,
   prepareSessionWorkflowHandoff as prepare,
   prepareSessionWorkflowHandoffFromConfig as prepareFromConfig,
+  sessionReportsCanShareInvocation as shareReports,
   validateSessionAgentOutcome,
   validateSessionWorkflowHandoffFromConfig as verifyHandoff,
 } from '../src/orchestration/session-handoff.js';
@@ -464,6 +465,12 @@ describe('advisory session agent handoff', () => {
       report.session_result.tool_call_ref = sharedRef;
       report.session_result.agent_id = 'same-validator-agent';
     }
+
+    const canShare = (left: (typeof reports)[number]) =>
+      shareReports(config, state.workflow_id, state.actions[0]!, left, state.actions[1]!, reports[1]!);
+
+    expect(canShare(reports[0]!)).toBe(true);
+    expect(canShare({ ...reports[0]!, action_id: reports[1]!.action_id })).toBe(false);
 
     const advanced = advance(root, state, reports);
     expect(

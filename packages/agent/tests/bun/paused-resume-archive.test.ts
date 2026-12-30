@@ -61,25 +61,9 @@ registerHostStateFixtureHooks({
   },
 });
 
-const ownerRecoveryContext: OwnerRecoveryContext = {
-  get store() {
-    return store;
-  },
-  get identity() {
-    return identity;
-  },
-  get root() {
-    return root;
-  },
-  get database() {
-    return database;
-  },
-  get workspace() {
-    return workspace;
-  },
-};
-
 async function pausedWork() {
+  const ownerRecoveryContext: OwnerRecoveryContext = { store, identity, root, database, workspace };
+
   const context: ReadonlyReleaseContext = {
     store,
     identity,
@@ -197,6 +181,9 @@ function assertResumedOwner(paused: Paused, successor: CoordinationLedger) {
 test('paused resume reacquires rights from the exact archived release under active CAS', async () => {
   const paused = await pausedWork();
   const { successor } = await rolledOver(paused);
+  const version = paused.paused.workVersion;
+  const stale = { ...paused.paused, workVersion: { ...version, revision: version.revision + 1 } };
+  expectRefusalWithoutEffects({ ...paused, paused: stale }, /exact paused owner CAS tuple changed/);
 
   assertResumedOwner(paused, successor);
 });

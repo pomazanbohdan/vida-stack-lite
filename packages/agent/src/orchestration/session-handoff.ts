@@ -356,6 +356,30 @@ export function allowsSharedInvocationForConfiguredSlots(
   );
 }
 
+function matchesSessionAction(action: SessionAgentAction, outcome: SessionAgentOutcome): boolean {
+  return (
+    outcome.action_id === action.action_id &&
+    outcome.work_id === action.work_id &&
+    outcome.attempt === action.attempt &&
+    outcome.scope_digest === action.scope_digest &&
+    outcome.wave_index === action.wave_index &&
+    outcome.action_order === action.action_order &&
+    outcome.stage_id === action.stage_id &&
+    outcome.role === action.role
+  );
+}
+
+function sameReportWave(left: SessionAgentOutcome, right: SessionAgentOutcome): boolean {
+  return (
+    left.handoff_digest === right.handoff_digest &&
+    left.work_id === right.work_id &&
+    left.attempt === right.attempt &&
+    left.scope_digest === right.scope_digest &&
+    left.wave_index === right.wave_index &&
+    left.stage_id === right.stage_id
+  );
+}
+
 export function sessionReportsCanShareInvocation(
   config: AgentRuntimeConfig,
   workflowId: string,
@@ -369,14 +393,9 @@ export function sessionReportsCanShareInvocation(
     left.session_result.tool_call_ref === right.session_result.tool_call_ref &&
     left.session_result.issue_id !== right.session_result.issue_id &&
     left.session_result.agent_id === right.session_result.agent_id &&
-    left.handoff_digest === right.handoff_digest &&
-    left.work_id === right.work_id &&
-    left.attempt === right.attempt &&
-    left.scope_digest === right.scope_digest &&
-    left.wave_index === right.wave_index &&
-    left.stage_id === right.stage_id &&
-    left.role === leftAction.role &&
-    right.role === rightAction.role &&
+    sameReportWave(left, right) &&
+    matchesSessionAction(leftAction, left) &&
+    matchesSessionAction(rightAction, right) &&
     allowsSharedInvocationForConfiguredSlots(
       config,
       {
@@ -519,6 +538,22 @@ export function advanceSessionWorkflowHandoffFromConfig(
 }
 
 /** Structural check only; a caller-controlled report cannot attest its tool origin. */
+function boundedReportText(value: string, limit: number): boolean {
+  return isStringValue(value) && value.length > 0 && value.length <= limit;
+}
+
+function validSessionResult({ session_result: result, summary }: SessionAgentOutcome): boolean {
+  return Boolean(
+    result &&
+    hasExactKeys(result, ['issue_id', 'agent_id', 'tool_call_ref', 'output_digest']) &&
+    boundedReportText(result.issue_id, 256) &&
+    boundedReportText(result.agent_id, 256) &&
+    boundedReportText(result.tool_call_ref, 256) &&
+    isStringValue(result.output_digest) &&
+    result.output_digest === canonicalJsonDigest(summary),
+  );
+}
+
 export function validateSessionAgentOutcome(
   state: SessionWorkflowHandoff,
   action: SessionAgentAction,
@@ -543,44 +578,18 @@ export function validateSessionAgentOutcome(
     'session handoff outcome fields are invalid',
   );
   requireCondition(
-    outcome.action_id === action.action_id &&
-      outcome.handoff_digest === state.digest &&
-      outcome.work_id === action.work_id &&
-      outcome.attempt === action.attempt &&
-      outcome.scope_digest === action.scope_digest &&
-      outcome.wave_index === action.wave_index &&
-      outcome.action_order === action.action_order &&
-      outcome.stage_id === action.stage_id &&
-      outcome.role === action.role,
+    outcome.handoff_digest === state.digest && matchesSessionAction(action, outcome),
     'session handoff outcome binding or order does not match',
   );
   requireCondition(
     outcome.status === 'reported_complete' || outcome.status === 'reported_failed',
     'session handoff outcome status is invalid',
   );
-  requireCondition(
-    isStringValue(outcome.summary) && outcome.summary.length > 0 && outcome.summary.length <= 4096,
-    'session handoff outcome summary is invalid',
-  );
+  requireCondition(boundedReportText(outcome.summary, 4096), 'session handoff outcome summary is invalid');
   requireCondition(
     Array.isArray(outcome.evidence_refs) &&
       outcome.evidence_refs.every((ref) => isStringValue(ref) && ref.length > 0 && ref.length <= 512),
     'session handoff outcome evidence is invalid',
   );
-  requireCondition(
-    outcome.session_result &&
-      hasExactKeys(outcome.session_result, ['issue_id', 'agent_id', 'tool_call_ref', 'output_digest']) &&
-      isStringValue(outcome.session_result.issue_id) &&
-      outcome.session_result.issue_id.length > 0 &&
-      outcome.session_result.issue_id.length <= 256 &&
-      isStringValue(outcome.session_result.agent_id) &&
-      outcome.session_result.agent_id.length > 0 &&
-      outcome.session_result.agent_id.length <= 256 &&
-      isStringValue(outcome.session_result.tool_call_ref) &&
-      outcome.session_result.tool_call_ref.length > 0 &&
-      outcome.session_result.tool_call_ref.length <= 256 &&
-      isStringValue(outcome.session_result.output_digest) &&
-      outcome.session_result.output_digest === canonicalJsonDigest(outcome.summary),
-    'session handoff session result is invalid',
-  );
+  requireCondition(validSessionResult(outcome), 'session handoff session result is invalid');
 }
