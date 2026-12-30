@@ -146,10 +146,20 @@ function validateRecoveryOrigin(
   );
 }
 
-/** Validate the finite known-failed readonly case. This neither writes nor grants rights. */
-export function validateFailedPrewriterRecoveryBasis(input: RecoveryInput): void {
-  const { identity, attempt, work, ledger, journal, nativeSessionHandle, now } = input;
-  requireRecovery(Number.isFinite(now), 'observation time invalid');
+function isUnstartedIntake(work: WorkState) {
+  return (
+    work.execution.status === 'active' &&
+    work.execution.phase === 'implementation' &&
+    work.execution.assignment_attempts.length === 0 &&
+    work.lifecycle.phase === 'INTAKE' &&
+    work.lifecycle.seal === null &&
+    work.lifecycle.assurance.review_generation === 0 &&
+    work.lifecycle.assurance.delivery_cycle_id === null
+  );
+}
+
+function requireRecoveryWork(input: RecoveryInput) {
+  const { identity, work, ledger, nativeSessionHandle } = input;
   requireRecovery(
     same(identity, {
       work_id: work.binding.lifecycle_work_id,
@@ -160,21 +170,48 @@ export function validateFailedPrewriterRecoveryBasis(input: RecoveryInput): void
       ledger.workspace_id === work.workspace_id &&
       work.binding.work_source_revision === work.lifecycle.source_revision &&
       work.lease?.thread_id === nativeSessionHandle &&
-      work.execution.status === 'active' &&
-      work.execution.phase === 'implementation' &&
-      work.execution.assignment_attempts.length === 0 &&
-      work.lifecycle.phase === 'INTAKE' &&
-      work.lifecycle.seal === null &&
-      work.lifecycle.assurance.review_generation === 0 &&
-      work.lifecycle.assurance.delivery_cycle_id === null,
+      isUnstartedIntake(work),
     'original owner, current binding or unstarted readonly work differs',
   );
+}
+
+function matchesExecutionLease(input: RecoveryInput, ticket: CoordinationTicket, resources: readonly string[]) {
+  const { work, now } = input;
+
+  return (
+    ticket.generation === work.lease!.generation &&
+    ticket.source_revision === work.binding.work_source_revision &&
+    same(ticket.exclusive_resources, resources) &&
+    same(ticket.active_resources, resources) &&
+    ticket.blocked_resources.length === 0 &&
+    ticket.expires_at !== null &&
+    (input.leaseState === 'live' ? Date.parse(ticket.expires_at) > now : Date.parse(ticket.expires_at) <= now)
+  );
+}
+
+function matchesExecutionClaim(
+  input: RecoveryInput,
+  ticket: CoordinationTicket,
+  resources: readonly string[],
+  claims: readonly CoordinationClaim[],
+) {
+  const { identity, nativeSessionHandle } = input;
+
+  return (
+    claims.length === 1 &&
+    same(ticket.claim_ids, [claims[0]!.claim_id]) &&
+    claims[0]!.thread_id === nativeSessionHandle &&
+    claims[0]!.work_id === identity.work_id &&
+    claims[0]!.generation === ticket.generation &&
+    same(claims[0]!.resources, resources) &&
+    claims[0]!.lease_expires_at === ticket.expires_at
+  );
+}
+
+function requireExecutionOwner(input: RecoveryInput, resources: readonly string[]) {
+  const { identity, work, ledger, nativeSessionHandle } = input;
   const ticket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id);
   const claims = ledger.claims.filter((item) => item.ticket_id === work.lease!.ticket_id && item.status === 'active');
-
-  const resources = ['execution:' + identity.work_id];
-  const originalId = 'ticket-' + canonicalJsonDigest({ identity, nativeSessionHandle }).slice(0, 40);
-
   requireRecovery(
     ticket?.status === 'active' &&
       ticket.thread_id === nativeSessionHandle &&
@@ -182,25 +219,21 @@ export function validateFailedPrewriterRecoveryBasis(input: RecoveryInput): void
       ticket.repository_id === identity.repository_id &&
       same(ticket.project_ids, identity.project_ids) &&
       ticket.integrations_digest === identity.integrations_digest &&
-      ticket.generation === work.lease!.generation &&
-      ticket.source_revision === work.binding.work_source_revision &&
-      same(ticket.exclusive_resources, resources) &&
-      same(ticket.active_resources, resources) &&
-      ticket.blocked_resources.length === 0 &&
-      ticket.expires_at !== null &&
-      (input.leaseState === 'live' ? Date.parse(ticket.expires_at) > now : Date.parse(ticket.expires_at) <= now) &&
-      claims.length === 1 &&
-      same(ticket.claim_ids, [claims[0]!.claim_id]) &&
-      claims[0]!.thread_id === nativeSessionHandle &&
-      claims[0]!.work_id === identity.work_id &&
-      claims[0]!.generation === ticket.generation &&
-      same(claims[0]!.resources, resources) &&
-      claims[0]!.lease_expires_at === ticket.expires_at,
+      matchesExecutionLease(input, ticket, resources) &&
+      matchesExecutionClaim(input, ticket, resources, claims),
     'execution-only ticket or claim differs',
   );
-
+  const originalId = 'ticket-' + canonicalJsonDigest({ identity, nativeSessionHandle }).slice(0, 40);
   validateRecoveryOrigin(input, ticket, claims[0]!, originalId, resources);
 
+  return ticket;
+}
+
+function requireExclusiveExecution(
+  ledger: CoordinationLedger,
+  ticket: CoordinationTicket,
+  resources: readonly string[],
+) {
   requireRecovery(
     !ledger.claims.some(
       (item) =>
@@ -217,6 +250,36 @@ export function validateFailedPrewriterRecoveryBasis(input: RecoveryInput): void
       ),
     'foreign owner or earlier FIFO contender conflicts',
   );
+}
+
+function hasCompletedPrefix(journal: MastraSessionLedgerState) {
+  return (
+    journal.completed.length > 0 &&
+    journal.completed.every((wave) => wave.items.every((item) => item.observation?.status === 'reported_complete')) &&
+    journal.corrective_execution == null &&
+    journal.research_wave_exposure === undefined &&
+    journal.items.length > 0 &&
+    new Set(journal.items.map((item) => item.issue_id)).size === journal.items.length
+  );
+}
+
+function matchesFailedRequest(input: RecoveryInput, item: MastraSessionLedgerState['items'][number]) {
+  const { journal, work } = input;
+
+  return (
+    item.request.run_id === journal.run_id &&
+    item.request.scope_digest === work.binding.work_source_revision &&
+    item.request.config_digest === work.binding.config_digest &&
+    item.request.stage_id === 'review_source_prewrite' &&
+    item.issue_id !== null &&
+    item.host_reservation === undefined &&
+    item.research_activation === undefined &&
+    item.research_normalization === undefined
+  );
+}
+
+function requireReadonlyFrontier(input: RecoveryInput) {
+  const { identity, attempt, work, journal } = input;
   requireRecovery(
     journal.workspace_id === work.workspace_id &&
       journal.work_id === identity.work_id &&
@@ -224,26 +287,18 @@ export function validateFailedPrewriterRecoveryBasis(input: RecoveryInput): void
       journal.run_id === work.execution.run_id &&
       journal.step_id !== null &&
       journal.source_scope?.digest === work.binding.work_source_revision &&
-      journal.completed.length > 0 &&
-      journal.completed.every((wave) => wave.items.every((item) => item.observation?.status === 'reported_complete')) &&
-      journal.corrective_execution == null &&
-      journal.research_wave_exposure === undefined &&
-      journal.items.length > 0 &&
-      new Set(journal.items.map((item) => item.issue_id)).size === journal.items.length,
+      hasCompletedPrefix(journal),
     'same-attempt readonly frontier or completed prefix differs',
   );
+}
 
-  for (const item of journal.items) {
+function requireFailedCohort(input: RecoveryInput) {
+  requireReadonlyFrontier(input);
+
+  for (const item of input.journal.items) {
     const observation = item.observation && parseSessionBridgeObservation(item.observation);
     requireRecovery(
-      item.request.run_id === journal.run_id &&
-        item.request.scope_digest === work.binding.work_source_revision &&
-        item.request.config_digest === work.binding.config_digest &&
-        item.request.stage_id === 'review_source_prewrite' &&
-        item.issue_id !== null &&
-        item.host_reservation === undefined &&
-        item.research_activation === undefined &&
-        item.research_normalization === undefined &&
+      matchesFailedRequest(input, item) &&
         observation?.status === 'reported_failed' &&
         observation.action_id === item.request.action_id &&
         observation.issue_id === item.issue_id &&
@@ -251,4 +306,15 @@ export function validateFailedPrewriterRecoveryBasis(input: RecoveryInput): void
       'failed cohort contains an unknown, changed or reserved action',
     );
   }
+}
+
+/** Validate the finite known-failed readonly case. This neither writes nor grants rights. */
+export function validateFailedPrewriterRecoveryBasis(input: RecoveryInput): void {
+  const { now, identity, ledger } = input;
+  requireRecovery(Number.isFinite(now), 'observation time invalid');
+  requireRecoveryWork(input);
+  const resources = ['execution:' + identity.work_id];
+  const ticket = requireExecutionOwner(input, resources);
+  requireExclusiveExecution(ledger, ticket, resources);
+  requireFailedCohort(input);
 }

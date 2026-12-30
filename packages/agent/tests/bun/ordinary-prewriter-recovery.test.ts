@@ -171,19 +171,33 @@ function rejectChangedOwner(
   const { identity } = review;
   const { ledger } = renewed;
 
+  const basis: Parameters<typeof validateFailedPrewriterRecoveryBasis>[0] = {
+    identity,
+    attempt: 1,
+    work: renewed.work,
+    ledger,
+    journal: renewed.journal,
+    nativeSessionHandle: review.owner.nativeSessionHandle,
+    now: Date.now(),
+    leaseState: 'live',
+  };
+
+  const validate = (changes: Partial<typeof basis>) => () =>
+    validateFailedPrewriterRecoveryBasis({ ...basis, ...changes });
+
+  expect(validate({ now: Number.NaN })).toThrow(/observation time invalid/u);
+  expect(validate({ attempt: 2 })).toThrow(/missing matching expired owner recovery/u);
+  const { work } = basis;
+  expect(validate({ work: { ...work, execution: { ...work.execution, run_id: 'different-run' } } })).toThrow(
+    /same-attempt readonly frontier/u,
+  );
+  const active = ledger.tickets.find((ticket) => ticket.ticket_id === renewed.work.lease?.ticket_id);
+
+  if (!active?.expires_at) throw new Error('missing live ticket expiry');
+  expect(validate({ now: Date.parse(active.expires_at) })).toThrow(/execution-only ticket or claim differs/u);
+
   const reject = (candidate: typeof ledger) => {
-    expect(() =>
-      validateFailedPrewriterRecoveryBasis({
-        identity,
-        attempt: 1,
-        work: renewed.work,
-        ledger: candidate,
-        journal: renewed.journal,
-        nativeSessionHandle: review.owner.nativeSessionHandle,
-        now: Date.now(),
-        leaseState: 'live',
-      }),
-    ).toThrow(/missing matching expired owner recovery/u);
+    expect(validate({ ledger: candidate })).toThrow(/missing matching expired owner recovery/u);
   };
 
   const edge = ledger.rebinds.find((entry) => entry.ticket_id === renewed.work.lease?.ticket_id);
