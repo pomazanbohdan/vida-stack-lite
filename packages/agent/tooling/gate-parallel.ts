@@ -309,6 +309,8 @@ const isolatedConsumers = new Set([
   'tests/fuzz-authorization.test.ts',
   'tests/cedar-validation.test.ts',
   'tests/smoke.test.ts',
+  'tests/source-preflight.test.ts',
+  'tests/source-preflight-producer.test.ts',
 ]);
 
 function supportsConsumerFixture(root: string): boolean {

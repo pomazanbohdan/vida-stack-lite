@@ -14,6 +14,8 @@ const suites = [
   'tests/fuzz-authorization.test.ts',
   'tests/cedar-validation.test.ts',
   'tests/smoke.test.ts',
+  'tests/source-preflight.test.ts',
+  'tests/source-preflight-producer.test.ts',
 ];
 
 test('concurrent config readers get independent consumer bytes until each process settles', async () => {
@@ -32,6 +34,7 @@ test('concurrent config readers get independent consumer bytes until each proces
       suites.map((file) =>
         withGateTestContext([file], root.dir, env, async (child) => {
           const dir = child.AGENT_RUNTIME_TEST_CONTEXT_ROOT!;
+          expect(dir).toBeDefined();
           children.add(dir);
           expect(child.VIDA_TEST_JOBS).toBe('3');
           expect(dir).not.toBe(root.dir);
