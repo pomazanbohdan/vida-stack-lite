@@ -108,6 +108,11 @@ describe('DecisionRecord input boundary', () => {
     const expected = structuredClone(record);
     expect<object>(validateDecisionRecord(record)).toBe(record);
     expect(record).toStrictEqual(expected);
+    const selected = [{ ...option, status: 'selected' }];
+    const choice = decisionRecord({ options: selected, selected_option_id: option.option_id });
+    expect<object>(validateDecisionRecord(choice)).toBe(choice);
+    expect(refusal({ selected_option_id: option.option_id })).toThrow('decision option selection is inconsistent');
+    expect(refusal({ options: selected })).toThrow('decision option selection is inconsistent');
   });
 
   test.each([[null], [undefined], ['record'], [7], [[]]])(

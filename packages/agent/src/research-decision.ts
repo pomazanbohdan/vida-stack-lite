@@ -339,10 +339,53 @@ function validateAcceptedActor(
     fail('decision authority actor is not attributable to its authority kind', 'GAP-DECISION-AUTHORITY-001');
 }
 
-function validateDecision(
-  value: JsonRecord,
-  context?: DecisionValidationContext,
-): asserts value is DecisionRecord & JsonRecord {
+function decisionSelection(value: JsonRecord) {
+  const options = optionIds(value.options, 'decision options', true);
+
+  if (!Object.hasOwn(value, 'selected_option_id'))
+    fail('selected_option_id is required', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  const selectedOption = optionalText(value.selected_option_id, 'selected_option_id', 128);
+
+  if (selectedOption !== null) {
+    id(selectedOption, 'selected_option_id');
+
+    if (!options.has(selectedOption)) fail('selected option missing');
+  }
+
+  return selectedOption;
+}
+
+function validateDecisionDatesAndStatus(value: JsonRecord) {
+  const created = date(value.created_at, 'decision created_at');
+  const updated = date(value.updated_at, 'decision updated_at');
+  const updatedTimestamp = rfc3339TimestampMilliseconds(updated);
+  const createdTimestamp = rfc3339TimestampMilliseconds(created);
+
+  if (updatedTimestamp === null || createdTimestamp === null || updatedTimestamp < createdTimestamp)
+    fail('decision updated_at precedes created_at');
+  enumValue(value.status, DECISION_STATUSES, 'decision status');
+  optionalText(value.supersedes, 'supersedes', 128);
+
+  if (value.supersedes !== null && value.supersedes !== undefined) id(value.supersedes, 'supersedes');
+  validateRevisit(value.revisit);
+}
+
+function selectedDecisionOptions(value: JsonRecord, selectedOption: string | null) {
+  const optionValues: readonly unknown[] = Array.isArray(value.options) ? value.options : [];
+
+  const selectedOptions = optionValues.flatMap((item) => {
+    const option = asRecord(item, 'decision option');
+
+    return option.status === 'selected' ? [option] : [];
+  });
+
+  if (selectedOptions.length > 1 || (selectedOptions[0]?.option_id ?? null) !== selectedOption)
+    fail('decision option selection is inconsistent', 'GAP-DECISION-SELECTION-001');
+
+  return selectedOptions;
+}
+
+function validateDecisionHeader(value: JsonRecord, context?: DecisionValidationContext) {
   if (value.schema !== 'DecisionRecord/v1') fail('DecisionRecord schema invalid');
   exactKeys(value, RECORD_KEYS.decision, 'DecisionRecord');
   optionalSchema(value.$schema, 'DecisionRecord');
@@ -360,18 +403,29 @@ function validateDecision(
   text(value.context, 'decision context', 4096);
   text(value.rationale, 'decision rationale', 8192);
   validateRecordInstructionActivation(value, context);
-  const options = optionIds(value.options, 'decision options', true);
 
-  if (!Object.hasOwn(value, 'selected_option_id'))
-    fail('selected_option_id is required', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  const selectedOption = optionalText(value.selected_option_id, 'selected_option_id', 128);
+  return { workItemId, sourceRevision, scopeId, decisionType, statement };
+}
 
-  if (selectedOption !== null) {
-    id(selectedOption, 'selected_option_id');
+function validateAcceptedSelection(
+  evidenceRefs: readonly DecisionEvidenceRef[],
+  selectedOption: string | null,
+  selectedCount: number,
+  context?: DecisionValidationContext,
+) {
+  if (context && evidenceRefs.some((item) => canonicalEvidenceRelative(item.pointer, context.feature) === null))
+    fail('accepted decision evidence must use canonical records', 'GAP-DECISION-EVIDENCE-CANONICAL-001');
 
-    if (!options.has(selectedOption)) fail('selected option missing');
-  }
+  if (selectedOption === null || selectedCount !== 1)
+    fail('accepted decision must select one option', 'GAP-DECISION-SELECTION-001');
+}
 
+function validateDecision(
+  value: JsonRecord,
+  context?: DecisionValidationContext,
+): asserts value is DecisionRecord & JsonRecord {
+  const { workItemId, sourceRevision, scopeId, decisionType, statement } = validateDecisionHeader(value, context);
+  const selectedOption = decisionSelection(value);
   const evidenceRefs = validateDecisionEvidence(value.evidence_refs);
   const brIds = strings(value.br_ids, 'decision br_ids', 32, 0, 512);
   const srIds = strings(value.sr_ids, 'decision sr_ids', 32, 0, 512);
@@ -380,43 +434,15 @@ function validateDecision(
   const authority = validateAuthority(value.authority);
   const decisionActor = safeActor(value.actor, 'decision actor');
   safePointer(value.pointer, 'decision pointer');
-  const created = date(value.created_at, 'decision created_at');
-  const updated = date(value.updated_at, 'decision updated_at');
-  const updatedTimestamp = rfc3339TimestampMilliseconds(updated);
-  const createdTimestamp = rfc3339TimestampMilliseconds(created);
-
-  if (updatedTimestamp === null || createdTimestamp === null || updatedTimestamp < createdTimestamp)
-    fail('decision updated_at precedes created_at');
-  enumValue(value.status, DECISION_STATUSES, 'decision status');
-  optionalText(value.supersedes, 'supersedes', 128);
-
-  if (value.supersedes !== null && value.supersedes !== undefined) id(value.supersedes, 'supersedes');
-  validateRevisit(value.revisit);
-
-  const optionValues: readonly unknown[] = Array.isArray(value.options) ? value.options : [];
-
-  const selectedOptions = optionValues.flatMap((item) => {
-    const option = asRecord(item, 'decision option');
-
-    return option.status === 'selected' ? [option] : [];
-  });
-
-  if (
-    selectedOptions.length > 1 ||
-    (selectedOption !== null && selectedOptions.length === 1 && selectedOptions[0]?.option_id !== selectedOption)
-  )
-    fail('decision option selection is inconsistent', 'GAP-DECISION-SELECTION-001');
+  validateDecisionDatesAndStatus(value);
+  const selectedOptions = selectedDecisionOptions(value, selectedOption);
 
   if (value.status === 'superseded' && !value.supersedes) fail('superseded decision must identify superseded record');
 
   if (value.status === 'accepted') {
-    if (context && evidenceRefs.some((item) => canonicalEvidenceRelative(item.pointer, context.feature) === null))
-      fail('accepted decision evidence must use canonical records', 'GAP-DECISION-EVIDENCE-CANONICAL-001');
+    validateAcceptedSelection(evidenceRefs, selectedOption, selectedOptions.length, context);
 
-    if (selectedOption === null || selectedOptions.length !== 1)
-      fail('accepted decision must select one option', 'GAP-DECISION-SELECTION-001');
-
-    if (brIds.length === 0 || srIds.length === 0 || acIds.length === 0)
+    if ([brIds, srIds, acIds].some((ids) => ids.length === 0))
       fail('accepted decision requires BR/SR/AC bindings', 'GAP-DECISION-TRACE-001');
 
     validateAcceptedActor(decisionType, decisionActor, authority);
@@ -462,6 +488,10 @@ function validateDecision(
   assertDigest(value, 'DecisionRecord');
 }
 
+function validCheckpointRevision(revision: CanonicalJsonValue | undefined) {
+  return Number.isSafeInteger(revision) && Number(revision) >= 1;
+}
+
 function validateAuthority(value: CanonicalJsonValue | undefined): DecisionAuthority {
   const authority = asRecord(value, 'decision authority');
   exactKeys(authority, AUTHORITY_KEYS, 'decision authority');
@@ -478,10 +508,7 @@ function validateAuthority(value: CanonicalJsonValue | undefined): DecisionAutho
 
   if (Object.hasOwn(authority, 'evidence_digest')) hash(authority.evidence_digest, 'authority evidence_digest');
 
-  if (
-    authority.checkpoint_revision !== undefined &&
-    (!Number.isSafeInteger(authority.checkpoint_revision) || Number(authority.checkpoint_revision) < 1)
-  )
+  if (authority.checkpoint_revision !== undefined && !validCheckpointRevision(authority.checkpoint_revision))
     fail('authority checkpoint_revision invalid', 'GAP-DECISION-AUTHORITY-001');
 
   if (Object.hasOwn(authority, 'checkpoint_digest')) hash(authority.checkpoint_digest, 'authority checkpoint_digest');
@@ -620,22 +647,28 @@ function validateAuthorityQuestionCandidates(
   return questions;
 }
 
-function validateAuthorityCheckpointIdentity(
+function assertCheckpointHeader(
   checkpoint: JsonRecord,
   record: Pick<DecisionRecord, 'work_item_id' | 'source_revision' | 'scope_id'>,
-  authority: DecisionAuthority,
-): ReadonlyMap<string, JsonRecord> {
+) {
   if (
     checkpoint.schema !== 'WorkCheckpoint/v2' ||
     checkpoint.work_id !== record.work_item_id ||
     checkpoint.source_revision !== record.source_revision ||
-    !Number.isSafeInteger(checkpoint.revision) ||
-    Number(checkpoint.revision) < 1 ||
+    !validCheckpointRevision(checkpoint.revision) ||
     checkpoint.protocol_version !== 'agent-development-runtime/v4' ||
     !isStringValue(checkpoint.lifecycle_state) ||
     !['INTAKE', 'TRACE', 'PLAN', 'EXECUTE', 'VERIFY', 'DELIVERY', 'COMPLETE'].includes(checkpoint.lifecycle_state)
   )
     fail('authority checkpoint is not a current WorkCheckpoint/v2', 'GAP-DECISION-AUTHORITY-001');
+}
+
+function validateAuthorityCheckpointIdentity(
+  checkpoint: JsonRecord,
+  record: Pick<DecisionRecord, 'work_item_id' | 'source_revision' | 'scope_id'>,
+  authority: DecisionAuthority,
+): ReadonlyMap<string, JsonRecord> {
+  assertCheckpointHeader(checkpoint, record);
 
   if (checkpoint.lifecycle_state === 'COMPLETE')
     fail('authority checkpoint is already complete', 'GAP-DECISION-AUTHORITY-001');
@@ -652,75 +685,62 @@ function validateAuthorityCheckpointIdentity(
   return validateAuthorityQuestionCandidates(checkpoint, record);
 }
 
-function validateAcceptedAuthorityEvidence(
-  root: string,
-  feature: ResearchDecisionConfig,
-  record: Pick<
-    DecisionRecord,
-    | 'decision_type'
-    | 'work_item_id'
-    | 'source_revision'
-    | 'scope_id'
-    | 'statement'
-    | 'selected_option_id'
-    | 'br_ids'
-    | 'sr_ids'
-    | 'ac_ids'
-  >,
+type DecisionTrace = Pick<
+  DecisionRecord,
+  | 'decision_type'
+  | 'work_item_id'
+  | 'source_revision'
+  | 'scope_id'
+  | 'statement'
+  | 'selected_option_id'
+  | 'br_ids'
+  | 'sr_ids'
+  | 'ac_ids'
+>;
+
+function requiredDecisionAnswer(question: JsonRecord | undefined, record: DecisionTrace) {
+  const answerValue = question?.answer;
+  const answer = isPlainRecord(answerValue) ? answerValue : null;
+  const targetsValue = question?.targets;
+  const targets = Array.isArray(targetsValue) ? targetsValue : [];
+  const trace = [...record.br_ids, ...record.sr_ids, ...record.ac_ids];
+
+  if (
+    !question ||
+    question.status !== 'answered' ||
+    question.decision_owner !== 'user' ||
+    !targets.some((target) => isStringValue(target) && trace.includes(target)) ||
+    !answer ||
+    answer.outcome !== 'decision'
+  )
+    fail(
+      'authority QuestionCandidate/HumanAnswer is missing or foreign to the decision trace',
+      'GAP-DECISION-AUTHORITY-EVIDENCE-001',
+    );
+
+  return answer;
+}
+
+function validateHumanSelection(
+  answer: JsonRecord,
+  answerId: string,
+  record: DecisionTrace,
   authority: DecisionAuthority,
-  configuredPath?: string,
-): void {
-  const checkpoint = authorityCheckpoint(root, feature, record, configuredPath);
-  const questions = validateAuthorityCheckpointIdentity(checkpoint, record, authority);
+) {
+  const selected = Array.isArray(answer.selected) ? answer.selected : [];
 
-  if (record.decision_type === 'business') {
-    const questionId = authorityFragment(authority.pointer, 'QuestionCandidate/v1', 'authority pointer');
-    const answerId = authorityFragment(authority.proof, 'HumanAnswer/v1', 'authority proof');
+  if (selected.length !== 1 || selected[0] !== record.selected_option_id)
+    fail('authority HumanAnswer selection does not match the decision option', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
+  const answerPointer = isStringValue(answer.pointer) ? answer.pointer : '';
 
-    const question = questions.get(questionId);
-    const answerValue = question?.answer;
-    const answer = isPlainRecord(answerValue) ? answerValue : null;
-    const targetsValue = question?.targets;
-    const targets = Array.isArray(targetsValue) ? targetsValue : [];
-    const trace = [...record.br_ids, ...record.sr_ids, ...record.ac_ids];
+  if (answerPointer !== answerId && !['#', '/', ':'].some((separator) => answerPointer.endsWith(separator + answerId)))
+    fail('authority HumanAnswer pointer does not match checkpoint answer', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
 
-    if (
-      !question ||
-      question.status !== 'answered' ||
-      question.decision_owner !== 'user' ||
-      !targets.some((target) => isStringValue(target) && trace.includes(target)) ||
-      !answer ||
-      answer.outcome !== 'decision'
-    )
-      fail(
-        'authority QuestionCandidate/HumanAnswer is missing or foreign to the decision trace',
-        'GAP-DECISION-AUTHORITY-EVIDENCE-001',
-      );
-    const selected = Array.isArray(answer.selected) ? answer.selected : [];
+  if (answer.actor !== authority.actor)
+    fail('authority HumanAnswer actor does not match the approving actor', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
+}
 
-    if (selected.length !== 1 || selected[0] !== record.selected_option_id)
-      fail('authority HumanAnswer selection does not match the decision option', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
-    const answerPointer = isStringValue(answer.pointer) ? answer.pointer : '';
-
-    if (
-      !(
-        answerPointer === answerId ||
-        answerPointer.endsWith('#' + answerId) ||
-        answerPointer.endsWith('/' + answerId) ||
-        answerPointer.endsWith(':' + answerId)
-      )
-    )
-      fail('authority HumanAnswer pointer does not match checkpoint answer', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
-
-    if (answer.actor !== authority.actor)
-      fail('authority HumanAnswer actor does not match the approving actor', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
-
-    if (authority.evidence_digest !== digest(question))
-      fail('authority QuestionCandidate digest is missing or stale', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
-
-    return;
-  }
-
+function validateArchitectDecision(checkpoint: JsonRecord, record: DecisionTrace, authority: DecisionAuthority) {
   const architect = isPlainRecord(checkpoint.architect_decision) ? checkpoint.architect_decision : null;
   const decisionId = authorityFragment(authority.pointer, 'ArchitectDecision/v1', 'authority pointer');
   const proofId = authorityFragment(authority.proof, 'ArchitectDecision/v1', 'authority proof');
@@ -729,8 +749,7 @@ function validateAcceptedAuthorityEvidence(
     fail('authority ArchitectDecision proof does not match pointer', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
 
   if (
-    !architect ||
-    architect.schema !== 'ArchitectDecision/v1' ||
+    architect?.schema !== 'ArchitectDecision/v1' ||
     architect.decision_id !== decisionId ||
     architect.work_id !== record.work_item_id ||
     architect.source_revision !== record.source_revision ||
@@ -748,6 +767,33 @@ function validateAcceptedAuthorityEvidence(
     fail('authority ArchitectDecision digest is missing or stale', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
 }
 
+function validateAcceptedAuthorityEvidence(
+  root: string,
+  feature: ResearchDecisionConfig,
+  record: DecisionTrace,
+  authority: DecisionAuthority,
+  configuredPath?: string,
+): void {
+  const checkpoint = authorityCheckpoint(root, feature, record, configuredPath);
+  const questions = validateAuthorityCheckpointIdentity(checkpoint, record, authority);
+
+  if (record.decision_type === 'business') {
+    const questionId = authorityFragment(authority.pointer, 'QuestionCandidate/v1', 'authority pointer');
+    const answerId = authorityFragment(authority.proof, 'HumanAnswer/v1', 'authority proof');
+
+    const question = questions.get(questionId);
+    const answer = requiredDecisionAnswer(question, record);
+    validateHumanSelection(answer, answerId, record, authority);
+
+    if (authority.evidence_digest !== digest(question))
+      fail('authority QuestionCandidate digest is missing or stale', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
+
+    return;
+  }
+
+  validateArchitectDecision(checkpoint, record, authority);
+}
+
 function canonicalEvidenceRelative(pointer: string, feature: ResearchDecisionConfig): string | null {
   if (pointer.includes('#') || pointer.includes('\\')) return null;
   const relative = pointer;
@@ -755,19 +801,12 @@ function canonicalEvidenceRelative(pointer: string, feature: ResearchDecisionCon
 
   if (!relative || normalized !== relative || relative.startsWith('./') || relative.includes('//')) return null;
 
-  const suffix = ['.research.json', '.synthesis.json', '.decision.json'].find((candidate) =>
-    relative.endsWith(candidate),
-  );
+  const kind = recordKindForRelative(relative);
 
-  if (!suffix) return null;
-  const underResearch = relative.startsWith(feature.paths.research_records + '/');
-  const underDecision = relative.startsWith(feature.paths.decision_records + '/');
+  if (!kind) return null;
+  const directory = kind === 'decision' ? feature.paths.decision_records : feature.paths.research_records;
 
-  if ((suffix === '.research.json' || suffix === '.synthesis.json') && !underResearch) return null;
-
-  if (suffix === '.decision.json' && !underDecision) return null;
-
-  return relative;
+  return relative.startsWith(directory + '/') ? relative : null;
 }
 
 function recordKindForRelative(relative: string): RecordKind | null {
@@ -806,6 +845,56 @@ function canonicalEvidenceClasses(kind: RecordKind, evidence: JsonRecord): Reado
   );
 }
 
+function readDecisionEvidence(root: string, relative: string, feature: ResearchDecisionConfig, kind: RecordKind) {
+  let evidence: JsonRecord;
+
+  try {
+    evidence = readJson(root, relative);
+  } catch (error) {
+    if (hasErrorCode(error)) fail('decision evidence is missing: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
+    throw error;
+  }
+
+  const schema =
+    kind === 'research' ? 'ResearchResult/v1' : kind === 'synthesis' ? 'ResearchSynthesis/v1' : 'DecisionRecord/v1';
+
+  if (evidence.schema !== schema)
+    fail('decision evidence schema does not match its suffix: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
+
+  if (!canonicalRecordPaths(feature, kind, evidence).includes(relative))
+    fail('decision evidence path is not canonical: ' + relative, 'GAP-DECISION-EVIDENCE-CANONICAL-001');
+
+  return evidence;
+}
+
+function matchDecisionEvidence(
+  reference: DecisionEvidenceRef,
+  relative: string,
+  kind: RecordKind,
+  evidence: JsonRecord,
+  record: Pick<DecisionRecord, 'evidence_refs' | 'work_item_id' | 'source_revision' | 'scope_id'>,
+) {
+  if (evidence.digest !== reference.digest)
+    fail('decision evidence digest is stale: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
+
+  if (
+    evidence.work_item_id !== record.work_item_id ||
+    evidence.source_revision !== record.source_revision ||
+    evidence.scope_id !== record.scope_id
+  )
+    fail('decision evidence is foreign or stale: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
+  const identity = evidence[{ research: 'result_id', synthesis: 'bundle_id', decision: 'decision_id' }[kind]];
+
+  if (!isStringValue(identity) || reference.id !== identity)
+    fail('decision evidence identity does not match: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
+
+  if (!canonicalEvidenceClasses(kind, evidence).has(reference.kind))
+    fail(
+      'decision evidence class is not proven by the canonical record: ' + relative,
+      'GAP-RESEARCH-EVIDENCE-PROVENANCE-001',
+    );
+}
+
 function resolveCanonicalEvidence(
   root: string,
   feature: ResearchDecisionConfig,
@@ -827,44 +916,8 @@ function resolveCanonicalEvidence(
 
     if (kind === null)
       fail('decision evidence suffix is not canonical: ' + relative, 'GAP-DECISION-EVIDENCE-CANONICAL-001');
-    let evidence: JsonRecord;
-
-    try {
-      evidence = readJson(root, relative);
-    } catch (error) {
-      if (hasErrorCode(error)) fail('decision evidence is missing: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
-      throw error;
-    }
-
-    const schema =
-      kind === 'research' ? 'ResearchResult/v1' : kind === 'synthesis' ? 'ResearchSynthesis/v1' : 'DecisionRecord/v1';
-
-    if (evidence.schema !== schema)
-      fail('decision evidence schema does not match its suffix: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
-
-    if (!canonicalRecordPaths(feature, kind, evidence).includes(relative))
-      fail('decision evidence path is not canonical: ' + relative, 'GAP-DECISION-EVIDENCE-CANONICAL-001');
-
-    if (evidence.digest !== reference.digest)
-      fail('decision evidence digest is stale: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
-
-    if (
-      evidence.work_item_id !== record.work_item_id ||
-      evidence.source_revision !== record.source_revision ||
-      evidence.scope_id !== record.scope_id
-    )
-      fail('decision evidence is foreign or stale: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
-    const identityField = kind === 'research' ? 'result_id' : kind === 'synthesis' ? 'bundle_id' : 'decision_id';
-    const identity = evidence[identityField];
-
-    if (!isStringValue(identity) || reference.id !== identity)
-      fail('decision evidence identity does not match: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
-
-    if (!canonicalEvidenceClasses(kind, evidence).has(reference.kind))
-      fail(
-        'decision evidence class is not proven by the canonical record: ' + relative,
-        'GAP-RESEARCH-EVIDENCE-PROVENANCE-001',
-      );
+    const evidence = readDecisionEvidence(root, relative, feature, kind);
+    matchDecisionEvidence(reference, relative, kind, evidence, record);
     const nextSeen = new Set(stack);
     nextSeen.add(relative);
 
@@ -893,11 +946,8 @@ function settings(root: string): ResearchDecisionConfig {
   return config.research_decision;
 }
 
-function validateActivationUseRegistry(value: ActivationUse, registry: InstructionRegistry): void {
-  if (value.registry_digest !== registry.digest)
-    fail('activation use registry digest is stale', 'GAP-INSTRUCTION-USE-REGISTRY-001');
-
-  const context = contextValue({
+function activationContext(value: ActivationUse) {
+  return {
     intent: value.trigger,
     risk: value.risk,
     lane: value.lane,
@@ -907,13 +957,22 @@ function validateActivationUseRegistry(value: ActivationUse, registry: Instructi
     scope_id: value.scope_id,
     work_item_id: value.work_item_id,
     source_revision: value.source_revision,
-    artifact_kind: DECISION_ACTIVATION_TRIGGER_SET.has(value.trigger)
-      ? 'decision'
-      : value.phase === 'plan' && value.lane === 'synthesizer'
-        ? 'synthesis'
-        : 'research',
+    artifact_kind:
+      value.phase === 'plan' && value.lane === 'synthesizer' ? ('synthesis' as const) : ('research' as const),
     triggers: [value.trigger],
     required_instruction_ids: value.required_instruction_ids,
+  };
+}
+
+function validateActivationUseRegistry(value: ActivationUse, registry: InstructionRegistry): void {
+  if (value.registry_digest !== registry.digest)
+    fail('activation use registry digest is stale', 'GAP-INSTRUCTION-USE-REGISTRY-001');
+
+  const base = activationContext(value);
+
+  const context = contextValue({
+    ...base,
+    artifact_kind: DECISION_ACTIVATION_TRIGGER_SET.has(value.trigger) ? 'decision' : base.artifact_kind,
   });
 
   const selected = registry.instructions
@@ -1165,6 +1224,24 @@ function validateStoredRecord(
   return value;
 }
 
+function validateRecordUpdate(
+  prior: JsonRecord,
+  value: JsonRecord,
+  kind: RecordKind,
+  expectedDigest: string | undefined,
+) {
+  if (kind === 'decision' && prior.digest === value.digest) return;
+
+  if (expectedDigest !== undefined && prior.digest !== expectedDigest)
+    fail(kind + ' record CAS digest is stale', 'GAP-RESEARCH-DECISION-CAS-001');
+
+  if (expectedDigest === undefined && prior.digest !== value.digest)
+    fail(kind + ' update requires expected digest', 'GAP-RESEARCH-DECISION-CAS-001');
+
+  if (kind === 'decision' && (prior.status === 'accepted' || prior.status === 'superseded'))
+    fail('accepted decision records are immutable; create a superseding record', 'GAP-DECISION-IMMUTABLE-001');
+}
+
 function enforceRecordCas(
   prior: JsonRecord | null,
   value: JsonRecord,
@@ -1185,17 +1262,7 @@ function enforceRecordCas(
   if (kind === 'synthesis' && prior.bundle_id !== value.bundle_id)
     fail('one living synthesis record is allowed per topic', 'GAP-RESEARCH-DUPLICATE-TOPIC-001');
   validateStoredRecord(prior, kind, context);
-
-  if (kind === 'decision' && prior.digest === value.digest) return;
-
-  if (expectedDigest !== undefined && prior.digest !== expectedDigest)
-    fail(kind + ' record CAS digest is stale', 'GAP-RESEARCH-DECISION-CAS-001');
-
-  if (expectedDigest === undefined && prior.digest !== value.digest)
-    fail(kind + ' update requires expected digest', 'GAP-RESEARCH-DECISION-CAS-001');
-
-  if (kind === 'decision' && (prior.status === 'accepted' || prior.status === 'superseded'))
-    fail('accepted decision records are immutable; create a superseding record', 'GAP-DECISION-IMMUTABLE-001');
+  validateRecordUpdate(prior, value, kind, expectedDigest);
 }
 
 function synthesisResults(
@@ -1357,31 +1424,11 @@ function activationWriteContext(input: ObservedActivationUseWriteInput) {
     fail('observed activation reservation is foreign or stale', 'GAP-INSTRUCTION-USE-CAS-001');
   const use = validateActivationUse(input.use);
 
-  if (
-    use.work_item_id !== binding.work_id ||
-    use.scope_id !== binding.scope_id ||
-    use.source_revision !== binding.source_revision
-  )
+  if (!matchesObservedScope(use, binding))
     fail('observed activation use scope is foreign', 'GAP-INSTRUCTION-USE-BINDING-001');
   validateActivationUseRegistry(use, snapshot.feature.registry);
 
-  const resolution = resolveInstructionActivation(
-    {
-      intent: use.trigger,
-      risk: use.risk,
-      lane: use.lane,
-      phase: use.phase,
-      lifecycle_phase: use.phase,
-      contour: use.scope_id,
-      scope_id: use.scope_id,
-      work_item_id: use.work_item_id,
-      source_revision: use.source_revision,
-      artifact_kind: use.phase === 'plan' && use.lane === 'synthesizer' ? 'synthesis' : 'research',
-      triggers: [use.trigger],
-      required_instruction_ids: use.required_instruction_ids,
-    },
-    { root, write_cache: false },
-  );
+  const resolution = resolveInstructionActivation(activationContext(use), { root, write_cache: false });
 
   if (
     resolution.gaps.some((gap) => gap.blocking) ||
@@ -1513,6 +1560,63 @@ interface ObservedResearchContext {
   readonly access: SafeRepositoryAccess;
 }
 
+function matchesObservedScope(
+  value: { work_item_id?: CanonicalJsonValue; scope_id?: CanonicalJsonValue; source_revision?: CanonicalJsonValue },
+  binding: ObservedResearchBinding,
+) {
+  return (
+    value.work_item_id === binding.work_id &&
+    value.scope_id === binding.scope_id &&
+    value.source_revision === binding.source_revision
+  );
+}
+
+function matchesObservation(observation: SessionBridgeObservation, binding: ObservedResearchBinding) {
+  return (
+    observation.action_id === binding.action_id &&
+    observation.issue_id === binding.issue_id &&
+    observation.status === 'reported_complete' &&
+    observation.output_digest === canonicalJsonDigest(observation.summary)
+  );
+}
+
+function validReservation(binding: ObservedResearchBinding) {
+  return (
+    Number.isSafeInteger(binding.attempt) &&
+    binding.attempt >= 1 &&
+    [binding.action_id, binding.scope_digest, binding.source_scope_digest, binding.config_digest].every((value) =>
+      DIGEST.test(value),
+    ) &&
+    Number.isSafeInteger(binding.maintenance_generation) &&
+    binding.maintenance_generation >= 0
+  );
+}
+
+function observedTarget(
+  root: string,
+  feature: ResearchDecisionConfig,
+  kind: ObservedResearchContext['kind'],
+  value: JsonRecord,
+) {
+  let relative = recordPath(feature, kind, value);
+  const occupying = existingRecord(root, relative);
+
+  if (kind === 'research' && occupying && occupying.topic !== value.topic)
+    relative = researchCollisionPath(feature, value);
+
+  return relative;
+}
+
+function observedValidation(root: string, feature: ResearchDecisionConfig, relative: string) {
+  return {
+    root,
+    feature,
+    authority_checkpoint_path: undefined,
+    current_record_path: relative,
+    activation_history_direct_read: true,
+  };
+}
+
 function observedResearchContext(input: ObservedResearchRecordInput): ObservedResearchContext {
   const root = requiredResearchRoot({ root: input.root });
 
@@ -1532,19 +1636,10 @@ function observedResearchContext(input: ObservedResearchRecordInput): ObservedRe
   const observation = parseSessionBridgeObservation(input.observation);
 
   if (
-    !Number.isSafeInteger(binding.attempt) ||
-    binding.attempt < 1 ||
-    ![binding.action_id, binding.scope_digest, binding.source_scope_digest, binding.config_digest].every((value) =>
-      DIGEST.test(value),
-    ) ||
-    !Number.isSafeInteger(binding.maintenance_generation) ||
-    binding.maintenance_generation < 0 ||
+    !validReservation(binding) ||
     binding.config_digest !== config.digest ||
     canonicalJsonDigest(input.readCurrent()) !== canonicalJsonDigest(binding) ||
-    observation.action_id !== binding.action_id ||
-    observation.issue_id !== binding.issue_id ||
-    observation.status !== 'reported_complete' ||
-    observation.output_digest !== canonicalJsonDigest(observation.summary)
+    !matchesObservation(observation, binding)
   )
     fail('observed research reservation is foreign or stale', 'GAP-RESEARCH-DECISION-CAS-001');
   const value = asRecord(input.result, 'observed research record');
@@ -1554,26 +1649,11 @@ function observedResearchContext(input: ObservedResearchRecordInput): ObservedRe
 
   if (!kind) fail('observed research record schema is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 
-  if (
-    value.work_item_id !== binding.work_id ||
-    value.scope_id !== binding.scope_id ||
-    value.source_revision !== binding.source_revision
-  )
+  if (!matchesObservedScope(value, binding))
     fail('observed research result scope is foreign', 'GAP-RESEARCH-DECISION-SCOPE-001');
   const feature = config.feature;
-  let relative = recordPath(feature, kind, value);
-  const occupying = existingRecord(root, relative);
-
-  if (kind === 'research' && occupying && occupying.topic !== value.topic)
-    relative = researchCollisionPath(feature, value);
-
-  const validation = {
-    root,
-    feature,
-    authority_checkpoint_path: undefined,
-    current_record_path: relative,
-    activation_history_direct_read: true,
-  };
+  const relative = observedTarget(root, feature, kind, value);
+  const validation = observedValidation(root, feature, relative);
 
   const recordValue: JsonRecord = value;
 
@@ -1581,12 +1661,11 @@ function observedResearchContext(input: ObservedResearchRecordInput): ObservedRe
     validateSynthesis(value, validation);
     validateSynthesisReferences(root, feature, value);
     validateSynthesisExternalValidation(root, feature, value);
+    validateSynthesisIdentity(root, feature, recordValue, relative);
   } else {
     validateResult(value, validation);
+    validateResearchIdentity(root, feature, recordValue, relative);
   }
-
-  if (kind === 'research') validateResearchIdentity(root, feature, recordValue, relative);
-  else validateSynthesisIdentity(root, feature, recordValue, relative);
 
   return { root, feature, kind, value, relative, access: repositoryAccess(root) };
 }
@@ -1713,6 +1792,11 @@ export async function prepareObservedResearchRecord(
   return validateObservedResearchRecordPlan(freezeJsonValue({ ...body, digest: canonicalJsonDigest(body) }));
 }
 
+function assertReservedEvent(present: boolean, item: ReturnType<typeof parseObservedChangeEvent>, eventJson: string) {
+  if (present || canonicalJson(item) !== eventJson)
+    fail('research changelog reserved event differs or is duplicated', 'GAP-RESEARCH-DECISION-CAS-001');
+}
+
 function observedResearchChangelogExtension(bytes: string | null, plan: ObservedResearchRecordPlan, value: JsonRecord) {
   const current = bytes ?? '';
 
@@ -1748,8 +1832,7 @@ function observedResearchChangelogExtension(bytes: string | null, plan: Observed
       const item = parseObservedChangeEvent(line);
 
       if (item.event_id === event.event_id) {
-        if (present || canonicalJson(item) !== eventJson)
-          fail('research changelog reserved event differs or is duplicated', 'GAP-RESEARCH-DECISION-CAS-001');
+        assertReservedEvent(present, item, eventJson);
         present = true;
         eventOffset = offset;
       }
@@ -1871,26 +1954,19 @@ export function readHistoricalObservedResearchLineage(input: {
   if (!observedResearchChangelogExtension(changelogBytes, plan, value).present)
     fail('historical research reserved lineage is missing', 'GAP-RESEARCH-DECISION-CAS-001');
 
-  const options = {
-    root,
-    feature: input.feature,
-    authority_checkpoint_path: undefined,
-    current_record_path: plan.record_path,
-    activation_history_direct_read: true,
-  };
+  const options = observedValidation(root, input.feature, plan.record_path);
 
   if (plan.schema === 'ObservedSynthesisRecordPlan/v1') validateSynthesis(value, options);
   else validateResult(value, options);
   const result: ResearchResult | ResearchSynthesis = value;
 
-  if (
-    result.digest !== plan.result_digest ||
-    result.instruction_activation.use_id !== use.use_id ||
-    rawSha256(access.readBytes(plan.record_path, 'historical record stability')) !== plan.record_sha256 ||
-    rawSha256(access.readBytes(activation.history_path, 'historical activation stability')) !==
-      rawSha256(historyBytes) ||
-    rawSha256(access.readBytes(plan.changelog_path, 'historical lineage stability')) !== rawSha256(changelogBytes)
-  )
+  const stable = () =>
+    rawSha256(access.readBytes(plan.record_path, 'historical record stability')) === plan.record_sha256 &&
+    rawSha256(access.readBytes(activation.history_path, 'historical activation stability')) ===
+      rawSha256(historyBytes) &&
+    rawSha256(access.readBytes(plan.changelog_path, 'historical lineage stability')) === rawSha256(changelogBytes);
+
+  if (result.digest !== plan.result_digest || result.instruction_activation.use_id !== use.use_id || !stable())
     fail('historical research record or lineage changed', 'GAP-RESEARCH-DECISION-CAS-001');
 
   return result;
@@ -1914,8 +1990,7 @@ function pendingResearchUpdate(
     fail('research record plan differs from observed result', 'GAP-RESEARCH-DECISION-CAS-001');
   const next = (changelogBefore ?? '') + extension.eventLine;
 
-  if (Buffer.byteLength(next, 'utf8') > MAX_JSON_BYTES || next.split('\n').length - 1 > MAX_CHANGELOG_EVENTS)
-    fail('research changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
+  assertChangelogBounds(next);
 
   return { recordAfter, next };
 }
@@ -2014,6 +2089,53 @@ export async function recordObservedResearchResultAsync(
   });
 }
 
+const decodeHistorical = (bytes: Buffer, label: string) => decodeUtf8Exact(bytes, 'historical research ' + label);
+
+function assertChangelogBounds(next: string) {
+  if (Buffer.byteLength(next, 'utf8') > MAX_JSON_BYTES || next.split('\n').length - 1 > MAX_CHANGELOG_EVENTS)
+    fail('research changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
+}
+
+function historicalBeforeImages(access: SafeRepositoryAccess, relative: string, feature: ResearchDecisionConfig) {
+  const recordBeforeBytes = access.fileExists(relative, 'research record')
+    ? access.readBytes(relative, 'research record')
+    : null;
+
+  const changelogBeforeBytes = access.fileExists(feature.paths.changelog, 'research changelog')
+    ? access.readBytes(feature.paths.changelog, 'research changelog')
+    : null;
+
+  const recordBefore = recordBeforeBytes === null ? null : decodeHistorical(recordBeforeBytes, 'research record');
+
+  const changelogBefore =
+    changelogBeforeBytes === null ? null : decodeHistorical(changelogBeforeBytes, 'research changelog');
+
+  const recordHash = recordBeforeBytes === null ? null : rawSha256(recordBeforeBytes);
+  const changelogHash = changelogBeforeBytes === null ? null : rawSha256(changelogBeforeBytes);
+
+  return { recordBefore, changelogBefore, recordHash, changelogHash };
+}
+
+function matchesHistoricalPlan(
+  plan: ObservedResearchRecordPlan,
+  activation: ObservedActivationUseWritePlan,
+  binding: ObservedResearchBinding,
+  observation: SessionBridgeObservation,
+  use: ActivationUse,
+  result: ResearchResult,
+  feature: ResearchDecisionConfig,
+) {
+  return (
+    plan.schema === 'ObservedResearchRecordPlan/v1' &&
+    result.schema === 'ResearchResult/v1' &&
+    matchesResearchBindings(binding, plan.binding, activation.binding) &&
+    plan.observation_digest === canonicalJsonDigest(observation) &&
+    plan.result_digest === result.digest &&
+    activation.use_digest === use.digest &&
+    plan.changelog_path === feature.paths.changelog
+  );
+}
+
 /** Resume one reserved historical record under its changelog/history locks and exact Host CAS. */
 export async function resumeHistoricalObservedResearchResult(input: {
   readonly root: string;
@@ -2057,24 +2179,10 @@ export async function resumeHistoricalObservedResearchResult(input: {
   const value = asRecord(input.result, 'historical observed research result');
 
   if (
-    plan.schema !== 'ObservedResearchRecordPlan/v1' ||
-    value.schema !== 'ResearchResult/v1' ||
-    canonicalJsonDigest(plan.binding) !== canonicalJsonDigest(binding) ||
-    canonicalJsonDigest(activation.binding) !== canonicalJsonDigest(binding) ||
-    plan.observation_digest !== canonicalJsonDigest(observation) ||
-    plan.result_digest !== input.result.digest ||
-    activation.use_digest !== use.digest ||
-    plan.changelog_path !== input.feature.paths.changelog ||
-    observation.action_id !== binding.action_id ||
-    observation.issue_id !== binding.issue_id ||
-    observation.status !== 'reported_complete' ||
-    observation.output_digest !== canonicalJsonDigest(observation.summary) ||
-    value.work_item_id !== binding.work_id ||
-    value.scope_id !== binding.scope_id ||
-    value.source_revision !== binding.source_revision ||
-    use.work_item_id !== binding.work_id ||
-    use.scope_id !== binding.scope_id ||
-    use.source_revision !== binding.source_revision
+    !matchesHistoricalPlan(plan, activation, binding, observation, use, input.result, input.feature) ||
+    !matchesObservation(observation, binding) ||
+    !matchesObservedScope(value, binding) ||
+    !matchesObservedScope(use, binding)
   )
     fail('historical research reservation or original binding differs', 'GAP-RESEARCH-DECISION-CAS-001');
 
@@ -2088,20 +2196,10 @@ export async function resumeHistoricalObservedResearchResult(input: {
   const relative = plan.record_path;
 
   const validateOriginal = (): ResearchResult => {
-    let target = recordPath(feature, 'research', value);
-    const occupying = existingRecord(root, target);
-
-    if (occupying && occupying.topic !== value.topic) target = researchCollisionPath(feature, value);
+    const target = observedTarget(root, feature, 'research', value);
 
     if (target !== relative) fail('historical research target path differs', 'GAP-RESEARCH-DECISION-CAS-001');
-
-    const validation = {
-      root,
-      feature,
-      authority_checkpoint_path: undefined,
-      current_record_path: relative,
-      activation_history_direct_read: true,
-    };
+    const validation = observedValidation(root, feature, relative);
 
     const recordValue: JsonRecord = value;
 
@@ -2119,8 +2217,6 @@ export async function resumeHistoricalObservedResearchResult(input: {
   ensureDirectory(root, path.posix.dirname(feature.paths.changelog));
   ensureDirectory(root, path.posix.dirname(relative));
   const history = activationHistoryRelative(feature, binding.work_id);
-
-  const decodeHistorical = (bytes: Buffer, label: string) => decodeUtf8Exact(bytes, 'historical research ' + label);
 
   const restoreExact = async (file: string, before: string | null, candidate: string, label: string): Promise<void> => {
     const current = access.fileExists(file, label) ? access.readBytes(file, label) : null;
@@ -2150,24 +2246,29 @@ export async function resumeHistoricalObservedResearchResult(input: {
 
   let undo = async (): Promise<void> => undefined;
 
+  const validateBeforeImage = (
+    recordAfter: string,
+    recordHash: string | null,
+    eventPresent: boolean,
+    replay: boolean,
+  ) => {
+    if (
+      rawSha256(recordAfter) !== plan.record_sha256 ||
+      Buffer.byteLength(recordAfter, 'utf8') > MAX_JSON_BYTES ||
+      (recordHash !== plan.record_pre_sha256 && recordHash !== plan.record_sha256) ||
+      (!replay && eventPresent)
+    )
+      fail('historical research target differs from its reserved beforeimage', 'GAP-RESEARCH-DECISION-CAS-001');
+  };
+
   const publish = async (): Promise<void> => {
     const validated = validateOriginal();
 
-    const recordBeforeBytes = access.fileExists(relative, 'research record')
-      ? access.readBytes(relative, 'research record')
-      : null;
-
-    const changelogBeforeBytes = access.fileExists(feature.paths.changelog, 'research changelog')
-      ? access.readBytes(feature.paths.changelog, 'research changelog')
-      : null;
-
-    const recordBefore = recordBeforeBytes === null ? null : decodeHistorical(recordBeforeBytes, 'research record');
-
-    const changelogBefore =
-      changelogBeforeBytes === null ? null : decodeHistorical(changelogBeforeBytes, 'research changelog');
-
-    const recordHash = recordBeforeBytes === null ? null : rawSha256(recordBeforeBytes);
-    const changelogHash = changelogBeforeBytes === null ? null : rawSha256(changelogBeforeBytes);
+    const { recordBefore, changelogBefore, recordHash, changelogHash } = historicalBeforeImages(
+      access,
+      relative,
+      feature,
+    );
 
     const extension = observedResearchChangelogExtension(
       changelogBefore,
@@ -2178,42 +2279,18 @@ export async function resumeHistoricalObservedResearchResult(input: {
     const replay = recordHash === plan.record_sha256 && extension.present;
     const recordAfter = researchRecordText(validated);
 
-    if (
-      rawSha256(recordAfter) !== plan.record_sha256 ||
-      Buffer.byteLength(recordAfter, 'utf8') > MAX_JSON_BYTES ||
-      (recordHash !== plan.record_pre_sha256 && recordHash !== plan.record_sha256) ||
-      (!replay && extension.present)
-    )
-      fail('historical research target differs from its reserved beforeimage', 'GAP-RESEARCH-DECISION-CAS-001');
-    const changelogAfter = changelogBefore === null ? extension.eventLine : changelogBefore + extension.eventLine;
-
-    if (
-      Buffer.byteLength(changelogAfter, 'utf8') > MAX_JSON_BYTES ||
-      changelogAfter.split('\n').length - 1 > MAX_CHANGELOG_EVENTS
-    )
-      fail('research changelog exceeds bound', 'GAP-RESEARCH-DECISION-CHANGELOG-BOUND-001');
+    validateBeforeImage(recordAfter, recordHash, extension.present, replay);
+    const changelogAfter = (changelogBefore ?? '') + extension.eventLine;
+    assertChangelogBounds(changelogAfter);
     undo = async () => {
       await restoreExact(feature.paths.changelog, changelogBefore, changelogAfter, 'research changelog');
       await restoreExact(relative, recordBefore, recordAfter, 'research record');
     };
 
     if (!replay) {
-      if (recordHash !== plan.record_sha256) {
-        if (recordBefore === null) await access.writeExclusiveAsync(relative, recordAfter, 'research record');
-        else await access.replaceAtomicAsync(relative, recordHash!, recordAfter, 'research record');
-      }
-
-      if (!extension.present) {
-        if (changelogBefore === null)
-          await access.writeExclusiveAsync(feature.paths.changelog, changelogAfter, 'research changelog');
-        else
-          await access.replaceAtomicAsync(
-            feature.paths.changelog,
-            changelogHash!,
-            changelogAfter,
-            'research changelog',
-          );
-      }
+      if (recordHash !== plan.record_sha256)
+        await writeObservedText(access, relative, recordHash, recordAfter, 'research record');
+      await writeObservedText(access, feature.paths.changelog, changelogHash, changelogAfter, 'research changelog');
     }
 
     const persistedLogBytes = access.readBytes(feature.paths.changelog, 'research changelog');
@@ -2332,13 +2409,7 @@ export async function readObservedResearchResult(
         const currentChangelogSha256 = rawSha256(changelogBytes);
         const recordValue = asRecord(JSON.parse(recordBytes), 'observed research record');
 
-        const validation = {
-          root: context.root,
-          feature: context.feature,
-          authority_checkpoint_path: undefined,
-          current_record_path: context.relative,
-          activation_history_direct_read: true,
-        };
+        const validation = observedValidation(context.root, context.feature, context.relative);
 
         if (context.kind === 'research') validateResult(recordValue, validation);
         else validateSynthesis(recordValue, validation);
