@@ -1,3 +1,14 @@
+import { spawnSync } from 'node:child_process';
+import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import {
+  createInitialSourceWorkFixture,
+  hostStore,
+  hostLedger,
+  currentJournal,
+  admittedInput,
+  completeHostState,
+} from './helpers/initial-source-work-fixture.ts';
+import { operation, prepareForwardCapture } from './helpers/forward-payload-fixture.ts';
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -114,3 +125,103 @@ test('completed readonly capture rejects an invalid active selector before readi
   expect(failure.message).toContain('selected generation invalid');
   expect(existsSync(path.join(f.root, requestPath))).toBe(false);
 }, 30000);
+
+test('completed readonly capture replays the exact execution release without another write', async () => {
+  const w = await createInitialSourceWorkFixture();
+
+  try {
+    const { root, identity } = w;
+    const { put, json, bundle, payload } = prepareForwardCapture(root);
+    const state = () => completeHostState(hostStore(w).readHostStateSnapshot(identity));
+    const host = state();
+    const journal = hostLedger(w).issueWave(identity.work_id, 1, currentJournal(w).version);
+
+    const reports = journal.state.items.map(({ request, issue_id }, i) => {
+      const file = '.agent/work/report-' + i + '.json';
+      const summary = 'Completed readonly review';
+      put(
+        file,
+        json({
+          schema: 'VidaSessionObservation/v1',
+          action_id: request.action_id,
+          issue_id,
+          agent_id: 'fixture-agent',
+          tool_call_ref: 'local:fixture/readonly-completion',
+          status: 'reported_complete',
+          summary,
+          output_digest: canonicalJsonDigest(summary),
+          evidence_refs: ['local://fixture/readonly-completion'],
+        }),
+      );
+
+      return file;
+    });
+
+    const requestPath = '.agent/work/capture.json';
+
+    const input = {
+      work_id: identity.work_id,
+      project_ids: identity.project_ids,
+      attempt: 1,
+      native_session_handle: admittedInput(w).nativeSessionHandle,
+      user_request_pointer: 'user:capture',
+      expected_work: host.workVersion,
+      expected_ledger: host.ledgerVersion,
+      expected_journal: journal.version,
+      reports,
+    };
+
+    put(requestPath, json(input));
+
+    const cli = () =>
+      spawnSync(
+        process.execPath,
+        [
+          path.join(bundle, 'bin/capture-completed-readonly.ts'),
+          '--project-root',
+          root,
+          '--payload-root',
+          payload,
+          '--forward-operation',
+          operation,
+          '--capture-request',
+          requestPath,
+        ],
+        { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 30000 },
+      );
+
+    const first = cli();
+    expect(first.status, first.stderr).toBe(0);
+    const after = state();
+    const recorded = currentJournal(w);
+    expect(after.work.lease).toBeNull();
+    expect(after.work.execution.status).toBe('suspended');
+    expect(recorded.version.revision).toBe(journal.version.revision + reports.length);
+    expect(after.ledger.operations.filter((entry) => entry.kind === 'release')).toMatchObject([
+      { resources: ['execution:' + identity.work_id] },
+    ]);
+    expect(JSON.parse(first.stdout)).toEqual({
+      status: 'captured_normalization_pending',
+      work_id: identity.work_id,
+      attempt: 1,
+      journal_version: recorded.version,
+      work_version: after.workVersion,
+      ledger_version: after.ledgerVersion,
+      owner_released: true,
+      canonical_acceptance: false,
+      native_calls: 0,
+      runtime_acceptance: false,
+    });
+    const again = cli();
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stdout).toBe(first.stdout);
+    put(requestPath, json({ ...input, user_request_pointer: 'user:other' }));
+    const changed = cli();
+    expect(changed.status).toBe(1);
+    expect(changed.stderr).toContain('exact owner release proof is missing');
+    expect(state()).toEqual(after);
+    expect(currentJournal(w)).toEqual(recorded);
+  } finally {
+    await w.close();
+  }
+}, 90000);

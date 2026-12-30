@@ -1185,18 +1185,21 @@ function requireReleaseResources(
   releaseRecord: ReturnType<typeof requireSingleRelease>,
   request: CaptureRequest,
 ) {
-  const releaseResources = requireStringArray(releaseRecord.resources);
+  const resources = [...requireStringArray(releaseRecord.resources)].sort();
+  const files = host.work.binding.implementation_paths.map((value) => 'file:' + value).sort();
+  const ticket = host.ledger.tickets.find((entry) => entry.ticket_id === releaseRecord.ticket_id);
   const claims = host.ledger.claims.filter((claim) => claim.ticket_id === releaseRecord.ticket_id);
+  const claim = claims[0];
   requireCapture(
-    equal(
-      [...releaseResources].sort(),
-      host.work.binding.implementation_paths.map((value) => 'file:' + value).sort(),
-    ) &&
-      host.ledger.tickets.some((ticket) =>
-        isReleasedCaptureTicket(ticket, releaseRecord, request, request.native_session_handle),
-      ) &&
+    (equal(resources, ['execution:' + request.work_id]) || equal(resources, files)) &&
+      ticket &&
+      isReleasedCaptureTicket(ticket, releaseRecord, request, request.native_session_handle) &&
+      equal([...ticket.exclusive_resources].sort(), resources) &&
       claims.length === 1 &&
-      claims.every((claim) => isReleasedCaptureClaim(claim, request, request.native_session_handle)),
+      claim &&
+      ticket.claim_ids.includes(claim.claim_id) &&
+      equal([...claim.resources].sort(), resources) &&
+      isReleasedCaptureClaim(claim, request, request.native_session_handle),
     'terminal capture or exact owner release proof differs',
   );
 }
