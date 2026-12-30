@@ -215,25 +215,23 @@ describe('documentation CLEAR public ZOMBIES boundary', () => {
         const input = { ...f.input, phase: 'closeout' as const };
         const blocked = { status: 'blocked', baseline_path: null, gaps: ['GAP-DOCUMENTATION-BASELINE-001'] };
 
+        const baseline = f.produce();
+        const close = (value: typeof baseline) => produce({ ...input, baseline: value, baseline_path: baselinePath });
+
         if (missing) {
           expect(produce(input)).toMatchObject({ ...blocked, baseline_digest: null });
 
           for (const baseline_path of ['', '../outside.json'])
             expect(() => produce({ ...input, baseline_path })).toThrow();
           expect(f.read(doc)).toEqual(before);
-        }
-
-        const baseline = f.produce();
-        const close = (value: typeof baseline) => produce({ ...input, baseline: value, baseline_path: baselinePath });
-
-        if (missing) {
           expect(produce({ ...input, baseline })).toMatchObject({ ...blocked, baseline_digest: baseline.digest });
         } else {
-          const schema = { ...baseline };
-          Object.assign(schema, { schema: 'invalid' });
-          expect(() => close(resign(schema))).toThrow('documentation CLEAR checkpoint schema invalid');
-          const malformed = resign({ ...baseline, created_at: '2026-99-99T00:00:00.000Z' });
-          expect(() => close(malformed)).toThrow('documentation CLEAR checkpoint timestamp invalid');
+          const { invalidSchema, invalidTime, inconsistent } = clear.restoredBaselines(baseline);
+          expect(() => close(invalidSchema)).toThrow('documentation CLEAR checkpoint schema invalid');
+          expect(() => close(invalidTime)).toThrow('documentation CLEAR checkpoint timestamp invalid');
+
+          for (const changed of inconsistent)
+            expect(close(changed)).toMatchObject({ status: 'blocked', gaps: [staleGap] });
         }
 
         expect(f.read(doc)).toEqual(before);

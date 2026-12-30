@@ -6,7 +6,7 @@ import {
   validateDocumentationClearCheckpointSchema as validCheckpoint,
 } from './clear-checkpoint-validator.js';
 import eventSchema from '../../schemas/documentation-change-event.v1.schema.json' with { type: 'json' };
-import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
+import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import { loadProjectContext, projectBindingFor } from '../config/project-context.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
@@ -123,8 +123,9 @@ function inventoryEntry(file: string) {
   }
 }
 
-function inventory(repositoryRoot: string, policy: Policy): DocumentHash[] {
-  const access = requireSafeRepositoryAccess(repositoryRoot);
+function inventory(repositoryRoot: string, policy: Policy, access: ClearAccess) {
+  const maps = new Set(policy.map_paths);
+  const mapBodies = new Map<string, string>();
   const paths = new Set<string>([policy.source_path, ...policy.map_paths]);
 
   const visit = (directory: string): void => {
@@ -150,15 +151,21 @@ function inventory(repositoryRoot: string, policy: Policy): DocumentHash[] {
   const documents: DocumentHash[] = [];
 
   for (const file of [...paths].sort()) {
-    if (file === policy.changelog_path || policy.excluded_roots.some((excluded) => within(file, excluded))) continue;
+    if (isExcluded(file, policy)) continue;
     const bytes = access.readBytes(file, 'documentation inventory file');
+
+    if (maps.has(file)) mapBodies.set(file, bytes.toString('utf8'));
     documents.push({ path: file, sha256: sha256(bytes), size: bytes.byteLength });
   }
 
-  return documents;
+  return { documents, mapBodies };
 }
 
-export function produceDocumentationClearCheckpoint(input: DocumentationClearInput): DocumentationClearCheckpoint {
+type ClearAccess = ReturnType<typeof requireSafeRepositoryAccess>;
+
+type ClearContext = ReturnType<typeof loadClearContext>;
+
+function loadClearContext(input: DocumentationClearInput) {
   const config = loadRuntimeConfig(input.repository_root);
 
   if (config.repository.repository_id !== input.repository_id)
@@ -179,141 +186,7 @@ export function produceDocumentationClearCheckpoint(input: DocumentationClearInp
 
   const scoped = [...new Set(input.scope_paths.map(relative))].sort();
 
-  const governed = scoped.filter((file) =>
-    [...policy.canonical_roots, ...policy.map_paths, policy.source_path].some((root) => within(file, root)),
-  );
-
-  const documents = inventory(input.repository_root, policy);
-  const gaps: string[] = [];
-
-  if (input.phase === 'closeout')
-    for (const file of governed)
-      if (!documents.some((document) => document.path === file)) gaps.push('GAP-DOCUMENTATION-SCOPE-001');
-  const knownPaths = new Set(documents.map((document) => document.path));
-  const access = requireSafeRepositoryAccess(input.repository_root);
-
-  for (const mapPath of policy.map_paths) {
-    const body = access.readText(mapPath, 'documentation map');
-
-    for (const match of body.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/gu)) {
-      const target = match[1]!;
-
-      if (/^[a-z][a-z0-9+.-]*:/iu.test(target) || target.startsWith('#')) continue;
-      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(mapPath), target));
-
-      if (!policy.canonical_roots.some((root) => within(resolved, root))) continue;
-
-      if (resolved === policy.changelog_path || policy.excluded_roots.some((excluded) => within(resolved, excluded))) {
-        try {
-          access.readBytes(resolved, 'excluded documentation map target');
-        } catch {
-          gaps.push('GAP-DOCUMENTATION-MAP-001');
-        }
-
-        continue;
-      }
-
-      if (!knownPaths.has(resolved)) gaps.push('GAP-DOCUMENTATION-MAP-001');
-    }
-  }
-
-  if (policy.changelog_required && governed.length && !policy.changelog_path)
-    gaps.push('GAP-DOCUMENTATION-CHANGELOG-001');
-
-  if (input.phase === 'closeout') {
-    let transitionMaps: { path: string; sha256: string; size: number }[] = [];
-
-    if (!input.baseline || !input.baseline_path || input.baseline.phase !== 'baseline')
-      gaps.push('GAP-DOCUMENTATION-BASELINE-001');
-    else {
-      assertBaselineCycle(input.baseline, input.baseline_path, input.work_id, input.cycle);
-      const currentPolicyBytes = access.readBytes(policyPath, 'current documentation policy');
-      transitionMaps = documentationPolicyTransitionPreimages(input, input.baseline, currentPolicyBytes);
-
-      if (
-        input.baseline.status === 'blocked' ||
-        canonicalJson([
-          input.baseline.repository_id,
-          input.baseline.project_id,
-          input.baseline.policy_id,
-          input.baseline.work_id,
-          input.baseline.source_revision,
-          input.baseline.project_context_digest,
-          input.baseline.config_digest,
-          input.baseline.scope_digest,
-        ]) !==
-          canonicalJson([
-            input.repository_id,
-            input.project_id,
-            policy.policy_id,
-            input.work_id,
-            input.source_revision,
-            context.project_context_digest,
-            runtimeConfigDigest(config),
-            canonicalJsonDigest(scoped),
-          ]) ||
-        (input.baseline.policy_digest !== policyDigest && transitionMaps.length === 0) ||
-        Date.parse(input.baseline.created_at) > Date.now()
-      )
-        gaps.push('GAP-DOCUMENTATION-BASELINE-STALE-001');
-    }
-
-    if (input.baseline && policy.changelog_required && policy.changelog_path) {
-      const baseline = input.baseline;
-      const access = requireSafeRepositoryAccess(input.repository_root);
-      const changelog = access.readText(policy.changelog_path, 'documentation changelog').trim();
-      const events = changelog ? changelog.split(/\r?\n/u).map((line) => asRecord(JSON.parse(line))) : [];
-
-      if (!events.every((event) => validEvent(event))) gaps.push('GAP-DOCUMENTATION-CHANGELOG-001');
-      const beforeByPath = new Map(baseline.documents.map((entry) => [entry.path, entry]));
-
-      for (const entry of transitionMaps) {
-        if (beforeByPath.has(entry.path)) throw new Error('policy transition map was already governed');
-        beforeByPath.set(entry.path, { path: entry.path, sha256: entry.sha256, size: entry.size });
-      }
-
-      const afterByPath = new Map(documents.map((entry) => [entry.path, entry]));
-
-      for (const file of new Set([...beforeByPath.keys(), ...afterByPath.keys()])) {
-        const before = beforeByPath.get(file);
-        const after = afterByPath.get(file);
-
-        if (before?.sha256 === after?.sha256) continue;
-
-        if (
-          !events.some(
-            (event) =>
-              event.schema === 'DocumentationChangeEvent/v1' &&
-              (after
-                ? before
-                  ? ['finalize', 'move', 'rename', 'migrate-links'].includes(String(event.operation))
-                  : event.operation === 'init'
-                : event.operation === 'delete') &&
-              event.work_id === input.work_id &&
-              event.source_revision === input.source_revision &&
-              event.path_before === (before ? file : null) &&
-              event.path_after === (after ? file : null) &&
-              event.before_sha256 === (before?.sha256 ?? '0'.repeat(64)) &&
-              event.after_sha256 === (after?.sha256 ?? '0'.repeat(64)) &&
-              isStringValue(event.actor) &&
-              event.actor.length > 0 &&
-              isStringValue(event.pointer) &&
-              event.pointer.length > 0 &&
-              isStringValue(event.timestamp) &&
-              Date.parse(event.timestamp) >= Date.parse(baseline.created_at),
-          )
-        )
-          gaps.push('GAP-DOCUMENTATION-CHANGELOG-001');
-      }
-    }
-  }
-
-  const required = policy.required;
-  const status: DocumentationClearCheckpoint['status'] = gaps.length ? 'blocked' : required ? 'pass' : 'not_required';
-
-  const body = {
-    schema: 'DocumentationClearCheckpoint/v1' as const,
-    clear_id: `documentation-clear-${input.work_id}-${input.phase}-${String(input.cycle ?? 1).padStart(4, '0')}`,
+  const binding = {
     work_id: input.work_id,
     source_revision: input.source_revision,
     repository_id: input.repository_id,
@@ -324,6 +197,242 @@ export function produceDocumentationClearCheckpoint(input: DocumentationClearInp
     policy_id: policy.policy_id,
     policy_path: policyPath,
     policy_digest: policyDigest,
+  };
+
+  const roots = [...policy.canonical_roots, ...policy.map_paths, policy.source_path];
+  const governed = scoped.filter((file) => roots.some((root) => within(file, root)));
+
+  return { binding, policy, governed };
+}
+
+function isExcluded(file: string, policy: Policy) {
+  return file === policy.changelog_path || policy.excluded_roots.some((root) => within(file, root));
+}
+
+function hasMapTarget(resolved: string, policy: Policy, knownPaths: ReadonlySet<string>, access: ClearAccess) {
+  if (!policy.canonical_roots.some((root) => within(resolved, root))) return true;
+
+  if (!isExcluded(resolved, policy)) return knownPaths.has(resolved);
+
+  try {
+    access.readBytes(resolved, 'excluded documentation map target');
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function collectMapGaps(
+  policy: Policy,
+  knownPaths: ReadonlySet<string>,
+  mapBodies: ReadonlyMap<string, string>,
+  access: ClearAccess,
+  gaps: string[],
+) {
+  for (const mapPath of policy.map_paths) {
+    const body = mapBodies.get(mapPath) ?? access.readText(mapPath, 'documentation map');
+
+    for (const match of body.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/gu)) {
+      const target = match[1]!;
+
+      if (/^[a-z][a-z0-9+.-]*:/iu.test(target) || target.startsWith('#')) continue;
+      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(mapPath), target));
+
+      if (!hasMapTarget(resolved, policy, knownPaths, access)) gaps.push('GAP-DOCUMENTATION-MAP-001');
+    }
+  }
+}
+
+function collectCoverageGaps(
+  input: DocumentationClearInput,
+  { policy, governed }: ClearContext,
+  documents: DocumentHash[],
+  mapBodies: ReadonlyMap<string, string>,
+  access: ClearAccess,
+) {
+  const gaps: string[] = [];
+  const knownPaths = new Set(documents.map((document) => document.path));
+
+  if (input.phase === 'closeout' && governed.some((file) => !knownPaths.has(file)))
+    gaps.push('GAP-DOCUMENTATION-SCOPE-001');
+
+  collectMapGaps(policy, knownPaths, mapBodies, access, gaps);
+
+  if (policy.changelog_required && governed.length && !policy.changelog_path)
+    gaps.push('GAP-DOCUMENTATION-CHANGELOG-001');
+
+  return gaps;
+}
+
+function consistentBaseline(baseline: DocumentationClearCheckpoint) {
+  return (
+    baseline.status === (baseline.required ? 'pass' : 'not_required') &&
+    baseline.gaps.length === 0 &&
+    baseline.baseline_path === null &&
+    baseline.baseline_digest === null &&
+    baseline.inventory_digest === canonicalJsonDigest(baseline.documents) &&
+    Date.parse(baseline.created_at) <= Date.now()
+  );
+}
+
+function matchesBaselineIdentity(baseline: DocumentationClearCheckpoint, current: ClearContext['binding']) {
+  return (
+    baseline.work_id === current.work_id &&
+    baseline.source_revision === current.source_revision &&
+    baseline.repository_id === current.repository_id &&
+    baseline.project_id === current.project_id &&
+    baseline.project_context_digest === current.project_context_digest &&
+    baseline.config_digest === current.config_digest &&
+    baseline.scope_digest === current.scope_digest &&
+    baseline.policy_id === current.policy_id &&
+    baseline.policy_path === current.policy_path
+  );
+}
+
+function baselineTransitions(
+  input: DocumentationClearInput,
+  { binding }: ClearContext,
+  access: ClearAccess,
+  gaps: string[],
+): DocumentHash[] {
+  const { baseline, baseline_path: baselinePath } = input;
+
+  if (!baseline || !baselinePath || baseline.phase !== 'baseline') {
+    gaps.push('GAP-DOCUMENTATION-BASELINE-001');
+
+    return [];
+  }
+
+  assertBaselineCycle(baseline, baselinePath, input.work_id, input.cycle);
+  const currentPolicyBytes = access.readBytes(binding.policy_path, 'current documentation policy');
+
+  if (sha256(currentPolicyBytes) !== binding.policy_digest)
+    throw new Error('documentation policy changed during closeout');
+  const maps = documentationPolicyTransitionPreimages(input, baseline, currentPolicyBytes);
+
+  if (
+    !consistentBaseline(baseline) ||
+    !matchesBaselineIdentity(baseline, binding) ||
+    (baseline.policy_digest !== binding.policy_digest && maps.length === 0)
+  )
+    gaps.push('GAP-DOCUMENTATION-BASELINE-STALE-001');
+
+  return maps;
+}
+
+function matchesChangeOperation(event: RecordValue) {
+  if (event.path_after === null) return event.operation === 'delete';
+
+  if (event.path_before === null) return event.operation === 'init';
+
+  return ['finalize', 'move', 'rename', 'migrate-links'].includes(String(event.operation));
+}
+
+function indexChangelog(
+  changelog: string,
+  input: DocumentationClearInput,
+  baseline: DocumentationClearCheckpoint,
+  gaps: string[],
+) {
+  const changes = new Set<string>();
+  const since = Date.parse(baseline.created_at);
+
+  if (!changelog) return changes;
+
+  for (const line of changelog.split(/\r?\n/u)) {
+    const event = asRecord(JSON.parse(line));
+
+    if (!validEvent(event)) {
+      gaps.push('GAP-DOCUMENTATION-CHANGELOG-001');
+      continue;
+    }
+
+    if (
+      event.work_id === input.work_id &&
+      event.source_revision === input.source_revision &&
+      matchesChangeOperation(event) &&
+      isStringValue(event.timestamp) &&
+      Date.parse(event.timestamp) >= since
+    ) {
+      changes.add(JSON.stringify([event.path_before, event.path_after, event.before_sha256, event.after_sha256]));
+    }
+  }
+
+  return changes;
+}
+
+function collectChangelogGaps(
+  input: DocumentationClearInput,
+  baseline: DocumentationClearCheckpoint,
+  documents: DocumentHash[],
+  transitionMaps: DocumentHash[],
+  changelog: string,
+  gaps: string[],
+) {
+  const changes = indexChangelog(changelog, input, baseline, gaps);
+  const beforeByPath = new Map(baseline.documents.map((entry) => [entry.path, entry]));
+
+  for (const entry of transitionMaps) {
+    if (beforeByPath.has(entry.path)) throw new Error('policy transition map was already governed');
+    beforeByPath.set(entry.path, { path: entry.path, sha256: entry.sha256, size: entry.size });
+  }
+
+  const afterByPath = new Map(documents.map((entry) => [entry.path, entry]));
+
+  for (const file of new Set([...beforeByPath.keys(), ...afterByPath.keys()])) {
+    const before = beforeByPath.get(file);
+    const after = afterByPath.get(file);
+
+    if (before?.sha256 === after?.sha256) continue;
+
+    const key = JSON.stringify([
+      before ? file : null,
+      after ? file : null,
+      before?.sha256 ?? '0'.repeat(64),
+      after?.sha256 ?? '0'.repeat(64),
+    ]);
+
+    if (!changes.has(key)) {
+      gaps.push('GAP-DOCUMENTATION-CHANGELOG-001');
+
+      return;
+    }
+  }
+}
+
+function collectCloseoutGaps(
+  input: DocumentationClearInput,
+  context: ClearContext,
+  documents: DocumentHash[],
+  access: ClearAccess,
+  gaps: string[],
+) {
+  const { policy } = context;
+  const transitionMaps = baselineTransitions(input, context, access, gaps);
+
+  if (input.baseline && policy.changelog_required && policy.changelog_path) {
+    const changelog = access.readText(policy.changelog_path, 'documentation changelog').trim();
+    collectChangelogGaps(input, input.baseline, documents, transitionMaps, changelog, gaps);
+  }
+}
+
+export function produceDocumentationClearCheckpoint(input: DocumentationClearInput): DocumentationClearCheckpoint {
+  const context = loadClearContext(input);
+  const { policy, binding } = context;
+  const access = requireSafeRepositoryAccess(input.repository_root);
+  const { documents, mapBodies } = inventory(input.repository_root, policy, access);
+  const gaps = collectCoverageGaps(input, context, documents, mapBodies, access);
+
+  if (input.phase === 'closeout') collectCloseoutGaps(input, context, documents, access, gaps);
+
+  const required = policy.required;
+  const status: DocumentationClearCheckpoint['status'] = gaps.length ? 'blocked' : required ? 'pass' : 'not_required';
+
+  const body = {
+    schema: 'DocumentationClearCheckpoint/v1' as const,
+    clear_id: `documentation-clear-${input.work_id}-${input.phase}-${String(input.cycle ?? 1).padStart(4, '0')}`,
+    ...binding,
     inventory_digest: canonicalJsonDigest(documents),
     documents,
     baseline_path:
@@ -340,6 +449,29 @@ export function produceDocumentationClearCheckpoint(input: DocumentationClearInp
   assertCheckpointDigest(checkpoint);
 
   return checkpoint;
+}
+
+function requireCurrentCheckpoint(checkpoint: DocumentationClearCheckpoint, current: DocumentationClearCheckpoint) {
+  for (const key of [
+    'clear_id',
+    'work_id',
+    'source_revision',
+    'repository_id',
+    'project_id',
+    'project_context_digest',
+    'config_digest',
+    'scope_digest',
+    'policy_id',
+    'policy_path',
+    'policy_digest',
+    'inventory_digest',
+    'documents',
+    'required',
+    'status',
+    'baseline_path',
+    'baseline_digest',
+  ] as const)
+    if (!same(checkpoint[key], current[key])) throw new Error(`documentation CLEAR ${key} is stale`);
 }
 
 export function validateDocumentationClearCheckpoint(
@@ -376,26 +508,7 @@ export function validateDocumentationClearCheckpoint(
     cycle: Number(suffix),
   });
 
-  for (const key of [
-    'clear_id',
-    'work_id',
-    'source_revision',
-    'repository_id',
-    'project_id',
-    'project_context_digest',
-    'config_digest',
-    'scope_digest',
-    'policy_id',
-    'policy_path',
-    'policy_digest',
-    'inventory_digest',
-    'documents',
-    'required',
-    'status',
-    'baseline_path',
-    'baseline_digest',
-  ] as const)
-    if (!same(checkpoint[key], current[key])) throw new Error(`documentation CLEAR ${key} is stale`);
+  requireCurrentCheckpoint(checkpoint, current);
 
   return checkpoint;
 }
@@ -421,6 +534,16 @@ function selectCycle(names: readonly string[], mode: ClearMode): number {
   if (mode === 'baseline') return Math.max(0, ...baselines) + 1;
 
   return baselines.reduce((latest, cycle) => (closed.has(cycle) ? latest : Math.max(latest, cycle)), 0);
+}
+
+function attachBaseline(access: ClearAccess, baselinePath: string, checkpointInput: DocumentationClearInput) {
+  const baseline: unknown = JSON.parse(access.readText(baselinePath, 'documentation baseline'));
+
+  if (validCheckpoint(baseline)) {
+    checkpointInput.baseline = baseline;
+    checkpointInput.baseline_path = baselinePath;
+  } else if (isPlainRecord(baseline) && baseline.phase === 'baseline')
+    throw new Error('documentation CLEAR checkpoint schema invalid');
 }
 
 export async function executeDocumentationClearOperation(
@@ -453,15 +576,7 @@ export async function executeDocumentationClearOperation(
     phase: mode,
   };
 
-  if (mode === 'closeout') {
-    const baseline: unknown = JSON.parse(access.readText(baselinePath, 'documentation baseline'));
-
-    if (validCheckpoint(baseline)) {
-      checkpointInput.baseline = baseline;
-      checkpointInput.baseline_path = baselinePath;
-    } else if (isPlainRecord(baseline) && baseline.phase === 'baseline')
-      throw new Error('documentation CLEAR checkpoint schema invalid');
-  }
+  if (mode === 'closeout') attachBaseline(access, baselinePath, checkpointInput);
 
   const checkpoint = produceDocumentationClearCheckpoint(checkpointInput);
 

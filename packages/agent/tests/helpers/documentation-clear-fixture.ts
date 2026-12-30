@@ -29,6 +29,24 @@ export const documentRow = (path: string, body: string) => ({
 
 export const line = <T extends object>(value: T) => JSON.stringify(value) + '\n';
 
+export function restoredBaselines(baseline: DocumentationClearCheckpoint) {
+  const schema = { ...baseline };
+  Object.assign(schema, { schema: 'invalid' });
+
+  return {
+    invalidSchema: resign(schema),
+    invalidTime: resign({ ...baseline, created_at: '2026-99-99T00:00:00.000Z' }),
+    inconsistent: [
+      { ...baseline, policy_path: 'docs/other-policy.json' },
+      { ...baseline, inventory_digest: '0'.repeat(64) },
+      { ...baseline, gaps: ['GAP-DOCUMENTATION-MAP-001'] },
+      { ...baseline, baseline_path: baselinePath },
+      { ...baseline, baseline_digest: baseline.digest },
+      { ...baseline, required: false },
+    ].map(resign),
+  };
+}
+
 export function resign({ digest: _digest, ...body }: DocumentationClearCheckpoint) {
   return { ...body, digest: runtime.canonicalJsonDigest(body) };
 }
