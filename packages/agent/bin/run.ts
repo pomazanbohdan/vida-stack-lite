@@ -8819,6 +8819,55 @@ function deliveredReviewResponse(input: DeliveredReviewRun, bound: BoundReview) 
   return response;
 }
 
+async function recordRunAdmissionAttempt(
+  { ledger, context, values }: Pick<AdmittedRun, 'ledger' | 'context' | 'values'>,
+  selection: WorkItemSelection,
+  continuation: LocalContinuation | null,
+): Promise<LocalSessionIntake | null> {
+  if (!values.intake) return null;
+  let admissionIntake: LocalSessionIntake;
+
+  try {
+    admissionIntake = await readLocalSessionIntake(values.intake);
+
+    if (continuation) verifyContinuationIdentity(continuation, context.work_id, admissionIntake);
+  } catch (error) {
+    return finishWorkspaceDatabaseClose(
+      ledger,
+      { ok: false, error },
+      (owner) => owner.close(),
+      'Run operation and owned ledger close both failed',
+    );
+  }
+
+  if (
+    admissionIntake.work_item.id !== context.work_id ||
+    admissionIntake.work_item.canonical_kind !== selection.kind ||
+    admissionIntake.work_item.intent !== selection.intent ||
+    admissionIntake.work_item.project_id !== selection.project ||
+    /\p{Cc}/u.test(admissionIntake.native_session_handle)
+  ) {
+    return withWorkspaceDatabaseClose(
+      ledger,
+      () => fail('GAP-VIDA-RUN-CONTEXT-001', 'Intake identity differs from current configured work.'),
+      (owner) => owner.close(),
+      'Run validation and owned ledger close both failed',
+    );
+  }
+
+  readRunLedger(ledger, () => {
+    ledger.hostState.recordAdmissionAttempt(context.work_id, context.attempt, {
+      workItem: admissionIntake.work_item,
+      nativeSessionHandle: admissionIntake.native_session_handle,
+      context,
+      scopePath: admissionIntake.scope_path,
+      acceptancePath: admissionIntake.acceptance_path,
+    });
+  });
+
+  return admissionIntake;
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const special = selectSpecialRun(args);
 
@@ -9391,54 +9440,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
       );
     }
 
-    let admissionIntake;
-
-    try {
-      admissionIntake = values.intake ? await readLocalSessionIntake(values.intake) : null;
-
-      if (continuation && admissionIntake) verifyContinuationIdentity(continuation, context.work_id, admissionIntake);
-    } catch (error) {
-      return finishWorkspaceDatabaseClose(
-        ledger,
-        { ok: false, error: error },
-        (owner) => owner.close(),
-        'Run operation and owned ledger close both failed',
-      );
-    }
-
-    if (admissionIntake) {
-      if (
-        admissionIntake.work_item.id !== context.work_id ||
-        admissionIntake.work_item.canonical_kind !== selection.kind ||
-        admissionIntake.work_item.intent !== selection.intent ||
-        admissionIntake.work_item.project_id !== selection.project ||
-        /\p{Cc}/u.test(admissionIntake.native_session_handle)
-      ) {
-        return withWorkspaceDatabaseClose(
-          ledger,
-          () => fail('GAP-VIDA-RUN-CONTEXT-001', 'Intake identity differs from current configured work.'),
-          (owner) => owner.close(),
-          'Run validation and owned ledger close both failed',
-        );
-      }
-
-      try {
-        ledger.hostState.recordAdmissionAttempt(context.work_id, context.attempt, {
-          workItem: admissionIntake.work_item,
-          nativeSessionHandle: admissionIntake.native_session_handle,
-          context,
-          scopePath: admissionIntake.scope_path,
-          acceptancePath: admissionIntake.acceptance_path,
-        });
-      } catch (error) {
-        return finishWorkspaceDatabaseClose(
-          ledger,
-          { ok: false, error: error },
-          (owner) => owner.close(),
-          'Run operation and owned ledger close both failed',
-        );
-      }
-    }
+    const admissionIntake = await recordRunAdmissionAttempt({ ledger, context, values }, selection, continuation);
 
     if (values.correct)
       return runCorrection({

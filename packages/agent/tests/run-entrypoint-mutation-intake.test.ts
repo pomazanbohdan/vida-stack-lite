@@ -192,30 +192,35 @@ describe('vida-agent run intake admission ledgers', () => {
 
       const workItem = requireRecord(originalIntake.work_item, 'valid intake work item');
       const mismatchedPath = path.join(path.dirname(originalIntakePath), 'caller-identity-mismatch.json');
-      writeFileSync(
-        mismatchedPath,
-        record({ ...originalIntake, work_item: { ...workItem, id: 'other-admitted-work' } }),
-      );
-      const databasePath = path.resolve(sessionHandoffDatabasePath(root, config));
-      const databaseLifetime = await observeOwnedDatabaseLifetime(databasePath);
-      restoreDatabaseCloseSpy = databaseLifetime.restore;
-      await Promise.resolve(
-        expect(run([...admitted.args, '--intake', mismatchedPath])).rejects.toMatchObject({
-          code: 'GAP-VIDA-RUN-CONTEXT-001',
-          message: 'Intake identity differs from current configured work.',
-        }),
-      );
-      restoreDatabaseCloseSpy();
-      restoreDatabaseCloseSpy = undefined;
-      databaseLifetime.assertAllClosed();
 
-      const after = inspectHostWorkspaceDatabase(
-        root,
-        repositoryRelative(root, databasePath),
-        deriveWorkspaceId(config.repository.repository_id, root),
-      );
+      for (const override of [
+        { work_item: { ...workItem, id: 'other-admitted-work' } },
+        { work_item: { ...workItem, project_id: 'other-project' } },
+        { native_session_handle: 'session\u0007handle' },
+      ]) {
+        writeFileSync(mismatchedPath, record({ ...originalIntake, ...override }));
+        const databasePath = path.resolve(sessionHandoffDatabasePath(root, config));
+        const databaseLifetime = await observeOwnedDatabaseLifetime(databasePath);
+        restoreDatabaseCloseSpy = databaseLifetime.restore;
+        await Promise.resolve(
+          expect(run([...admitted.args, '--intake', mismatchedPath])).rejects.toMatchObject({
+            code: 'GAP-VIDA-RUN-CONTEXT-001',
+            message: 'Intake identity differs from current configured work.',
+          }),
+        );
+        restoreDatabaseCloseSpy();
+        restoreDatabaseCloseSpy = undefined;
+        databaseLifetime.assertAllClosed();
 
-      expectEmptyAdmission(after);
+        const after = inspectHostWorkspaceDatabase(
+          root,
+          repositoryRelative(root, databasePath),
+          deriveWorkspaceId(config.repository.repository_id, root),
+        );
+
+        expectEmptyAdmission(after);
+      }
+
       completed = true;
     } finally {
       restoreDatabaseCloseSpy?.();
