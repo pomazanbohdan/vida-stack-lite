@@ -62,7 +62,7 @@ export type GateUnit = {
   pattern?: string;
   shard?: string;
   ordered: boolean;
-  phase: 'exclusive' | 'windowsPaired' | 'pool';
+  phase: 'exclusive' | 'windowsPaired' | 'hostShards' | 'pool';
   seconds: number;
 };
 
@@ -392,10 +392,12 @@ export async function runUnit(
 export function gateWaves(units: readonly GateUnit[], platform: NodeJS.Platform, jobs: number) {
   const exclusive: number[] = [];
   const paired: number[] = [];
+  const hostShards: number[] = [];
   const pooled: number[] = [];
 
   for (const [index, unit] of units.entries()) {
     if (unit.phase === 'pool') pooled.push(index);
+    else if (unit.phase === 'hostShards') hostShards.push(index);
     else if (unit.phase === 'windowsPaired' && platform === 'win32' && jobs >= 2) paired.push(index);
     else exclusive.push(index);
   }
@@ -403,6 +405,7 @@ export function gateWaves(units: readonly GateUnit[], platform: NodeJS.Platform,
   return [
     { queue: exclusive, workers: 1 },
     { queue: paired, workers: 2 },
+    { queue: hostShards, workers: Math.min(jobs, hostShards.length) },
     { queue: pooled, workers: jobs },
   ].filter(({ queue }) => queue.length > 0);
 }

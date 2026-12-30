@@ -12,12 +12,12 @@ export function focusedGateFiles(args: readonly string[], available: readonly st
   return files;
 }
 
-/** Only an isolated Host run may use the staged Linux workers. */
+/** Host shards may share workers with each other, but never with other suites. */
 export async function focusedSchedule(units: readonly GateUnit[], jobs: number, env: NodeJS.ProcessEnv = process.env) {
-  const [unit] = units;
+  const host = units.filter((unit) => unit.files.includes(hostSuite));
+  const [unit] = host;
 
-  if (units.length !== 1 || !unit || unit.files.length !== 1 || unit.files[0] !== hostSuite || unit.pattern)
-    return units;
+  if (host.length !== 1 || !unit || unit.files.length !== 1 || unit.pattern || unit.ordered) return units;
   const capacity = taskShardJobs('packages/agent/' + hostSuite, String(jobs), undefined, env);
 
   if (capacity === 1) return units;
@@ -26,7 +26,13 @@ export async function focusedSchedule(units: readonly GateUnit[], jobs: number, 
   const source = await Bun.file(path.join(root, hostSuite)).text();
   const plan = stagedSuitePlan(hostSuite, source, env, capacity);
 
-  return plan.jobs === 1 ? units : taskUnits(root, hostSuite, plan.jobs);
+  if (plan.jobs === 1) return units;
+  const shards = taskUnits(root, hostSuite, plan.jobs);
+
+  if (units.length === 1) return shards;
+  const isolated = shards.map((shard) => ({ ...shard, phase: 'hostShards' as const }));
+
+  return units.flatMap((item) => (item === unit ? isolated : [item]));
 }
 
 if (import.meta.main)
