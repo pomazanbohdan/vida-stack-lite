@@ -4857,15 +4857,6 @@ function stateValues(kind: string, value: unknown): readonly [string, string] {
   return [record.payload, record.digest];
 }
 
-function snapshotLedger(value: unknown): CoordinationLedger {
-  const parsed: unknown = frozenSnapshotFromJson(coordinationLedgerJson(value));
-  const result = validateCoordinationLedgerV1(parsed, {});
-
-  requireState(result.ok, result.issues[0]?.message ?? 'ledger record must match current CoordinationLedger/v1');
-
-  return snapshot(result.ledger);
-}
-
 function snapshotEncoded<T>(value: T, encode: (value: T) => string): T {
   const parsed: unknown = frozenSnapshotFromJson(encode(value));
 
@@ -14661,7 +14652,7 @@ export class HostStateStore {
     );
     requireState(Array.isArray(workStates) && workStates.length > 0, 'reconciled work state set is empty');
     const work = snapshot(workStates).map((value) => this.#checkedWork(value));
-    const ledger = checkedLedger(snapshotLedger(coordinationLedger));
+    const ledger = checkedLedger(coordinationLedger);
     const binding = checkedReconciliationGateBinding(snapshot(gateBinding));
     requireState(ledger.workspace_id === this.#workspaceId, 'foreign workspace state');
     const keys = new Set<string>();
@@ -19416,7 +19407,7 @@ export class HostStateStore {
     readonly verifyCurrent: (work: WorkState, journal: MastraSessionLedgerState, requestPointer: string) => void;
   }): HostStateSnapshot {
     const successor = this.#checkedWork(snapshot(input.nextWork));
-    const incomingLedger = checkedLedger(snapshotLedger(input.nextLedger));
+    const incomingLedger = checkedLedger(input.nextLedger);
     requireState(
       successor.workspace_id === this.#workspaceId &&
         incomingLedger.workspace_id === this.#workspaceId &&
@@ -20426,7 +20417,7 @@ export class HostStateStore {
 
       const state: InitialSourceContinuationState = Object.freeze({
         work: snapshot(work),
-        ledger: snapshotLedger(ledger),
+        ledger,
         journal: snapshot(journal),
         workVersion: snapshot(before.workVersion),
         ledgerVersion: snapshot(before.ledgerVersion),

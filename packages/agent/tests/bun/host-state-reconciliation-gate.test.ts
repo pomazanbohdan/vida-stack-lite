@@ -32,6 +32,38 @@ const suite = registerHostStateFixture();
 const resultDigest = '8'.repeat(64);
 
 describe('host-owned reconciliation rollback gate', () => {
+  test('reconciliation imports and replays a valid Ledger beyond the ordinary JSON node budget', async () => {
+    const { nextWork, nextLedger } = fixture();
+    quiesceImportedState([nextWork], nextLedger);
+    const ticket = firstTicket(nextLedger);
+
+    for (let i = 0; i < 512; i++) {
+      nextLedger.tickets.push({
+        ...ticket,
+        ticket_id: 'history-' + i,
+        sequence: nextLedger.next_sequence++,
+        claim_ids: [],
+      });
+    }
+
+    expect(() => canonicalJson(nextLedger)).toThrow(/node budget/);
+
+    const binding = reconciliationBinding({
+      workVersion: { revision: nextWork.revision, digest: canonicalJsonDigest(nextWork) },
+    });
+
+    suite.store = maintenanceStore();
+    const fence = suite.store.acquireMaintenanceFence(maintenanceBinding());
+    const apply = () => suite.store.importReconciledHostState([nextWork], nextLedger, binding, fence);
+    const gate = apply();
+    expect(gate.status).toBe('open');
+    expect(apply()).toEqual(gate);
+    await suite.store.releaseMaintenanceFence(fence);
+    const restored = readPresentSnapshot(suite.store, identity).ledger;
+    expect(restored).toEqual(nextLedger);
+    expect(Object.isFrozen(restored.tickets[0])).toBe(true);
+  });
+
   test('imports a reconciled current-v1 revision and its gate in one transaction', async () => {
     const seed = fixture();
     seed.nextWork.revision = 7;
