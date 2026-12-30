@@ -23,7 +23,7 @@ import {
   rename,
 } from './helpers/repair-cli-behavior-failure.ts';
 import { rejectJournalDrift } from './helpers/repair-cli-behavior-cas.ts';
-import { collision, prepareIssue } from './helpers/repair-cli-behavior-observation.ts';
+import { collision, prepareIssue, rejectInvalidCorrectionPointer } from './helpers/repair-cli-behavior-observation.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -224,3 +224,6 @@ cases.push(
 );
 
 for (const [name, execute, timeout = 5_000] of cases) test(name, () => runRepairCase(name, execute, timeout), timeout);
+
+test('synthesis correction rejects blank or multiline owner attribution before publication', () =>
+  runRepairCase('invalid synthesis correction pointer', rejectInvalidCorrectionPointer, 5_000));

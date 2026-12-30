@@ -103,6 +103,28 @@ export async function collision() {
 
 type InspectArgs = (mode: string) => string[];
 
+export async function rejectInvalidCorrectionPointer() {
+  const context = fixture();
+  const results = researchPair(context);
+  const projectIds = ['agent', 'codex'];
+  const stored = persisted(context, results, synthesis(context, results), false, projectIds);
+  const database = openRepairDatabase(context);
+  const before = hostRows(database);
+  const journal = sessionRows(database);
+  const args = correctionArgs(context, stored, projectIds, 'plan');
+
+  for (const pointer of ['owner\ndecision', '   ']) {
+    const invalid = args.map((value) => (value === 'TEST-SETUP-owner-decision' ? pointer : value));
+    await Promise.resolve(expect(runReconcileArtifacts(invalid)).rejects.toThrow('owner attribution invalid'));
+  }
+
+  expect(hostRows(database)).toEqual(before);
+  expect(sessionRows(database)).toEqual(journal);
+  expect(() =>
+    readFileSync(path.join(context.root, '.agent/work/correction-test/synthesis-observation-correction-plan.v1.json')),
+  ).toThrow(/ENOENT/);
+}
+
 async function rejectActiveAssignments(
   database: Database,
   stored: ReturnType<typeof persisted>,

@@ -107,33 +107,28 @@ function checkedCorrectionRow(row: unknown, table: string): CorrectionRow {
   return { revision: row.revision, payload: row.payload, digest: row.digest };
 }
 
-/** Plan only the observed, unnormalized synthesis collision. The native report stays historical truth. */
-function planSynthesisObservationCorrection({
-  database,
-  repositoryRoot,
-  config,
-  workspaceId,
-  projectIds,
-  workId,
-  attempt,
-  actionId,
-  issueId,
-  nativeHandle,
-  ownerCorrectionPointer,
-  correctionId,
-  actor,
-  timestamp,
-}: CorrectionInput): SynthesisObservationCorrectionPlan {
+const invalidCorrectionScope = 'owner, wave, result or native effect differs from correction scope';
+
+function requireCorrectionOwner({ nativeHandle, ownerCorrectionPointer }: CorrectionInput) {
+  requireCorrection(
+    isStringValue(nativeHandle) &&
+      nativeHandle.length > 0 &&
+      nativeHandle.length <= 256 &&
+      isStringValue(ownerCorrectionPointer) &&
+      ownerCorrectionPointer.trim().length > 0 &&
+      ownerCorrectionPointer.length <= 2048 &&
+      !/\p{Cc}/u.test(ownerCorrectionPointer),
+    'correction identity or owner attribution invalid',
+  );
+}
+
+function requireCorrectionIdentity(input: CorrectionInput) {
+  const { attempt, correctionId, actor, timestamp, projectIds } = input;
+  requireCorrectionOwner(input);
   requireCorrection(
     Number.isSafeInteger(attempt) &&
       attempt > 0 &&
       /^[a-z0-9][a-z0-9._-]{0,79}$/.test(correctionId) &&
-      isStringValue(nativeHandle) &&
-      nativeHandle.length > 0 &&
-      nativeHandle.length <= 256 &&
-      isStringValue(ownerCorrectionPointer) &&
-      ownerCorrectionPointer.length > 0 &&
-      ownerCorrectionPointer.length <= 2048 &&
       isStringValue(actor) &&
       actor.trim() === actor &&
       actor.length > 0 &&
@@ -142,6 +137,191 @@ function planSynthesisObservationCorrection({
       isSortedProjectIds(projectIds),
     'correction identity or owner attribution invalid',
   );
+}
+
+function requireCorrectionRelease(
+  input: CorrectionInput,
+  hostIdentity: WorkIdentity,
+  ledger: CoordinationLedger,
+  sourceDigest: string,
+) {
+  const { workId, nativeHandle, projectIds } = input;
+
+  const releasedTicket = [...ledger.tickets]
+    .reverse()
+    .find(
+      (ticket) =>
+        ticket.work_id === workId &&
+        ticket.thread_id === nativeHandle &&
+        ticket.repository_id === hostIdentity.repository_id &&
+        canonicalJsonDigest(ticket.project_ids) === canonicalJsonDigest(projectIds) &&
+        ticket.integrations_digest === hostIdentity.integrations_digest &&
+        ticket.status === 'released',
+    );
+
+  requireCorrection(releasedTicket && releasedTicket.source_revision === sourceDigest, invalidCorrectionScope);
+
+  const releasedClaim = ledger.claims.some(
+    (claim) => claim.ticket_id === releasedTicket.ticket_id && claim.status === 'released',
+  );
+
+  const release = ledger.operations.some(
+    (operation) =>
+      operation.kind === 'release' &&
+      operation.ticket_id === releasedTicket.ticket_id &&
+      operation.thread_id === nativeHandle,
+  );
+
+  requireCorrection(releasedClaim && release, invalidCorrectionScope);
+}
+
+function requireSuspendedCorrectionOwner(
+  input: CorrectionInput,
+  hostIdentity: WorkIdentity,
+  owner: WorkState,
+  state: MastraSessionLedgerState,
+  configDigest: string,
+) {
+  const { workspaceId, workId, projectIds } = input;
+  requireCorrection(
+    owner.schema === 'WorkState/v1' &&
+      owner.workspace_id === workspaceId &&
+      owner.binding.lifecycle_work_id === workId &&
+      canonicalJsonDigest(owner.binding.project_ids) === canonicalJsonDigest(projectIds) &&
+      owner.binding.integrations_digest === hostIdentity.integrations_digest &&
+      owner.binding.config_digest === configDigest &&
+      owner.execution.run_id === state.run_id &&
+      owner.execution.status === 'suspended' &&
+      owner.lease === null &&
+      !owner.execution.assignment_attempts.some((entry) => entry.status === 'started' || entry.status === 'uncertain'),
+    invalidCorrectionScope,
+  );
+}
+
+function correctionSource(input: CorrectionInput, state: MastraSessionLedgerState) {
+  const { workspaceId, workId, attempt } = input;
+  const sourceScope = state.source_scope;
+  requireCorrection(
+    sourceScope !== null &&
+      sourceScope !== undefined &&
+      state.schema === 'MastraSessionLedger/v1' &&
+      state.workspace_id === workspaceId &&
+      state.work_id === workId &&
+      state.attempt === attempt &&
+      state.step_id !== null,
+    invalidCorrectionScope,
+  );
+
+  return sourceScope;
+}
+
+function correctionObservation(
+  input: CorrectionInput,
+  item: MastraLedgerItem,
+  configDigest: string,
+  sourceDigest: string,
+) {
+  const { actionId, issueId } = input;
+  const observation = item.observation;
+  requireCorrection(
+    item.request.action_id === actionId &&
+      item.issue_id === issueId &&
+      observation?.status === 'reported_complete' &&
+      item.research_activation &&
+      !item.research_normalization &&
+      !item.host_reservation &&
+      item.request.config_digest === configDigest &&
+      item.request.scope_digest === sourceDigest,
+    invalidCorrectionScope,
+  );
+
+  return observation;
+}
+
+function requireReadonlySynthesis(config: AgentRuntimeConfig, item: MastraLedgerItem, owner: WorkState) {
+  const { stage, assignment, profile, toolPolicy } = correctionAssignment(config, item);
+  requireCorrection(
+    stage?.kind === 'synthesize' &&
+      stage.produces.includes('ResearchSynthesis/v1') &&
+      assignment?.role === item.request.role &&
+      profile?.mutation_scope === 'none' &&
+      profile?.tools_policy === 'read_only' &&
+      toolPolicy?.source_write === false &&
+      owner.artifacts.every(
+        (artifact) => artifact.schema !== 'ResearchSynthesis/v1' || artifact.stage_id !== item.request.stage_id,
+      ),
+    invalidCorrectionScope,
+  );
+}
+
+function requireCitationCollision(summaryJson: string, full: ReturnType<typeof qualifiedResearchSourceCatalog>) {
+  let summary: ResearchSynthesis;
+
+  try {
+    // SAFETY: observation summary is structured JSON by construction; validateResearchSynthesis rechecks shape and canonical membership.
+    summary = validateResearchSynthesis(JSON.parse(summaryJson) as CanonicalJsonValue);
+  } catch {
+    throw new Error('synthesis observation correction: old summary is not structured JSON');
+  }
+
+  let conflicting = false;
+
+  try {
+    qualifyLegacySynthesisCitations(summary, full);
+  } catch (error) {
+    if (!String(error).includes('legacy citation has conflicting provenance')) throw error;
+    conflicting = true;
+  }
+
+  requireCorrection(conflicting, 'old citation is not a conflicting local source alias');
+}
+
+function correctionCatalog(
+  input: CorrectionInput,
+  owner: WorkState,
+  journal: CheckedValue,
+  state: MastraSessionLedgerState,
+  item: MastraLedgerItem,
+  summaryJson: string,
+) {
+  const { repositoryRoot, config } = input;
+
+  const researchResults = admittedResearchResultsForSynthesis({
+    repositoryRoot,
+    config,
+    journal: { state, version: journal.version, resume_status: 'ready_to_resume' },
+    work: owner,
+    workflowId: item.request.workflow_id,
+  });
+
+  const catalog = synthesisSourceCatalog(researchResults);
+  const full = qualifiedResearchSourceCatalog(catalog.result_refs, researchResults);
+  requireCitationCollision(summaryJson, full);
+
+  return catalog;
+}
+
+/** Plan only the observed, unnormalized synthesis collision. The native report stays historical truth. */
+function planSynthesisObservationCorrection(input: CorrectionInput): SynthesisObservationCorrectionPlan {
+  requireCorrectionIdentity(input);
+
+  const {
+    database,
+    repositoryRoot,
+    config,
+    workspaceId,
+    projectIds,
+    workId,
+    attempt,
+    actionId,
+    issueId,
+    nativeHandle,
+    ownerCorrectionPointer,
+    correctionId,
+    actor,
+    timestamp,
+  } = input;
+
   const project = loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, projectIds);
 
   const hostIdentity = {
@@ -165,80 +345,14 @@ function planSynthesisObservationCorrection({
   ]);
 
   const state = parseMastraSessionLedgerState(journal.value);
-  const sourceScope = state.source_scope;
+  const configDigest = runtimeConfigDigest(config);
+  const sourceScope = correctionSource(input, state);
   const item = soleCorrectionItem(state);
-  const observation = item.observation;
-  const { stage, assignment, profile, toolPolicy } = correctionAssignment(config, item);
-
-  const releasedTicket = [...ledger.tickets]
-    .reverse()
-    .find(
-      (ticket) =>
-        ticket.work_id === workId &&
-        ticket.thread_id === nativeHandle &&
-        ticket.repository_id === hostIdentity.repository_id &&
-        canonicalJsonDigest(ticket.project_ids) === canonicalJsonDigest(projectIds) &&
-        ticket.integrations_digest === hostIdentity.integrations_digest &&
-        ticket.status === 'released',
-    );
-
-  const releasedClaim =
-    releasedTicket &&
-    ledger.claims.some((claim) => claim.ticket_id === releasedTicket.ticket_id && claim.status === 'released');
-
-  const release =
-    releasedTicket &&
-    ledger.operations.some(
-      (operation) =>
-        operation.kind === 'release' &&
-        operation.ticket_id === releasedTicket.ticket_id &&
-        operation.thread_id === nativeHandle,
-    );
-
-  requireCorrection(
-    owner.schema === 'WorkState/v1' &&
-      owner.workspace_id === workspaceId &&
-      owner.binding.lifecycle_work_id === workId &&
-      canonicalJsonDigest(owner.binding.project_ids) === canonicalJsonDigest(projectIds) &&
-      owner.binding.integrations_digest === hostIdentity.integrations_digest &&
-      owner.binding.config_digest === runtimeConfigDigest(config) &&
-      owner.execution.run_id === state.run_id &&
-      owner.execution.status === 'suspended' &&
-      owner.lease === null &&
-      !owner.execution.assignment_attempts.some(
-        (entry) => entry.status === 'started' || entry.status === 'uncertain',
-      ) &&
-      releasedTicket &&
-      releasedClaim &&
-      release &&
-      sourceScope !== null &&
-      sourceScope !== undefined &&
-      releasedTicket.source_revision === sourceScope.digest &&
-      state.schema === 'MastraSessionLedger/v1' &&
-      state.workspace_id === workspaceId &&
-      state.work_id === workId &&
-      state.attempt === attempt &&
-      state.step_id !== null &&
-      item?.request.action_id === actionId &&
-      item.issue_id === issueId &&
-      observation?.status === 'reported_complete' &&
-      item.research_activation &&
-      !item.research_normalization &&
-      !item.host_reservation &&
-      item.request.config_digest === runtimeConfigDigest(config) &&
-      item.request.scope_digest === sourceScope.digest &&
-      owner.binding.work_source_revision === sourceScope.digest &&
-      stage?.kind === 'synthesize' &&
-      stage.produces.includes('ResearchSynthesis/v1') &&
-      assignment?.role === item.request.role &&
-      profile?.mutation_scope === 'none' &&
-      profile?.tools_policy === 'read_only' &&
-      toolPolicy?.source_write === false &&
-      owner.artifacts.every(
-        (artifact) => artifact.schema !== 'ResearchSynthesis/v1' || artifact.stage_id !== item.request.stage_id,
-      ),
-    'owner, wave, result or native effect differs from correction scope',
-  );
+  requireSuspendedCorrectionOwner(input, hostIdentity, owner, state, configDigest);
+  requireCorrectionRelease(input, hostIdentity, ledger, sourceScope.digest);
+  const observation = correctionObservation(input, item, configDigest, sourceScope.digest);
+  requireCorrection(owner.binding.work_source_revision === sourceScope.digest, invalidCorrectionScope);
+  requireReadonlySynthesis(config, item, owner);
   const access = requireSafeRepositoryAccess(repositoryRoot);
   requireCorrection(
     snapshotDeclaredSources(
@@ -247,36 +361,7 @@ function planSynthesisObservationCorrection({
     ).digest === sourceScope.digest,
     'declared source changed',
   );
-
-  const researchResults = admittedResearchResultsForSynthesis({
-    repositoryRoot,
-    config,
-    journal: { state, version: journal.version, resume_status: 'ready_to_resume' },
-    work: owner,
-    workflowId: item.request.workflow_id,
-  });
-
-  const catalog = synthesisSourceCatalog(researchResults);
-  const full = qualifiedResearchSourceCatalog(catalog.result_refs, researchResults);
-  let summary: ResearchSynthesis;
-
-  try {
-    // SAFETY: observation summary is structured JSON by construction; validateResearchSynthesis rechecks shape and canonical membership.
-    summary = validateResearchSynthesis(JSON.parse(observation.summary) as CanonicalJsonValue);
-  } catch {
-    throw new Error('synthesis observation correction: old summary is not structured JSON');
-  }
-
-  let conflicting = false;
-
-  try {
-    qualifyLegacySynthesisCitations(summary, full);
-  } catch (error) {
-    if (!String(error).includes('legacy citation has conflicting provenance')) throw error;
-    conflicting = true;
-  }
-
-  requireCorrection(conflicting, 'old citation is not a conflicting local source alias');
+  const catalog = correctionCatalog(input, owner, journal, state, item, observation.summary);
 
   const body: Omit<SynthesisObservationCorrectionPlan, 'digest'> = {
     schema: 'VidaSynthesisObservationCorrectionPlan/v1',
@@ -293,7 +378,7 @@ function planSynthesisObservationCorrection({
     prior_issue_id: issueId,
     native_session_handle: nativeHandle,
     owner_correction_pointer: ownerCorrectionPointer,
-    config_digest: runtimeConfigDigest(config),
+    config_digest: configDigest,
     source_digest: sourceScope.digest,
     predecessor_refs: catalog.result_refs,
     catalog_digest: canonicalJsonDigest(catalog),
@@ -373,11 +458,11 @@ function storedPlan(access: SafeRepositoryAccess, correctionId: string): Synthes
   return plan;
 }
 
-function isSortedProjectIds(value: unknown): value is readonly string[] {
+function isSortedProjectIds(value: readonly string[]): boolean {
   return (
     Array.isArray(value) &&
     value.length > 0 &&
-    value.every((id: unknown, index: number) => isStringValue(id) && (index === 0 || value[index - 1] < id))
+    value.every((id, index) => isStringValue(id) && (index === 0 || value[index - 1]! < id))
   );
 }
 
@@ -470,7 +555,7 @@ function isCorrectionPlan(value: unknown): value is SynthesisObservationCorrecti
   );
 }
 
-function argumentsForCorrection(args: readonly string[]) {
+function correctionOptions(args: readonly string[]) {
   requireCorrection(args.length % 2 === 0, 'arguments must be paired');
   const values: Record<string, string> = {};
 
@@ -488,6 +573,12 @@ function argumentsForCorrection(args: readonly string[]) {
     );
     values[key] = value;
   }
+
+  return values;
+}
+
+function argumentsForCorrection(args: readonly string[]) {
+  const values = correctionOptions(args);
 
   const mode = requiredArgument(values, '--mode'),
     projectRoot = requiredArgument(values, '--project-root'),
