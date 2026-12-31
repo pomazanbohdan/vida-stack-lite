@@ -4558,8 +4558,10 @@ current state before target effects. Setup input is also capped at 32 KiB.
 ## Executor model configuration
 
 For an existing `AgentRuntimeConfig/v1` project, `configure plan --project-root ROOT --executor-model MODEL`
-plans a change to `agents.profiles.executor.model`. The plan keeps the existing v1 shape and binds the exact config
-and receipt beforeimages and the target YAML. The target replaces the executor model scalar and preserves all
+plans a change to `agents.profiles.executor.model`. The v1 plan shows the current and requested models in
+`changes.executor_model.from` and `changes.executor_model.to`. Other plans omit this field. Apply compares
+the entire supplied plan with a fresh plan before writing. The binding covers the exact config and receipt
+beforeimages and the target YAML. The target replaces the executor model scalar and preserves all
 other YAML bytes. The operation refuses mixed setup, product, grant and relocation inputs.
 
 `configure apply --project-root ROOT --plan PLAN --executor-model MODEL` and

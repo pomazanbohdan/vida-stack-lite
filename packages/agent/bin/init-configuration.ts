@@ -58,6 +58,7 @@ interface ConsumerConfigurationPlanBase {
   readonly operation_id: string;
   readonly binding: string;
   readonly changes: {
+    readonly executor_model?: { readonly from: string; readonly to: string };
     readonly added_projects: readonly string[];
     readonly team_project_grants: readonly string[];
     readonly relocation:
@@ -871,6 +872,26 @@ function configurationRequest(
   return canonicalRequest;
 }
 
+function relocationPreview(
+  moves: readonly ConsumerProjectMove[],
+  inventory: readonly ConsumerProjectMoveInventory[],
+): ConsumerConfigurationPlanBase['changes']['relocation'] {
+  if (!moves.length) return 'none';
+
+  const directoryCount = inventory.reduce((n, item) => n + item.directories.length, 0);
+
+  return {
+    files: inventory.reduce((n, item) => n + item.files.length, 0),
+    directories: directoryCount,
+    source_directories_retained: directoryCount,
+    source_empty_directories_retained: inventory.reduce(
+      (n, item) => n + item.directories.filter((dir) => dir.entries.length === 0).length,
+      0,
+    ),
+    projection: 'plan_only',
+  };
+}
+
 function capture(
   request: ConsumerConfigurationRequestV1 | ConsumerConfigurationRequestV2,
   recovery?: ConfigurationRecovery,
@@ -936,28 +957,20 @@ function capture(
     }),
   );
 
-  const directoryCount = inventory.reduce((n, item) => n + item.directories.length, 0);
-
   const details: ConsumerConfigurationPlanBase = {
     operation_id: `config-${binding}`,
     binding,
     changes: {
       added_projects: added.map((entry) => entry.id),
       team_project_grants: grants,
-      relocation: moves.length
-        ? {
-            files: inventory.reduce((n, item) => n + item.files.length, 0),
-            directories: directoryCount,
-            source_directories_retained: directoryCount,
-            source_empty_directories_retained: inventory.reduce(
-              (n, item) => n + item.directories.filter((dir) => dir.entries.length === 0).length,
-              0,
-            ),
-            projection: 'plan_only',
-          }
-        : 'none',
+      relocation: relocationPreview(moves, inventory),
     },
   };
+
+  if (executorModel !== undefined)
+    Object.assign(details.changes, {
+      executor_model: { from: config.agents.profiles['executor']!.model, to: executorModel },
+    });
 
   const plan: ConsumerConfigurationPlan = productRequest
     ? {

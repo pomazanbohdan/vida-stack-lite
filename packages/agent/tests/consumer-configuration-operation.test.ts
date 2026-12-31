@@ -309,10 +309,21 @@ test('executor model plan applies only the executor scalar through CLI apply and
   const before = await readFile(path.join(root, config), 'utf8');
   const plan = planConsumerConfiguration(request, EXECUTOR_MODEL);
   expect(plan.schema).toBe('ConsumerConfigurationPlan/v1');
+  const from = String(parseDocument(before).getIn(modelPath));
+
+  expect(plan.changes.executor_model).toEqual({ from, to: EXECUTOR_MODEL });
+  expect(await readFile(path.join(root, config), 'utf8')).toBe(before);
   expect(await configure(['plan', '--project-root', root, '--executor-model', EXECUTOR_MODEL])).toEqual(plan);
   const captured = captureConsumerConfiguration(request, EXECUTOR_MODEL);
   onlyExecutorModelDiffers(before, captured.targetConfig, EXECUTOR_MODEL);
   const planFile = path.join(root, 'plan.json');
+  const altered = { ...plan, changes: { ...plan.changes, executor_model: { from, to: OTHER_MODEL } } };
+  await writeFile(planFile, JSON.stringify(altered));
+  await expectRejection(
+    configure(['apply', '--project-root', root, '--plan', planFile, '--executor-model', EXECUTOR_MODEL]),
+    /plan changed/i,
+  );
+  expect(await readFile(path.join(root, config), 'utf8')).toBe(before);
   await writeFile(planFile, JSON.stringify(plan));
   await expectRejection(
     configure(['apply', '--project-root', root, '--plan', planFile, '--executor-model', OTHER_MODEL]),

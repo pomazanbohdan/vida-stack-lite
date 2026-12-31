@@ -310,6 +310,7 @@ const planFields = {
   binding: z.string().regex(SHA256_HEX),
   operation_id: nonempty,
   changes: z.strictObject({
+    executor_model: z.strictObject({ from: nonempty, to: nonempty }).optional(),
     added_projects: z.array(nonempty),
     team_project_grants: z.array(nonempty),
     relocation: z.union([z.literal('none'), relocationSchema]),
