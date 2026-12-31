@@ -12,6 +12,7 @@ import {
   retainedReport,
   withExpiredWriterCopy,
   checkDrainedReport,
+  checkLiveWriterPause,
   verifyDrainCli,
 } from '../helpers/expired-source-foreign-ledgers.ts';
 import {
@@ -481,5 +482,11 @@ test(
       () => setSystemTime(),
       'CLI report clock restoration',
     ),
+  failedFinalHostCaseTimeoutMs,
+);
+
+test(
+  'drain accepts a live writer report without a new lease',
+  () => withWriter((value) => checkLiveWriterPause(value, value.f.config, value.request.sourceScope)),
   failedFinalHostCaseTimeoutMs,
 );

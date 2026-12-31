@@ -1,3 +1,5 @@
+import type { ScopedSourceSnapshot } from '../../src/orchestration/scoped-source-snapshot.ts';
+import { MastraSessionLedger } from '../../src/orchestration/mastra-session-ledger.ts';
 import type { ExpiredIssuedSourceReportRecoveryRequest } from '../../src/orchestration/expired-issued-source-report-recovery.ts';
 import { recoverIssuedSourceReport } from '../../bin/recover-issued-source-report.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -330,4 +332,45 @@ export function verifyDrainCli({ db, host, f, observation, inspectionRequest, ex
   writeFileSync(path.join(f.root, reportPath), JSON.stringify({ ...observation, agent_id: 'changed' }));
   expect(() => run('apply', request)).toThrow(/paused release differs/);
   expect(db.serialize()).toEqual(image);
+}
+
+export async function checkLiveWriterPause(
+  { db, host, f, observation }: DrainCase,
+  config: ConstructorParameters<typeof MastraSessionLedger>[2],
+  source: ScopedSourceSnapshot,
+) {
+  installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
+  const ledger = new MastraSessionLedger(db, host.workspaceId, config, f.root, host);
+  const issued = requiredValue(host.readWorkSessionJournal(f.identity), 'issued Journal');
+  const approval = requiredValue(issued.state.items[0]?.host_reservation?.authorization, 'writer approval');
+  db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(host.workspaceId);
+  host.completeWorkflowAttemptWithApproval(approval, observation);
+  const before = host.readHostStateSnapshot(f.identity);
+  const report = () => ledger.report(f.identity.work_id, 1, issued.version, observation, source);
+  const journal = report();
+  const paused = host.readHostStateSnapshot(f.identity);
+  expect(journal.state.items[0]?.observation).toEqual(observation);
+  expect(paused.work?.execution.status).toBe('suspended');
+  expect(paused.work?.lease).toBeNull();
+  expect(paused.ledger?.next_sequence).toBe(before.ledger?.next_sequence);
+  expect(paused.ledger?.tickets.find((t) => t.ticket_id === before.work?.lease?.ticket_id)?.status).toBe('released');
+  expect(report()).toEqual(journal);
+  expect(host.readHostStateSnapshot(f.identity)).toEqual(paused);
+  const maintenance = rolloverStore(db, f.identity.project_ids, f.root);
+  const fence = acquireRolloverFence(maintenance, 'live-writer-drain', f.identity.project_ids);
+  await maintenance.settleLedgerDrain(fence, requiredValue(paused.ledgerVersion, 'paused Ledger'));
+
+  const locator = readPausedLocator(db, host.workspaceId, {
+    identity: { ...f.identity, project_ids: [...f.identity.project_ids] },
+    attempt: journal.state.attempt,
+    run_id: journal.state.run_id,
+    work_version: requiredValue(paused.workVersion, 'paused Work'),
+    journal_version: journal.version,
+  });
+
+  expect(locator).toMatchObject({
+    schema: 'WriterPostimageArchiveLocator/v1',
+    ticket_id: before.work?.lease?.ticket_id,
+    writer: { action_id: observation.action_id, source_digest: source.digest },
+  });
 }

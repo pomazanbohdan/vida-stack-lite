@@ -2156,8 +2156,13 @@ function ownedSourceWaiter(entry: CoordinationTicket, ticket: CoordinationTicket
   );
 }
 
-function expiredWriterHandoff(
-  request: ExpiredIssuedSourceReportRecoveryRequest,
+type WriterSettlement = Pick<
+  ExpiredIssuedSourceReportRecoveryRequest,
+  'identity' | 'attempt' | 'actionId' | 'decisionPointer'
+>;
+
+function completedWriterHandoff(
+  request: WriterSettlement,
   stagedWork: WorkState,
   ledger: CoordinationLedger,
   ticket: CoordinationTicket,
@@ -26237,12 +26242,17 @@ export class HostStateStore {
       'completed writer file ownership already reconciled',
     );
 
-    const handoff = buildCompletedSourceReportExecutionOnlyHandoff(
+    const transition = this.#completedWriterTransition(
+      {
+        identity: input.identity,
+        attempt: input.attempt,
+        actionId: input.actionId,
+        decisionPointer: work.contracts.scope.path,
+      },
+      work,
       ledger,
       prior,
-      input.identity,
-      input.actionId,
-      work.contracts.scope.path,
+      input.nextJournal,
     );
 
     return this.#commitHostState(
@@ -26251,17 +26261,7 @@ export class HostStateStore {
         expectedLedger: before.ledgerVersion,
         expectedMaintenanceGeneration: before.maintenanceGeneration,
         expectedSessionJournal: { attempt: input.attempt, version: input.expectedJournal },
-        nextWork: {
-          ...work,
-          revision: work.revision + 1,
-          lifecycle: { ...work.lifecycle, revision: work.revision + 1 },
-          lease: {
-            ticket_id: handoff.executionTicket.ticket_id,
-            thread_id: prior.thread_id,
-            generation: handoff.executionTicket.generation,
-          },
-        },
-        nextLedger: handoff.nextLedger,
+        ...transition,
       },
       {
         actionId: input.actionId,
@@ -26981,13 +26981,16 @@ export class HostStateStore {
     });
   }
 
-  #pauseExpiredWriter(
-    request: ExpiredIssuedSourceReportRecoveryRequest,
+  #completedWriterTransition(
+    request: WriterSettlement,
     work: WorkState,
     ledger: CoordinationLedger,
     ticket: CoordinationTicket,
     journal: MastraSessionLedgerState,
   ) {
+    if (!ledgerDrainActive(this.#database, this.#workspaceId))
+      return completedWriterHandoff(request, work, ledger, ticket);
+
     const revision = work.revision + 1;
 
     const nextWork: WorkState = {
@@ -27102,9 +27105,13 @@ export class HostStateStore {
         'expired issued Source report recovery Host attempt result differs from the retained report',
       );
 
-      const { nextWork, nextLedger } = ledgerDrainActive(this.#database, this.#workspaceId)
-        ? this.#pauseExpiredWriter(request, staged.work!, basis.ledger, basis.ticket, basis.nextJournal)
-        : expiredWriterHandoff(request, staged.work!, basis.ledger, basis.ticket);
+      const { nextWork, nextLedger } = this.#completedWriterTransition(
+        request,
+        staged.work!,
+        basis.ledger,
+        basis.ticket,
+        basis.nextJournal,
+      );
 
       validatePair(nextWork, nextLedger);
 
