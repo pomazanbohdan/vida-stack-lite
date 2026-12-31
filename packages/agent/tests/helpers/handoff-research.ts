@@ -1,3 +1,4 @@
+import { fixtureDrain } from './ledger-rollover-fixture.ts';
 import { expect } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -194,7 +195,14 @@ const checkResearchExposure = async () => {
 
   const plan: ObservedActivationUseWritePlan = { ...planBody, digest: canonicalJsonDigest(planBody) };
   const reserved = instance.reserveResearchActivation(workId, 1, issued.version, actionId, use, plan);
-  const exposed = instance.markResearchWaveExposurePossible(workId, 1, reserved.version);
+  const expose = () => instance.markResearchWaveExposurePossible(workId, 1, reserved.version);
+  const clearDrain = fixtureDrain(database, workspaceId);
+  const stopped = database.serialize();
+  expect(expose).toThrow(/admission stopped until rollover/);
+  expect(database.serialize()).toEqual(stopped);
+  expect(instance.resume(workId, 1)).toEqual(reserved);
+  clearDrain();
+  const exposed = expose();
   expect(exposed.state.research_wave_exposure).toBe('possible');
   expect(() => instance.beginLegacyResearchPreparationRecovery(workId, 1, exposed.version)).toThrow(/unmarked journal/);
   expect(() => instance.issueWave(workId, 1, exposed.version)).toThrow(/already issued/);

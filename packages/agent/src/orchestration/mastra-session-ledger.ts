@@ -2426,6 +2426,8 @@ export class MastraSessionLedger {
         'research exposure barrier requires every instruction activation to be committed',
       );
 
+      assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
+
       return { ...state, research_wave_exposure: 'possible' };
     });
   }
