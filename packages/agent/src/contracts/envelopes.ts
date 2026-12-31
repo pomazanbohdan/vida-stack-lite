@@ -190,12 +190,19 @@ export const localToolEnvelope = z
 
 /** A typed ledger has record/resource limits, not the node budget of one ingress message. */
 export function coordinationLedgerJson(value: unknown, depth = 0): string {
-  const { image, json: payload } = canonicalJsonImageWithNodeLimit(value, depth, MAX_CANONICAL_BYTES);
-  reject([Buffer.byteLength(payload) > MAX_CANONICAL_BYTES], 'coordination ledger byte budget exceeded');
-  const result = validateCoordinationLedgerImageV1(image, {});
-  reject([!result.ok], 'coordination ledger rejected: ' + result.issues.map((issue) => issue.message).join('; '));
+  return encodedLedger(canonicalJsonImageWithNodeLimit(value, depth, MAX_CANONICAL_BYTES)).payload;
+}
 
-  return payload;
+function encodedLedger(capture: ReturnType<typeof canonicalJsonImageWithNodeLimit>) {
+  const { image, json: payload } = capture;
+  const bytes = Buffer.byteLength(payload);
+  reject([bytes > MAX_CANONICAL_BYTES], 'coordination ledger byte budget exceeded');
+  const result = validateCoordinationLedgerImageV1(image, {});
+
+  if (!result.ok)
+    throw new Error('coordination ledger rejected: ' + result.issues.map((issue) => issue.message).join('; '));
+
+  return { payload, bytes, ledger: result.ledger };
 }
 
 /** Internal components selected from a validated ledger retain its byte/depth bounds. */
@@ -560,6 +567,68 @@ export function requireLedgerWriteCapacity(ledger: CoordinationLedger, prior: Co
 
   if (references < 0 && !(draining && references >= referenceHeadroom(prior, true)))
     throw new Error('coordination ledger lacks promotion reference capacity');
+}
+
+// Longest suspension prefix plus digest. Queued cancellations append their own ticket ID.
+const suspensionId = 'historical-terminal-synthesis-capture-' + '0'.repeat(40);
+
+function suspensionBytes(ticket: CoordinationTicket): number {
+  const operation = {
+    schema: 'CoordinationOperation/v1',
+    operation_id: ticket.status === 'queued' ? suspensionId + '-' + ticket.ticket_id : suspensionId,
+    kind: 'release',
+    ticket_id: ticket.ticket_id,
+    work_id: ticket.work_id,
+    thread_id: ticket.thread_id,
+    source_revision: ticket.source_revision,
+    resources: ticket.exclusive_resources,
+    from_ledger_revision: Number.MAX_SAFE_INTEGER - 1,
+    to_ledger_revision: Number.MAX_SAFE_INTEGER,
+    decided_by: ticket.thread_id,
+    decision_pointer: '',
+    created_at: '2000-01-01T00:00:00.000Z',
+  };
+
+  // Up to six JSON bytes per UTF-16 unit, one separator, one revision digit,
+  // and two bytes for active/queued to released. Do not credit array removal.
+  return (
+    Buffer.byteLength(coordinationComponentJson(operation)) +
+    6 * coordinationLedgerSchemaSnapshot.$defs.text.maxLength +
+    4
+  );
+}
+
+function suspensionHeadroom(ledger: CoordinationLedger, bytes: number): number {
+  let remaining = MAX_CANONICAL_BYTES - bytes;
+
+  for (const ticket of ledger.tickets) {
+    if (participatesInFifo(ticket)) remaining -= suspensionBytes(ticket);
+  }
+
+  // Claim status grows by two bytes and a seconds-only timestamp gains milliseconds.
+  for (const claim of ledger.claims) {
+    if (claim.status === 'active') remaining -= 6;
+  }
+
+  return remaining;
+}
+
+export function coordinationLedgerWriteJson(next: CoordinationLedger, prior: CoordinationLedger | null): string {
+  const { ledger, payload, bytes } = encodedLedger(canonicalJsonImageWithNodeLimit(next, 0, MAX_CANONICAL_BYTES));
+  requireLedgerWriteCapacity(ledger, prior);
+  const available = suspensionHeadroom(ledger, bytes);
+
+  if (available >= 0) return payload;
+
+  if (
+    prior &&
+    ledger.tickets.length <= prior.tickets.length &&
+    ledger.claims.length <= prior.claims.length &&
+    available >= suspensionHeadroom(prior, Buffer.byteLength(coordinationLedgerJson(prior)))
+  )
+    return payload;
+
+  throw new Error('coordination ledger lacks release byte capacity');
 }
 
 function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, currentTimeMs: number | null): void {

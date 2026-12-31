@@ -10,7 +10,7 @@ import {
   coordinationLedgerDigest,
   coordinationLedgerJson,
   coordinationComponentJson,
-  requireLedgerWriteCapacity,
+  coordinationLedgerWriteJson,
 } from './contracts/envelopes.js';
 import {
   canonicalJsonWithDigest,
@@ -4861,15 +4861,17 @@ function ledgerWrite<V extends StateVersion | null>(
   next: CoordinationLedger,
   expected: V,
 ) {
-  requireLedgerWriteCapacity(next, prior);
-
-  return ['ledger', 'shared', next, expected] as const;
+  return ['ledger', 'shared', ledgerValues(prior, next), expected] as const;
 }
 
-function stateValues(kind: string, value: unknown): readonly [string, string] {
-  const record = stateRecord(kind, value);
+function ledgerValues(prior: CoordinationLedger | null, next: CoordinationLedger) {
+  const payload = coordinationLedgerWriteJson(next, prior);
 
-  return [record.payload, record.digest];
+  return [next.revision, payload, sha256Hex(payload)] as const;
+}
+
+function workWrite<V extends StateVersion | null>(id: string, work: WorkState, expected: V) {
+  return ['work', id, [work.revision, ...payloadAndDigest(work)], expected] as const;
 }
 
 function snapshotEncoded<T>(value: T, encode: (value: T) => string): T {
@@ -19636,7 +19638,7 @@ export class HostStateStore {
       updates: readonly WorkUpdate[],
       ledger: CoordinationLedger,
     ): void => {
-      requireLedgerWriteCapacity(ledger, before.ledger);
+      const values = ledgerValues(before.ledger, ledger);
 
       for (const entry of [...updates, { before, next: nextSuccessor }]) {
         const id = identityKey(workIdentity(entry.next));
@@ -19671,19 +19673,12 @@ export class HostStateStore {
             .query(
               "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND digest=?",
             )
-            .run(
-              ledger.revision,
-              coordinationLedgerJson(ledger),
-              coordinationLedgerDigest(ledger),
-              this.#workspaceId,
-              priorLedger.revision,
-              priorLedger.digest,
-            )
+            .run(...values, this.#workspaceId, priorLedger.revision, priorLedger.digest)
         : this.#database
             .query(
               "INSERT INTO agent_host_state (revision,payload,digest,workspace_id,kind,id) VALUES(?,?,?,?,'ledger','shared')",
             )
-            .run(ledger.revision, coordinationLedgerJson(ledger), coordinationLedgerDigest(ledger), this.#workspaceId);
+            .run(...values, this.#workspaceId);
 
       requireState(result.changes === 1, 'successor ledger CAS conflict');
     };
@@ -20494,21 +20489,13 @@ export class HostStateStore {
       );
 
       for (const [kind, id, value, expected] of [
-        ['work', identityKey(input.identity), successorWork, input.expectedWork],
+        workWrite(identityKey(input.identity), successorWork, input.expectedWork),
         ledgerWrite(ledger, nextLedger, input.expectedLedger),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [
-            value.revision,
-            ...stateValues(kind, value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected.revision,
-            expected.digest,
-          ],
+          [...value, this.#workspaceId, kind, id, expected.revision, expected.digest],
           'initial Source continuation Host CAS conflict',
         );
       }
@@ -20917,21 +20904,13 @@ export class HostStateStore {
         );
 
       for (const [kind, id, value, expected] of [
-        ['work', identityKey(input.identity), nextWork, priorWorkVersion],
+        workWrite(identityKey(input.identity), nextWork, priorWorkVersion),
         ledgerWrite(ledger, nextLedger, priorLedgerVersion),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [
-            value.revision,
-            ...stateValues(kind, value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected.revision,
-            expected.digest,
-          ],
+          [...value, this.#workspaceId, kind, id, expected.revision, expected.digest],
           `delivered-work ${kind} CAS conflict`,
         );
       }
@@ -22719,21 +22698,13 @@ export class HostStateStore {
       );
 
       for (const [kind, id, target, expected] of [
-        ['work', identityKey(input.identity), next, host.workVersion],
+        workWrite(identityKey(input.identity), next, host.workVersion),
         ledgerWrite(ledger, nextLedger, host.ledgerVersion),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [
-            target.revision,
-            ...stateValues(kind, target),
-            this.#workspaceId,
-            kind,
-            id,
-            expected!.revision,
-            expected!.digest,
-          ],
+          [...target, this.#workspaceId, kind, id, expected!.revision, expected!.digest],
           'corrective Host CAS conflict',
         );
       }
@@ -22991,21 +22962,13 @@ export class HostStateStore {
       validatePair(nextWork, nextLedger);
 
       for (const [kind, id, value, expected] of [
-        ['work', identityKey(identity), nextWork, host.workVersion],
+        workWrite(identityKey(identity), nextWork, host.workVersion),
         ledgerWrite(ledger, nextLedger, host.ledgerVersion),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [
-            value.revision,
-            ...stateValues(kind, value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected!.revision,
-            expected!.digest,
-          ],
+          [...value, this.#workspaceId, kind, id, expected!.revision, expected!.digest],
           'writer correction reacquisition Host CAS conflict',
         );
       }
@@ -23225,21 +23188,13 @@ export class HostStateStore {
       }
 
       for (const [kind, id, value, expected] of [
-        ['work', identityKey(request.identity), nextWork, host.workVersion!],
+        workWrite(identityKey(request.identity), nextWork, host.workVersion!),
         ledgerWrite(ledger, nextLedger, host.ledgerVersion!),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [
-            value.revision,
-            ...stateValues(kind, value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected.revision,
-            expected.digest,
-          ],
+          [...value, this.#workspaceId, kind, id, expected.revision, expected.digest],
           'historical corrective successor Host CAS conflict',
         );
       }
@@ -25051,21 +25006,13 @@ export class HostStateStore {
       this.#validateProgress(before, nextWork, nextLedger);
 
       for (const [kind, id, value, expected] of [
-        ['work', identityKey(input.identity), nextWork, before.workVersion!],
+        workWrite(identityKey(input.identity), nextWork, before.workVersion!),
         ledgerWrite(ledger, nextLedger, before.ledgerVersion!),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [
-            value.revision,
-            ...stateValues(kind, value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected.revision,
-            expected.digest,
-          ],
+          [...value, this.#workspaceId, kind, id, expected.revision, expected.digest],
           'lease renewal host CAS conflict',
         );
       }
@@ -25189,21 +25136,13 @@ export class HostStateStore {
         );
 
       for (const [kind, id, value, expected] of [
-        ['work', identityKey(request.identity), nextWork, request.expectedWork],
+        workWrite(identityKey(request.identity), nextWork, request.expectedWork),
         ledgerWrite(ledger, nextLedger, request.expectedLedger),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [
-            value.revision,
-            ...stateValues(kind, value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected.revision,
-            expected.digest,
-          ],
+          [...value, this.#workspaceId, kind, id, expected.revision, expected.digest],
           'failed prewriter transition Host CAS conflict',
         );
       }
@@ -25384,21 +25323,13 @@ export class HostStateStore {
       this.#validateProgress(before, nextWork, nextLedger);
 
       for (const [kind, id, value, expected] of [
-        ['work', identityKey(input.identity), nextWork, input.expectedWork],
+        workWrite(identityKey(input.identity), nextWork, input.expectedWork),
         ledgerWrite(ledger, nextLedger, input.expectedLedger),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [
-            value.revision,
-            ...stateValues(kind, value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected.revision,
-            expected.digest,
-          ],
+          [...value, this.#workspaceId, kind, id, expected.revision, expected.digest],
           'failed prewriter recovery Host CAS conflict',
         );
       }
@@ -25717,21 +25648,13 @@ export class HostStateStore {
       }
 
       for (const [kind, id, value, expected] of [
-        ['work', identityKey(input.identity), nextWork, before.workVersion!],
+        workWrite(identityKey(input.identity), nextWork, before.workVersion!),
         ledgerWrite(ledger, nextLedger, before.ledgerVersion!),
       ] as const) {
         casUpdate(
           this.#database,
           stateCasSql,
-          [
-            value.revision,
-            ...stateValues(kind, value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected.revision,
-            expected.digest,
-          ],
+          [...value, this.#workspaceId, kind, id, expected.revision, expected.digest],
           'expired lease recovery host CAS conflict',
         );
       }
@@ -27803,10 +27726,10 @@ export class HostStateStore {
   }
   #writeHostPair(before: HostStateSnapshot, work: WorkState, ledger: CoordinationLedger, message: string) {
     for (const [kind, id, value, expected] of [
-      ['work', identityKey(workIdentity(work)), work, before.workVersion],
+      workWrite(identityKey(workIdentity(work)), work, before.workVersion),
       ledgerWrite(before.ledger, ledger, before.ledgerVersion),
     ] as const) {
-      const values = [value.revision, ...stateValues(kind, value), this.#workspaceId, kind, id] as const;
+      const values = [...value, this.#workspaceId, kind, id] as const;
 
       if (expected === null) {
         casUpdate(

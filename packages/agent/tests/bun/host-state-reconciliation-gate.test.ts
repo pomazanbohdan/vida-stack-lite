@@ -35,6 +35,15 @@ const resultDigest = '8'.repeat(64);
 describe('host-owned reconciliation rollback gate', () => {
   test('reconciliation imports and replays a valid Ledger beyond the ordinary JSON node budget', async () => {
     const { nextWork, nextLedger: seed } = fixture();
+    const full = withReleasedTicketHistory(seed, 1);
+    const contour_keys = Array.from({ length: 4088 }, (_, index) => String(index).padStart(2048, 'x'));
+    const tickets = [full.tickets[0]!, { ...full.tickets[1]!, contour_keys }];
+
+    expect(() => commitHostState({ ...fixture(), nextLedger: { ...full, tickets } })).toThrow(/release byte capacity/);
+    const denied = suite.store.readHostStateSnapshot(identity);
+    expect(denied.ledger).toBeNull();
+    expect(denied.work).toBeNull();
+
     quiesceImportedState([nextWork], seed);
     const nextLedger = withReleasedTicketHistory(seed);
 
