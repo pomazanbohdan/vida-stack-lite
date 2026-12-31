@@ -11,6 +11,7 @@ import {
   coordinationLedgerJson,
   coordinationComponentJson,
   coordinationLedgerWriteJson,
+  ticketReleaseId,
 } from './contracts/envelopes.js';
 import {
   canonicalJsonWithDigest,
@@ -2176,7 +2177,7 @@ function buildCompletedSourceReportExecutionOnlyHandoff(
         ...ledger.operations,
         ...releaseTickets.map((ticket) => ({
           schema: 'CoordinationOperation/v1' as const,
-          operation_id: 'source-terminal-release-' + ticketId + '-' + ticket.ticket_id,
+          operation_id: ticketReleaseId('source-terminal-release-' + ticketId + '-', ticket.ticket_id),
           kind: 'release' as const,
           ticket_id: ticket.ticket_id,
           work_id: ticket.work_id,

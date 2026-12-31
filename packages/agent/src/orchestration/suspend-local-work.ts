@@ -3,6 +3,7 @@ import {
   coordinationLedgerJson,
   type CoordinationTicket,
   sameCoordinationStrings,
+  ticketReleaseId,
 } from '../contracts/envelopes.js';
 import type {
   HistoricalTerminalSynthesisProvenance,
@@ -2335,7 +2336,9 @@ function suspendedLedger(
     operations: [
       ...host.ledger.operations,
       release(ticket, operationId, expectedResources),
-      ...ownedQueued.map((item) => release(item, operationId + '-' + item.ticket_id, item.exclusive_resources)),
+      ...ownedQueued.map((item) =>
+        release(item, ticketReleaseId(operationId + '-', item.ticket_id), item.exclusive_resources),
+      ),
     ],
   };
 }

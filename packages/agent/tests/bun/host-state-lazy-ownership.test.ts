@@ -26,6 +26,7 @@ import {
   writerFixture,
 } from '../helpers/host-state-test-shared.ts';
 import { ownerRecoveryPreviewRequest, quiescentJournal } from '../helpers/owner-recovery-fixture.ts';
+import { writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
 import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import {
   readonlyReleaseContext,
@@ -206,29 +207,34 @@ test('lazy ownership: suspending queued B releases its writer intent so C acquir
   seed.expectedLedger = first.ledgerVersion;
   const second = commitHostState(seed);
   expect(() => writerAcquire(second, ctx)).toThrow(/queued/);
-  const queued = readPresentSnapshot(suite.store, { ...identity, work_id: 'second' });
+  const waiting = readPresentSnapshot(suite.store, { ...identity, work_id: 'second' });
 
   const intent = requiredValue(
-    queued.ledger.tickets.find((ticket) => ticket.work_id === 'second' && ticket.status === 'queued'),
+    waiting.ledger.tickets.find((ticket) => ticket.work_id === 'second' && ticket.status === 'queued'),
     'queued writer intent',
   );
 
+  const longId = 'q'.repeat(2048);
+
+  writeFixtureLedger(suite.database, {
+    ...waiting.ledger,
+    next_sequence: waiting.ledger.next_sequence + 1,
+    tickets: [...waiting.ledger.tickets, { ...intent, ticket_id: longId, sequence: waiting.ledger.next_sequence }],
+  });
+  const queued = readPresentSnapshot(suite.store, { ...identity, work_id: 'second' });
   const request = ownerRecoveryPreviewRequest(suite, queued, quiescentJournal(suite, 'second', 'run-second'));
 
   setFixtureField(request.identity, 'work_id', 'second');
   setFixtureField(request.documentationContext, 'work_id', 'second');
   const released = suspendPresent(request);
-  expect(
-    requiredValue(
-      released.ledger.tickets.find((ticket) => ticket.ticket_id === intent.ticket_id),
-      'released writer intent',
-    ).status,
-  ).toBe('released');
-  expect(
-    released.ledger.operations.some(
-      (operation) => operation.ticket_id === intent.ticket_id && operation.kind === 'release',
-    ),
-  ).toBe(true);
+
+  for (const id of [intent.ticket_id, longId]) {
+    expect(released.ledger.tickets.find((ticket) => ticket.ticket_id === id)?.status).toBe('released');
+    expect(
+      released.ledger.operations.some((operation) => operation.ticket_id === id && operation.kind === 'release'),
+    ).toBe(true);
+  }
+
   expect(released.ledger.tickets.find((ticket) => ticket.work_id === 'work' && ticket.status === 'active')).toEqual(
     queued.ledger.tickets.find((ticket) => ticket.work_id === 'work' && ticket.status === 'active'),
   );

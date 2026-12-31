@@ -569,7 +569,15 @@ export function requireLedgerWriteCapacity(ledger: CoordinationLedger, prior: Co
     throw new Error('coordination ledger lacks promotion reference capacity');
 }
 
-// Longest suspension prefix plus digest. Queued cancellations append their own ticket ID.
+export function ticketReleaseId(prefix: string, ticketId: string): string {
+  const id = prefix + ticketId;
+
+  return id.length <= coordinationLedgerSchemaSnapshot.$defs.text.maxLength
+    ? id
+    : 'ticket-release-' + canonicalJsonDigest([prefix, ticketId]);
+}
+
+// Budget the unshortened suffix. A shorter prefix may still fit when the longest would be hashed.
 const suspensionId = 'historical-terminal-synthesis-capture-' + '0'.repeat(40);
 
 function suspensionBytes(ticket: CoordinationTicket): number {

@@ -2,7 +2,7 @@ import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.
 import { terminalReleaseId, type terminalRolloverRequests } from '../contracts/terminal-owner-release-request.js';
 import type { HostStateStore, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
 import type { MastraSessionLedger, MastraSessionLedgerState } from './persistent-session-handoff.js';
-import { sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
+import { sameCoordinationStrings, ticketReleaseId, type CoordinationLedger } from '../contracts/envelopes.js';
 import { isNumberValue, isStringValue, isStringArrayValue } from '../contracts/predicate-primitives.js';
 
 function requireResume(condition: {} | null | undefined, message: string): asserts condition {
@@ -235,7 +235,9 @@ type PauseRow = ReturnType<typeof checkedPauseRow>;
 function handoffCancellationPrefix({ ticket, op }: PauseRow, next: PauseRow) {
   const target = next.ticket.ticket_id;
   const terminalPrefix = 'source-terminal-release-' + target + '-';
-  const terminal = target.startsWith('execution-ticket-') && op.operation_id === terminalPrefix + ticket.ticket_id;
+
+  const terminal =
+    target.startsWith('execution-ticket-') && op.operation_id === ticketReleaseId(terminalPrefix, ticket.ticket_id);
 
   requireResume(
     ticket.sequence < next.ticket.sequence &&
@@ -299,7 +301,7 @@ function linkedPauseOwner(
     const parent = cancellations.get(op.from_ledger_revision);
     requireResume(
       parent &&
-        op.operation_id === parent.prefix + ticket.ticket_id &&
+        op.operation_id === ticketReleaseId(parent.prefix, ticket.ticket_id) &&
         op.decision_pointer === parent.op.decision_pointer &&
         op.to_ledger_revision === parent.op.to_ledger_revision,
       ambiguousPause,
@@ -376,7 +378,9 @@ function checkWriterHandoff(
       operations
         .get(prior)
         ?.some(
-          (op) => op.kind === 'release' && op.operation_id === 'source-terminal-release-' + target + '-' + prior,
+          (op) =>
+            op.kind === 'release' &&
+            op.operation_id === ticketReleaseId('source-terminal-release-' + target + '-', prior),
         ) &&
       writerResourcesMatch(writer, proof),
     'writer postimage handoff differs',

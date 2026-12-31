@@ -346,7 +346,7 @@ export function withWriterHandoffs(ledger: CoordinationLedger): CoordinationLedg
     claim = ledger.claims[0]!,
     release = ledger.operations[0]!;
 
-  const ids = ['owner', 'writer-ticket-one', 'execution-ticket-two', 'queued', 'terminal-queued'];
+  const ids = ['owner', 'writer-ticket-one', 'execution-ticket-two', 'q'.repeat(2048), 'terminal-queued'];
 
   const tickets = ids.map((ticket_id, i) => ({
     ...ticket,
@@ -361,7 +361,7 @@ export function withWriterHandoffs(ledger: CoordinationLedger): CoordinationLedg
     'writer-admission-release-writer-ticket-one',
     'source-terminal-release-execution-ticket-two-writer-ticket-one',
     release.operation_id,
-    release.operation_id + '-queued',
+    'ticket-release-' + canonicalJsonDigest([release.operation_id + '-', ids[3]]),
     'source-terminal-release-execution-ticket-two-terminal-queued',
   ].map((operation_id, i) => ({
     ...release,
