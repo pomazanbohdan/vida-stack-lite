@@ -1,3 +1,6 @@
+import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
+import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { expect } from 'bun:test';
 import {
   createFailedFinalCorrectionFixture,
@@ -79,13 +82,13 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
 
     const before = readPresentSnapshot(f.store, f.identity),
       packet = assurance.state.packet,
-      save = (next: typeof assurance.state, expected = assurance.version) =>
+      save = (next: typeof assurance.state, expected = assurance.version, expectedLedger = before.ledgerVersion) =>
         f.store.compareAndSwapFinalAssurance({
           identity: f.identity,
           attempt: 1,
           expected,
           expectedWork: before.workVersion,
-          expectedLedger: before.ledgerVersion,
+          expectedLedger,
           next,
         });
 
@@ -154,7 +157,22 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
       () => save(issued),
       'current review packet bytes changed',
     );
+    installLedgerRolloverSchemaOnCopy(f.database, sha256Hex(f.database.serialize()));
+
+    const stopAdmission = () =>
+      f.database.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(f.store.workspaceId);
+
+    const restoreFixture = () =>
+      f.database.query('DELETE FROM agent_host_ledger_drain WHERE workspace_id=?').run(f.store.workspaceId);
+
+    const full = writeFixtureLedger(f.database, { ...before.ledger, revision: Number.MAX_SAFE_INTEGER - 1 });
+    expect(() => save(issued, assurance.version, full)).toThrow(/release revision capacity/);
+    writeFixtureLedger(f.database, before.ledger);
+    expect(() => save(issued)).toThrow(/admission stopped until rollover/);
+    expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
+    restoreFixture();
     assurance = save(issued);
+    stopAdmission();
     expect(finalAssuranceStatus(assurance.state)).toBe('issued_outcome_uncertain');
 
     const checks = {
@@ -164,7 +182,14 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
     } as const;
 
     for (const kind of ['review', 'reverse'] as const) {
-      if (kind === 'reverse') assurance = save(issueFinalAssuranceWave(assurance.state));
+      if (kind === 'reverse') {
+        const reverse = issueFinalAssuranceWave(assurance.state);
+        expect(() => save(reverse)).toThrow(/admission stopped until rollover/);
+        expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
+        restoreFixture();
+        assurance = save(reverse);
+        stopAdmission();
+      }
 
       for (const action of assurance.state.actions.filter((entry) => entry.kind === kind)) {
         const review = assurance.state.actions.find(
@@ -211,6 +236,7 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
     }
 
     expect(finalAssuranceStatus(assurance.state)).toBe('reviewed');
+    restoreFixture();
     const manifestPath = `.agent/work/${f.identity.work_id}/delivery.json`;
     writeFileSync(
       path.join(f.root, manifestPath),

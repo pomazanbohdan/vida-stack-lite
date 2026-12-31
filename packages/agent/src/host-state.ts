@@ -27875,6 +27875,17 @@ export class HostStateStore {
     );
   }
 
+  #assertAssuranceProgress(
+    before: FinalAssuranceSnapshot | null,
+    state: FinalAssuranceState,
+    ledger: CoordinationLedger,
+  ) {
+    validateFinalAssuranceProgress(before?.state ?? null, state);
+
+    // Only a ready wave issues new actions. Reports for existing issues remain admissible while draining.
+    if (before && finalAssuranceStatus(before.state) === 'ready') assertActionAdmission(this.#database, ledger);
+  }
+
   #writeFinalAssurance(
     input: Parameters<HostStateStore['compareAndSwapFinalAssurance']>[0],
     permit?: ExpiredTerminalAssurancePreparation,
@@ -27905,7 +27916,7 @@ export class HostStateStore {
     requireState(host.work.lifecycle.phase === 'VERIFY', 'final assurance cannot progress after delivery');
     const before = this.readFinalAssurance(input.identity, input.attempt);
     matchesExpected(before?.version ?? null, input.expected);
-    validateFinalAssuranceProgress(before?.state ?? null, state);
+    this.#assertAssuranceProgress(before, state, host.ledger);
 
     const revision = (before?.version.revision ?? 0) + 1,
       digest = canonicalJsonDigest(state);
