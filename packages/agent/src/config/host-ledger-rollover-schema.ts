@@ -1,6 +1,12 @@
+import { HostStateError } from '../orchestration/host-state-error.js';
 import type { Database } from 'bun:sqlite';
 import { sha256Hex } from '../contracts/check-primitives.js';
-import { coordinationLedgerWrite, LedgerCapacityError, validateCoordinationLedgerV1 } from '../contracts/envelopes.js';
+import {
+  coordinationLedgerWrite,
+  LedgerAdmissionRefusal,
+  LedgerCapacityError,
+  validateCoordinationLedgerV1,
+} from '../contracts/envelopes.js';
 import { readWorkspaceStateSqlRow } from './host-persisted-row.js';
 
 const tables = [
@@ -74,6 +80,34 @@ export function ledgerDrainActive(database: Database, workspaceId: string): bool
     hasLedgerRolloverSchema(database) &&
     database.query('SELECT 1 FROM main.agent_host_ledger_drain WHERE workspace_id=?').get(workspaceId) !== null
   );
+}
+
+export function stopLedgerAdmission(database: Database, workspaceId: string) {
+  database
+    .query('INSERT INTO main.agent_host_ledger_drain (workspace_id) VALUES (?) ON CONFLICT DO NOTHING')
+    .run(workspaceId);
+
+  if (!ledgerDrainActive(database, workspaceId))
+    throw new HostStateError('Ledger drain marker missing after admission stop');
+}
+
+// Bun nests the candidate under a savepoint. Keep the outer writer lock through rollback and marker commit.
+export function runLedgerCandidate<T>(database: Database, workspaceId: string, operation: () => T) {
+  try {
+    return { value: database.transaction(operation)() };
+  } catch (error) {
+    if (!(error instanceof LedgerAdmissionRefusal) || !database.inTransaction) throw error;
+
+    stopLedgerAdmission(database, workspaceId);
+
+    return { refusal: error };
+  }
+}
+
+export function unwrapLedgerCandidate<T>(result: { value: T } | { refusal: LedgerAdmissionRefusal }): T {
+  if ('refusal' in result) throw result.refusal;
+
+  return result.value;
 }
 
 export function assertLedgerAdmissionOpen(database: Database, workspaceId: string): void {

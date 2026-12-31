@@ -1,3 +1,4 @@
+import { readFixtureHostRows } from './host-state-test-shared.ts';
 import { next as nextHostWrite, readPresentSnapshot } from './host-state-test-shared.ts';
 import { fixtureDrain, writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { expect, spyOn } from 'bun:test';
@@ -288,10 +289,12 @@ const exactRetry = async (
     // Four preparation writes, one owner release, one rollover.
     const boundary = { ...ledger, revision: Number.MAX_SAFE_INTEGER - 6 };
     writeFixtureLedger(fixture.database, { ...boundary, revision: boundary.revision + 1 });
-    const shortIssue = fixture.database.serialize();
+    const shortIssue = readFixtureHostRows(fixture.database);
     expect(() => issuePolicyWave(fixture)).toThrow(/release revision capacity/);
-    expect(fixture.database.serialize()).toEqual(shortIssue);
+    expect(readFixtureHostRows(fixture.database)).toEqual(shortIssue);
     writeFixtureLedger(fixture.database, { ...boundary, revision: boundary.revision - 1 });
+    expect(() => issuePolicyWave(fixture)).toThrow(/admission stopped until rollover/);
+    clear();
     const { issued, items } = issuePolicyPair(fixture);
     const spare = readPresentSnapshot(fixture.store, fixture.workIdentity);
     fixture.store.compareAndSwapHostState(nextHostWrite(spare));

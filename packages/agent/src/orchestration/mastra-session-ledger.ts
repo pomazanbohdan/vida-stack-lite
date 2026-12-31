@@ -72,7 +72,12 @@ import { compareScopedSourceSnapshots } from './scoped-source-snapshot-compariso
 import { attachObservedSourcePreparation } from './source-preflight-operations.js';
 import type { WorkflowSessionReservation } from '../runtime-kernel.js';
 import type { HostStateStore } from '../host-state.js';
-import { assertLedgerAdmissionOpen } from '../config/host-ledger-rollover-schema.js';
+import {
+  assertLedgerAdmissionOpen,
+  hasLedgerRolloverSchema,
+  runLedgerCandidate,
+  unwrapLedgerCandidate,
+} from '../config/host-ledger-rollover-schema.js';
 import { transferWorkspacePausedReleaseLocator } from '../config/host-ledger-archive.js';
 import {
   validateActivationUse,
@@ -1645,7 +1650,7 @@ export class MastraSessionLedger {
   ): MastraSessionLedgerSnapshot {
     requireState(!this.#database.inTransaction, 'nested Mastra ledger transaction is forbidden');
 
-    return this.#database
+    const result = this.#database
       .transaction(() => {
         if (!preparedStart) this.#assertJournalWritesAllowed();
         this.#assertWorkingGeneration();
@@ -1663,13 +1668,23 @@ export class MastraSessionLedger {
         if (preparedStart) this.hostState.assertSessionProducerPreparedStart(this, preparedStart, state);
 
         this.#assertFreshConfig();
-        this.#writeJournal(workId, attempt, expected, state, 'Mastra session ledger compare-and-swap conflict');
+        const projecting = issuesProjection(current.state, state);
 
-        if (issuesProjection(current.state, state)) this.hostState.assertIssuedProjectionReserve();
+        const persist = () => {
+          this.#writeJournal(workId, attempt, expected, state, 'Mastra session ledger compare-and-swap conflict');
 
-        return this.#read(workId, attempt)!;
+          if (projecting) this.hostState.assertIssuedProjectionReserve();
+
+          return this.#read(workId, attempt)!;
+        };
+
+        return projecting && hasLedgerRolloverSchema(this.#database)
+          ? runLedgerCandidate(this.#database, this.#workspaceId, persist)
+          : { value: persist() };
       })
       .immediate();
+
+    return unwrapLedgerCandidate(result);
   }
 
   #readDispatchPlan(workId: string, attempt: number, actionId: string): ReadOnlyDispatchPlan | null {

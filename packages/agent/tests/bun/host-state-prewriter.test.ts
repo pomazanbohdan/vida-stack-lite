@@ -140,11 +140,28 @@ test("a second prewriter wave cannot spend the first owner's pending preparation
 
     installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
     stage(10);
-    const before = db.serialize();
+    const before = readFixtureHostRows(db);
+    const writer = second.ledger.sessionProducerBinding().database;
+    writer.exec(
+      'CREATE TEMP TRIGGER skip_stop BEFORE INSERT ON agent_host_ledger_drain BEGIN SELECT RAISE(IGNORE); END',
+    );
+    const image = db.serialize();
+    expect(() => issue(second)).toThrow(/drain marker missing/);
+    expect(db.serialize()).toEqual(image);
+    writer.exec('DROP TRIGGER skip_stop');
     expect(() => issue(second)).toThrow(/release revision capacity/);
-    expect(db.serialize()).toEqual(before);
-    // Two sets of four preparation writes, two releases and the archive.
+    expect(readFixtureHostRows(db)).toEqual(before);
+    expect(db.query('SELECT workspace_id FROM agent_host_ledger_drain').all()).toEqual([
+      { workspace_id: ledger.workspace_id },
+    ]);
+
+    // Restoring capacity alone cannot reopen admission. Clear only the fixture marker for the exact-boundary probe.
     stage(11);
+    const stopped = db.serialize();
+    expect(() => issue(second)).toThrow(/admission stopped until rollover/);
+    expect(db.serialize()).toEqual(stopped);
+    db.query('DELETE FROM agent_host_ledger_drain WHERE workspace_id=?').run(ledger.workspace_id);
+    // Two sets of four preparation writes, two releases and the archive.
     expect(issue(second).state.items.every((item) => item.issue_id !== null)).toBe(true);
   } finally {
     second.close();

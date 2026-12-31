@@ -32,6 +32,9 @@ import {
   assertLedgerAdmissionOpen,
   assertLedgerRolloverSchema,
   hasLedgerRolloverSchema,
+  runLedgerCandidate,
+  stopLedgerAdmission,
+  unwrapLedgerCandidate,
   ledgerDrainActive,
 } from './config/host-ledger-rollover-schema.js';
 import { terminalRolloverRequests } from './contracts/terminal-owner-release-request.js';
@@ -5046,26 +5049,6 @@ function assertActionAdmission(database: Database, ledger: CoordinationLedger) {
 
   // A new issue can leave the Ledger unchanged. Check outstanding work even without a drain marker.
   assertProjectionReserve(database, ledger);
-}
-
-function stopLedgerAdmission(database: Database, workspaceId: string) {
-  database
-    .query('INSERT INTO main.agent_host_ledger_drain (workspace_id) VALUES (?) ON CONFLICT DO NOTHING')
-    .run(workspaceId);
-  requireState(ledgerDrainActive(database, workspaceId), 'Ledger drain marker missing after admission stop');
-}
-
-// Bun nests the candidate under a savepoint. Keep the outer writer lock through rollback and marker commit.
-function runLedgerCandidate<T>(database: Database, workspaceId: string, operation: () => T) {
-  try {
-    return { value: database.transaction(operation)() };
-  } catch (error) {
-    if (!(error instanceof LedgerAdmissionRefusal) || !database.inTransaction) throw error;
-
-    stopLedgerAdmission(database, workspaceId);
-
-    return { refusal: error };
-  }
 }
 
 function checkedAssuranceRow(row: { revision: number; payload: string; digest: string }) {
@@ -12572,15 +12555,9 @@ export class HostStateStore {
       return installed ? runLedgerCandidate(this.#database, this.#workspaceId, operation) : { value: operation() };
     });
 
-    const unwrap = (result: ReturnType<typeof transaction>): T => {
-      if ('refusal' in result && result.refusal) throw result.refusal;
-
-      return result.value;
-    };
-
     return {
-      immediate: () => unwrap(transaction.immediate()),
-      deferred: () => unwrap(transaction.deferred()),
+      immediate: () => unwrapLedgerCandidate(transaction.immediate()),
+      deferred: () => unwrapLedgerCandidate(transaction.deferred()),
     };
   }
 
