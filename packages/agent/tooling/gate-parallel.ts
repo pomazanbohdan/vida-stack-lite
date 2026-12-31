@@ -325,7 +325,12 @@ export function gateFiles(
 }
 
 // These suites only need the captured consumer files. A shared root also shares the config CAS lock.
+const testingDocConsumers = new Set(['tests/admitted-packet-stages.test.ts', 'tests/observed-testing.test.ts']);
+
 const isolatedConsumers = new Set([
+  ...testingDocConsumers,
+  'tests/admitted-development-packet.test.ts',
+  'tests/admitted-synthesis-projection.test.ts',
   'tests/fuzz-config.test.ts',
   'tests/property.test.ts',
   'tests/zombies.test.ts',
@@ -334,7 +339,6 @@ const isolatedConsumers = new Set([
   'tests/smoke.test.ts',
   'tests/source-preflight.test.ts',
   'tests/source-preflight-producer.test.ts',
-  'tests/observed-testing.test.ts',
   'tests/bun/persistent-session-handoff.test.ts',
 ]);
 
@@ -363,10 +367,9 @@ export async function withGateTestContext<T>(
   // Never hide a project activation or unfinished upgrade behind the fixture.
   if (!supportsConsumerFixture(root)) return run(env);
 
-  const contextFiles =
-    files[0] === 'tests/observed-testing.test.ts'
-      ? [...repositoryTestContextFiles, 'packages/agent/TESTING.md']
-      : repositoryTestContextFiles;
+  const contextFiles = testingDocConsumers.has(files[0]!)
+    ? [...repositoryTestContextFiles, 'packages/agent/TESTING.md']
+    : repositoryTestContextFiles;
 
   const inputs = await readQualityInputs(root, contextFiles, 'snapshot');
   const workspace = ownedTempWorkspace('vida-gate-context-');

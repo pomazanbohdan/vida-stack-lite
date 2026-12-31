@@ -8,6 +8,9 @@ import { repositoryTestContextFiles } from '../tooling/bun-coverage-evidence.js'
 import { cleanupOwnedWorkspace, ownedTempWorkspace } from '../tooling/owned-staging.js';
 
 const suites = [
+  'tests/admitted-development-packet.test.ts',
+  'tests/admitted-packet-stages.test.ts',
+  'tests/admitted-synthesis-projection.test.ts',
   'tests/fuzz-config.test.ts',
   'tests/property.test.ts',
   'tests/zombies.test.ts',
@@ -47,7 +50,7 @@ test('concurrent config readers get independent consumer bytes until each proces
 
           for (const name of repositoryTestContextFiles) expect(readFileSync(path.join(dir, name), 'utf8')).toBe(name);
 
-          if (file === 'tests/observed-testing.test.ts')
+          if (file === 'tests/observed-testing.test.ts' || file === 'tests/admitted-packet-stages.test.ts')
             expect(readFileSync(path.join(dir, source), 'utf8')).toBe(source);
           writeFileSync(path.join(dir, 'reader.lock'), file, { flag: 'wx' });
         }),
