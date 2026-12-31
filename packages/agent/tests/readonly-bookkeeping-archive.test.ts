@@ -213,3 +213,43 @@ test('archived readonly bookkeeping keeps the pending issue UNKNOWN through prof
 
   await verifyProfileReplay(f, verifyStaleAcquisition);
 }, 60000);
+
+test('archived settled research verifies the original lease only after fresh inspection', async () => {
+  const { f, request, args, state } = historicalFixture('settled_research');
+  seedHistoricalResearchLineage(f, request, state);
+  const inspected = await run(args('inspect'));
+  f.put('release.json', json(inspected.request));
+  const released = await run(args('apply'));
+  const db = new Database(path.join(f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
+
+  try {
+    installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
+    const store = rolloverStore(db, request.identity.project_ids);
+    const host = store.readHostStateSnapshot(request.identity);
+    const receipt = acquireRolloverFence(store, 'settled-research', request.identity.project_ids);
+    store.commitLedgerRollover(receipt, host.ledgerVersion!);
+    await store.releaseMaintenanceFence(receipt);
+    expect(store.readHostStateSnapshot(request.identity).ledger?.tickets).toEqual([]);
+  } finally {
+    db.close();
+  }
+
+  const before = databaseState(f);
+  await expectRejection(run(args('apply')), /maintenance CAS changed/);
+  f.put('release.json', json(request));
+  const fresh = await run(args('inspect'));
+  f.put('release.json', json(fresh.request));
+  const replay = await run(args('apply'));
+  expect(replay.work_version).toEqual(released.work_version);
+  expect(replay.rights_granted).toBe(false);
+  expect(replay.runtime_acceptance).toBe(false);
+  expect(databaseState(f)).toEqual(before);
+
+  withDatabase(f, (connection) => {
+    connection.run('UPDATE agent_host_ledger_archive_locator SET digest = lower(hex(zeroblob(32)))');
+  });
+
+  const damaged = databaseState(f);
+  await expectRejection(run(args('apply')), /locator/);
+  expect(databaseState(f)).toEqual(damaged);
+}, 60000);

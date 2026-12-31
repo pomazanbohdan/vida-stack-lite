@@ -1374,7 +1374,7 @@ function settledResearchEvidence(input: HistoricalSuspensionInput, item: Settled
 function requireSettledResearchItem(
   input: HistoricalSuspensionInput,
   work: WorkState,
-  host: HostStateSnapshot,
+  ledger: HostStateSnapshot['ledger'],
   item: SettledWorkflowItem,
 ) {
   const { plan, activation, use } = settledResearchEvidence(input, item);
@@ -1388,7 +1388,7 @@ function requireSettledResearchItem(
   requireSuspension(
     stage?.produces.includes(schema) &&
       matchesResearchBinding(input, work, item, binding) &&
-      matchesResearchLease(input, work, host.ledger, binding) &&
+      matchesResearchLease(input, work, ledger, binding) &&
       plan.observation_digest === canonicalJsonDigest(item.observation) &&
       work.artifacts.some(
         (artifact) =>
@@ -1425,6 +1425,21 @@ function requireResearchRecordScope(
   );
 }
 
+function researchLeaseHistory(input: HistoricalSuspensionInput, work: WorkState, host: HostStateSnapshot) {
+  if (work.execution.status !== 'suspended' || work.lease !== null || !host.workVersion) return host.ledger;
+  const { state, version } = input.journal;
+
+  const archive = input.store.readPausedReleaseArchive({
+    identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
+    attempt: state.attempt,
+    run_id: state.run_id,
+    work_version: host.workVersion,
+    journal_version: version,
+  });
+
+  return archive?.ledger ?? host.ledger;
+}
+
 function requireSettledResearch(input: HistoricalSuspensionInput, work: WorkState, host: HostStateSnapshot) {
   const state = input.journal.state;
   const { observed, inert } = settledSessionItems(state);
@@ -1433,7 +1448,9 @@ function requireSettledResearch(input: HistoricalSuspensionInput, work: WorkStat
     'settled research has issued or reserved successor activity',
   );
 
-  for (const item of observed) requireSettledResearchItem(input, work, host, item);
+  const history = researchLeaseHistory(input, work, host);
+
+  for (const item of observed) requireSettledResearchItem(input, work, history, item);
 }
 
 function inspectBookkeeping(
@@ -2020,7 +2037,7 @@ function matchesSuspensionRelease(
 
   const session = operationId.startsWith('session-release-');
 
-  if (!session && !options.completedReadonly) return recorded;
+  if (!session && !options.completedReadonly && !options.settledResearch) return recorded;
   const source = journal.state.source_scope;
 
   if (recorded && !(session && source && source.digest !== host.work.binding.work_source_revision)) return true;
