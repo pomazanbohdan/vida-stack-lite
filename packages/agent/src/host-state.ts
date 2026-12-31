@@ -4770,7 +4770,7 @@ function rolloverCaptureIds(
 }
 
 function planLedgerRollover(fence: MaintenanceFence, ledger: CoordinationLedger, head: StateVersion) {
-  const successor = rolloverSuccessor(ledger);
+  const successorValues = ledgerValues(null, rolloverSuccessor(ledger));
 
   const rollover: LedgerRolloverReceipt = {
     schema: 'LedgerRolloverReceipt/v2',
@@ -4779,11 +4779,11 @@ function planLedgerRollover(fence: MaintenanceFence, ledger: CoordinationLedger,
     operation_id: fence.binding.operation_id,
     start_head: head,
     archived_head: head,
-    new_head: { revision: successor.revision, digest: coordinationLedgerDigest(successor) },
+    new_head: { revision: successorValues[0], digest: successorValues[2] },
     maintenance_generation: fence.generation,
   };
 
-  return { successor, rollover };
+  return { successorValues, rollover };
 }
 
 function rolloverStorageVersion(database: Database) {
@@ -14778,14 +14778,7 @@ export class HostStateStore {
         .query(
           'INSERT INTO agent_host_state (revision, payload, digest, workspace_id, kind, id) VALUES (?, ?, ?, ?, ?, ?)',
         )
-        .run(
-          ledger.revision,
-          coordinationLedgerJson(ledger),
-          coordinationLedgerDigest(ledger),
-          this.#workspaceId,
-          'ledger',
-          'shared',
-        );
+        .run(...ledgerValues(null, ledger), this.#workspaceId, 'ledger', 'shared');
 
       for (const state of work)
         this.#database
@@ -15374,7 +15367,7 @@ export class HostStateStore {
         'open coordination tickets block Ledger rollover',
       );
 
-      const { successor, rollover } = planLedgerRollover(fence, ledger, version!);
+      const { successorValues, rollover } = planLedgerRollover(fence, ledger, version!);
       const successorVersion = rollover.new_head;
       const archive = { workspace_id: this.#workspaceId, ...rollover.archived_head };
 
@@ -15399,14 +15392,7 @@ export class HostStateStore {
         .query(
           "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND digest=?",
         )
-        .run(
-          successorVersion.revision,
-          coordinationLedgerJson(successor),
-          successorVersion.digest,
-          this.#workspaceId,
-          version!.revision,
-          version!.digest,
-        );
+        .run(...successorValues, this.#workspaceId, version!.revision, version!.digest);
 
       requireState(changed.changes === 1, 'Ledger rollover compare-and-swap conflict');
       // Readback before commit: a row the readers would refuse rolls the whole rollover back.

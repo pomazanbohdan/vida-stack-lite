@@ -55,6 +55,20 @@ describe('host-owned reconciliation rollback gate', () => {
 
     suite.store = maintenanceStore();
     const fence = suite.store.acquireMaintenanceFence(maintenanceBinding());
+    const queued = withReleasedTicketHistory(seed, 1);
+    const ticket = queued.tickets[1]!;
+
+    const crowded = {
+      ...queued,
+      tickets: [
+        queued.tickets[0]!,
+        { ...ticket, status: 'queued' as const, blocked_resources: ticket.exclusive_resources, contour_keys },
+      ],
+    };
+
+    expect(() => suite.store.importReconciledHostState([nextWork], crowded, binding, fence)).toThrow(
+      /release byte capacity/,
+    );
     const apply = () => suite.store.importReconciledHostState([nextWork], nextLedger, binding, fence);
     const gate = apply();
     expect(gate.status).toBe('open');
