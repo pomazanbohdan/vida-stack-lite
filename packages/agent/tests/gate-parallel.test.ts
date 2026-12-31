@@ -296,7 +296,7 @@ test('only a complete Linux staged Host run splits expensive histories and retai
 
   for (const [selected, limit] of [
     [file, 4],
-    [expired, 3],
+    [expired, 1],
   ] as const) {
     const suite = 'packages/agent/' + selected;
     const full = parallelPlan([selected], readShardPlan(root));
@@ -310,13 +310,13 @@ test('only a complete Linux staged Host run splits expensive histories and retai
   }
 
   for (const jobs of [2, 3]) {
-    const units = taskUnits(root, expired, jobs);
-    const owners = (title: string) => units.flatMap((unit, i) => (new RegExp(unit.pattern!).test(title) ? [i] : []));
-
-    expect(units).toHaveLength(jobs);
-    expect(owners('ordinary Mastra session report rejects a caller-supplied recovery marker')).toEqual([0]);
-    expect(owners('expired issued Source report recovery requires the retained Host attempt outcome')).toEqual([1]);
-    expect(owners('new Source recovery case')).toEqual([jobs - 1]);
+    const source = readFileSync(path.join(root, expired), 'utf8');
+    const units = parallelPlan([expired], readShardPlan(root), jobs);
+    const capacity = taskShardJobs('packages/agent/' + expired, String(jobs), undefined, {});
+    expect(stagedSuitePlan(expired, source, {}, capacity).jobs).toBe(1);
+    expect(units).toHaveLength(1);
+    expect(units[0]?.files).toEqual([expired]);
+    expect(capacity).toBe(1);
   }
 
   const source = readFileSync(path.join(root, file), 'utf8');

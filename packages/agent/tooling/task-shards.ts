@@ -18,12 +18,10 @@ import {
 
 const rebindSuite = 'tests/runtime-config-rebind.test.ts';
 export const hostSuite = 'tests/bun/host-state.test.ts';
-const expiredReportSuite = 'tests/bun/host-state-expired-issued-source-report-recovery.test.ts';
 
 const stagedPatterns = new Map([
   [rebindSuite, rebindPatterns],
   [hostSuite, hostPatterns],
-  [expiredReportSuite, expiredReportPatterns],
 ]);
 
 const stagedSuites = [
@@ -53,11 +51,10 @@ export function taskShardJobs(
 ): number {
   const recovery = file === 'packages/agent/' + recoverySuite;
   const host = file === 'packages/agent/' + hostSuite;
-  const isolatedHost = host || file === 'packages/agent/' + expiredReportSuite;
 
-  if (isolatedHost && process.platform !== 'linux') return 1;
+  if (host && process.platform !== 'linux') return 1;
 
-  if ((recovery || isolatedHost) && skipCopiedBundleRecovery(env)) return 1;
+  if ((recovery || host) && skipCopiedBundleRecovery(env)) return 1;
 
   const retarget = file === 'packages/agent/' + retargetSuite;
 
@@ -125,24 +122,6 @@ function hostPatterns(jobs = 2) {
       'captured native research predecessors remain completed through historical review continuation',
     ],
   ]);
-}
-
-function expiredReportPatterns(jobs = 2) {
-  if (jobs === 1) return ['^'];
-
-  const prefix = 'expired issued Source report recovery ';
-
-  const first = [
-    prefix + 'denies missing report evidence, foreign conflicts, and live leases',
-    'ordinary Mastra session report rejects a caller-supplied recovery marker',
-  ];
-
-  const second = [
-    prefix + 'rejects a completed attempt without applied approval',
-    prefix + 'requires the retained Host attempt outcome',
-  ];
-
-  return shardPatterns(jobs === 2 ? [[...first, second[0]!]] : [first, second]);
 }
 
 export function taskUnits(root: string, file: string, jobs?: number): readonly GateUnit[] {
