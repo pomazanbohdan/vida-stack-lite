@@ -1,3 +1,4 @@
+import { assertLedgerAdmissionOpen } from '../config/host-ledger-rollover-schema.js';
 import { lazyValidator } from '../contracts/schema-registry.js';
 import { isCurrentLocalSourceAuthorizationReference } from './local-source-authorization-reference.js';
 
@@ -1048,6 +1049,10 @@ export class PersistentSessionHandoffStore {
           'session state compare-and-swap conflict',
         );
         const next = update(current.state);
+
+        if (next.issuances.length > current.state.issuances.length)
+          assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
+
         this.#assertFreshConfig();
         const digest = canonicalJsonDigest(next);
 

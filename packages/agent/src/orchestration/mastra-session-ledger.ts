@@ -72,6 +72,7 @@ import { compareScopedSourceSnapshots } from './scoped-source-snapshot-compariso
 import { attachObservedSourcePreparation } from './source-preflight-operations.js';
 import type { WorkflowSessionReservation } from '../runtime-kernel.js';
 import type { HostStateStore } from '../host-state.js';
+import { assertLedgerAdmissionOpen } from '../config/host-ledger-rollover-schema.js';
 import { transferWorkspacePausedReleaseLocator } from '../config/host-ledger-archive.js';
 import {
   validateActivationUse,
@@ -1824,6 +1825,7 @@ export class MastraSessionLedger {
             plan.maintenance_generation === this.#openedMaintenanceGeneration,
           'read-only dispatch maintenance generation changed',
         );
+        assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
         this.#assertDispatchIssue(actionId, current, plan);
 
         this.#assertDispatchAuthority(workId, current, plan);
@@ -2322,6 +2324,7 @@ export class MastraSessionLedger {
         Object.keys(reservations).every((actionId) => state.items.some((item) => item.request.action_id === actionId)),
         'native host reservation has no suspended action',
       );
+      assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
       const config = loadRuntimeConfig(this.#repositoryRoot);
 
       const containsResearch = state.items.some((item) => researchStage(config, item));

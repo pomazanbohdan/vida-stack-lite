@@ -1,4 +1,4 @@
-import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
+import { fixtureDrain, writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { expect, spyOn } from 'bun:test';
 import { Database, type Changes, type SQLQueryBindings } from 'bun:sqlite';
 import { expectRejection } from './expect-rejection.ts';
@@ -276,7 +276,15 @@ const exactRetry = async (
   const fixture = makePrewriterHostFixture();
 
   try {
+    const clear = fixtureDrain(fixture.database, fixture.store.workspaceId);
+    const beforeIssue = fixture.database.serialize();
+    expect(() => issuePolicyWave(fixture)).toThrow(/admission stopped until rollover/);
+    expect(fixture.database.serialize()).toEqual(beforeIssue);
+    clear();
+
     const { issued, items } = issuePolicyPair(fixture);
+    fixtureDrain(fixture.database, fixture.store.workspaceId);
+
     const snapshot = () => fixture.store.readHostStateSnapshot(fixture.workIdentity);
     const ledger = snapshot().ledger!;
     // Four preparation writes, one owner release, one rollover.

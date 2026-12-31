@@ -1,3 +1,4 @@
+import type { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { planReadOnlyDispatchRepair } from '../../bin/read-only-dispatch-repair.ts';
 import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
@@ -7,12 +8,19 @@ import { runtimeConfigDigest } from '../../src/config/runtime-config.ts';
 import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
 import { MastraSessionLedger } from '../../src/orchestration/mastra-session-ledger.ts';
 import { admittedInput } from '../helpers/initial-source-work-fixture.ts';
-import { acquireRolloverFence, rolloverStore } from '../helpers/ledger-rollover-fixture.ts';
+import { acquireRolloverFence, fixtureDrain, rolloverStore } from '../helpers/ledger-rollover-fixture.ts';
 import {
   pauseReadonlyDispatchHostFixture,
   withReadonlyDispatchHostFixture,
 } from '../helpers/readonly-dispatch-host-fixture.ts';
 import { requireHostState } from '../helpers/task-source-host-fixture.ts';
+
+function expectLocator(db: Database, version: { revision: number; digest: string }) {
+  const rows = db.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_archive_locator').all();
+  expect(rows).toHaveLength(1);
+  const locator: unknown = JSON.parse(rows[0]!.payload);
+  expect(locator).toMatchObject({ journal_version: version });
+}
 
 test('read-only replacement after rollover plans from the archive and carries the pause link to resume', async () => {
   await withReadonlyDispatchHostFixture(async (current) => {
@@ -28,15 +36,6 @@ test('read-only replacement after rollover plans from the archive and carries th
     await maintenance.releaseMaintenanceFence(receipt);
 
     const journalStore = new MastraSessionLedger(db, store.workspaceId, current.config, current.root, store);
-
-    const locators = db.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_archive_locator');
-
-    const expectLocator = (version: { revision: number; digest: string }) => {
-      const rows = locators.all();
-      expect(rows).toHaveLength(1);
-      const locator: unknown = JSON.parse(rows[0]!.payload);
-      expect(locator).toMatchObject({ journal_version: version });
-    };
 
     const beforePlan = db.serialize();
 
@@ -57,11 +56,27 @@ test('read-only replacement after rollover plans from the archive and carries th
     });
 
     expect(db.serialize()).toEqual(beforePlan);
+    const clear = fixtureDrain(db, store.workspaceId);
+    const beforeRepair = db.serialize();
+    expect(() => store.commitReadOnlyDispatchRepair(plan)).toThrow(/admission stopped until rollover/);
+    expect(db.serialize()).toEqual(beforeRepair);
+    clear();
     store.commitReadOnlyDispatchRepair(plan);
-    const activated = journalStore.activateReadOnlyReplacement(workId, 1, plan.mastra_version, actionId);
-    expectLocator(activated.snapshot.version);
+
+    const activate = () => journalStore.activateReadOnlyReplacement(workId, 1, plan.mastra_version, actionId);
+
+    const reopen = fixtureDrain(db, store.workspaceId);
+    const beforeActivation = db.serialize();
+    expect(store.commitReadOnlyDispatchRepair(plan)).toEqual(plan);
+    expect(activate).toThrow(/admission stopped until rollover/);
+    expect(db.serialize()).toEqual(beforeActivation);
+    reopen();
+    const activated = activate();
+    expectLocator(db, activated.snapshot.version);
 
     const summary = 'fixture replacement report';
+
+    const finishDrain = fixtureDrain(db, store.workspaceId);
 
     const reported = journalStore.reportReadOnlyReplacement(
       workId,
@@ -82,7 +97,8 @@ test('read-only replacement after rollover plans from the archive and carries th
     );
 
     expect(reported.version.revision).toBeGreaterThan(activated.snapshot.version.revision);
-    expectLocator(reported.version);
+    expectLocator(db, reported.version);
+    finishDrain();
 
     const host = store.readHostStateSnapshot(current.identity);
     requireHostState(host);

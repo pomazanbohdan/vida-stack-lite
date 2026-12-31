@@ -9,6 +9,13 @@ import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { HostStateStore, type StateVersion as Version } from '../../src/host-state.ts';
 import type { MaintenanceFenceReceipt } from '../../src/orchestration/maintenance-fence.ts';
 
+export function fixtureDrain(database: Database, workspaceId: string) {
+  installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
+  database.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(workspaceId);
+
+  return () => database.query('DELETE FROM agent_host_ledger_drain WHERE workspace_id=?').run(workspaceId);
+}
+
 export function readRolloverRows(database: Database) {
   return {
     archive: database.query('SELECT * FROM agent_host_ledger_archive').all(),

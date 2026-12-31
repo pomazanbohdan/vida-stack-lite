@@ -16491,6 +16491,7 @@ export class HostStateStore {
         requireState(isPlainRecord(prior), conflict);
         requireState(prior.digest === rebuilt.digest && prior.payload === payload, conflict);
       } else {
+        assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
         this.#database
           .query('INSERT INTO agent_host_readonly_dispatch_repair VALUES(?,?,?,?,?,?,?)')
           .run(...key, payload, rebuilt.digest);

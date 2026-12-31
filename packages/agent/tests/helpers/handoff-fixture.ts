@@ -110,16 +110,16 @@ function requiredValue<T>(value: T | null | undefined, label: string): T {
 
 type PrincipalRetryReceipt = Awaited<ReturnType<typeof runSessionPrincipalRetry>>;
 
-function store(): PersistentSessionHandoffStore {
-  const instance = new PersistentSessionHandoffStore(
-    openHostStateDatabase(scratchPath(), 'host.sqlite', workspaceId),
-    workspaceId,
-    config,
-  );
-
+export function handoffStoreWithDatabase() {
+  const database = openHostStateDatabase(scratchPath(), 'host.sqlite', workspaceId);
+  const instance = new PersistentSessionHandoffStore(database, workspaceId, config);
   stores.push(instance);
 
-  return instance;
+  return { database, instance };
+}
+
+function store(): PersistentSessionHandoffStore {
+  return handoffStoreWithDatabase().instance;
 }
 
 function selection(

@@ -1,3 +1,5 @@
+import { initializeHostDatabaseSchema } from '../../src/host-state.ts';
+import { fixtureDrain } from './ledger-rollover-fixture.ts';
 import { expect } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +13,8 @@ import {
   config,
   configuredFactoryFixture,
   sessionResources,
+  handoffStoreWithDatabase,
+  workspaceId,
   store,
   selection,
   context,
@@ -71,9 +75,21 @@ const checkReportBarriers = async (
 
 const checkBlockedWave = async () => {
   sessionResources.scratch = await mkdtemp(path.join(tmpdir(), 'session-failed-wave-'));
-  const active = store();
+  const { database, instance: active } = handoffStoreWithDatabase();
+  initializeHostDatabaseSchema(database);
   const prepared = active.prepare(selection('research', 'information_research'), context);
-  const issued = active.issueWave(context.work_id, context.attempt, prepared.version);
+  const clear = fixtureDrain(database, workspaceId);
+  const before = database.serialize();
+  const actionId = prepared.state.handoff.actions[0]!.action_id;
+
+  const issue = () => active.issueWave(context.work_id, context.attempt, prepared.version);
+
+  expect(() => active.issue(context.work_id, context.attempt, prepared.version, actionId)).toThrow(/admission stopped/);
+  expect(issue).toThrow(/admission stopped/);
+  expect(database.serialize()).toEqual(before);
+  clear();
+  const issued = issue();
+  fixtureDrain(database, workspaceId);
   expect(issued.issuances.length).toBeGreaterThan(1);
 
   let snapshot = issued.snapshot;
