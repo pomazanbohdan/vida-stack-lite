@@ -1,5 +1,5 @@
 import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
-import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { expect } from 'bun:test';
 import {
@@ -326,7 +326,30 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
         return undefined;
       },
     );
-    const delivered = presentSnapshot(f.store.commitFinalAssuranceDelivery(request));
+
+    // Leave a revision for each open ticket and one for the empty successor.
+    const open = before.ledger.tickets.filter((ticket) =>
+      ['active', 'queued', 'ready_for_handoff'].includes(ticket.status),
+    ).length;
+
+    const limit = Number.MAX_SAFE_INTEGER - open - 1;
+
+    const atRevision = (revision: number) => ({
+      ...request,
+      expectedLedger: writeFixtureLedger(f.database, { ...before.ledger, revision }),
+    });
+
+    const short = atRevision(limit - 1);
+    expect(() => f.store.commitFinalAssuranceDelivery(short)).toThrow(/release revision capacity/);
+    expect(f.store.readHostStateSnapshot(f.identity).workVersion).toEqual(before.workVersion);
+    expect(f.store.readHostStateSnapshot(f.identity).ledgerVersion).toEqual(short.expectedLedger);
+    expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
+    expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
+
+    const exact = atRevision(limit - 2);
+    const delivered = presentSnapshot(f.store.commitFinalAssuranceDelivery(exact));
+    expect(delivered.ledgerVersion.revision).toBe(limit);
+    expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
     expect(delivered.work.lifecycle.phase).toBe('DELIVERY');
     expect(delivered.work.lifecycle.references.slice(-8)).toEqual(references);
     expect(delivered.work.execution).toEqual(before.work.execution);
