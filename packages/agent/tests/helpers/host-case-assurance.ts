@@ -1,3 +1,4 @@
+import { attachIssuedPrewriter } from './binding-case-prewriter.ts';
 import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
@@ -173,7 +174,30 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
     expect(() => save(issued)).toThrow(/admission stopped until rollover/);
     expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
     restoreFixture();
-    assurance = save(issued);
+
+    // Every open ticket needs one release. The successor needs one rollover.
+    const open = before.ledger.tickets.filter((ticket) =>
+      ['active', 'queued', 'ready_for_handoff'].includes(ticket.status),
+    ).length;
+
+    const limit = Number.MAX_SAFE_INTEGER - open - 1;
+
+    // A restored Ledger may lack the drain marker even though another owner needs four writes.
+    const withPrewriter = open + 1 + 1 + 4; // sibling release, rollover, preparation
+    const pending = attachIssuedPrewriter(f.database, before.ledger);
+
+    try {
+      const short = pending.stage(withPrewriter - 1);
+      expect(() => save(issued, assurance.version, short)).toThrow(/release revision capacity/);
+      expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
+      expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
+      restoreFixture();
+      assurance = save(issued, assurance.version, pending.stage(withPrewriter));
+    } finally {
+      pending.detach();
+      restoreFixture();
+    }
+
     stopAdmission();
     expect(finalAssuranceStatus(assurance.state)).toBe('issued_outcome_uncertain');
 
@@ -182,13 +206,6 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
       tests_security_rollback: 'pass',
       evidence_invalidation_binding: 'pass',
     } as const;
-
-    // Every open ticket needs one release. The successor needs one rollover.
-    const open = before.ledger.tickets.filter((ticket) =>
-      ['active', 'queued', 'ready_for_handoff'].includes(ticket.status),
-    ).length;
-
-    const limit = Number.MAX_SAFE_INTEGER - open - 1;
 
     const competeForDelivery = () => {
       const current = readPresentSnapshot(f.store, f.identity);
@@ -209,10 +226,19 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
         expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
         expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
         restoreFixture();
-        const exactReverse = writeFixtureLedger(f.database, { ...before.ledger, revision: limit - 2 });
-        assurance = save(reverse, assurance.version, exactReverse);
-        competeForDelivery();
-        writeFixtureLedger(f.database, before.ledger);
+        const sibling = attachIssuedPrewriter(f.database, before.ledger);
+
+        try {
+          const required = withPrewriter + 2;
+          const short = sibling.stage(required - 1);
+          expect(() => save(reverse, assurance.version, short)).toThrow(/release revision capacity/);
+          expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
+          restoreFixture();
+          assurance = save(reverse, assurance.version, sibling.stage(required));
+          competeForDelivery();
+        } finally {
+          sibling.detach();
+        }
       }
 
       for (const action of assurance.state.actions.filter((entry) => entry.kind === kind)) {

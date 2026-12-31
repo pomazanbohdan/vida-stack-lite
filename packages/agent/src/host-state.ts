@@ -5036,6 +5036,9 @@ function assertActionAdmission(database: Database, ledger: CoordinationLedger) {
 
   if (checkLedgerCandidate(ledger, null, true).exhausted)
     throw new LedgerAdmissionRefusal('Ledger admission stopped until rollover');
+
+  // A new issue can leave the Ledger unchanged. Check outstanding work even without a drain marker.
+  assertProjectionReserve(database, ledger);
 }
 
 function stopLedgerAdmission(database: Database, workspaceId: string) {
