@@ -399,7 +399,6 @@ function acquireCorrectionTicket(f: A2bFixture, journalAfterAuthorize: ReturnTyp
 
 const zeroChange = writerCase(async (f) => {
   const c = f.captureInput({ containedReviews: false, recordedFailure: true });
-  f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
 
   await archiveCapturedWriter(
     f,

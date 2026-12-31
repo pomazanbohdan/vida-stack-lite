@@ -4,7 +4,7 @@ import { type AgentRuntimeConfig } from '../../src/config/runtime-config.ts';
 import { sessionHandoffDatabaseRelativePath } from '../../src/config/project-paths.ts';
 import { sourceCaptureRecord } from '../../src/config/receipt-payload-boundary.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
-import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { canonicalJson } from '../../src/contracts/public-ingress.ts';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
@@ -62,10 +62,24 @@ export async function archiveCapturedWriter(f: CaptureFixture, retry: () => void
     installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
     const store = rolloverStore(db, f.identity.project_ids);
     const head = () => store.readHostStateSnapshot(f.identity).ledgerVersion!;
+    const before = store.readHostStateSnapshot(f.identity);
+    db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(f.workspace);
+    retry();
+    const paused = store.readHostStateSnapshot(f.identity);
+    expect(paused.work?.execution.status).toBe('suspended');
+    expect(paused.work?.lease).toBeNull();
+    expect(paused.ledger?.next_sequence).toBe(before.ledger?.next_sequence);
+    expect(paused.ledger?.revision).toBe(before.ledger!.revision + 1);
+    expect(paused.ledger?.operations.at(-1)?.operation_id).toMatch(/^stopped-source-release-[a-f0-9]{64}$/u);
+    expect(reacquire).toThrow(/admission stopped until rollover/u);
+    retry();
+    expect(store.readHostStateSnapshot(f.identity)).toEqual(paused);
     const first = head();
     const prior = acquireRolloverFence(store, 'capture-first', f.identity.project_ids);
-    store.commitLedgerRollover(prior, first);
-    await store.releaseMaintenanceFence(prior);
+    const published = await store.settleLedgerDrain(prior, first);
+    expect(published).not.toBeNull();
+    expect(ledgerDrainActive(db, f.workspace)).toBe(false);
+    expect(await store.settleLedgerDrain(prior, first)).toEqual(published);
     retry();
 
     const duplicate = db.query(`INSERT INTO agent_host_stopped_source_capture

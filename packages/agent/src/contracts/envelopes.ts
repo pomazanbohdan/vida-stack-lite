@@ -601,10 +601,18 @@ export function ticketReleaseId(prefix: string, ticketId: string): string {
 // Budget the unshortened suffix. A shorter prefix may still fit when the longest would be hashed.
 const suspensionId = 'historical-terminal-synthesis-capture-' + '0'.repeat(40);
 
+const stoppedWriterId = 'stopped-source-release-' + '0'.repeat(64);
+
+function suspensionOperationId(ticket: CoordinationTicket) {
+  if (ticket.status === 'queued') return suspensionId + '-' + ticket.ticket_id;
+
+  return ticket.exclusive_resources.some((resource) => resource.startsWith('file:')) ? stoppedWriterId : suspensionId;
+}
+
 function suspensionBytes(ticket: CoordinationTicket): number {
   const operation = {
     schema: 'CoordinationOperation/v1',
-    operation_id: ticket.status === 'queued' ? suspensionId + '-' + ticket.ticket_id : suspensionId,
+    operation_id: suspensionOperationId(ticket),
     kind: 'release',
     ticket_id: ticket.ticket_id,
     work_id: ticket.work_id,

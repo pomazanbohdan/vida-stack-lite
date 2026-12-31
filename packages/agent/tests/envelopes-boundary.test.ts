@@ -332,12 +332,12 @@ test('Ledger reserves heartbeat growth through a revision digit change and owner
     claims: [{ ...claim, lease_expires_at: expiry, renewed_at: '2026-09-18T00:00:00Z' }],
   });
 
-  // This fixture formerly left one byte free. A heartbeat needs thirteen.
+  // The stopped writer release carries the entire 64-character action ID.
   expect(() => coordinationLedgerWrite(before(446), null)).toThrow(/release byte capacity/);
-  expect(fitsLedgerHandoff(before(425))).toBe(true);
-  expect(fitsLedgerHandoff(before(426))).toBe(false);
+  expect(fitsLedgerHandoff(before(416))).toBe(true);
+  expect(fitsLedgerHandoff(before(417))).toBe(false);
   expect(fitsLedgerHandoff(before(30000))).toBe(false);
-  const start = before(425);
+  const start = before(416);
   const ticket = { ...owner, contour_keys: start.tickets[0]!.contour_keys };
   const renewed = { ...base, revision: 10, tickets: [ticket] };
   const first = coordinationLedgerWrite(start, null);
@@ -345,11 +345,11 @@ test('Ledger reserves heartbeat growth through a revision digit change and owner
   expect(first.exhausted).toBe(true);
   expect(next.exhausted).toBe(true);
   expect(Buffer.byteLength(next.payload) - Buffer.byteLength(first.payload)).toBe(13);
-  expect(() => coordinationLedgerWrite(before(426), null)).toThrow(/release byte capacity/);
+  expect(() => coordinationLedgerWrite(before(417), null)).toThrow(/release byte capacity/);
 
   const release = {
     schema: 'CoordinationOperation/v1' as const,
-    operation_id: 'historical-terminal-synthesis-capture-' + '0'.repeat(40),
+    operation_id: 'stopped-source-release-' + '0'.repeat(64),
     kind: 'release' as const,
     ticket_id: ticket.ticket_id,
     work_id: ticket.work_id,
@@ -372,6 +372,8 @@ test('Ledger reserves heartbeat growth through a revision digit change and owner
   };
 
   expect(coordinationLedgerWrite(paused, renewed).exhausted).toBe(false);
+  const synthesis = { ...release, operation_id: 'historical-terminal-synthesis-capture-' + '0'.repeat(40) };
+  expect(coordinationLedgerWrite({ ...paused, operations: [synthesis] }, renewed).exhausted).toBe(false);
 });
 
 test('Ledger reserves a revision per open ticket and the final rollover counters', () => {
