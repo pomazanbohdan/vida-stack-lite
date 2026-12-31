@@ -1,10 +1,45 @@
+import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
+import { writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
 import assert from 'node:assert/strict';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, spyOn, test } from 'bun:test';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import { createFailedFinalCorrectionFixture } from '../helpers/failed-final-correction-fixture.ts';
 import { nativeDatabaseSnapshotReader } from '../helpers/native-database-snapshot.ts';
+
+type AssuranceFixture = Awaited<ReturnType<typeof createFailedFinalCorrectionFixture>>;
+
+type Snapshot = ReturnType<AssuranceFixture['store']['readHostStateSnapshot']>;
+
+function checkPreparationCapacity(
+  fixture: AssuranceFixture,
+  before: Snapshot,
+  packet: string,
+  prepare: (current: Snapshot) => ReturnType<AssuranceFixture['store']['prepareFinalAssuranceAtomically']>,
+) {
+  assert.ok(before.ledger);
+  const files = () => readdirSync(path.dirname(packet)).sort();
+  const initial = files();
+
+  const open = before.ledger.tickets.filter((entry) =>
+    ['active', 'queued', 'ready_for_handoff'].includes(entry.status),
+  ).length;
+
+  const short = writeFixtureLedger(fixture.database, {
+    ...before.ledger,
+    revision: Number.MAX_SAFE_INTEGER - open - 1 - 4,
+  });
+
+  expect(() => prepare({ ...before, ledgerVersion: short })).toThrow(/release revision capacity/);
+  expect(files()).toEqual(initial);
+  expect(ledgerDrainActive(fixture.database, fixture.store.workspaceId)).toBe(true);
+  writeFixtureLedger(fixture.database, before.ledger);
+  fixture.database.query('DELETE FROM agent_host_ledger_drain WHERE workspace_id=?').run(fixture.store.workspaceId);
+
+  return { open, short };
+}
 
 test('ordinary assurance rolls back Host preparation when the final packet conflicts', async () => {
   const fixture = await createFailedFinalCorrectionFixture('passing');
@@ -13,18 +48,15 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
 
   try {
     const before = fixture.store.readHostStateSnapshot(fixture.identity);
-    assert.ok(before.work?.lease);
+    assert.ok(before.work?.lease && before.ledger);
     expect(before.work.lifecycle.phase).toBe('PLAN');
+    installLedgerRolloverSchemaOnCopy(fixture.database, sha256Hex(fixture.database.serialize()));
     const readRows = nativeDatabaseSnapshotReader(fixture.database);
     const rows = readRows();
 
-    const packet = path.join(
-      fixture.root,
-      '.agent',
-      'work',
-      fixture.identity.work_id,
-      'final-assurance-' + (before.work.lifecycle.assurance.correction_count + 1) + '-packet.json',
-    );
+    const directory = path.join(fixture.root, '.agent', 'work', fixture.identity.work_id);
+    const generation = before.work.lifecycle.assurance.correction_count + 1;
+    const packet = path.join(directory, 'final-assurance-' + generation + '-packet.json');
 
     const prepare = (current = before) => {
       assert.ok(current.workVersion && current.ledgerVersion);
@@ -56,6 +88,9 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
       expired.mockRestore();
     }
 
+    const { open, short } = checkPreparationCapacity(fixture, before, packet, prepare);
+    expect(readRows()).toEqual(rows);
+
     writeFileSync(packet, 'conflicting packet\n', { flag: 'wx' });
 
     try {
@@ -67,9 +102,12 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
       unlinkSync(packet);
     }
 
-    const result = prepare();
+    const exact = writeFixtureLedger(fixture.database, { ...before.ledger, revision: short.revision - 1 });
+    const result = prepare({ ...before, ledgerVersion: exact });
     expect(result.version.revision).toBe(1);
     const after = fixture.store.readHostStateSnapshot(fixture.identity);
+    expect(after.ledgerVersion?.revision).toBe(Number.MAX_SAFE_INTEGER - open - 1);
+    expect(ledgerDrainActive(fixture.database, fixture.store.workspaceId)).toBe(true);
     expect(after.work?.lifecycle.phase).toBe('VERIFY');
     expect(after.work?.lease).toEqual(before.work.lease);
     const retained = fixture.store.readWorkSessionJournal(fixture.identity);

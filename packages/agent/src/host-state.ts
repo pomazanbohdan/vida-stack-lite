@@ -13,6 +13,8 @@ import {
   coordinationLedgerWrite,
   fitsLedgerHandoff,
   LedgerCapacityError,
+  LedgerAdmissionRefusal,
+  assertLedgerRevisions,
   ticketReleaseId,
 } from './contracts/envelopes.js';
 import {
@@ -4997,14 +4999,12 @@ function admitsLedgerRights(prior: CoordinationLedger | null, next: Coordination
   });
 }
 
-class AdmissionRefusal extends Error {}
-
 function checkLedgerCandidate(next: CoordinationLedger, prior: CoordinationLedger | null, issuingAction = false) {
   try {
     return coordinationLedgerWrite(next, prior);
   } catch (error) {
     if (error instanceof LedgerCapacityError && (issuingAction || (prior && admitsLedgerRights(prior, next))))
-      throw new AdmissionRefusal(error.message, { cause: error });
+      throw new LedgerAdmissionRefusal(error.message, { cause: error });
 
     throw error;
   }
@@ -5014,19 +5014,7 @@ function assertActionAdmission(database: Database, ledger: CoordinationLedger) {
   assertLedgerAdmissionOpen(database, ledger.workspace_id);
 
   if (checkLedgerCandidate(ledger, null, true).exhausted)
-    throw new AdmissionRefusal('Ledger admission stopped until rollover');
-}
-
-function assertTwoLedgerRevisions(ledger: CoordinationLedger) {
-  const remaining = Number.MAX_SAFE_INTEGER - ledger.revision;
-
-  // Correction and final delivery each advance two revisions. Each ticket can need
-  // at most one more revision for release, plus one shared rollover.
-  if (remaining >= ledger.tickets.length + 3) return;
-
-  if (remaining < 3) throw new AdmissionRefusal('coordination ledger lacks release revision capacity');
-
-  checkLedgerCandidate({ ...ledger, revision: ledger.revision + 2 }, ledger, true);
+    throw new LedgerAdmissionRefusal('Ledger admission stopped until rollover');
 }
 
 function stopLedgerAdmission(database: Database, workspaceId: string) {
@@ -5041,7 +5029,7 @@ function runLedgerCandidate<T>(database: Database, workspaceId: string, operatio
   try {
     return { value: database.transaction(operation)() };
   } catch (error) {
-    if (!(error instanceof AdmissionRefusal) || !database.inTransaction) throw error;
+    if (!(error instanceof LedgerAdmissionRefusal) || !database.inTransaction) throw error;
 
     stopLedgerAdmission(database, workspaceId);
 
@@ -22897,7 +22885,7 @@ export class HostStateStore {
 
       // Capacity denial must precede the files retained for a retry after a Journal failure.
       assertActionAdmission(this.#database, ledger);
-      assertTwoLedgerRevisions(ledger);
+      assertLedgerRevisions(ledger, 2);
       const middleLedger = { ...ledger, revision: ledger.revision + 1 };
 
       // The dedicated authorization path is the only validator caller allowed
@@ -28059,7 +28047,7 @@ export class HostStateStore {
         throw new HostStateError('assurance delivery lease expired');
 
       this.#assertDeliveryEvidence(assurance.state, input.references);
-      assertTwoLedgerRevisions(ledger);
+      assertLedgerRevisions(ledger, 2);
 
       const verified: WorkState = {
         ...work,

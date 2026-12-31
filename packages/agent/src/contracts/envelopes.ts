@@ -544,6 +544,18 @@ function referenceHeadroom(
   return remaining;
 }
 
+export class LedgerAdmissionRefusal extends Error {}
+
+// Revision-only steps leave every live ticket to release and one final rollover.
+export function assertLedgerRevisions(ledger: CoordinationLedger, steps: 1 | 2 | 3) {
+  const available = Number.MAX_SAFE_INTEGER - ledger.revision - steps - 1;
+
+  if (available >= ledger.tickets.length) return;
+
+  if (available < 0 || releaseCapacity(ledger).revisions <= steps)
+    throw new LedgerAdmissionRefusal('coordination ledger lacks release revision capacity');
+}
+
 function releaseCapacity(ledger: CoordinationLedger) {
   let records = remainingLedgerRecords(ledger);
   const empty = records === ledgerRecordLimit;
@@ -565,7 +577,7 @@ function releaseCapacity(ledger: CoordinationLedger) {
   if (!empty && generations < 1)
     throw new LedgerCapacityError('coordination ledger lacks rollover generation capacity');
 
-  return { records, exhausted: revisions <= 1 || generations <= 1 };
+  return { records, revisions, exhausted: revisions <= 1 || generations <= 1 };
 }
 
 export class LedgerCapacityError extends Error {}

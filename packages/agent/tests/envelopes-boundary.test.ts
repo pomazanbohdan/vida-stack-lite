@@ -2,7 +2,11 @@ import { rolloverSuccessor } from '../src/config/host-ledger-archive.ts';
 import { invokeUntrusted } from './helpers/untrusted-call.ts';
 import { describe, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { validateCoordinationLedgerV1, type RuntimeEnvelope } from '../src/contracts/envelopes.ts';
+import {
+  assertLedgerRevisions,
+  validateCoordinationLedgerV1,
+  type RuntimeEnvelope,
+} from '../src/contracts/envelopes.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 import {
@@ -449,6 +453,14 @@ test('Ledger reserves a revision per open ticket and the final rollover counters
     tickets: [{ ...owner, status: 'released' as const, active_resources: [], expires_at: null }],
     claims: [{ ...base.claims[0]!, status: 'released' as const }],
   };
+
+  for (const steps of [1, 2, 3] as const) {
+    expect(() => assertLedgerRevisions({ ...queue, revision: max - 2 - steps }, steps)).toThrow(
+      /release revision capacity/,
+    );
+    assertLedgerRevisions({ ...queue, revision: max - 3 - steps }, steps);
+    assertLedgerRevisions({ ...paused, revision: max - 1 - steps }, steps);
+  }
 
   expect(coordinationLedgerWrite(paused, active).exhausted).toBe(true);
   const successor = rolloverSuccessor(paused);

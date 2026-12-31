@@ -1,3 +1,4 @@
+import { assertLedgerRevisions } from '../contracts/envelopes.js';
 import {
   validStoppedDriftEvidence,
   type StoppedSourceCandidatePresenceEntry,
@@ -1688,6 +1689,7 @@ function advanceToVerification(
   input: BoundAssurancePreparationInput,
   ctx: ConfiguredPreparation,
   evidence: PreparationEvidence,
+  goal: 'final' | 'correction',
 ) {
   const { identity, store, journal, root } = input;
   const { access, preparation } = ctx;
@@ -1798,6 +1800,9 @@ function advanceToVerification(
   const base = `.agent/work/${identity.work_id}/final-assurance-${work.lifecycle.assurance.correction_count + 1}`;
 
   const sealImplementation = () => {
+    // Seal and VERIFY each commit once. Final preparation also attaches the review packet.
+    assertLedgerRevisions(host.ledger!, goal === 'final' ? 3 : 2);
+
     const implementation = {
       schema: 'FinalAssuranceImplementation/v1',
       work_id: identity.work_id,
@@ -1944,6 +1949,8 @@ function publishAssurance(
     reasoning: profile.reasoning,
   };
 
+  assertLedgerRevisions(host.ledger!, 1);
+
   const packetPath = base + '-packet.json',
     packetBytes = publish(root, packetPath, packet);
 
@@ -2013,7 +2020,7 @@ function prepareLifecycleAssurance(
   if (existing) return requireReusableFinalAssurance(existing, source.digest, preparationPath);
 
   verifyEngine?.(work);
-  const verified = advanceToVerification(input, ctx, evidence);
+  const verified = advanceToVerification(input, ctx, evidence, goal);
 
   if (goal === 'correction') return verified.host;
 
