@@ -5052,11 +5052,11 @@ function checkLedgerCandidate(next: CoordinationLedger, prior: CoordinationLedge
 function assertActionAdmission(database: Database, ledger: CoordinationLedger) {
   assertLedgerAdmissionOpen(database, ledger.workspace_id);
 
-  if (checkLedgerCandidate(ledger, null, true).exhausted)
-    throw new LedgerAdmissionRefusal('Ledger admission stopped until rollover');
-
   // A new issue can leave the Ledger unchanged. Check outstanding work even without a drain marker.
   assertProjectionReserve(database, ledger);
+
+  if (checkLedgerCandidate(ledger, null, true).exhausted)
+    throw new LedgerAdmissionRefusal('Ledger admission stopped until rollover');
 }
 
 function checkedAssuranceRow(row: { revision: number; payload: string; digest: string }) {
@@ -12515,11 +12515,11 @@ export class HostStateStore {
     return ledgerDrainActive(this.#database, this.#workspaceId);
   }
 
-  assertIssuedProjectionReserve(): void {
-    requireState(this.#database.inTransaction, 'projection reservation requires the issuing transaction');
+  assertJournalAdmission(): void {
+    requireState(this.#database.inTransaction, 'journal admission requires the issuing transaction');
     const { ledger } = this.#readLedgerState();
 
-    if (ledger) assertProjectionReserve(this.#database, ledger);
+    if (ledger) assertActionAdmission(this.#database, ledger);
   }
 
   /** All producers share the one configured engine file; UNKNOWN never expires. */

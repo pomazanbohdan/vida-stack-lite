@@ -1291,7 +1291,7 @@ function matchesLedgerItem(item: MastraLedgerItem, state: MastraSessionLedgerSta
   );
 }
 
-function issuesProjection(before: MastraSessionLedgerState, after: MastraSessionLedgerState) {
+function needsJournalAdmission(before: MastraSessionLedgerState, after: MastraSessionLedgerState) {
   // Preparing reserves the whole wave. A replacement can regain an activation after exposure.
   if (after.research_wave_exposure === 'preparing') return before.research_wave_exposure !== 'preparing';
 
@@ -1300,7 +1300,7 @@ function issuesProjection(before: MastraSessionLedgerState, after: MastraSession
 
     if (item.research_activation && !prior?.research_activation) return true;
 
-    return item.issue_id && !prior?.issue_id && item.request.stage_id === 'review_source_prewrite';
+    return item.issue_id && !prior?.issue_id;
   });
 }
 
@@ -1668,17 +1668,17 @@ export class MastraSessionLedger {
         if (preparedStart) this.hostState.assertSessionProducerPreparedStart(this, preparedStart, state);
 
         this.#assertFreshConfig();
-        const projecting = issuesProjection(current.state, state);
+        const admitting = needsJournalAdmission(current.state, state);
 
         const persist = () => {
           this.#writeJournal(workId, attempt, expected, state, 'Mastra session ledger compare-and-swap conflict');
 
-          if (projecting) this.hostState.assertIssuedProjectionReserve();
+          if (admitting) this.hostState.assertJournalAdmission();
 
           return this.#read(workId, attempt)!;
         };
 
-        return projecting && hasLedgerRolloverSchema(this.#database)
+        return admitting && hasLedgerRolloverSchema(this.#database)
           ? runLedgerCandidate(this.#database, this.#workspaceId, persist)
           : { value: persist() };
       })

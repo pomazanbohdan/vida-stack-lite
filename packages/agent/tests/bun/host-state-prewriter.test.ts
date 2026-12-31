@@ -1,3 +1,4 @@
+import { withDispositionHistory, writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
 import { attachIssuedPrewriter, makePrewriterHostFixture } from '../helpers/binding-case-prewriter.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
@@ -125,6 +126,27 @@ test(
   },
   failedFinalHostCaseTimeoutMs,
 );
+
+test('prewriter issuance stops on missing release capacity before a drain marker exists', () => {
+  const owner = makePrewriterHostFixture();
+
+  try {
+    const db = owner.database;
+    const ledger = owner.store.readHostStateSnapshot(owner.workIdentity).ledger!;
+    installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
+    writeFixtureLedger(db, withDispositionHistory(ledger, 4094));
+    const journal = owner.ledger.resume(owner.workId, 1)!;
+    const issue = () => owner.ledger.issueWave(owner.workId, 1, journal.version);
+    const before = readFixtureHostRows(db);
+    expect(() => issue()).toThrow(/release record capacity/);
+    expect(owner.store.isLedgerDraining()).toBe(true);
+    expect(readFixtureHostRows(db)).toEqual(before);
+    expect(owner.ledger.resume(owner.workId, 1)).toEqual(journal);
+    expect(issue).toThrow(/admission stopped until rollover/);
+  } finally {
+    owner.close();
+  }
+});
 
 test("a second prewriter wave cannot spend the first owner's pending preparation revisions", () => {
   const second = makePrewriterHostFixture();

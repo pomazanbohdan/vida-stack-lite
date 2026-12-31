@@ -3499,8 +3499,12 @@ approval or writing an attempt. Already started attempts can record outcomes.
 An exact issued receipt remains readable. Regaining capacity, reopening
 the database or abandoning a fence does not remove the row. Only release
 of a committed rollover fence clears it, after receipt and successor checks.
+A new Mastra wave checks the shared Ledger even when issuance changes
+only the Journal. The issuing transaction includes the candidate wave
+when counting outstanding work and checks release records, references,
+bytes and revisions before committing. An existing issue can still report.
 On installed copies, a reserve refusal for new rights against an existing
-Ledger or for inspection or workflow admission rolls back the candidate and commits
+Ledger or for inspection, Mastra wave or workflow admission rolls back the candidate and commits
 only the drain marker under the same writer lock. A rejected initial
 import cannot start a drain. This does not yet cover every
 action or reserve all in-flight outcomes.
