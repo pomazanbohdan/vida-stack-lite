@@ -506,9 +506,11 @@ function indexTicketResources(tickets: readonly CoordinationTicket[]) {
   return { rows, checkFifo };
 }
 
+const ledgerRecordLimit = 4096;
+
 function remainingLedgerRecords(ledger: CoordinationLedger | CoordinationLedgerSemanticView): number {
   return (
-    4096 -
+    ledgerRecordLimit -
     (ledger.tickets.length +
       ledger.claims.length +
       ledger.notices.length +
@@ -541,17 +543,28 @@ function referenceHeadroom(
   return remaining;
 }
 
-function releaseRecordHeadroom(ledger: CoordinationLedger): number {
-  let remaining = remainingLedgerRecords(ledger);
+function releaseCapacity(ledger: CoordinationLedger) {
+  let records = remainingLedgerRecords(ledger);
+  const empty = records === ledgerRecordLimit;
+  let revisions = Number.MAX_SAFE_INTEGER - ledger.revision;
 
   for (const ticket of ledger.tickets) {
     if (!participatesInFifo(ticket)) continue;
 
     // Promotion replaces two pending releases with a predecessor release, a claim and a final release.
-    remaining -= ticket.status === 'queued' ? 2 : 1;
+    records -= ticket.status === 'queued' ? 2 : 1;
+    revisions--;
   }
 
-  return remaining;
+  // Only an empty successor may consume the final counter values. It cannot admit more work.
+  const generations = Number.MAX_SAFE_INTEGER - ledger.open_generation;
+
+  if (!empty && revisions < 1) throw new LedgerCapacityError('coordination ledger lacks release revision capacity');
+
+  if (!empty && generations < 1)
+    throw new LedgerCapacityError('coordination ledger lacks rollover generation capacity');
+
+  return { records, exhausted: revisions <= 1 || generations <= 1 };
 }
 
 export class LedgerCapacityError extends Error {}
@@ -561,19 +574,19 @@ export function requireLedgerWriteCapacity(
   ledger: CoordinationLedger,
   prior: CoordinationLedger | null = null,
 ): boolean {
-  const records = releaseRecordHeadroom(ledger);
+  const { records, exhausted } = releaseCapacity(ledger);
   const references = referenceHeadroom(ledger, true);
 
   const draining =
     prior && ledger.tickets.length <= prior.tickets.length && ledger.claims.length <= prior.claims.length;
 
-  if (records < 0 && !(draining && records >= releaseRecordHeadroom(prior)))
+  if (records < 0 && !(draining && records >= releaseCapacity(prior).records))
     throw new LedgerCapacityError('coordination ledger lacks release record capacity');
 
   if (references < 0 && !(draining && references >= referenceHeadroom(prior, true)))
     throw new LedgerCapacityError('coordination ledger lacks promotion reference capacity');
 
-  return records <= 0 || references <= 0;
+  return exhausted || Math.min(records, references) <= 0;
 }
 
 export function ticketReleaseId(prefix: string, ticketId: string): string {

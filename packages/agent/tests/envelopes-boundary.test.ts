@@ -1,3 +1,4 @@
+import { rolloverSuccessor } from '../src/config/host-ledger-archive.ts';
 import { invokeUntrusted } from './helpers/untrusted-call.ts';
 import { describe, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
@@ -368,4 +369,48 @@ test('Ledger reserves heartbeat growth through a revision digit change and owner
   };
 
   expect(coordinationLedgerWrite(paused, renewed).exhausted).toBe(false);
+});
+
+test('Ledger reserves a revision per open ticket and the final rollover counters', () => {
+  const { coordinationLedgerWrite } = loadFreshEnvelopes();
+  const max = Number.MAX_SAFE_INTEGER;
+  const base = coordinationLedgerFixture();
+  const owner = base.tickets[0]!;
+  const active = { ...base, revision: max - 2, open_generation: max - 1 };
+
+  expect(coordinationLedgerWrite({ ...base, open_generation: max - 1 }, null).exhausted).toBe(true);
+  expect(coordinationLedgerWrite(active, null).exhausted).toBe(true);
+  expect(() => coordinationLedgerWrite({ ...active, revision: max - 1 }, active)).toThrow(/release revision capacity/);
+  expect(() => coordinationLedgerWrite({ ...base, open_generation: max }, null)).toThrow(
+    /rollover generation capacity/,
+  );
+
+  const waiter = {
+    ...owner,
+    ticket_id: 'waiter',
+    sequence: 2,
+    status: 'queued' as const,
+    claim_ids: [],
+    active_resources: [],
+    blocked_resources: owner.exclusive_resources,
+    expires_at: null,
+  };
+
+  const queue = { ...base, revision: max - 3, tickets: [owner, waiter], next_sequence: 3 };
+  expect(coordinationLedgerWrite(queue, null).exhausted).toBe(true);
+  expect(coordinationLedgerWrite({ ...queue, revision: max - 4 }, null).exhausted).toBe(false);
+  expect(() => coordinationLedgerWrite({ ...queue, revision: max - 2 }, null)).toThrow(/release revision capacity/);
+
+  const paused = {
+    ...active,
+    revision: max - 1,
+    tickets: [{ ...owner, status: 'released' as const, active_resources: [], expires_at: null }],
+    claims: [{ ...base.claims[0]!, status: 'released' as const }],
+  };
+
+  expect(coordinationLedgerWrite(paused, active).exhausted).toBe(true);
+  const successor = rolloverSuccessor(paused);
+  expect(coordinationLedgerWrite(successor, null).exhausted).toBe(true);
+  expect(successor.revision).toBe(max);
+  expect(successor.open_generation).toBe(max);
 });
