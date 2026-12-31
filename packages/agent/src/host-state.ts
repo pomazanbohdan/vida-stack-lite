@@ -12536,6 +12536,42 @@ export class HostStateStore {
     return this.#readAdmissionSource(work, input.config.control.work_root, input.attempt, access);
   }
 
+  #readWriterSource(
+    work: WorkState,
+    workRoot: string,
+    attempt: number,
+    access: ReturnType<typeof requireSafeRepositoryAccess>,
+  ) {
+    const admission = work.artifacts.filter((item) => item.artifact_id === 'admission-source-snapshot');
+
+    if (admission.length !== 1 || admission[0]!.source_revision === work.binding.work_source_revision)
+      return this.#readAdmissionSource(work, workRoot, attempt, access);
+
+    // The caller already holds the Work snapshot, including during fenced rollover.
+    const receipt = this.#readInitialSourceContinuationReceipt(workIdentity(work), attempt, {
+      work,
+      workVersion: version(work),
+    });
+
+    requireState(receipt !== null, 'writer postimage requires initial Source continuation evidence');
+    const prior = receipt.prior_work;
+    const original = this.#readAdmissionSource(prior, workRoot, attempt, access);
+    const current = receipt.request.currentSourceScope;
+
+    requireState(
+      sameJson(
+        admission,
+        prior.artifacts.filter((item) => item.artifact_id === 'admission-source-snapshot'),
+      ) &&
+        sameJson(original, receipt.prior_journal.source_scope) &&
+        current.digest === work.binding.work_source_revision &&
+        sameJson(current, receipt.successor_journal.source_scope),
+      'writer postimage initial Source continuation differs',
+    );
+
+    return current;
+  }
+
   #readAdmissionSource(
     work: WorkState,
     workRoot: string,
@@ -15396,7 +15432,7 @@ export class HostStateStore {
 
         if (!root) throw new HostStateError('writer postimage requires a bound repository');
 
-        const before = this.#readAdmissionSource(
+        const before = this.#readWriterSource(
           work,
           loadRuntimeConfig(root).control.work_root,
           journal.attempt,
@@ -15803,7 +15839,7 @@ export class HostStateStore {
         requireState(!!root && !binding, 'writer postimage requires a bound repository');
         sourceAccess ??= requireSafeRepositoryAccess(root!);
         workRoot ??= loadRuntimeConfig(root!).control.work_root;
-        const before = this.#readAdmissionSource(work, workRoot, journal.attempt, sourceAccess);
+        const before = this.#readWriterSource(work, workRoot, journal.attempt, sourceAccess);
         const writer = writerPostimageEvidence(work, journal.state, before);
 
         if (existing) {
@@ -22081,7 +22117,7 @@ export class HostStateStore {
   #readInitialSourceContinuationReceipt(
     identity: WorkIdentity,
     attempt: number,
-    current = this.#read(identity),
+    current: Pick<HostStateSnapshot, 'work' | 'workVersion' | 'initialSourceBindingCheckpoints'> = this.#read(identity),
   ): InitialSourceContinuationReceipt | null {
     if (!current.work) return null;
 
@@ -26968,7 +27004,7 @@ export class HostStateStore {
 
     const root = this.#repositoryRoot!;
 
-    const before = this.#readAdmissionSource(
+    const before = this.#readWriterSource(
       work,
       loadRuntimeConfig(root).control.work_root,
       request.attempt,

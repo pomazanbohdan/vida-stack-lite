@@ -457,7 +457,12 @@ test(
 test(
   'drain retains an expired writer result without granting an execution handoff',
   async () => {
-    await withWriter((value) => checkDrainedReport(value, false));
+    await withWriter(async (value) => {
+      await checkDrainedReport(value, false);
+      expect(value.host.readHostStateSnapshot(value.f.identity).work?.binding.work_source_revision).toBe(
+        value.state.work.binding.work_source_revision,
+      );
+    });
     await withInitialSourceCleanup(
       () => withFixture(async (f) => checkDrainedReport(await seed(f, true), true)),
       () => setSystemTime(),

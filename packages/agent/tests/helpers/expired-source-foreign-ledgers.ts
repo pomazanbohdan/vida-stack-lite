@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import type { ExpiredIssuedSourceReportRecoveryInspectionRequest } from '../../src/orchestration/expired-issued-source-report-recovery.ts';
@@ -140,8 +141,12 @@ async function verifyDrainedWriter(
   expect(paused.work?.lease).toBeNull();
   expect(paused.work?.execution.status).toBe('suspended');
   expect(paused.ledger?.next_sequence).toBe(before.ledger?.next_sequence);
-  expect(paused.ledger?.tickets.map((t) => t.status)).toEqual(before.ledger?.tickets.map(() => 'released'));
-  expect(paused.ledger?.claims.map((c) => c.status)).toEqual(before.ledger?.claims.map(() => 'released'));
+  expect(paused.ledger?.tickets.map((t) => t.status)).toEqual(
+    before.ledger?.tickets.map((t) => (t.status === 'read_only' ? 'read_only' : 'released')),
+  );
+  expect(paused.ledger?.claims.map((c) => c.status)).toEqual(
+    before.ledger?.claims.map((c) => (c.status === 'recovered' ? 'recovered' : 'released')),
+  );
   expect(changed).toThrow(/paused release differs/);
   expect(commit()).toEqual(paused);
   const journal = requiredValue(host.readWorkSessionJournal(identity), 'paused Journal');
@@ -150,6 +155,24 @@ async function verifyDrainedWriter(
   const maintenance = rolloverStore(db, identity.project_ids, root);
   const fence = acquireRolloverFence(maintenance, 'expired-writer-drain', identity.project_ids);
   const head = requiredValue(paused.ledgerVersion, 'paused Ledger');
+
+  const source = requiredValue(
+    paused.work?.artifacts.find((item) => item.artifact_id === 'admission-source-snapshot'),
+    'admission snapshot',
+  );
+
+  const file = path.join(root, source.path);
+  const bytes = readFileSync(file);
+  const image = db.serialize();
+
+  try {
+    writeFileSync(file, Buffer.concat([bytes, Buffer.from(' ')]));
+    await expect(maintenance.settleLedgerDrain(fence, head)).rejects.toThrow(/admission source changed/);
+    expect(db.serialize()).toEqual(image);
+  } finally {
+    writeFileSync(file, bytes);
+  }
+
   const receipt = await maintenance.settleLedgerDrain(fence, head);
   expect(await maintenance.settleLedgerDrain(fence, head)).toEqual(receipt);
 
@@ -233,11 +256,23 @@ export async function checkDrainedReport(
   expect(host.readWorkSessionJournal(f.identity)).toEqual(issued);
 
   if (!original) {
-    expect(commit).toThrow(/admission source reference differs/);
+    const receipt = db
+      .query<{ digest: string }, [string]>('SELECT digest FROM agent_host_initial_source_continuation WHERE work_id=?')
+      .get(f.identity.work_id);
+
+    const digest = requiredValue(receipt, 'continuation').digest;
+    const change = db.query('UPDATE agent_host_initial_source_continuation SET digest=? WHERE work_id=? AND digest=?');
+    const invalid = '0'.repeat(64);
+    expect(change.run(invalid, f.identity.work_id, digest).changes).toBe(1);
+
+    try {
+      expect(commit).toThrow(/continuation/);
+    } finally {
+      expect(change.run(digest, f.identity.work_id, invalid).changes).toBe(1);
+    }
+
     expect(host.readHostStateSnapshot(f.identity)).toEqual(retained);
     expect(host.readWorkSessionJournal(f.identity)).toEqual(issued);
-
-    return;
   }
 
   await verifyDrainedWriter(db, f.root, f.identity, host, commit, () => commit(undefined, 'fixture:changed-pointer'));
