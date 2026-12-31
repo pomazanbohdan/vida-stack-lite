@@ -1,3 +1,5 @@
+import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
+import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { expectRejection } from './expect-rejection.ts';
 import { expect, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -693,12 +695,28 @@ async function checkOverlappingWriter(f: RetirementFixture, retirement: ReturnTy
     expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(journalBefore);
   }
 
-  const captured = f.store.captureRetiredSourceObservation(request),
+  const open = released.ledger.tickets.filter((ticket) =>
+    ['active', 'queued', 'ready_for_handoff'].includes(ticket.status),
+  ).length;
+
+  installLedgerRolloverSchemaOnCopy(db, createHash('sha256').update(db.serialize()).digest('hex'));
+  db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(f.store.workspaceId);
+
+  const expectedLedger = writeFixtureLedger(db, {
+    ...released.ledger,
+    revision: Number.MAX_SAFE_INTEGER - open - 1,
+  });
+
+  const atLimit = { ...request, expectedLedger };
+
+  const captured = f.store.captureRetiredSourceObservation(atLimit),
     after = completeHost(captured.snapshot),
     capturedJournal = currentJournal(f.ledger, 'stopped', 1);
 
   expect(after.work.execution.status).toBe('suspended');
   expect(after.work.lease).toBeNull();
+  expect(ledgerDrainActive(db, f.store.workspaceId)).toBe(true);
+  expect(after.ledgerVersion).toEqual(expectedLedger);
   expect(after.ledger.tickets).toEqual(released.ledger.tickets);
   expect(after.ledger.claims).toEqual(released.ledger.claims);
   expect(
@@ -708,7 +726,7 @@ async function checkOverlappingWriter(f: RetirementFixture, retirement: ReturnTy
     fresh.operation.observation,
   );
   expect(capturedJournal.state.source_scope).toEqual(f.source);
-  expect(f.store.captureRetiredSourceObservation(request)).toEqual(captured);
+  expect(f.store.captureRetiredSourceObservation(atLimit)).toEqual(captured);
   expect(currentJournal(f.ledger, 'stopped', 1)).toEqual(capturedJournal);
   expect(f.store.readHostStateSnapshot(peer.identity).work).toEqual(peerBefore.work);
   expect(currentJournal(f.ledger, peer.identity.work_id, 1)).toEqual(peerJournal);

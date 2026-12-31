@@ -25038,29 +25038,30 @@ export class HostStateStore {
       this.#governanceWrite('approval', canonicalJsonDigest(approval!.binding), applied, stored!);
 
       const nextJournal = {
-          ...state,
-          items: state.items.map((entry) => (entry === item ? { ...entry, observation } : entry)),
-          completed: state.completed.map((wave) => ({
-            ...wave,
-            items: wave.items.map((entry) => (entry === item ? { ...entry, observation } : entry)),
-          })),
-        },
-        after = this.#commitHostState(
-          {
-            expectedWork: staged.workVersion!,
-            expectedLedger: before.ledgerVersion,
-            expectedMaintenanceGeneration: before.maintenanceGeneration,
-            expectedSessionJournal: { attempt: input.attempt, version: input.expectedJournal },
-            nextWork: {
-              ...staged.work!,
-              revision: staged.work!.revision + 1,
-              lifecycle: { ...staged.work!.lifecycle, revision: staged.work!.revision + 1 },
-            },
-            nextLedger: { ...ledger, revision: ledger.revision + 1 },
-          },
-          { actionId: input.actionId, next: nextJournal, verifyCurrent, stoppedSource: true },
-          'producer-fenced',
-        );
+        ...state,
+        items: state.items.map((entry) => (entry === item ? { ...entry, observation } : entry)),
+        completed: state.completed.map((wave) => ({
+          ...wave,
+          items: wave.items.map((entry) => (entry === item ? { ...entry, observation } : entry)),
+        })),
+      };
+
+      // Retirement already released the ticket. Keep the remaining revisions for live owners and rollover.
+      assertTerminalJournalTransition(staged, state, {
+        actionId: input.actionId,
+        next: nextJournal,
+        verifyCurrent,
+        stoppedSource: true,
+      });
+      this.#writeTerminalJournal(
+        input.identity.work_id,
+        { attempt: input.attempt, version: input.expectedJournal },
+        nextJournal,
+      );
+      const after = this.#read(input.identity);
+      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration, after.maintenanceGeneration);
+      matchesExpected(after.workVersion, staged.workVersion);
+      matchesExpected(after.ledgerVersion, input.expectedLedger);
 
       const receipt = {
         schema: 'RetiredSourceCapture/v1',
@@ -28125,6 +28126,27 @@ export class HostStateStore {
       } else casUpdate(this.#database, stateCasSql, [...values, expected.revision, expected.digest], message);
     }
   }
+  #writeTerminalJournal(
+    workId: string,
+    expectedSessionJournal: { readonly attempt: number; readonly version: StateVersion },
+    next: MastraSessionLedgerState,
+  ) {
+    casUpdate(
+      this.#database,
+      mastraSessionLedgerCasSql,
+      [
+        expectedSessionJournal.version.revision + 1,
+        ...payloadAndDigest(next),
+        this.#workspaceId,
+        workId,
+        expectedSessionJournal.attempt,
+        expectedSessionJournal.version.revision,
+        expectedSessionJournal.version.digest,
+      ],
+      'terminal writer journal compare-and-swap conflict',
+    );
+  }
+
   #commitHostState(
     input: Parameters<HostStateStore['compareAndSwapHostState']>[0],
     terminalJournal?: TerminalJournalTransition,
@@ -28295,20 +28317,7 @@ export class HostStateStore {
       if (terminalJournal && canonicalJsonDigest(terminalJournal.next) !== expectedSessionJournal?.version.digest) {
         if (!expectedSessionJournal) throw new HostStateError('terminal writer journal CAS is required');
 
-        casUpdate(
-          this.#database,
-          mastraSessionLedgerCasSql,
-          [
-            expectedSessionJournal.version.revision + 1,
-            ...payloadAndDigest(terminalJournal.next),
-            this.#workspaceId,
-            work.binding.lifecycle_work_id,
-            expectedSessionJournal.attempt,
-            expectedSessionJournal.version.revision,
-            expectedSessionJournal.version.digest,
-          ],
-          'terminal writer journal compare-and-swap conflict',
-        );
+        this.#writeTerminalJournal(work.binding.lifecycle_work_id, expectedSessionJournal, terminalJournal.next);
       }
 
       return this.#read(workIdentity(work));
