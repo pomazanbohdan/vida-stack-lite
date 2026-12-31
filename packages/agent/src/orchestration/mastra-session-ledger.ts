@@ -1287,12 +1287,16 @@ function matchesLedgerItem(item: MastraLedgerItem, state: MastraSessionLedgerSta
 }
 
 function issuesProjection(before: MastraSessionLedgerState, after: MastraSessionLedgerState) {
-  if (!before.items.some((item) => !item.issue_id)) return false;
+  // Preparing reserves the whole wave. A replacement can regain an activation after exposure.
+  if (after.research_wave_exposure === 'preparing') return before.research_wave_exposure !== 'preparing';
 
-  return (
-    after.research_wave_exposure === 'preparing' ||
-    after.items.some((item) => item.issue_id && item.request.stage_id === 'review_source_prewrite')
-  );
+  return after.items.some((item, index) => {
+    const prior = before.items[index];
+
+    if (item.research_activation && !prior?.research_activation) return true;
+
+    return item.issue_id && !prior?.issue_id && item.request.stage_id === 'review_source_prewrite';
+  });
 }
 
 function researchStage(config: AgentRuntimeConfig, item: MastraLedgerItem) {

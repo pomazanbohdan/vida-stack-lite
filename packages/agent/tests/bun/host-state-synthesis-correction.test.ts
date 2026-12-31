@@ -30,6 +30,41 @@ import {
 } from '../helpers/host-state-test-shared.ts';
 import { prepareNativeUnnormalizedSynthesis } from '../helpers/native-synthesis-correction-fixture.ts';
 
+function checkReplacementReserve(
+  current: InitialWorkFixture,
+  input: Parameters<typeof issueObservedResearchActivation>[0],
+) {
+  const { journal, actionId, ledger, identity } = input;
+  const db = initialSourceHostDatabase(current);
+  const active = presentSnapshot(initialSourceHostStore(current).readHostStateSnapshot(identity)).ledger;
+  const item = requiredValue(journal.state.items[0], 'synthesis action');
+  const { research_activation: activation, ...issued } = item;
+  const { use, plan } = requiredValue(activation, 'planned activation');
+  const state = { ...journal.state, research_wave_exposure: 'possible', items: [issued] };
+  const version = { ...journal.version, digest: canonicalJsonDigest(state) };
+  const key = [journal.state.workspace_id, identity.work_id] as const;
+
+  const restore = db.query(
+    'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
+  );
+
+  // A replacement retains exposure and its issue, but has no activation until instructions are reserved again.
+  expect(restore.run(version.revision, canonicalJson(state), version.digest, ...key).changes).toBe(1);
+  const activate = () => ledger.reserveResearchActivation(identity.work_id, 1, version, actionId, use, plan);
+
+  try {
+    writeFixtureLedger(db, { ...active, revision: Number.MAX_SAFE_INTEGER - 2 });
+    const before = ledger.resume(identity.work_id, 1);
+    expect(activate).toThrow(/release revision capacity/);
+    expect(ledger.resume(identity.work_id, 1)).toEqual(before);
+    writeFixtureLedger(db, { ...active, revision: Number.MAX_SAFE_INTEGER - 3 });
+    expect(activate().state.items[0]?.research_activation).toEqual(activation);
+  } finally {
+    writeFixtureLedger(db, active);
+    restore.run(journal.version.revision, canonicalJson(journal.state), journal.version.digest, ...key);
+  }
+}
+
 async function inspectSynthesisActivation(input: Parameters<typeof issueObservedResearchActivation>[0]) {
   const { journal, actionId } = input;
   const item = journal.state.items.find((entry) => entry.request.action_id === actionId);
@@ -97,7 +132,10 @@ async function withSynthesisStage(run: (stage: SynthesisStage) => Promise<void> 
       const host = initialSourceHostStore(current);
 
       const prepared = await prepareNativeUnnormalizedSynthesis(current, {
-        inspectSynthesisActivation,
+        async inspectSynthesisActivation(input) {
+          checkReplacementReserve(current, input);
+          await inspectSynthesisActivation(input);
+        },
         async inspectResearchWrite(record, plan) {
           const db = initialSourceHostDatabase(current);
           const ledger = presentSnapshot(host.readHostStateSnapshot(current.identity)).ledger;
