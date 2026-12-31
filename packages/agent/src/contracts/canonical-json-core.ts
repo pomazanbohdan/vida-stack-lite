@@ -190,9 +190,17 @@ function canonicalNumber(value: number, pointer: string): number {
   return value;
 }
 
-function canonicalString(value: string, pointer: string, budget: CanonicalBudget): string {
+export class CanonicalByteLimitError extends Error {}
+
+function chargeStringBytes(value: string, pointer: string, budget: CanonicalBudget) {
   budget.bytes += Buffer.byteLength(value, 'utf8');
-  reject(budget.bytes > MAX_CANONICAL_BYTES, `canonical JSON byte budget exceeded at ${pointer}`);
+
+  if (budget.bytes > MAX_CANONICAL_BYTES)
+    throw new CanonicalByteLimitError(`canonical JSON byte budget exceeded at ${pointer}`);
+}
+
+function canonicalString(value: string, pointer: string, budget: CanonicalBudget): string {
+  chargeStringBytes(value, pointer, budget);
 
   return value;
 }
@@ -292,8 +300,7 @@ function canonicalObject(
     if (!isStringValue(key)) throw new Error(`symbol property at ${pointer}`);
     const childPointer = `${pointer}.${key}`;
     const descriptor = canonicalDescriptor(value, key, childPointer);
-    budget.bytes += Buffer.byteLength(key, 'utf8');
-    reject(budget.bytes > MAX_CANONICAL_BYTES, `canonical JSON byte budget exceeded at ${childPointer}`);
+    chargeStringBytes(key, childPointer, budget);
     image[key] = assertValue(descriptor.value, childPointer, seen, depth + 1, budget, maxNodes);
   }
 

@@ -3,6 +3,7 @@ import type { ValidateFunction } from 'ajv';
 import path from 'node:path';
 import { Buffer } from 'node:buffer';
 import {
+  CanonicalByteLimitError,
   canonicalJsonImageWithNodeLimit,
   canonicalJsonWithNodeLimit,
   MAX_CANONICAL_NODES,
@@ -653,6 +654,21 @@ function suspensionHeadroom(ledger: CoordinationLedger, bytes: number): number {
   }
 
   return remaining;
+}
+
+// Check the proposed handoff before validating it as a writable Ledger. A full
+// segment may only fit the owner's release, even when it predates the drain marker.
+export function fitsLedgerHandoff(candidate: CoordinationLedger): boolean {
+  try {
+    requireLedgerWriteCapacity(candidate);
+    const payload = canonicalJsonWithNodeLimit(candidate, 0, MAX_CANONICAL_BYTES);
+
+    return suspensionHeadroom(candidate, Buffer.byteLength(payload)) >= 0;
+  } catch (error) {
+    if (error instanceof LedgerCapacityError || error instanceof CanonicalByteLimitError) return false;
+
+    throw error;
+  }
 }
 
 export function coordinationLedgerWrite(next: CoordinationLedger, prior: CoordinationLedger | null) {

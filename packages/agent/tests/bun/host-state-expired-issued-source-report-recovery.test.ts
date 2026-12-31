@@ -490,3 +490,9 @@ test(
   () => withWriter((value) => checkLiveWriterPause(value, value.f.config, value.request.sourceScope)),
   failedFinalHostCaseTimeoutMs,
 );
+
+test(
+  'live report pauses on the last release revision even without a prior drain marker',
+  () => withWriter((value) => checkLiveWriterPause(value, value.f.config, value.request.sourceScope, true)),
+  failedFinalHostCaseTimeoutMs,
+);

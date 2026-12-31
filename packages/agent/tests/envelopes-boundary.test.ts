@@ -318,7 +318,7 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
 });
 
 test('Ledger reserves heartbeat growth through a revision digit change and owner release', () => {
-  const { coordinationLedgerWrite } = loadFreshEnvelopes();
+  const { coordinationLedgerWrite, fitsLedgerHandoff } = loadFreshEnvelopes();
   const base = coordinationLedgerFixture();
   const owner = base.tickets[0]!;
   const claim = base.claims[0]!;
@@ -334,6 +334,9 @@ test('Ledger reserves heartbeat growth through a revision digit change and owner
 
   // This fixture formerly left one byte free. A heartbeat needs thirteen.
   expect(() => coordinationLedgerWrite(before(446), null)).toThrow(/release byte capacity/);
+  expect(fitsLedgerHandoff(before(425))).toBe(true);
+  expect(fitsLedgerHandoff(before(426))).toBe(false);
+  expect(fitsLedgerHandoff(before(30000))).toBe(false);
   const start = before(425);
   const ticket = { ...owner, contour_keys: start.tickets[0]!.contour_keys };
   const renewed = { ...base, revision: 10, tickets: [ticket] };

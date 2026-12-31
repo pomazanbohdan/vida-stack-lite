@@ -1,9 +1,10 @@
+import { coordinationLedgerJson, coordinationLedgerDigest } from '../../src/contracts/envelopes.ts';
 import type { ScopedSourceSnapshot } from '../../src/orchestration/scoped-source-snapshot.ts';
 import { MastraSessionLedger } from '../../src/orchestration/mastra-session-ledger.ts';
 import type { ExpiredIssuedSourceReportRecoveryRequest } from '../../src/orchestration/expired-issued-source-report-recovery.ts';
 import { recoverIssuedSourceReport } from '../../bin/recover-issued-source-report.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import type { ExpiredIssuedSourceReportRecoveryInspectionRequest } from '../../src/orchestration/expired-issued-source-report-recovery.ts';
 import { acquireRolloverFence, rolloverStore } from './ledger-rollover-fixture.ts';
@@ -338,17 +339,51 @@ export async function checkLiveWriterPause(
   { db, host, f, observation }: DrainCase,
   config: ConstructorParameters<typeof MastraSessionLedger>[2],
   source: ScopedSourceSnapshot,
+  lastRevision = false,
 ) {
   installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
   const ledger = new MastraSessionLedger(db, host.workspaceId, config, f.root, host);
   const issued = requiredValue(host.readWorkSessionJournal(f.identity), 'issued Journal');
   const approval = requiredValue(issued.state.items[0]?.host_reservation?.authorization, 'writer approval');
-  db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(host.workspaceId);
+
+  if (!lastRevision) db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(host.workspaceId);
   host.completeWorkflowAttemptWithApproval(approval, observation);
+
+  if (lastRevision) {
+    const current = requiredValue(host.readHostStateSnapshot(f.identity).ledger, 'issued Ledger');
+    const open = current.tickets.filter((ticket) => !['released', 'read_only'].includes(ticket.status));
+    const full = { ...current, revision: Number.MAX_SAFE_INTEGER - open.length - 1 };
+
+    const change = db.query(
+      "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared'",
+    );
+
+    expect(
+      change.run(full.revision, coordinationLedgerJson(full), coordinationLedgerDigest(full), host.workspaceId).changes,
+    ).toBe(1);
+    expect(ledgerDrainActive(db, host.workspaceId)).toBe(false);
+  }
+
   const before = host.readHostStateSnapshot(f.identity);
   const report = () => ledger.report(f.identity.work_id, 1, issued.version, observation, source);
+
+  if (lastRevision) {
+    const file = path.join(f.root, requiredValue(observation.changed_paths?.[0], 'writer path'));
+    const bytes = readFileSync(file);
+
+    try {
+      writeFileSync(file, Buffer.concat([bytes, Buffer.from(' ')]));
+      expect(report).toThrow(/snapshot changed/);
+      expect(ledgerDrainActive(db, host.workspaceId)).toBe(false);
+      expect(host.readHostStateSnapshot(f.identity)).toEqual(before);
+    } finally {
+      writeFileSync(file, bytes);
+    }
+  }
+
   const journal = report();
   const paused = host.readHostStateSnapshot(f.identity);
+  expect(ledgerDrainActive(db, host.workspaceId)).toBe(true);
   expect(journal.state.items[0]?.observation).toEqual(observation);
   expect(paused.work?.execution.status).toBe('suspended');
   expect(paused.work?.lease).toBeNull();

@@ -11,6 +11,7 @@ import {
   coordinationLedgerJson,
   coordinationComponentJson,
   coordinationLedgerWrite,
+  fitsLedgerHandoff,
   LedgerCapacityError,
   ticketReleaseId,
 } from './contracts/envelopes.js';
@@ -26242,51 +26243,56 @@ export class HostStateStore {
       'completed writer file ownership already reconciled',
     );
 
-    const transition = this.#completedWriterTransition(
-      {
-        identity: input.identity,
-        attempt: input.attempt,
-        actionId: input.actionId,
-        decisionPointer: work.contracts.scope.path,
-      },
-      work,
-      ledger,
-      prior,
-      input.nextJournal,
-    );
+    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
-    return this.#commitHostState(
-      {
-        expectedWork: before.workVersion,
-        expectedLedger: before.ledgerVersion,
-        expectedMaintenanceGeneration: before.maintenanceGeneration,
-        expectedSessionJournal: { attempt: input.attempt, version: input.expectedJournal },
-        ...transition,
-      },
-      {
-        actionId: input.actionId,
-        next: input.nextJournal,
-        verifyCurrent: () => {
-          if (!input.taskSourceBinding) return input.verifyCurrent();
-          requireSynchronousVerification(input.verifyCurrent(), 'terminal Source proof must finish synchronously');
-
-          const captured = this.#readTaskSourceWriterReport(input.identity, {
-            attempt: input.attempt,
-            expectedJournal: input.expectedJournal,
-            observation: item.observation!,
-          });
-
-          if (
-            !(
-              captured &&
-              sameJson(captured.binding, input.taskSourceBinding) &&
-              captured.source.digest === input.nextJournal.source_scope?.digest
-            )
-          )
-            throw new HostStateError('new source report snapshot changed before atomic acceptance');
+    return this.#transactionWithProducerFence(() => {
+      const transition = this.#completedWriterTransition(
+        {
+          identity: input.identity,
+          attempt: input.attempt,
+          actionId: input.actionId,
+          decisionPointer: work.contracts.scope.path,
         },
-      },
-    );
+        work,
+        ledger,
+        prior,
+        input.nextJournal,
+      );
+
+      return this.#commitHostState(
+        {
+          expectedWork: before.workVersion,
+          expectedLedger: before.ledgerVersion,
+          expectedMaintenanceGeneration: before.maintenanceGeneration,
+          expectedSessionJournal: { attempt: input.attempt, version: input.expectedJournal },
+          ...transition,
+        },
+        {
+          actionId: input.actionId,
+          next: input.nextJournal,
+          verifyCurrent: () => {
+            if (!input.taskSourceBinding) return input.verifyCurrent();
+            requireSynchronousVerification(input.verifyCurrent(), 'terminal Source proof must finish synchronously');
+
+            const captured = this.#readTaskSourceWriterReport(input.identity, {
+              attempt: input.attempt,
+              expectedJournal: input.expectedJournal,
+              observation: item.observation!,
+            });
+
+            if (
+              !(
+                captured &&
+                sameJson(captured.binding, input.taskSourceBinding) &&
+                captured.source.digest === input.nextJournal.source_scope?.digest
+              )
+            )
+              throw new HostStateError('new source report snapshot changed before atomic acceptance');
+          },
+        },
+        'producer-fenced',
+      );
+    }).immediate();
   }
 
   /** Complete only the exact retained Source report, rebind future execution, and release Source ownership atomically. */
@@ -26988,8 +26994,13 @@ export class HostStateStore {
     ticket: CoordinationTicket,
     journal: MastraSessionLedgerState,
   ) {
-    if (!ledgerDrainActive(this.#database, this.#workspaceId))
-      return completedWriterHandoff(request, work, ledger, ticket);
+    if (!ledgerDrainActive(this.#database, this.#workspaceId)) {
+      const handoff = completedWriterHandoff(request, work, ledger, ticket);
+
+      if (!hasLedgerRolloverSchema(this.#database) || fitsLedgerHandoff(handoff.nextLedger)) return handoff;
+
+      stopLedgerAdmission(this.#database, this.#workspaceId);
+    }
 
     const revision = work.revision + 1;
 
