@@ -1,3 +1,5 @@
+import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { expect, mock } from 'bun:test';
 import { expectRejection } from './expect-rejection.ts';
 import { createTaskSourceHostFixture, trustedTaskSourcePolicyDecision } from './task-source-host-fixture.ts';
@@ -403,6 +405,9 @@ const historicalActions = async (reportMode: 'direct' | 'recovered-unknown') => 
         : null;
 
     if (unknownReport) {
+      installLedgerRolloverSchemaOnCopy(f.database, sha256Hex(f.database.serialize()));
+      f.database.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(workspace);
+
       const uncertain = f.store.reportTaskSourceBindingOperation({
         request: f.request,
         identity: f.identity,
@@ -457,6 +462,14 @@ const historicalActions = async (reportMode: 'direct' | 'recovered-unknown') => 
       }),
     ).toThrow('task source report action CAS is stale');
     const observed = f.store.reportTaskSourceBindingOperation(reportInput);
+    expect(f.store.readHostStateSnapshot(f.identity).ledgerVersion).toEqual(reserved.ledgerVersion);
+
+    // Restore the injected marker before the independent peer-admission checks.
+    if (unknownReport)
+      expect(f.database.query('DELETE FROM agent_host_ledger_drain WHERE workspace_id=?').run(workspace).changes).toBe(
+        1,
+      );
+
     expect(observed).toMatchObject({
       status: 'reported',
       command_argv: null,

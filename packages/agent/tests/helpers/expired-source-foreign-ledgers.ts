@@ -1,3 +1,10 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import type { Database } from 'bun:sqlite';
+import { HostStateStore, openHostStateDatabase } from '../../src/host-state.ts';
+import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
+import { parseSessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.ts';
+import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { expect } from 'bun:test';
 import type { CoordinationLedger } from '../../src/host-state.ts';
 import { mutableCoordinationLedger } from './configured-frontier-host-fixture.ts';
@@ -76,4 +83,40 @@ export function foreignLedgers(source: CoordinationLedger, ticketId: string) {
   });
 
   return { queued, conflicting };
+}
+
+export function retainedReport(changedPath: string, action_id: string, issue_id: string, host_attempt_id: string) {
+  const summary = 'Retained expired-lease Source report';
+
+  return parseSessionBridgeObservation({
+    schema: 'VidaSessionObservation/v1',
+    action_id,
+    issue_id,
+    host_attempt_id,
+    changed_paths: [changedPath],
+    agent_id: 'fixture:expired-lease-source-writer',
+    tool_call_ref: 'fixture:expired-lease-source-report',
+    status: 'reported_complete',
+    summary,
+    output_digest: canonicalJsonDigest(summary),
+    evidence_refs: ['fixture://expired-lease-source-report'],
+  });
+}
+
+// Preserve the real issued approval and Journal, with independent SQLite writes per case.
+export async function withExpiredWriterCopy(
+  source: { db: Database; host: HostStateStore; f: { root: string } },
+  run: (host: HostStateStore, db: Database) => Promise<void> | void,
+) {
+  const name = 'recovery-' + randomUUID() + '.db';
+  const workspace = source.host.workspaceId;
+  source.db.query('VACUUM main INTO ?').run(path.join(source.f.root, name));
+  const db = openHostStateDatabase(source.f.root, name, workspace);
+
+  try {
+    const host = new HostStateStore(db, workspace, undefined, undefined, undefined, undefined, source.f.root);
+    await run(host, db);
+  } finally {
+    closeWorkspaceDatabaseWithAdmission(db);
+  }
 }

@@ -1,4 +1,6 @@
-import { expect, setSystemTime, spyOn, test } from 'bun:test';
+import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
+import { afterAll, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -7,7 +9,7 @@ import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-i
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
 import { parseSessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.ts';
 import { snapshotDeclaredSources } from '../../src/orchestration/scoped-source-snapshot.ts';
-import { foreignLedgers } from '../helpers/expired-source-foreign-ledgers.ts';
+import { foreignLedgers, retainedReport, withExpiredWriterCopy } from '../helpers/expired-source-foreign-ledgers.ts';
 import {
   createInitialSourceWorkFixture,
   type InitialWorkFixture,
@@ -27,26 +29,9 @@ import {
   type RevisionPayloadDigestSqlRow as Row,
 } from '../helpers/host-state-test-shared.ts';
 
-function retainedReport(changedPath: string, action_id: string, issue_id: string, host_attempt_id: string) {
-  const summary = 'Retained expired-lease Source report';
-
-  return parseSessionBridgeObservation({
-    schema: 'VidaSessionObservation/v1',
-    action_id,
-    issue_id,
-    host_attempt_id,
-    changed_paths: [changedPath],
-    agent_id: 'fixture:expired-lease-source-writer',
-    tool_call_ref: 'fixture:expired-lease-source-report',
-    status: 'reported_complete',
-    summary,
-    output_digest: canonicalJsonDigest(summary),
-    evidence_refs: ['fixture://expired-lease-source-report'],
-  });
-}
-
 async function seed(f: InitialWorkFixture) {
-  setSystemTime(new Date(initialSourceExpiredOwnerTime(f)));
+  const issuedTime = initialSourceExpiredOwnerTime(f);
+  setSystemTime(new Date(issuedTime));
   await prepareInitialSourceFrontier(f, 'writer');
   const issued = await issueInitialSourceFixtureWriter(f);
   const host = initialSourceHostStore(f);
@@ -84,7 +69,7 @@ async function seed(f: InitialWorkFixture) {
   const expire = () => setSystemTime(new Date(initialSourceExpiredOwnerTime(f, state)));
   const db = initialSourceHostDatabase(f);
 
-  return { f, db, host, observation, state, lease, inspectionRequest, request, expire };
+  return { f, db, host, observation, state, lease, inspectionRequest, request, expire, issuedTime };
 }
 
 type Seed = Awaited<ReturnType<typeof seed>>;
@@ -104,9 +89,29 @@ async function withFixture(check: (f: InitialWorkFixture) => Promise<void> | voi
   );
 }
 
+let template: InitialWorkFixture | undefined;
+let prepared: Promise<Seed> | undefined;
+
+async function prepareWriter() {
+  template = await createInitialSourceWorkFixture({});
+
+  return seed(template);
+}
+
+afterAll(async () => {
+  const current = template;
+  prepared = undefined;
+  template = undefined;
+  await current?.close();
+}, failedFinalHostCaseTimeoutMs);
+
 async function withWriter(check: (value: Seed) => Promise<void> | void) {
   await withInitialSourceCleanup(
-    () => withFixture(async (f) => check(await seed(f))),
+    async () => {
+      const source = await (prepared ??= prepareWriter());
+      setSystemTime(new Date(source.issuedTime));
+      await withExpiredWriterCopy(source, (host, db) => check({ ...source, host, db }));
+    },
     () => setSystemTime(),
     'Source report clock restoration',
   );
@@ -439,6 +444,55 @@ test(
           null,
         ),
       ).toThrow(/recovery marker/);
+    }),
+  failedFinalHostCaseTimeoutMs,
+);
+
+test(
+  'drain retains an expired writer result without granting an execution handoff',
+  async () =>
+    withWriter(({ db, host, f, observation, inspectionRequest, expire }) => {
+      expire();
+      const issued = requiredValue(host.readWorkSessionJournal(f.identity), 'issued Journal');
+      const reservation = requiredValue(issued.state.items[0]?.host_reservation, 'writer reservation');
+      const before = host.readHostStateSnapshot(f.identity);
+      installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
+      db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(host.workspaceId);
+      const approval = requiredValue(reservation.authorization, 'writer authorization');
+      host.completeWorkflowAttemptWithApproval(approval, observation);
+      const retained = host.readHostStateSnapshot(f.identity);
+      expect(retained.ledgerVersion).toEqual(before.ledgerVersion);
+
+      const attemptId = inspectionRequest.hostAttemptId;
+
+      const completed = requiredValue(
+        retained.work?.execution.assignment_attempts.find((attempt) => attempt.attempt_id === attemptId),
+        'retained writer attempt',
+      );
+
+      expect(completed).toMatchObject({
+        status: 'completed',
+        result: observation,
+        result_digest: canonicalJsonDigest(observation),
+      });
+
+      const recovered = host.inspectExpiredIssuedSourceReport(inspectionRequest);
+
+      const commit = () =>
+        host.commitExpiredIssuedSourceReport(
+          {
+            ...inspectionRequest,
+            expectedWork: recovered.expected_work,
+            expectedLedger: recovered.expected_ledger,
+            expectedJournal: recovered.expected_journal,
+            expectedMaintenanceGeneration: recovered.expected_maintenance_generation,
+          },
+          () => ({ fixture: 'expired-issued-report-proof' }),
+        );
+
+      expect(commit).toThrow(/admission stopped until rollover/);
+      expect(host.readHostStateSnapshot(f.identity)).toEqual(retained);
+      expect(host.readWorkSessionJournal(f.identity)).toEqual(issued);
     }),
   failedFinalHostCaseTimeoutMs,
 );
