@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
 import {
   createTaskSourceHostFixture as createFixture,
@@ -226,11 +228,13 @@ function exhaustReleaseRecords(f: Fixture) {
 
 test('TaskSource inspection requires space to suspend the current owner before issuing', async () => {
   await withFixture({}, async (f) => {
+    installLedgerRolloverSchemaOnCopy(f.database, sha256Hex(f.database.serialize()));
     const ledger = exhaustReleaseRecords(f);
     const issue = prepareInspection(f, ledger);
     const before = preparedRow(f);
 
     await expectRejection(issue(), /release record capacity/);
+    await expectRejection(issue(), /admission stopped until rollover/);
     expect(preparedRow(f)).toEqual(before);
     expect(f.store.readHostStateSnapshot(f.identity).ledgerVersion).toEqual(ledger);
   });

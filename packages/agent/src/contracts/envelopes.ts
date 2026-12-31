@@ -554,6 +554,8 @@ function releaseRecordHeadroom(ledger: CoordinationLedger): number {
   return remaining;
 }
 
+export class LedgerCapacityError extends Error {}
+
 /** Check live writes only. Allow an existing deficit to drain without admitting another owner. */
 export function requireLedgerWriteCapacity(
   ledger: CoordinationLedger,
@@ -566,10 +568,10 @@ export function requireLedgerWriteCapacity(
     prior && ledger.tickets.length <= prior.tickets.length && ledger.claims.length <= prior.claims.length;
 
   if (records < 0 && !(draining && records >= releaseRecordHeadroom(prior)))
-    throw new Error('coordination ledger lacks release record capacity');
+    throw new LedgerCapacityError('coordination ledger lacks release record capacity');
 
   if (references < 0 && !(draining && references >= referenceHeadroom(prior, true)))
-    throw new Error('coordination ledger lacks promotion reference capacity');
+    throw new LedgerCapacityError('coordination ledger lacks promotion reference capacity');
 
   return records <= 0 || references <= 0;
 }
@@ -641,7 +643,7 @@ export function coordinationLedgerWrite(next: CoordinationLedger, prior: Coordin
   )
     return { payload, exhausted: true };
 
-  throw new Error('coordination ledger lacks release byte capacity');
+  throw new LedgerCapacityError('coordination ledger lacks release byte capacity');
 }
 
 function validateLedgerSemantics(ledger: CoordinationLedgerSemanticView, currentTimeMs: number | null): void {

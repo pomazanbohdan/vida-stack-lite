@@ -11,6 +11,7 @@ import {
   coordinationLedgerJson,
   coordinationComponentJson,
   coordinationLedgerWrite,
+  LedgerCapacityError,
   ticketReleaseId,
 } from './contracts/envelopes.js';
 import {
@@ -4889,14 +4890,46 @@ function admitsLedgerRights(prior: CoordinationLedger | null, next: Coordination
   });
 }
 
+class AdmissionRefusal extends Error {}
+
+function checkLedgerCandidate(next: CoordinationLedger, prior: CoordinationLedger | null, inspection = false) {
+  try {
+    return coordinationLedgerWrite(next, prior);
+  } catch (error) {
+    if (error instanceof LedgerCapacityError && (inspection || (prior && admitsLedgerRights(prior, next))))
+      throw new AdmissionRefusal(error.message, { cause: error });
+
+    throw error;
+  }
+}
+
+function stopLedgerAdmission(database: Database, workspaceId: string) {
+  database
+    .query('INSERT INTO main.agent_host_ledger_drain (workspace_id) VALUES (?) ON CONFLICT DO NOTHING')
+    .run(workspaceId);
+}
+
+// Bun nests the candidate under a savepoint. Keep the outer writer lock through rollback and marker commit.
+function runLedgerCandidate<T>(database: Database, workspaceId: string, operation: () => T) {
+  try {
+    return { value: database.transaction(operation)() };
+  } catch (error) {
+    if (!(error instanceof AdmissionRefusal) || !database.inTransaction) throw error;
+
+    stopLedgerAdmission(database, workspaceId);
+
+    return { refusal: error };
+  }
+}
+
 function ledgerValues(database: Database | null, prior: CoordinationLedger | null, next: CoordinationLedger) {
-  const { payload, exhausted } = coordinationLedgerWrite(next, prior);
+  const { payload, exhausted } = checkLedgerCandidate(next, prior);
 
   // The marker and the candidate share one transaction. Rollover publication keeps it until fence release.
   if (database && ledgerDrainActive(database, next.workspace_id)) {
     if (admitsLedgerRights(prior, next)) throw new Error('Ledger admission stopped until rollover');
   } else if (database && exhausted && hasLedgerRolloverSchema(database)) {
-    database.query('INSERT INTO main.agent_host_ledger_drain (workspace_id) VALUES (?)').run(next.workspace_id);
+    stopLedgerAdmission(database, next.workspace_id);
   }
 
   return [next.revision, payload, sha256Hex(payload)] as const;
@@ -12244,10 +12277,10 @@ export class HostStateStore {
     );
   }
 
-  #assertProducerTransactionAllowed(purpose: 'general' | 'rollover'): void {
+  #assertProducerTransactionAllowed(purpose: 'general' | 'rollover'): boolean {
     this.assertSessionProducerWriteAllowed();
 
-    if (purpose === 'general') assertNoPendingRollover(this.#database, this.#workspaceId);
+    return purpose === 'general' && assertNoPendingRollover(this.#database, this.#workspaceId);
   }
   #transactionWithProducerFence<T>(operation: () => T, purpose: 'general' | 'rollover' = 'general') {
     requireState(
@@ -12255,11 +12288,22 @@ export class HostStateStore {
       'Host connection is reserved by a historical normalization mutation',
     );
 
-    return this.#database.transaction(() => {
-      this.#assertProducerTransactionAllowed(purpose);
+    const transaction = this.#database.transaction(() => {
+      const installed = this.#assertProducerTransactionAllowed(purpose);
 
-      return operation();
+      return installed ? runLedgerCandidate(this.#database, this.#workspaceId, operation) : { value: operation() };
     });
+
+    const unwrap = (result: ReturnType<typeof transaction>): T => {
+      if ('refusal' in result && result.refusal) throw result.refusal;
+
+      return result.value;
+    };
+
+    return {
+      immediate: () => unwrap(transaction.immediate()),
+      deferred: () => unwrap(transaction.deferred()),
+    };
   }
 
   #assertUnpreparedStorage(root: string, current: UnpreparedWorkAuthorityContext['config']) {
@@ -17831,7 +17875,7 @@ export class HostStateStore {
       // Inspection issues a new action without the reservation write that normally checks release capacity.
       if (request.operation === 'inspect') {
         assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
-        coordinationLedgerWrite(current.ledger!, null);
+        checkLedgerCandidate(current.ledger!, null, true);
       } else {
         checkPreviousActions();
         const resources = resolveReservation(current.ledger!, current.work);

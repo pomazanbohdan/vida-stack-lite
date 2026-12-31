@@ -415,3 +415,19 @@ test('the last reserved Ledger record closes admission across reopen even if cap
   expect(() => commitHostState(contender)).toThrow(/admission stopped until rollover/);
   expect(suite.store.readHostStateSnapshot(identity).ledgerVersion).toEqual(version);
 }, 15000);
+
+test('a refused admission persists only the drain marker and blocks a smaller rival after reopen', () => {
+  installLedgerRolloverSchemaOnCopy(suite.database, sha256Hex(suite.database.serialize()));
+  const before = commitHostState(fixture());
+  const input = includeExistingLedger(fixture('second', 'file:src/second.ts'), before.ledger);
+  input.expectedLedger = before.ledgerVersion;
+  const nextLedger = clone(input.nextLedger);
+  const ticket = nextLedger.tickets.find((item) => item.work_id === 'second')!;
+  ticket.contour_keys = Array.from({ length: 1362 }, (_, index) => String(index).padStart(2048, '界'));
+
+  expect(() => commitHostState({ ...input, nextLedger })).toThrow(/release byte capacity/);
+  reopenStore();
+  expect(suite.store.readHostStateSnapshot(identity)).toEqual(before);
+  expect(suite.store.readHostStateSnapshot({ ...identity, work_id: 'second' }).work).toBeNull();
+  expect(() => commitHostState(input)).toThrow(/admission stopped until rollover/);
+}, 15000);

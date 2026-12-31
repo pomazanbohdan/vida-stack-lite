@@ -595,8 +595,12 @@ function assertNoInstalledPending(database: Database, workspaceId: string): void
   if (hasPendingRollover(database, workspaceId)) throw new Error('Ledger rollover pending under maintenance fence');
 }
 
-export function assertNoPendingRollover(database: Database, workspaceId: string): void {
-  if (hasLedgerRolloverSchema(database)) assertNoInstalledPending(database, workspaceId);
+export function assertNoPendingRollover(database: Database, workspaceId: string): boolean {
+  if (!hasLedgerRolloverSchema(database)) return false;
+
+  assertNoInstalledPending(database, workspaceId);
+
+  return true;
 }
 
 function assertNoOrphanLocator(database: Database, workspaceId: string, operationId: string) {

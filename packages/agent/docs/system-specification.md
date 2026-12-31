@@ -3497,7 +3497,10 @@ Host refuses new tickets, promotions and new TaskSource inspections.
 An exact issued receipt remains readable. Regaining capacity, reopening
 the database or abandoning a fence does not remove the row. Only release
 of a committed rollover fence clears it, after receipt and successor checks.
-A rejected candidate leaves no new row. This does not yet cover every
+On installed copies, a reserve refusal for new rights against an existing
+Ledger or for TaskSource inspection rolls back the candidate and commits
+only the drain marker under the same writer lock. A rejected initial
+import cannot start a drain. This does not yet cover every
 action or reserve all in-flight outcomes. Automatic triggering remains unimplemented.
 
 `commitLedgerRollover` is the only publisher. It runs once per explicit call under
