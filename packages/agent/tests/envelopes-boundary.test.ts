@@ -454,7 +454,11 @@ test('Ledger reserves a revision per open ticket and the final rollover counters
     claims: [{ ...base.claims[0]!, status: 'released' as const }],
   };
 
-  for (const steps of [1, 2, 3] as const) {
+  for (const steps of [0, -1, 1.5, NaN, max + 1]) {
+    expect(() => assertLedgerRevisions(queue, steps)).toThrow(RangeError);
+  }
+
+  for (const steps of [1, 2, 3, 4]) {
     expect(() => assertLedgerRevisions({ ...queue, revision: max - 2 - steps }, steps)).toThrow(
       /release revision capacity/,
     );

@@ -1,9 +1,10 @@
+import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { expect, spyOn } from 'bun:test';
 import { Database, type Changes, type SQLQueryBindings } from 'bun:sqlite';
 import { expectRejection } from './expect-rejection.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   assertWorkspaceDatabaseAdmission,
@@ -276,6 +277,11 @@ const exactRetry = async (
 
   try {
     const { issued, items } = issuePolicyPair(fixture);
+    const snapshot = () => fixture.store.readHostStateSnapshot(fixture.workIdentity);
+    const ledger = snapshot().ledger!;
+    // Four preparation writes, one owner release, one rollover.
+    const boundary = { ...ledger, revision: Number.MAX_SAFE_INTEGER - 6 };
+    writeFixtureLedger(fixture.database, boundary);
     let journal = issued;
     let planObservation: ReturnType<typeof acceptedPreparationObservation> | undefined;
 
@@ -283,7 +289,24 @@ const exactRetry = async (
       const { observation } = policyObservation(fixture, role, items.get(role));
 
       if (role === 'source-planner') planObservation = observation;
-      journal = fixture.ledger.report(fixture.workId, 1, journal.version, observation, fixture.taskScope);
+      const report = () => fixture.ledger.report(fixture.workId, 1, journal.version, observation, fixture.taskScope);
+
+      if (role === secondRole) {
+        const before = snapshot();
+        writeFixtureLedger(fixture.database, { ...before.ledger!, revision: before.ledger!.revision + 1 });
+        const dir = path.join(fixture.repositoryRoot, fixture.config.control.work_root, fixture.workId, 'preparations');
+
+        const files = () => (existsSync(dir) ? readdirSync(dir).sort() : []);
+
+        const original = files();
+        const short = snapshot();
+        expect(report).toThrow(/release revision capacity/);
+        expect(snapshot()).toEqual(short);
+        expect(files()).toEqual(original);
+        writeFixtureLedger(fixture.database, before.ledger!);
+      }
+
+      journal = report();
 
       const { phase, references } = hostWork(fixture.store.readHostStateSnapshot(fixture.workIdentity)).lifecycle;
 
@@ -304,6 +327,7 @@ const exactRetry = async (
     assert.ok(planObservation);
     const retry = fixture.ledger.report(fixture.workId, 1, issued.version, planObservation, fixture.taskScope);
     const afterRetry = fixture.store.readHostStateSnapshot(fixture.workIdentity);
+    expect(afterRetry.ledger!.revision).toBe(Number.MAX_SAFE_INTEGER - 2);
     expect(retry.version).toEqual(journal.version);
     const { phase, references } = hostWork(afterRetry).lifecycle;
     expect(phase).toBe('PLAN');

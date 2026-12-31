@@ -538,6 +538,7 @@ function makePrewriterHostFixture({
     actions,
     ledger,
     store,
+    database: configuredDatabase,
     close({ retainRoot = false, deadline }: { readonly retainRoot?: boolean; readonly deadline?: number } = {}) {
       try {
         ledger.close();

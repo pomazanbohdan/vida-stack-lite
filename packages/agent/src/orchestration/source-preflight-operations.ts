@@ -1,4 +1,4 @@
-import { coordinationLedgerDigest } from '../contracts/envelopes.js';
+import { assertLedgerRevisions, coordinationLedgerDigest } from '../contracts/envelopes.js';
 import path from 'node:path';
 import { validateAcceptanceManifestSchema } from '../contracts/acceptance-manifest-schema.js';
 import { structuredJsonValue } from '../contracts/canonical-json-core.js';
@@ -659,6 +659,7 @@ function attachPreparationArtifact(input: {
     return input.host;
   }
 
+  assertLedgerRevisions(ledger, 1);
   input.access.ensureDirectory(path.posix.dirname(input.artifact.reference.path), 'prewriter preparation directory');
 
   if (input.access.fileExists(input.artifact.reference.path, 'prewriter preparation retry'))
@@ -788,6 +789,21 @@ function readPreparationHost(input: AttachmentInput) {
 
 type PreparationHost = NonNullable<ReturnType<typeof readPreparationHost>>;
 
+function checkPlanRevisions({ work, host, reviewer }: PreparationHost, passes: boolean) {
+  const { phase, references } = work.lifecycle;
+
+  if (phase !== 'INTAKE' && phase !== 'TRACE') return;
+
+  // INTAKE enters TRACE. A retry in TRACE may already have published the plan.
+  const attached = references.some((ref) => ref.kind === 'source_plan' && ref.disposition === 'current');
+  const writes = Number(phase === 'INTAKE') + Number(!attached);
+
+  // Passing also enters PLAN and may consume an earlier security report.
+  const remaining = writes + Number(passes) + Number(passes && !!reviewer);
+
+  if (remaining > 0) assertLedgerRevisions(host.ledger!, remaining);
+}
+
 function applyObservedPlan(input: AttachmentInput, state: PreparationHost) {
   const { journal } = input;
   const { config, access, planner } = state;
@@ -802,6 +818,8 @@ function applyObservedPlan(input: AttachmentInput, state: PreparationHost) {
       observation: planner.observation,
       kind: 'source_plan',
     });
+
+    checkPlanRevisions(state, planArtifact.record.status === 'pass');
 
     if (work.lifecycle.phase === 'INTAKE') {
       host = transitionObservedLifecycle({

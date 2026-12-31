@@ -547,7 +547,9 @@ function referenceHeadroom(
 export class LedgerAdmissionRefusal extends Error {}
 
 // Revision-only steps leave every live ticket to release and one final rollover.
-export function assertLedgerRevisions(ledger: CoordinationLedger, steps: 1 | 2 | 3) {
+export function assertLedgerRevisions(ledger: CoordinationLedger, steps: number) {
+  if (!Number.isSafeInteger(steps) || steps < 1) throw new RangeError('invalid Ledger revision count');
+
   const available = Number.MAX_SAFE_INTEGER - ledger.revision - steps - 1;
 
   if (available >= ledger.tickets.length) return;
