@@ -464,18 +464,22 @@ export async function checkPreparedPause() {
 
     try {
       const next = presentSnapshot(ledger.hostState.readHostStateSnapshot(identity));
-      resumePausedLocalWork({
-        store: ledger.hostState,
-        ledger,
-        identity,
-        attempt: 1,
-        expectedWork: paused.workVersion,
-        expectedLedger: next.ledgerVersion,
-        expectedJournal: journal.version,
-        nativeSessionHandle,
-        configDigest: initial.work.binding.config_digest,
-        sourceDigest: initial.work.binding.work_source_revision,
-      });
+
+      const resumeWave = (session: typeof ledger, pause: typeof paused, current: typeof next, wave: typeof journal) =>
+        resumePausedLocalWork({
+          store: session.hostState,
+          ledger: session,
+          identity,
+          attempt: 1,
+          expectedWork: pause.workVersion,
+          expectedLedger: current.ledgerVersion,
+          expectedJournal: wave.version,
+          nativeSessionHandle,
+          configDigest: initial.work.binding.config_digest,
+          sourceDigest: initial.work.binding.work_source_revision,
+        });
+
+      expect(resumeWave(ledger, paused, next, journal).status).toBe('resumed');
       expect(ledger.resume(identity.work_id, 1)).toEqual(journal);
       const resumed = presentSnapshot(ledger.hostState.readHostStateSnapshot(identity));
       const lease = requiredValue(resumed.work.lease, 'resumed lease');
@@ -504,20 +508,7 @@ export async function checkPreparedPause() {
       try {
         const restored = presentSnapshot(reopened.hostState.readHostStateSnapshot(identity));
 
-        const resume = () =>
-          resumePausedLocalWork({
-            store: reopened.hostState,
-            ledger: reopened,
-            identity,
-            attempt: 1,
-            expectedWork: checkpoint.workVersion,
-            expectedLedger: restored.ledgerVersion,
-            expectedJournal: partial.journal.version,
-            nativeSessionHandle,
-            configDigest: initial.work.binding.config_digest,
-            sourceDigest: initial.work.binding.work_source_revision,
-          });
-
+        const resume = () => resumeWave(reopened, checkpoint, restored, partial.journal);
         const imageBeforeResume = db.serialize();
         writeFileSync(history, '');
         expect(resume).toThrow(/activation/);
@@ -539,17 +530,40 @@ export async function checkPreparedPause() {
         expect((await activate(reopened, rebound, firstId)).use).toEqual(partial.use);
         expect(readFileSync(history)).toEqual(prefix);
         const ready = (await activate(reopened, rebound, secondId)).journal;
-        const exposed = reopened.markResearchWaveExposurePossible(identity.work_id, 1, ready.version);
+        const completeHistory = readFileSync(history);
         fixtureDrain(db, initial.ledger.workspace_id);
+        const expose = () => reopened.markResearchWaveExposurePossible(identity.work_id, 1, ready.version);
+        expect(expose).toThrow(/admission stopped until rollover/);
         const active = presentSnapshot(reopened.hostState.readHostStateSnapshot(identity));
-        expect(() => suspend(reopened.hostState, exposed, active)).toThrow(/still active or uncertain/);
-        expect(exposed.state.items.map((item) => item.issue_id)).toEqual(
-          journal.state.items.map((item) => item.issue_id),
-        );
-        expect(exposed.state.items.map((item) => item.research_activation?.plan.binding.lease_ticket_id)).toEqual([
-          result.ticket_id,
-          result.ticket_id,
-        ]);
+        const finalPause = presentSnapshot(suspend(reopened.hostState, ready, active));
+        const binding = { ...nextBinding, operation_id: 'research-ready' };
+        const preflight = maintenance.preflightLedgerRolloverFence(binding, nextFence);
+        const finalFence = maintenance.acquireLedgerRolloverFence(binding, crypto.randomUUID(), preflight, nextFence);
+        await maintenance.settleLedgerDrain(finalFence, finalPause.ledgerVersion);
+        const final = requiredValue(openConfiguredMastraSessionLedger(root), 'ready ledger');
+
+        try {
+          const stopped = db.serialize();
+          expect(() => final.markResearchWaveExposurePossible(identity.work_id, 1, ready.version)).toThrow(/lease/);
+          expect(db.serialize()).toEqual(stopped);
+          const current = presentSnapshot(final.hostState.readHostStateSnapshot(identity));
+          const last = resumeWave(final, finalPause, current, ready);
+          expect(last.status).toBe('resumed');
+          const exposed = final.markResearchWaveExposurePossible(identity.work_id, 1, last.journal_version);
+          fixtureDrain(db, initial.ledger.workspace_id);
+          const owner = presentSnapshot(final.hostState.readHostStateSnapshot(identity));
+          expect(() => suspend(final.hostState, exposed, owner)).toThrow(/still active or uncertain/);
+          expect(exposed.state.items.map((item) => item.issue_id)).toEqual(
+            journal.state.items.map((item) => item.issue_id),
+          );
+          expect(exposed.state.items.map((item) => item.research_activation?.plan.binding.lease_ticket_id)).toEqual([
+            last.ticket_id,
+            last.ticket_id,
+          ]);
+          expect(readFileSync(history)).toEqual(completeHistory);
+        } finally {
+          final.close();
+        }
       } finally {
         reopened.close();
       }

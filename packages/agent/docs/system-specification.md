@@ -3521,6 +3521,9 @@ the stored Journal version, configuration, scope and activation history,
 then commits the new lease and activation plan bindings together. Only
 the lease, maintenance generation and derived plan digests change. A
 missing history prefix blocks resume. Resume never appends a second use.
+Even a fully prepared wave cannot cross the exposure barrier after rollover
+until every activation is bound to the current maintenance generation.
+The Journal transaction checks this before committing possible exposure.
 After possible exposure the ordinary checkpoint route is closed.
 
 At an authorized maintenance boundary on an installed copy, `settleLedgerDrain`

@@ -2428,6 +2428,13 @@ export class MastraSessionLedger {
 
       assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
 
+      requireState(
+        researchItems.every(
+          (item) => item.research_activation?.plan.binding.maintenance_generation === this.#openedMaintenanceGeneration,
+        ),
+        'research exposure requires an activation lease from the current maintenance generation',
+      );
+
       return { ...state, research_wave_exposure: 'possible' };
     });
   }
