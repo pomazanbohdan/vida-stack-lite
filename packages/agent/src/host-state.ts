@@ -5021,6 +5021,7 @@ function stopLedgerAdmission(database: Database, workspaceId: string) {
   database
     .query('INSERT INTO main.agent_host_ledger_drain (workspace_id) VALUES (?) ON CONFLICT DO NOTHING')
     .run(workspaceId);
+  requireState(ledgerDrainActive(database, workspaceId), 'Ledger drain marker missing after admission stop');
 }
 
 // Bun nests the candidate under a savepoint. Keep the outer writer lock through rollback and marker commit.
@@ -14715,6 +14716,10 @@ export class HostStateStore {
           assertCommittedRollover(input, committed);
           matchesExpected(version, committed.new_head);
           this.#database.query('DELETE FROM main.agent_host_ledger_drain WHERE workspace_id=?').run(this.#workspaceId);
+          requireState(
+            !ledgerDrainActive(this.#database, this.#workspaceId),
+            'Ledger drain marker remains after rollover',
+          );
         } else {
           requireState(!firstProfile, 'first rollover must commit before release');
           assertRolloverContinuity(this.#database, this.#workspaceId, ledger);

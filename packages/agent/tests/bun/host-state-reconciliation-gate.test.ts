@@ -406,6 +406,14 @@ test('the last reserved Ledger record closes admission across reopen even if cap
   const stopped = () => suite.database.query('SELECT workspace_id FROM agent_host_ledger_drain').all();
 
   suite.database.exec(
+    'CREATE TEMP TRIGGER skip_stop BEFORE INSERT ON agent_host_ledger_drain BEGIN SELECT RAISE(IGNORE); END',
+  );
+  expect(() => commitHostState({ ...seed, nextLedger })).toThrow(/drain marker missing/);
+  suite.database.exec('DROP TRIGGER skip_stop');
+  expect(suite.store.readHostStateSnapshot(identity).ledger).toBeNull();
+  expect(stopped()).toEqual([]);
+
+  suite.database.exec(
     "CREATE TEMP TRIGGER fail_ledger BEFORE INSERT ON agent_host_state WHEN NEW.kind='ledger' BEGIN SELECT RAISE(ABORT,'late Ledger failure'); END",
   );
   expect(() => commitHostState({ ...seed, nextLedger })).toThrow(/late Ledger failure/);

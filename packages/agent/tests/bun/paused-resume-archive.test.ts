@@ -471,6 +471,11 @@ test('drain settlement recovers committed publication after release failure with
   );
   await Promise.resolve(expect(maintenance.settleLedgerDrain(receipt, head)).rejects.toThrow(/release failed/));
   suite.database.exec('DROP TRIGGER fail_release');
+  suite.database.exec(
+    'CREATE TEMP TRIGGER keep_stop AFTER DELETE ON agent_host_ledger_drain BEGIN INSERT INTO agent_host_ledger_drain VALUES (OLD.workspace_id); END',
+  );
+  await Promise.resolve(expect(maintenance.settleLedgerDrain(receipt, head)).rejects.toThrow(/drain marker remains/));
+  suite.database.exec('DROP TRIGGER keep_stop');
   const committed = rolloverRows();
   expect(committed.archive).toHaveLength(1);
   expect(maintenance.readMaintenanceFence()).toEqual(receipt.fence);
