@@ -9,6 +9,10 @@ import {
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
+import { expectRejection } from '../helpers/expect-rejection.ts';
+import { withReleasedTicketHistory, writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
+import { preparedRow } from '../helpers/task-source-resource-transition-fixture.ts';
+
 type Fixture = ReturnType<typeof createFixture>;
 
 async function withFixture(options: Parameters<typeof createFixture>[0], run: (fixture: Fixture) => Promise<void>) {
@@ -203,4 +207,43 @@ test('issue rechecks canonical owner expiry after async policy before writing ac
       }
     },
   );
+});
+
+function prepareInspection(f: Fixture, ledger = f.request.expected_host.ledger) {
+  const { branch_ref: _branch, source_root: _root, ...base } = f.request;
+  const request = { ...base, operation: 'inspect' as const, expected_host: { ...base.expected_host, ledger } };
+
+  f.store.prepareTaskSourceBindingOperation({ request, identity: f.identity, verifyCurrent: f.trustedVerifyCurrent });
+
+  return () => f.store.issueTaskSourceBindingOperation({ request, identity: f.identity });
+}
+
+function exhaustReleaseRecords(f: Fixture) {
+  requireHostState(f.initial);
+
+  return writeFixtureLedger(f.database, withReleasedTicketHistory(f.initial.ledger, 4094));
+}
+
+test('TaskSource inspection requires space to suspend the current owner before issuing', async () => {
+  await withFixture({}, async (f) => {
+    const ledger = exhaustReleaseRecords(f);
+    const issue = prepareInspection(f, ledger);
+    const before = preparedRow(f);
+
+    await expectRejection(issue(), /release record capacity/);
+    expect(preparedRow(f)).toEqual(before);
+    expect(f.store.readHostStateSnapshot(f.identity).ledgerVersion).toEqual(ledger);
+  });
+});
+
+test('TaskSource inspection replay returns the issued action without spending exhausted capacity', async () => {
+  await withFixture({}, async (f) => {
+    const issue = prepareInspection(f);
+    const issued = await issue();
+    expect(issued.status).toBe('issued');
+    const ledger = exhaustReleaseRecords(f);
+
+    expect(await issue()).toEqual({ ...issued, status: 'already_issued', command_argv: null });
+    expect(f.store.readHostStateSnapshot(f.identity).ledgerVersion).toEqual(ledger);
+  });
 });

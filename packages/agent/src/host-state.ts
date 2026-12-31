@@ -17796,7 +17796,9 @@ export class HostStateStore {
 
       const row = checkPreparedRevision();
 
-      if (request.operation !== 'inspect') {
+      // Inspection issues a new action without the reservation write that normally checks release capacity.
+      if (request.operation === 'inspect') coordinationLedgerWriteJson(current.ledger!, null);
+      else {
         checkPreviousActions();
         const resources = resolveReservation(current.ledger!, current.work);
 
