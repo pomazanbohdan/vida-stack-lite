@@ -190,6 +190,10 @@ function prepareAcceptedDelivery(fixture: FailedFinalCorrectionFixture) {
   return { work, sourceScope, deliveryManifestPath, deliveryProposal, preparation, projectId };
 }
 
+function finalReceiptPath(fixture: FailedFinalCorrectionFixture, actionId: string) {
+  return path.join(fixture.root, '.agent', 'work', fixture.identity.work_id, `final-${actionId}.json`);
+}
+
 function expectCompletedDelivery(
   fixture: FailedFinalCorrectionFixture,
   reverseResult: AssuranceRecord,
@@ -205,6 +209,7 @@ function expectCompletedDelivery(
     assert.ok(observation);
 
     if (!isStringValue(action.issue_id)) throw new Error('Persisted assurance issue ID is absent.');
+    expect(parseJsonUnknown(readFileSync(finalReceiptPath(fixture, action.action_id), 'utf8'))).toEqual(observation);
     expect(observation.action_id).toBe(action.action_id);
     expect(observation.issue_id).toBe(action.issue_id);
 
@@ -715,15 +720,7 @@ const validateProposal = async () => {
         expect(accepted.state.actions.every((entry) => entry.issue_id && entry.observation)).toBe(true);
 
         for (const entry of accepted.state.actions) {
-          const receiptPath = path.join(
-            fixture.root,
-            '.agent',
-            'work',
-            work.binding.lifecycle_work_id,
-            `final-${entry.action_id}.json`,
-          );
-
-          expect(parseJsonUnknown(readFileSync(receiptPath, 'utf8'))).toEqual(entry.observation);
+          expect(existsSync(finalReceiptPath(fixture, entry.action_id))).toBe(false);
         }
 
         expectPreparationInputsUnchanged();
