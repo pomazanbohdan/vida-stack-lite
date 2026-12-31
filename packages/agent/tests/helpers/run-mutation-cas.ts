@@ -733,7 +733,7 @@ const checkAttemptBinding = async () => {
   }
 };
 
-const inspectCompletedReadonlyOwner = async (sourceProject: boolean) => {
+const inspectCompletedReadonlyOwner = async (sourceProject: boolean, reviewGap = false) => {
   let root: string | undefined;
   let completed = false;
   let pendingIssue = false;
@@ -919,6 +919,23 @@ const inspectCompletedReadonlyOwner = async (sourceProject: boolean) => {
               const reportArgs = [...args, ...expectedVersionArgs(frontierVersion), '--report', frontierReportPath];
 
               if (index === frontierActions.length - 1) {
+                if (reviewGap) {
+                  const result = requireRecord(await runSuccessfully(reportArgs), 'prewriter gap');
+                  expect(result.resume_status).toBe('blocked');
+                  expect(result.next_actions).toEqual([]);
+                  expect(result.preparation_gaps).toEqual(
+                    frontierActions.map(({ request }) => ({
+                      action_id: request.action_id,
+                      role: request.role,
+                      gaps: ['Preparation remains a GAP.'],
+                    })),
+                  );
+                  const next = f.ledger.resume(f.identity.work_id, 1);
+                  expect(next?.state.items.every((item) => item.issue_id === null)).toBe(true);
+
+                  return;
+                }
+
                 let resumeFailure: unknown;
                 const originalOpen = MastraSessionBridge.open.bind(MastraSessionBridge);
 
@@ -1411,7 +1428,10 @@ const inspectCompletedReadonlyOwner = async (sourceProject: boolean) => {
   }
 };
 
-const checkReadonlyOwner = () => inspectCompletedReadonlyOwner(false);
+const checkReadonlyOwner = async () => {
+  await inspectCompletedReadonlyOwner(false);
+  await inspectCompletedReadonlyOwner(false, true);
+};
 
 const checkProjectOwner = () => inspectCompletedReadonlyOwner(true);
 

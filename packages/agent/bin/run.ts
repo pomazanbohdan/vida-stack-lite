@@ -9733,14 +9733,49 @@ async function reserveSourceWriter(
   return { [writerAction.action_id]: reserved };
 }
 
-function waveProgress(journal: SourceJournal, requiresReconciliation: boolean, terminal: boolean) {
+async function writerPreparationGaps(journal: SourceJournal, actions: WaveActions) {
+  if (!actions.some((action) => action.mutation_scope === 'repository_source')) return [];
+  const previous = journal.state.completed.at(-1);
+
+  if (!previous) return [];
+  const { lifecyclePreparationObservationSchema } = await import('../src/orchestration/final-assurance.ts');
+
+  return previous.items.flatMap(({ request, observation }) => {
+    if (request.stage_id !== 'review_source_prewrite' || observation?.status !== 'reported_complete') return [];
+    const { action_id, role } = request;
+
+    const kind =
+      role === 'source-planner' ? 'source_plan' : role === 'security-prewriter' ? 'implementation_policy' : null;
+
+    let report;
+
+    try {
+      report = lifecyclePreparationObservationSchema.parse(JSON.parse(observation.summary));
+    } catch {
+      return [];
+    }
+
+    return report.kind === kind && report.status === 'gap' ? [{ action_id, role, gaps: report.gaps }] : [];
+  });
+}
+
+async function waveProgress(
+  journal: SourceJournal,
+  actions: WaveActions,
+  requiresReconciliation: boolean,
+  terminal: boolean,
+) {
   const exposure = journal.state.research_wave_exposure;
+  const status = requiresReconciliation ? 'reconciliation_required' : terminal ? 'complete' : journal.resume_status;
+  const gaps = status === 'ready' ? await writerPreparationGaps(journal, actions) : [];
+  const resumeStatus = gaps.length ? 'blocked' : status;
 
   return {
-    resumeStatus: requiresReconciliation ? 'reconciliation_required' : terminal ? 'complete' : journal.resume_status,
+    resumeStatus,
+    gaps,
     preparationStatus:
       exposure === 'preparing' ? 'preparation_incomplete' : exposure === 'possible' ? 'exposure_possible' : null,
-    canOfferActions: journal.resume_status === 'ready' && !requiresReconciliation,
+    canOfferActions: resumeStatus === 'ready',
     actionStatuses: journal.state.items.map((item) => ({
       action_id: item.request.action_id,
       status:
@@ -11769,7 +11804,7 @@ async function runSelectedSession(
 
     const describeAction = await describeWaveActions(journal, actions, issuedActions.length > 0);
 
-    const progress = waveProgress(journal, Boolean(reconciliationRequired), terminal.complete);
+    const progress = await waveProgress(journal, actions, Boolean(reconciliationRequired), terminal.complete);
 
     const projectWaveResult = () => {
       const result = {
@@ -11826,6 +11861,8 @@ async function runSelectedSession(
         completed_observations: journal.state.completed.flatMap((entry) => entry.items.map((item) => item.observation)),
         initialization_status: initialization.workspace_binding_status,
       };
+
+      if (progress.gaps.length) Object.assign(result, { preparation_gaps: progress.gaps });
 
       if (selector)
         Object.assign(result, {
