@@ -1,3 +1,4 @@
+import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
 import { expect, spyOn } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { openRolloverReader } from '../../src/config/host-ledger-archive.ts';
@@ -223,7 +224,7 @@ export async function assertPendingArtifactDenied(
   expect(sha256Hex(database.serialize())).toBe(before);
 }
 
-export function assertLocator(
+function assertLocator(
   value: unknown,
 ): asserts value is { readonly work_version: Version; readonly journal_version: Version } {
   expect(value).toMatchObject({ schema: 'PausedReleaseArchiveLocator/v1' });
@@ -372,4 +373,25 @@ export function withWriterHandoffs(ledger: CoordinationLedger): CoordinationLedg
   }));
 
   return { ...ledger, revision: ledger.revision + 2, next_sequence: 6, tickets, claims, operations };
+}
+
+export function beginFixtureRollover(database: Database, projectIds: readonly string[], operationId: string) {
+  installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
+  const maintenance = rolloverStore(database, projectIds);
+  const receipt = acquireRolloverFence(maintenance, operationId, projectIds);
+
+  return { maintenance, receipt };
+}
+
+export function publishFixtureRollover(database: Database, projectIds: readonly string[], head: Version) {
+  const { maintenance, receipt } = beginFixtureRollover(database, projectIds, 'rollover-fixture');
+
+  const rollover = withRolloverReadBudget(database, () => maintenance.commitLedgerRollover(receipt, head));
+
+  const row = database.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_archive_locator').get();
+
+  const locator: unknown = JSON.parse(row!.payload);
+  assertLocator(locator);
+
+  return { maintenance, receipt, rollover, locator };
 }

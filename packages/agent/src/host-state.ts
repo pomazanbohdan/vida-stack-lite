@@ -4809,6 +4809,41 @@ function assertRolloverStorageUnchanged(database: Database, before: ReturnType<t
   );
 }
 
+function verifyRolloverRequest(
+  input: MaintenanceFenceReceipt,
+  expectedLedger: StateVersion,
+  terminals: ReturnType<typeof terminalRolloverRequests>,
+): boolean {
+  if (input.fence.token_digest !== profileRolloverTokenDigest(input.fence, input.token)) return false;
+
+  requireState(
+    input.fence.binding.request_digest === profileRolloverRequestDigest(expectedLedger, terminals),
+    'first rollover request differs',
+  );
+
+  return true;
+}
+
+function rolloverReplay(
+  reader: ReturnType<typeof openRolloverReader>,
+  input: MaintenanceFenceReceipt,
+  expectedLedger: StateVersion,
+  replayOnly: boolean,
+): LedgerRolloverReceipt | null {
+  const committed = reader.readReceipt(input.fence.binding.operation_id);
+
+  if (committed || replayOnly) reader.assertNoPending();
+
+  if (!committed) return null;
+  assertCommittedRollover(input, committed);
+  requireState(
+    canonicalJsonDigest(committed.archived_head) === canonicalJsonDigest(expectedLedger),
+    'Ledger rollover operation archived another Ledger version',
+  );
+
+  return snapshot(committed);
+}
+
 function assertCommittedRollover(receipt: MaintenanceFenceReceipt, committed: LedgerRolloverReceipt): void {
   const fence = checkedMaintenanceFence(receipt.fence);
 
@@ -14526,6 +14561,9 @@ export class HostStateStore {
       .deferred();
   }
   async releaseMaintenanceFence(receipt: MaintenanceFenceReceipt): Promise<MaintenanceFence> {
+    return this.#releaseMaintenanceFence(receipt, false);
+  }
+  async #releaseMaintenanceFence(receipt: MaintenanceFenceReceipt, settlingDrain: boolean): Promise<MaintenanceFence> {
     const verifyRelease = this.#requireMaintenanceReleaseVerifier();
     const input = snapshot(receipt);
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
@@ -14547,6 +14585,14 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#transactionWithProducerFence(() => {
+      if (settlingDrain) {
+        // Another authorized caller may have completed this exact release while verification awaited.
+        const released = this.#readMaintenanceFence();
+
+        if (released && sameJson(released, { ...observed, status: 'released', revision: observed.revision + 1 }))
+          return snapshot(released);
+      }
+
       const { fence: current, works } = this.#assertMaintenanceReceipt(input, undefined, 'release');
       const { ledger, version } = this.#assertMaintenanceQuiescent(works);
       const firstProfile = current.token_digest === profileRolloverTokenDigest(current, input.token);
@@ -15366,7 +15412,7 @@ export class HostStateStore {
   }
   /**
    * One explicit rollover under the caller's held fence: archive, receipt, paused-release locators and
-   * the empty successor commit together. Nothing triggers it; the caller releases the fence after it.
+   * the empty successor commit together. The explicit caller releases the fence after it.
    */
   commitLedgerRollover(
     receipt: MaintenanceFenceReceipt,
@@ -15379,6 +15425,28 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#commitRollover(input, head, terminals);
+  }
+
+  /** Run at an authorized maintenance boundary. Never acquire a fence or mint a token here. */
+  async settleLedgerDrain(
+    receipt: MaintenanceFenceReceipt,
+    expectedLedger: StateVersion,
+    terminalRequests: readonly Uint8Array[] = [],
+  ): Promise<LedgerRolloverReceipt | null> {
+    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
+    const input = snapshot(receipt);
+    const head = snapshot(expectedLedger);
+    const terminals = terminalRolloverRequests(terminalRequests);
+
+    if (!ledgerDrainActive(this.#database, this.#workspaceId))
+      return this.#rolloverPhase(input, head, 'replay', terminals);
+
+    const committed = this.#commitRollover(input, head, terminals);
+
+    // An authenticated prior receipt cannot release a later generation.
+    if (sameJson(this.readMaintenanceFence(), input.fence)) await this.#releaseMaintenanceFence(input, true);
+
+    return committed;
   }
 
   #commitRollover(
@@ -15399,35 +15467,17 @@ export class HostStateStore {
   #rolloverPhase(
     input: MaintenanceFenceReceipt,
     expectedLedger: StateVersion,
-    phase: 'prepare' | 'publish',
+    phase: 'prepare' | 'publish' | 'replay',
     terminals: ReturnType<typeof terminalRolloverRequests>,
     releasedProfile?: MaintenanceFence,
   ): LedgerRolloverReceipt | null {
     return this.#transactionWithProducerFence(() => {
       const reader = openRolloverReader(this.#database, this.#workspaceId);
+      const firstProfile = verifyRolloverRequest(input, expectedLedger, terminals);
       const operationId = input.fence.binding.operation_id;
+      const replay = rolloverReplay(reader, input, expectedLedger, phase === 'replay');
 
-      const firstProfile = input.fence.token_digest === profileRolloverTokenDigest(input.fence, input.token);
-
-      if (firstProfile) {
-        requireState(
-          input.fence.binding.request_digest === profileRolloverRequestDigest(expectedLedger, terminals),
-          'first rollover request differs',
-        );
-      }
-
-      const committed = reader.readReceipt(operationId);
-
-      if (committed) {
-        reader.assertNoPending();
-        assertCommittedRollover(input, committed);
-        requireState(
-          canonicalJsonDigest(committed.archived_head) === canonicalJsonDigest(expectedLedger),
-          'Ledger rollover operation archived another Ledger version',
-        );
-
-        return snapshot(committed);
-      }
+      if (replay || phase === 'replay') return replay;
 
       if (firstProfile) requireState(!reader.hasHistory(), 'first rollover requires an empty archive');
 

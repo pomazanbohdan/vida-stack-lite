@@ -371,3 +371,14 @@ export async function unknownReadonlyFixture(
 
   return { initial, journal, request: { ...ctx.ownerRecovery.previewRequest(initial, journal), config: cfg } };
 }
+
+export function archiveReadonlyFixture(context: ReadonlyReleaseContext) {
+  const previewJournal = () => {
+    const preview = context.ownerRecovery.previewJournal();
+    firstOf(preview.state.items, 'preview item').request.action_id = 'a'.repeat(64);
+
+    return preview;
+  };
+
+  return unknownReadonlyFixture({ ...context, ownerRecovery: { ...context.ownerRecovery, previewJournal } }, true);
+}

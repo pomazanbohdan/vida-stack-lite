@@ -3503,7 +3503,16 @@ On installed copies, a reserve refusal for new rights against an existing
 Ledger or for inspection or workflow admission rolls back the candidate and commits
 only the drain marker under the same writer lock. A rejected initial
 import cannot start a drain. This does not yet cover every
-action or reserve all in-flight outcomes. Automatic triggering remains unimplemented.
+action or reserve all in-flight outcomes.
+
+At an authorized maintenance boundary on an installed copy, `settleLedgerDrain`
+uses a supplied rollover fence receipt and expected head. Without the drain
+marker it only checks for a matching prior publication. With the marker it
+commits or recovers that operation, then requests verified release of the
+same held fence. Two callers may finish the same release while awaiting
+closure verification. A failed release leaves the committed archive and
+marker available for retry. The method neither acquires credentials nor
+schedules itself. Production triggering remains disabled.
 
 `commitLedgerRollover` is the only publisher. It runs once per explicit call under
 the caller's held rollover fence. No threshold, CLI command or Runtime path
