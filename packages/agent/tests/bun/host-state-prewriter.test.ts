@@ -1,5 +1,9 @@
+import { makePrewriterHostFixture } from '../helpers/binding-case-prewriter.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
+import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
 import { expect, test } from 'bun:test';
-import { canonicalJson } from '../../src/contracts/public-ingress.ts';
+import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import {
   failedFinalHostCaseTimeoutMs,
   readFixtureHostRows,
@@ -122,3 +126,74 @@ test(
   },
   failedFinalHostCaseTimeoutMs,
 );
+
+test("a second prewriter wave cannot spend the first owner's pending preparation revisions", () => {
+  const first = makePrewriterHostFixture();
+  const second = makePrewriterHostFixture();
+
+  try {
+    const active = first.store.readHostStateSnapshot(first.workIdentity);
+    const ledger = second.store.readHostStateSnapshot(second.workIdentity).ledger!;
+    const workspace = ledger.workspace_id;
+    const db = second.database;
+
+    const issue = (owner: typeof first) =>
+      owner.ledger.issueWave(owner.workId, 1, owner.ledger.resume(owner.workId, 1)!.version);
+
+    // Co-locate an already issued sibling on a disjoint resource in this SQLite copy.
+    const journal = { ...issue(first).state, workspace_id: workspace };
+    const ticket = active.ledger!.tickets[0]!;
+    const id = JSON.stringify([ticket.repository_id, ticket.project_ids, ticket.integrations_digest, ticket.work_id]);
+    const ticketId = 'sibling-ticket';
+    const work = { ...active.work!, workspace_id: workspace, lease: { ...active.work!.lease!, ticket_id: ticketId } };
+    db.query("INSERT INTO agent_host_state VALUES(?,'work',?,?,?,?)").run(
+      workspace,
+      id,
+      work.revision,
+      canonicalJson(work),
+      canonicalJsonDigest(work),
+    );
+    db.query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)').run(
+      workspace,
+      first.workId,
+      1,
+      2,
+      canonicalJson(journal),
+      canonicalJsonDigest(journal),
+    );
+
+    const resources = ['file:src/sibling.ts'];
+    const claim = { ...active.ledger!.claims[0]!, claim_id: 'sibling-claim', ticket_id: ticketId, resources };
+
+    const sibling = {
+      ...ticket,
+      ticket_id: ticketId,
+      sequence: 2,
+      contour_keys: resources,
+      exclusive_resources: resources,
+      active_resources: resources,
+      claim_ids: [claim.claim_id],
+    };
+
+    const stage = (remaining: number) =>
+      writeFixtureLedger(db, {
+        ...ledger,
+        tickets: [...ledger.tickets, sibling],
+        claims: [...ledger.claims, claim],
+        next_sequence: 3,
+        revision: Number.MAX_SAFE_INTEGER - remaining,
+      });
+
+    installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
+    stage(10);
+    const before = db.serialize();
+    expect(() => issue(second)).toThrow(/release revision capacity/);
+    expect(db.serialize()).toEqual(before);
+    // Two sets of four preparation writes, two releases and the archive.
+    stage(11);
+    expect(issue(second).state.items.every((item) => item.issue_id !== null)).toBe(true);
+  } finally {
+    first.close();
+    second.close();
+  }
+});

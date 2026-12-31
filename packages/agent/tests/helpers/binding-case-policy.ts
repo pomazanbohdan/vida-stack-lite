@@ -1,3 +1,4 @@
+import { next as nextHostWrite, readPresentSnapshot } from './host-state-test-shared.ts';
 import { fixtureDrain, writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { expect, spyOn } from 'bun:test';
 import { Database, type Changes, type SQLQueryBindings } from 'bun:sqlite';
@@ -282,14 +283,23 @@ const exactRetry = async (
     expect(fixture.database.serialize()).toEqual(beforeIssue);
     clear();
 
-    const { issued, items } = issuePolicyPair(fixture);
-    fixtureDrain(fixture.database, fixture.store.workspaceId);
-
     const snapshot = () => fixture.store.readHostStateSnapshot(fixture.workIdentity);
     const ledger = snapshot().ledger!;
     // Four preparation writes, one owner release, one rollover.
     const boundary = { ...ledger, revision: Number.MAX_SAFE_INTEGER - 6 };
-    writeFixtureLedger(fixture.database, boundary);
+    writeFixtureLedger(fixture.database, { ...boundary, revision: boundary.revision + 1 });
+    const shortIssue = fixture.database.serialize();
+    expect(() => issuePolicyWave(fixture)).toThrow(/release revision capacity/);
+    expect(fixture.database.serialize()).toEqual(shortIssue);
+    writeFixtureLedger(fixture.database, { ...boundary, revision: boundary.revision - 1 });
+    const { issued, items } = issuePolicyPair(fixture);
+    const spare = readPresentSnapshot(fixture.store, fixture.workIdentity);
+    fixture.store.compareAndSwapHostState(nextHostWrite(spare));
+    const current = readPresentSnapshot(fixture.store, fixture.workIdentity);
+    expect(current.ledger.revision).toBe(boundary.revision);
+    const compete = () => fixture.store.compareAndSwapHostState(nextHostWrite(current));
+    expect(compete).toThrow(/release revision capacity/);
+    expect(snapshot()).toEqual(current);
     let journal = issued;
     let planObservation: ReturnType<typeof acceptedPreparationObservation> | undefined;
 

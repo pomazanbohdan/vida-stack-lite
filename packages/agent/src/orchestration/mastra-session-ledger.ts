@@ -1652,6 +1652,12 @@ export class MastraSessionLedger {
         this.#assertFreshConfig();
         this.#writeJournal(workId, attempt, expected, state, 'Mastra session ledger compare-and-swap conflict');
 
+        if (
+          current.state.items.some((item) => !item.issue_id && item.request.stage_id === 'review_source_prewrite') &&
+          state.items.some((item) => item.issue_id && item.request.stage_id === 'review_source_prewrite')
+        )
+          this.hostState.assertIssuedPrewriterReserve();
+
         return this.#read(workId, attempt)!;
       })
       .immediate();

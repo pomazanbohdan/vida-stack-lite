@@ -4996,8 +4996,9 @@ function ledgerWrite<V extends StateVersion | null>(
   prior: CoordinationLedger | null,
   next: CoordinationLedger,
   expected: V,
+  work?: WorkState,
 ) {
-  return ['ledger', 'shared', ledgerValues(database, prior, next), expected] as const;
+  return ['ledger', 'shared', ledgerValues(database, prior, next, work), expected] as const;
 }
 
 function admitsLedgerRights(prior: CoordinationLedger | null, next: CoordinationLedger): boolean {
@@ -5056,11 +5057,93 @@ function runLedgerCandidate<T>(database: Database, workspaceId: string, operatio
   }
 }
 
-function ledgerValues(database: Database | null, prior: CoordinationLedger | null, next: CoordinationLedger) {
+function pendingPrewriterSteps(work: WorkState, items: readonly MastraLedgerItem[]) {
+  const { phase, references } = work.lifecycle;
+  const issued = items.filter((item) => item.issue_id && item.request.stage_id === 'review_source_prewrite');
+  const missing = (kind: string) => !references.some((ref) => ref.kind === kind && ref.disposition === 'current');
+
+  const policy = Number(
+    issued.some((item) => item.request.role === 'security-prewriter') && missing('implementation_policy'),
+  );
+
+  if (phase === 'PLAN') return policy;
+
+  if (phase !== 'INTAKE' && phase !== 'TRACE') return 0;
+
+  if (!issued.some((item) => item.request.role === 'source-planner')) return 0;
+
+  // The planner may still pass. Reserve TRACE, the plan, PLAN and any issued security report.
+  return Number(phase === 'INTAKE') + Number(missing('source_plan')) + 1 + policy;
+}
+
+function ticketPrewriterSteps(
+  database: Database,
+  workspace: string,
+  ticket: CoordinationTicket,
+  candidate?: WorkState,
+) {
+  const row = readLatestWorkspaceMastraSqlRow(database, workspace, ticket.work_id);
+
+  if (!row) return 0;
+  const journal = parseMastraSessionLedgerState(row.value);
+
+  const work =
+    candidate?.lease?.ticket_id === ticket.ticket_id
+      ? candidate
+      : readWorkspaceStateSqlRow(database, workspace, 'work', identityKey(ticketIdentity(ticket)))?.value;
+
+  if (!work) return 0;
+  requireState(validateWorkState(work), 'invalid Work during prewriter reservation');
+
+  if (work.lease?.ticket_id !== ticket.ticket_id || work.execution.run_id !== journal.run_id) return 0;
+
+  return pendingPrewriterSteps(work, journal.items);
+}
+
+function assertPrewriterReserve(database: Database, ledger: CoordinationLedger, candidate?: WorkState) {
+  // One release and at most four preparation writes per ticket, plus one rollover.
+  if (Number.MAX_SAFE_INTEGER - ledger.revision >= 5 * ledger.tickets.length + 1) return;
+
+  if (
+    !database
+      .query("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='agent_host_mastra_session_ledger'")
+      .get()
+  )
+    return;
+  let steps = 0;
+
+  for (const ticket of ledger.tickets) {
+    if (ticket.status === 'active') steps += ticketPrewriterSteps(database, ledger.workspace_id, ticket, candidate);
+  }
+
+  if (steps) assertLedgerRevisions(ledger, steps);
+}
+
+function fitsWriterHandoff(database: Database, { nextLedger, nextWork }: ReturnType<typeof completedWriterHandoff>) {
+  if (!fitsLedgerHandoff(nextLedger)) return false;
+
+  try {
+    assertPrewriterReserve(database, nextLedger, nextWork);
+
+    return true;
+  } catch (error) {
+    if (error instanceof LedgerAdmissionRefusal) return false;
+    throw error;
+  }
+}
+
+function ledgerValues(
+  database: Database | null,
+  prior: CoordinationLedger | null,
+  next: CoordinationLedger,
+  work?: WorkState,
+) {
   const stopped = database && ledgerDrainActive(database, next.workspace_id);
 
   if (stopped && admitsLedgerRights(prior, next)) throw new Error('Ledger admission stopped until rollover');
   const { payload, exhausted } = checkLedgerCandidate(next, prior);
+
+  if (database && prior) assertPrewriterReserve(database, next, work);
 
   // The marker and the candidate share one transaction. Rollover publication keeps it until fence release.
   if (database && !stopped && exhausted && hasLedgerRolloverSchema(database)) {
@@ -12384,6 +12467,13 @@ export class HostStateStore {
 
     requireState(pending.length === 0, 'delivered-work continuation repair is pending or unknown');
   }
+  assertIssuedPrewriterReserve(): void {
+    requireState(this.#database.inTransaction, 'prewriter reservation requires the issuing transaction');
+    const { ledger } = this.#readLedgerState();
+
+    if (ledger) assertPrewriterReserve(this.#database, ledger);
+  }
+
   /** All producers share the one configured engine file; UNKNOWN never expires. */
   assertSessionProducerWriteAllowed(handle?: SessionProducerHandle): void {
     this.#assertNoPendingDeliveredContinuationRepair();
@@ -26984,7 +27074,7 @@ export class HostStateStore {
     if (!ledgerDrainActive(this.#database, this.#workspaceId)) {
       const handoff = completedWriterHandoff(request, work, ledger, ticket);
 
-      if (!hasLedgerRolloverSchema(this.#database) || fitsLedgerHandoff(handoff.nextLedger)) return handoff;
+      if (!hasLedgerRolloverSchema(this.#database) || fitsWriterHandoff(this.#database, handoff)) return handoff;
 
       stopLedgerAdmission(this.#database, this.#workspaceId);
     }
@@ -28064,7 +28154,7 @@ export class HostStateStore {
   #writeHostPair(before: HostStateSnapshot, work: WorkState, ledger: CoordinationLedger, message: string) {
     for (const [kind, id, value, expected] of [
       workWrite(identityKey(workIdentity(work)), work, before.workVersion),
-      ledgerWrite(this.#database, before.ledger, ledger, before.ledgerVersion),
+      ledgerWrite(this.#database, before.ledger, ledger, before.ledgerVersion, work),
     ] as const) {
       const values = [...value, this.#workspaceId, kind, id] as const;
 
