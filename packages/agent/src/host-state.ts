@@ -10,7 +10,7 @@ import {
   coordinationLedgerDigest,
   coordinationLedgerJson,
   coordinationComponentJson,
-  coordinationLedgerWriteJson,
+  coordinationLedgerWrite,
   ticketReleaseId,
 } from './contracts/envelopes.js';
 import {
@@ -22,7 +22,12 @@ import {
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
 import { rolloverReleaseSelector } from './orchestration/resume-paused-local-work.js';
-import { assertLedgerRolloverSchema, hasLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
+import {
+  assertLedgerAdmissionOpen,
+  assertLedgerRolloverSchema,
+  hasLedgerRolloverSchema,
+  ledgerDrainActive,
+} from './config/host-ledger-rollover-schema.js';
 import { terminalRolloverRequests } from './contracts/terminal-owner-release-request.js';
 import {
   assertNoPendingRollover,
@@ -4771,7 +4776,7 @@ function rolloverCaptureIds(
 }
 
 function planLedgerRollover(fence: MaintenanceFence, ledger: CoordinationLedger, head: StateVersion) {
-  const successorValues = ledgerValues(null, rolloverSuccessor(ledger));
+  const successorValues = ledgerValues(null, null, rolloverSuccessor(ledger));
 
   const rollover: LedgerRolloverReceipt = {
     schema: 'LedgerRolloverReceipt/v2',
@@ -4858,15 +4863,41 @@ function stateRecord(kind: string, value: unknown) {
 }
 
 function ledgerWrite<V extends StateVersion | null>(
+  database: Database,
   prior: CoordinationLedger | null,
   next: CoordinationLedger,
   expected: V,
 ) {
-  return ['ledger', 'shared', ledgerValues(prior, next), expected] as const;
+  return ['ledger', 'shared', ledgerValues(database, prior, next), expected] as const;
 }
 
-function ledgerValues(prior: CoordinationLedger | null, next: CoordinationLedger) {
-  const payload = coordinationLedgerWriteJson(next, prior);
+function admitsLedgerRights(prior: CoordinationLedger | null, next: CoordinationLedger): boolean {
+  if (!prior || next.next_sequence > prior.next_sequence || next.claims.length > prior.claims.length) return true;
+
+  const claims = new Map(prior.claims.map((claim) => [claim.claim_id, claim]));
+  const tickets = new Map(prior.tickets.map((ticket) => [ticket.ticket_id, ticket]));
+
+  if (next.claims.some((claim) => claim.status === 'active' && claims.get(claim.claim_id)?.status !== 'active'))
+    return true;
+
+  return next.tickets.some((ticket) => {
+    const previous = tickets.get(ticket.ticket_id);
+
+    if (!previous || ticket.generation !== previous.generation || ticket.thread_id !== previous.thread_id) return true;
+
+    return ticket.status !== previous.status && ['queued', 'active', 'ready_for_handoff'].includes(ticket.status);
+  });
+}
+
+function ledgerValues(database: Database | null, prior: CoordinationLedger | null, next: CoordinationLedger) {
+  const { payload, exhausted } = coordinationLedgerWrite(next, prior);
+
+  // The marker and the candidate share one transaction. Rollover publication keeps it until fence release.
+  if (database && ledgerDrainActive(database, next.workspace_id)) {
+    if (admitsLedgerRights(prior, next)) throw new Error('Ledger admission stopped until rollover');
+  } else if (database && exhausted && hasLedgerRolloverSchema(database)) {
+    database.query('INSERT INTO main.agent_host_ledger_drain (workspace_id) VALUES (?)').run(next.workspace_id);
+  }
 
   return [next.revision, payload, sha256Hex(payload)] as const;
 }
@@ -14477,6 +14508,7 @@ export class HostStateStore {
         if (committed) {
           assertCommittedRollover(input, committed);
           matchesExpected(version, committed.new_head);
+          this.#database.query('DELETE FROM main.agent_host_ledger_drain WHERE workspace_id=?').run(this.#workspaceId);
         } else {
           requireState(!firstProfile, 'first rollover must commit before release');
           assertRolloverContinuity(this.#database, this.#workspaceId, ledger);
@@ -14779,7 +14811,7 @@ export class HostStateStore {
         .query(
           'INSERT INTO agent_host_state (revision, payload, digest, workspace_id, kind, id) VALUES (?, ?, ?, ?, ?, ?)',
         )
-        .run(...ledgerValues(null, ledger), this.#workspaceId, 'ledger', 'shared');
+        .run(...ledgerValues(this.#database, null, ledger), this.#workspaceId, 'ledger', 'shared');
 
       for (const state of work)
         this.#database
@@ -17797,8 +17829,10 @@ export class HostStateStore {
       const row = checkPreparedRevision();
 
       // Inspection issues a new action without the reservation write that normally checks release capacity.
-      if (request.operation === 'inspect') coordinationLedgerWriteJson(current.ledger!, null);
-      else {
+      if (request.operation === 'inspect') {
+        assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
+        coordinationLedgerWrite(current.ledger!, null);
+      } else {
         checkPreviousActions();
         const resources = resolveReservation(current.ledger!, current.work);
 
@@ -19627,7 +19661,7 @@ export class HostStateStore {
       updates: readonly WorkUpdate[],
       ledger: CoordinationLedger,
     ): void => {
-      const values = ledgerValues(before.ledger, ledger);
+      const values = ledgerValues(this.#database, before.ledger, ledger);
 
       for (const entry of [...updates, { before, next: nextSuccessor }]) {
         const id = identityKey(workIdentity(entry.next));
@@ -20479,7 +20513,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         workWrite(identityKey(input.identity), successorWork, input.expectedWork),
-        ledgerWrite(ledger, nextLedger, input.expectedLedger),
+        ledgerWrite(this.#database, ledger, nextLedger, input.expectedLedger),
       ] as const) {
         casUpdate(
           this.#database,
@@ -20894,7 +20928,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         workWrite(identityKey(input.identity), nextWork, priorWorkVersion),
-        ledgerWrite(ledger, nextLedger, priorLedgerVersion),
+        ledgerWrite(this.#database, ledger, nextLedger, priorLedgerVersion),
       ] as const) {
         casUpdate(
           this.#database,
@@ -22688,7 +22722,7 @@ export class HostStateStore {
 
       for (const [kind, id, target, expected] of [
         workWrite(identityKey(input.identity), next, host.workVersion),
-        ledgerWrite(ledger, nextLedger, host.ledgerVersion),
+        ledgerWrite(this.#database, ledger, nextLedger, host.ledgerVersion),
       ] as const) {
         casUpdate(
           this.#database,
@@ -22952,7 +22986,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         workWrite(identityKey(identity), nextWork, host.workVersion),
-        ledgerWrite(ledger, nextLedger, host.ledgerVersion),
+        ledgerWrite(this.#database, ledger, nextLedger, host.ledgerVersion),
       ] as const) {
         casUpdate(
           this.#database,
@@ -23178,7 +23212,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         workWrite(identityKey(request.identity), nextWork, host.workVersion!),
-        ledgerWrite(ledger, nextLedger, host.ledgerVersion!),
+        ledgerWrite(this.#database, ledger, nextLedger, host.ledgerVersion!),
       ] as const) {
         casUpdate(
           this.#database,
@@ -24996,7 +25030,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         workWrite(identityKey(input.identity), nextWork, before.workVersion!),
-        ledgerWrite(ledger, nextLedger, before.ledgerVersion!),
+        ledgerWrite(this.#database, ledger, nextLedger, before.ledgerVersion!),
       ] as const) {
         casUpdate(
           this.#database,
@@ -25126,7 +25160,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         workWrite(identityKey(request.identity), nextWork, request.expectedWork),
-        ledgerWrite(ledger, nextLedger, request.expectedLedger),
+        ledgerWrite(this.#database, ledger, nextLedger, request.expectedLedger),
       ] as const) {
         casUpdate(
           this.#database,
@@ -25313,7 +25347,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         workWrite(identityKey(input.identity), nextWork, input.expectedWork),
-        ledgerWrite(ledger, nextLedger, input.expectedLedger),
+        ledgerWrite(this.#database, ledger, nextLedger, input.expectedLedger),
       ] as const) {
         casUpdate(
           this.#database,
@@ -25638,7 +25672,7 @@ export class HostStateStore {
 
       for (const [kind, id, value, expected] of [
         workWrite(identityKey(input.identity), nextWork, before.workVersion!),
-        ledgerWrite(ledger, nextLedger, before.ledgerVersion!),
+        ledgerWrite(this.#database, ledger, nextLedger, before.ledgerVersion!),
       ] as const) {
         casUpdate(
           this.#database,
@@ -27716,7 +27750,7 @@ export class HostStateStore {
   #writeHostPair(before: HostStateSnapshot, work: WorkState, ledger: CoordinationLedger, message: string) {
     for (const [kind, id, value, expected] of [
       workWrite(identityKey(workIdentity(work)), work, before.workVersion),
-      ledgerWrite(before.ledger, ledger, before.ledgerVersion),
+      ledgerWrite(this.#database, before.ledger, ledger, before.ledgerVersion),
     ] as const) {
       const values = [...value, this.#workspaceId, kind, id] as const;
 

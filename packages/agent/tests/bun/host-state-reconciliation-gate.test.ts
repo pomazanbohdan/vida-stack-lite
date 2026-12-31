@@ -1,6 +1,8 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import type { SQLQueryBindings } from 'bun:sqlite';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
+import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { workMigrationId } from '../../src/host-state.ts';
 import { reserveRequiredOperation } from '../helpers/continuation-fixture.ts';
 import {
@@ -12,6 +14,7 @@ import {
   firstOf,
   firstTicket,
   identity,
+  includeExistingLedger,
   maintenanceBinding,
   maintenanceStore,
   next,
@@ -25,7 +28,7 @@ import {
   workspace,
 } from '../helpers/host-state-test-shared.ts';
 import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
-import { withReleasedTicketHistory } from '../helpers/ledger-rollover-fixture.ts';
+import { withReleasedTicketHistory, writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
 import { hostStateRowsByWorkspace } from '../helpers/session-ledger-readers.ts';
 
 const suite = registerHostStateFixture();
@@ -387,3 +390,28 @@ describe('host-owned reconciliation rollback gate', () => {
     );
   });
 });
+
+test('the last reserved Ledger record closes admission across reopen even if capacity returns', () => {
+  installLedgerRolloverSchemaOnCopy(suite.database, sha256Hex(suite.database.serialize()));
+  const seed = fixture();
+  const nextLedger = withReleasedTicketHistory(seed.nextLedger, 4093);
+  const stopped = () => suite.database.query('SELECT workspace_id FROM agent_host_ledger_drain').all();
+
+  suite.database.exec(
+    "CREATE TEMP TRIGGER fail_ledger BEFORE INSERT ON agent_host_state WHEN NEW.kind='ledger' BEGIN SELECT RAISE(ABORT,'late Ledger failure'); END",
+  );
+  expect(() => commitHostState({ ...seed, nextLedger })).toThrow(/late Ledger failure/);
+  suite.database.exec('DROP TRIGGER fail_ledger');
+  expect(suite.store.readHostStateSnapshot(identity).work).toBeNull();
+  expect(stopped()).toEqual([]);
+  commitHostState({ ...seed, nextLedger });
+  reopenStore();
+  expect(stopped()).toEqual([{ workspace_id: workspace }]);
+
+  // Restore spare capacity independently of the marker to distinguish the durable stop from a size check.
+  const version = writeFixtureLedger(suite.database, seed.nextLedger);
+  const contender = includeExistingLedger(fixture('second', 'file:src/second.ts'), seed.nextLedger);
+  contender.expectedLedger = version;
+  expect(() => commitHostState(contender)).toThrow(/admission stopped until rollover/);
+  expect(suite.store.readHostStateSnapshot(identity).ledgerVersion).toEqual(version);
+}, 15000);

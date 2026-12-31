@@ -555,7 +555,10 @@ function releaseRecordHeadroom(ledger: CoordinationLedger): number {
 }
 
 /** Check live writes only. Allow an existing deficit to drain without admitting another owner. */
-export function requireLedgerWriteCapacity(ledger: CoordinationLedger, prior: CoordinationLedger | null = null): void {
+export function requireLedgerWriteCapacity(
+  ledger: CoordinationLedger,
+  prior: CoordinationLedger | null = null,
+): boolean {
   const records = releaseRecordHeadroom(ledger);
   const references = referenceHeadroom(ledger, true);
 
@@ -567,6 +570,8 @@ export function requireLedgerWriteCapacity(ledger: CoordinationLedger, prior: Co
 
   if (references < 0 && !(draining && references >= referenceHeadroom(prior, true)))
     throw new Error('coordination ledger lacks promotion reference capacity');
+
+  return records <= 0 || references <= 0;
 }
 
 export function ticketReleaseId(prefix: string, ticketId: string): string {
@@ -621,12 +626,12 @@ function suspensionHeadroom(ledger: CoordinationLedger, bytes: number): number {
   return remaining;
 }
 
-export function coordinationLedgerWriteJson(next: CoordinationLedger, prior: CoordinationLedger | null): string {
+export function coordinationLedgerWrite(next: CoordinationLedger, prior: CoordinationLedger | null) {
   const { ledger, payload, bytes } = encodedLedger(canonicalJsonImageWithNodeLimit(next, 0, MAX_CANONICAL_BYTES));
-  requireLedgerWriteCapacity(ledger, prior);
+  const exhausted = requireLedgerWriteCapacity(ledger, prior);
   const available = suspensionHeadroom(ledger, bytes);
 
-  if (available >= 0) return payload;
+  if (available >= 0) return { payload, exhausted: exhausted || available === 0 };
 
   if (
     prior &&
@@ -634,7 +639,7 @@ export function coordinationLedgerWriteJson(next: CoordinationLedger, prior: Coo
     ledger.claims.length <= prior.claims.length &&
     available >= suspensionHeadroom(prior, Buffer.byteLength(coordinationLedgerJson(prior)))
   )
-    return payload;
+    return { payload, exhausted: true };
 
   throw new Error('coordination ledger lacks release byte capacity');
 }

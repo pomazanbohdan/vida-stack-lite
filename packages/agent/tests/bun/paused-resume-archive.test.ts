@@ -248,6 +248,9 @@ const rolloverRows = () => readRolloverRows(database);
 test('rollover commits archive, locator and empty successor, and repeats without a second write', async () => {
   const paused = await pausedWork();
   const closed = paused.paused.ledger;
+  installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
+  database.query('INSERT INTO agent_host_ledger_drain VALUES (?), (?)').run(workspace, 'b'.repeat(64));
+  const drain = () => database.query('SELECT workspace_id FROM agent_host_ledger_drain ORDER BY workspace_id').all();
   const { maintenance, receipt, rollover, locator } = rollOver(paused);
   const committed = rolloverRows();
   await assertMissingArchiveRefused(database, maintenance, receipt, paused.paused.ledgerVersion);
@@ -261,7 +264,9 @@ test('rollover commits archive, locator and empty successor, and repeats without
   );
   expect(maintenance.commitLedgerRollover(receipt, paused.paused.ledgerVersion)).toEqual(rollover);
   expect(rolloverRows()).toEqual(committed);
+  expect(drain()).toEqual([{ workspace_id: workspace }, { workspace_id: 'b'.repeat(64) }]);
   await maintenance.releaseMaintenanceFence(receipt);
+  expect(drain()).toEqual([{ workspace_id: 'b'.repeat(64) }]);
 
   expect(readPresentSnapshot(maintenance, identity).ledger).toMatchObject({
     revision: closed.revision + 1,

@@ -51,16 +51,16 @@ export const budgetsCases = {
     const cancelled = { ...over, tickets: [...history, waiter(256, 34), released] };
     assert.doesNotThrow(() => requireLedgerWriteCapacity(cancelled, over));
 
-    const { coordinationLedgerJson, coordinationLedgerWriteJson } = loadFreshEnvelopes();
+    const { coordinationLedgerJson, coordinationLedgerWrite } = loadFreshEnvelopes();
     const padding = Array.from({ length: 4088 }, (_, index) => String(index).padStart(2048, 'x'));
     const closed = { ...ticket(2), contour_keys: padding, exclusive_resources: [] };
     const large = { ...base, tickets: [...base.tickets, closed], next_sequence: 3 };
     const image = coordinationLedgerJson(large);
 
-    assert.throws(() => coordinationLedgerWriteJson(large, null), /release byte capacity/);
-    assert.equal(coordinationLedgerWriteJson(large, large), image);
+    assert.throws(() => coordinationLedgerWrite(large, null), /release byte capacity/);
+    assert.equal(coordinationLedgerWrite(large, large).payload, image);
     const smaller = { ...large, tickets: [...base.tickets, { ...closed, contour_keys: padding.slice(0, -10) }] };
-    assert.equal(coordinationLedgerWriteJson(smaller, null), coordinationLedgerJson(smaller));
+    assert.equal(coordinationLedgerWrite(smaller, null).payload, coordinationLedgerJson(smaller));
   },
   async 'enforces aggregate coordination ledger record and resource budgets'() {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();

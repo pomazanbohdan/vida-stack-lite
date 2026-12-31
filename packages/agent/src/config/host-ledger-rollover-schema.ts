@@ -3,6 +3,10 @@ import { sha256Hex } from '../contracts/check-primitives.js';
 
 const tables = [
   {
+    name: 'agent_host_ledger_drain',
+    sql: 'CREATE TABLE agent_host_ledger_drain (workspace_id TEXT NOT NULL PRIMARY KEY)',
+  },
+  {
     name: 'agent_host_ledger_rollover_pending',
     sql: 'CREATE TABLE agent_host_ledger_rollover_pending (workspace_id TEXT NOT NULL PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL)',
   },
@@ -61,6 +65,17 @@ export function hasLedgerRolloverSchema(database: Database): boolean {
     throw new Error('Ledger rollover schema differs from the bundle');
 
   return true;
+}
+
+export function ledgerDrainActive(database: Database, workspaceId: string): boolean {
+  return (
+    hasLedgerRolloverSchema(database) &&
+    database.query('SELECT 1 FROM main.agent_host_ledger_drain WHERE workspace_id=?').get(workspaceId) !== null
+  );
+}
+
+export function assertLedgerAdmissionOpen(database: Database, workspaceId: string): void {
+  if (ledgerDrainActive(database, workspaceId)) throw new Error('Ledger admission stopped until rollover');
 }
 
 function assertExactHostTable(database: Database, table: (typeof hostTables)[number]): void {

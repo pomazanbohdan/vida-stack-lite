@@ -30,6 +30,10 @@ const rolloverTableDefinitions: { name: string; sql: string }[] = [
     sql: 'CREATE TABLE agent_host_ledger_archive_locator (workspace_id TEXT NOT NULL, kind TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, run_id TEXT NOT NULL, work_revision INTEGER NOT NULL, operation_id TEXT NOT NULL, archived_revision INTEGER NOT NULL, archived_digest TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (workspace_id, kind, work_id, attempt, run_id, work_revision))',
   },
   {
+    name: 'agent_host_ledger_drain',
+    sql: 'CREATE TABLE agent_host_ledger_drain (workspace_id TEXT NOT NULL PRIMARY KEY)',
+  },
+  {
     name: 'agent_host_ledger_rollover_pending',
     sql: 'CREATE TABLE agent_host_ledger_rollover_pending (workspace_id TEXT NOT NULL PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL)',
   },

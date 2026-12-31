@@ -3490,7 +3490,15 @@ and pause safely. Once admission stops, new handoffs and execution retries
 must wait for verified rollover and fence release, including across restarts.
 Reading an authenticated receipt without repeating the effect is not a new
 attempt. An unknown outcome retains ownership pending reconciliation.
-Automatic triggering remains unimplemented.
+On copies with the rollover schema, a successful Ledger write that exhausts
+the record, reference or byte reserve records the workspace in
+`agent_host_ledger_drain` in the same transaction. While that row exists,
+Host refuses new tickets, promotions and new TaskSource inspections.
+An exact issued receipt remains readable. Regaining capacity, reopening
+the database or abandoning a fence does not remove the row. Only release
+of a committed rollover fence clears it, after receipt and successor checks.
+A rejected candidate leaves no new row. This does not yet cover every
+action or reserve all in-flight outcomes. Automatic triggering remains unimplemented.
 
 `commitLedgerRollover` is the only publisher. It runs once per explicit call under
 the caller's held rollover fence. No threshold, CLI command or Runtime path
