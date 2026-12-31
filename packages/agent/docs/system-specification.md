@@ -3484,6 +3484,14 @@ workspace identity. Neither diagnostic reveals a path or token.
 An authenticated retry of a committed operation returns its receipt even
 after later rollovers, subject to the pending guard and original Ledger head.
 
+The [approved automatic rollover policy](decisions/host-integration/ledger-rollover.md)
+requires capacity for each in-flight indivisible action to record its outcome
+and pause safely. Once admission stops, new handoffs and execution retries
+must wait for verified rollover and fence release, including across restarts.
+Reading an authenticated receipt without repeating the effect is not a new
+attempt. An unknown outcome retains ownership pending reconciliation.
+Automatic triggering remains unimplemented.
+
 `commitLedgerRollover` is the only publisher. It runs once per explicit call under
 the caller's held rollover fence. No threshold, CLI command or Runtime path
 calls it. After eligibility checks, the first immediate transaction records

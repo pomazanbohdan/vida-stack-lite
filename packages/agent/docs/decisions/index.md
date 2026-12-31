@@ -10,7 +10,7 @@
 
 ## Інтеграція з host
 
-- [Host adapters](host-integration/index.md) — T3 Code Workflows як host adapter.
+- [Інтеграція з host](host-integration/index.md) — T3 Code Workflows і резерв Ledger.
 
 ## Ведення знань
 
