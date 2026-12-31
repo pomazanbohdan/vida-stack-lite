@@ -2019,6 +2019,18 @@ function suspensionOperationId(input: SuspensionInput, options: SuspensionOption
       });
 }
 
+function needsArchivedRelease(options: SuspensionOptions, recorded: boolean, input: SuspensionInput, work: WorkState) {
+  const prefix = releasePrefix(options);
+
+  if (prefix !== 'session-release')
+    return (
+      !recorded && ['completed-readonly-release', 'settled-research-release', 'unissued-owner-release'].includes(prefix)
+    );
+  const source = input.journal.state.source_scope;
+
+  return !recorded || (source != null && source.digest !== work.binding.work_source_revision);
+}
+
 function matchesSuspensionRelease(
   input: SuspensionInput,
   options: SuspensionOptions,
@@ -2035,12 +2047,7 @@ function matchesSuspensionRelease(
       operation.decision_pointer === userRequestPointer,
   );
 
-  const session = operationId.startsWith('session-release-');
-
-  if (!session && !options.completedReadonly && !options.settledResearch) return recorded;
-  const source = journal.state.source_scope;
-
-  if (recorded && !(session && source && source.digest !== host.work.binding.work_source_revision)) return true;
+  if (!needsArchivedRelease(options, recorded, input, host.work)) return recorded;
 
   return (
     store.matchesArchivedSuspension(

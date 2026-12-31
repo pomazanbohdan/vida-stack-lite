@@ -217,6 +217,42 @@ test('archived readonly bookkeeping keeps the pending issue UNKNOWN through prof
 test('archived settled research verifies the original lease only after fresh inspection', async () => {
   const { f, request, args, state } = historicalFixture('settled_research');
   seedHistoricalResearchLineage(f, request, state);
+  await verifyArchivedRelease({ f, request, args });
+}, 60000);
+
+test('unissued owner cancels its queued ticket and replays after rollover without issuing work', async () => {
+  const { f, request, args } = historicalFixture('unissued_prepared');
+
+  withDatabase(f, (db) => {
+    const store = rolloverStore(db, request.identity.project_ids);
+    const ledger = store.readHostStateSnapshot(request.identity).ledger!;
+    const owner = ledger.tickets[0]!;
+
+    const queued = {
+      ...owner,
+      ticket_id: 'prepared-queue',
+      sequence: ledger.next_sequence,
+      status: 'queued' as const,
+      active_resources: [],
+      blocked_resources: owner.exclusive_resources,
+      claim_ids: [],
+      expires_at: null,
+    };
+
+    writeFixtureLedger(db, {
+      ...ledger,
+      tickets: [...ledger.tickets, queued],
+      next_sequence: ledger.next_sequence + 1,
+    });
+  });
+  await verifyArchivedRelease({ f, request, args });
+}, 60000);
+
+async function verifyArchivedRelease({
+  f,
+  request,
+  args,
+}: Pick<ReturnType<typeof historicalFixture>, 'f' | 'request' | 'args'>) {
   const inspected = await run(args('inspect'));
   f.put('release.json', json(inspected.request));
   const released = await run(args('apply'));
@@ -226,7 +262,13 @@ test('archived settled research verifies the original lease only after fresh ins
     installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
     const store = rolloverStore(db, request.identity.project_ids);
     const host = store.readHostStateSnapshot(request.identity);
-    const receipt = acquireRolloverFence(store, 'settled-research', request.identity.project_ids);
+
+    if (request.predicate === 'unissued_prepared') {
+      expect(host.ledger?.tickets.map((ticket) => ticket.status)).toEqual(['released', 'released']);
+      expect(host.ledger?.operations.map((op) => op.ticket_id)).toContain('prepared-queue');
+    }
+
+    const receipt = acquireRolloverFence(store, 'historical-release', request.identity.project_ids);
     store.commitLedgerRollover(receipt, host.ledgerVersion!);
     await store.releaseMaintenanceFence(receipt);
     expect(store.readHostStateSnapshot(request.identity).ledger?.tickets).toEqual([]);
@@ -252,4 +294,4 @@ test('archived settled research verifies the original lease only after fresh ins
   const damaged = databaseState(f);
   await expectRejection(run(args('apply')), /locator/);
   expect(databaseState(f)).toEqual(damaged);
-}, 60000);
+}
