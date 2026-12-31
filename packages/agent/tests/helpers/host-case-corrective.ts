@@ -1,3 +1,6 @@
+import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
+import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { expect } from 'bun:test';
 import { createFailedFinalCorrectionFixture } from './failed-final-correction-fixture.ts';
 import { withInitialSourceCleanup } from './initial-source-work-fixture.ts';
@@ -195,6 +198,33 @@ const correctiveAuthorization = async () => {
         : null;
 
     const recoveryBefore = recoveryRows();
+    installLedgerRolloverSchemaOnCopy(f.database, sha256Hex(f.database.serialize()));
+    const ledger = requiredValue(before.ledger, 'correction Ledger');
+
+    const open = ledger.tickets.filter((ticket) =>
+      ['active', 'queued', 'ready_for_handoff'].includes(ticket.status),
+    ).length;
+
+    const short = writeFixtureLedger(f.database, { ...ledger, revision: Number.MAX_SAFE_INTEGER - open - 2 });
+    const files = () => nodeFs.readdirSync(path.dirname(authorityPath)).sort();
+    const originalFiles = files();
+    expect(() => f.store.authorizeCorrectiveExecution({ ...request, expectedLedger: short })).toThrow(
+      /release revision capacity/,
+    );
+    expect(files()).toEqual(originalFiles);
+    expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
+    writeFixtureLedger(f.database, ledger);
+    expect(() => f.store.authorizeCorrectiveExecution(request)).toThrow(/admission stopped until rollover/);
+    expect(files()).toEqual(originalFiles);
+    expect(readFixtureHostRows(f.database)).toEqual(persistedBefore);
+    expect(recoveryRows()).toEqual(recoveryBefore);
+    expect(f.store.retrieveCorrectiveAuthorization(lookup)).toBeNull();
+
+    const resumeFixture = () =>
+      f.database.query('DELETE FROM agent_host_ledger_drain WHERE workspace_id=?').run(f.store.workspaceId);
+
+    resumeFixture();
+
     f.database.exec(
       "CREATE TEMP TRIGGER deny_corrective_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT, 'controlled corrective Journal failure'); END",
     );
@@ -245,6 +275,16 @@ const correctiveAuthorization = async () => {
       },
     );
 
+    const stopFixture = () =>
+      f.database.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(f.store.workspaceId);
+
+    stopFixture();
+    expect(() => f.store.authorizeCorrectiveExecution(request)).toThrow(/admission stopped until rollover/);
+    expectUncommitted();
+
+    for (const artifact of retainedArtifacts) expect(readFileSync(artifact.file)).toEqual(artifact.bytes);
+    resumeFixture();
+
     const issued = f.store.authorizeCorrectiveExecution(request);
     const after = f.store.readHostStateSnapshot(f.identity);
     const corrected = f.store.readWorkSessionJournal(f.identity);
@@ -285,6 +325,10 @@ const correctiveAuthorization = async () => {
     expect(createHash('sha256').update(authorityBytes).digest('hex')).toBe(issued.authorization.sha256);
     expect(f.store.retrieveCorrectiveAuthorization(lookup)).toEqual(issued);
     const authorizedRows = readFixtureHostRows(f.database);
+    stopFixture();
+    expect(f.store.retrieveCorrectiveAuthorization(lookup)).toEqual(issued);
+    expect(readFixtureHostRows(f.database)).toEqual(authorizedRows);
+    resumeFixture();
 
     const inspectWorkspace = () =>
       inspectHostWorkspaceDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.store.workspaceId);

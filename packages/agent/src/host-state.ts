@@ -5017,10 +5017,10 @@ function assertActionAdmission(database: Database, ledger: CoordinationLedger) {
     throw new AdmissionRefusal('Ledger admission stopped until rollover');
 }
 
-function assertDeliveryRevisions(ledger: CoordinationLedger) {
+function assertTwoLedgerRevisions(ledger: CoordinationLedger) {
   const remaining = Number.MAX_SAFE_INTEGER - ledger.revision;
 
-  // Verification and delivery change only the revision. Each ticket can need
+  // Correction and final delivery each advance two revisions. Each ticket can need
   // at most one more revision for release, plus one shared rollover.
   if (remaining >= ledger.tickets.length + 3) return;
 
@@ -22895,6 +22895,9 @@ export class HostStateStore {
         },
       };
 
+      // Capacity denial must precede the files retained for a retry after a Journal failure.
+      assertActionAdmission(this.#database, ledger);
+      assertTwoLedgerRevisions(ledger);
       const middleLedger = { ...ledger, revision: ledger.revision + 1 };
 
       // The dedicated authorization path is the only validator caller allowed
@@ -28055,7 +28058,7 @@ export class HostStateStore {
         throw new HostStateError('assurance delivery lease expired');
 
       this.#assertDeliveryEvidence(assurance.state, input.references);
-      assertDeliveryRevisions(ledger);
+      assertTwoLedgerRevisions(ledger);
 
       const verified: WorkState = {
         ...work,
