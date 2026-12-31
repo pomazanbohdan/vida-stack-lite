@@ -1,3 +1,4 @@
+import { maxTicketProjectionSteps, pendingProjectionSteps } from './orchestration/ledger-projection-reserve.js';
 import {
   validStoppedInventory,
   validStoppedDriftEvidence,
@@ -5057,26 +5058,7 @@ function runLedgerCandidate<T>(database: Database, workspaceId: string, operatio
   }
 }
 
-function pendingPrewriterSteps(work: WorkState, items: readonly MastraLedgerItem[]) {
-  const { phase, references } = work.lifecycle;
-  const issued = items.filter((item) => item.issue_id && item.request.stage_id === 'review_source_prewrite');
-  const missing = (kind: string) => !references.some((ref) => ref.kind === kind && ref.disposition === 'current');
-
-  const policy = Number(
-    issued.some((item) => item.request.role === 'security-prewriter') && missing('implementation_policy'),
-  );
-
-  if (phase === 'PLAN') return policy;
-
-  if (phase !== 'INTAKE' && phase !== 'TRACE') return 0;
-
-  if (!issued.some((item) => item.request.role === 'source-planner')) return 0;
-
-  // The planner may still pass. Reserve TRACE, the plan, PLAN and any issued security report.
-  return Number(phase === 'INTAKE') + Number(missing('source_plan')) + 1 + policy;
-}
-
-function ticketPrewriterSteps(
+function ticketProjectionSteps(
   database: Database,
   workspace: string,
   ticket: CoordinationTicket,
@@ -5093,16 +5075,16 @@ function ticketPrewriterSteps(
       : readWorkspaceStateSqlRow(database, workspace, 'work', identityKey(ticketIdentity(ticket)))?.value;
 
   if (!work) return 0;
-  requireState(validateWorkState(work), 'invalid Work during prewriter reservation');
+  requireState(validateWorkState(work), 'invalid Work during projection reservation');
 
   if (work.lease?.ticket_id !== ticket.ticket_id || work.execution.run_id !== journal.run_id) return 0;
 
-  return pendingPrewriterSteps(work, journal.items);
+  return pendingProjectionSteps(work, journal);
 }
 
-function assertPrewriterReserve(database: Database, ledger: CoordinationLedger, candidate?: WorkState) {
-  // One release and at most four preparation writes per ticket, plus one rollover.
-  if (Number.MAX_SAFE_INTEGER - ledger.revision >= 5 * ledger.tickets.length + 1) return;
+function assertProjectionReserve(database: Database, ledger: CoordinationLedger, candidate?: WorkState) {
+  // A full segment also needs one rollover.
+  if (Number.MAX_SAFE_INTEGER - ledger.revision >= maxTicketProjectionSteps * ledger.tickets.length + 1) return;
 
   if (
     !database
@@ -5113,7 +5095,7 @@ function assertPrewriterReserve(database: Database, ledger: CoordinationLedger, 
   let steps = 0;
 
   for (const ticket of ledger.tickets) {
-    if (ticket.status === 'active') steps += ticketPrewriterSteps(database, ledger.workspace_id, ticket, candidate);
+    if (ticket.status === 'active') steps += ticketProjectionSteps(database, ledger.workspace_id, ticket, candidate);
   }
 
   if (steps) assertLedgerRevisions(ledger, steps);
@@ -5123,7 +5105,7 @@ function fitsWriterHandoff(database: Database, { nextLedger, nextWork }: ReturnT
   if (!fitsLedgerHandoff(nextLedger)) return false;
 
   try {
-    assertPrewriterReserve(database, nextLedger, nextWork);
+    assertProjectionReserve(database, nextLedger, nextWork);
 
     return true;
   } catch (error) {
@@ -5143,7 +5125,7 @@ function ledgerValues(
   if (stopped && admitsLedgerRights(prior, next)) throw new Error('Ledger admission stopped until rollover');
   const { payload, exhausted } = checkLedgerCandidate(next, prior);
 
-  if (database && prior) assertPrewriterReserve(database, next, work);
+  if (database && prior) assertProjectionReserve(database, next, work);
 
   // The marker and the candidate share one transaction. Rollover publication keeps it until fence release.
   if (database && !stopped && exhausted && hasLedgerRolloverSchema(database)) {
@@ -12467,11 +12449,11 @@ export class HostStateStore {
 
     requireState(pending.length === 0, 'delivered-work continuation repair is pending or unknown');
   }
-  assertIssuedPrewriterReserve(): void {
-    requireState(this.#database.inTransaction, 'prewriter reservation requires the issuing transaction');
+  assertIssuedProjectionReserve(): void {
+    requireState(this.#database.inTransaction, 'projection reservation requires the issuing transaction');
     const { ledger } = this.#readLedgerState();
 
-    if (ledger) assertPrewriterReserve(this.#database, ledger);
+    if (ledger) assertProjectionReserve(this.#database, ledger);
   }
 
   /** All producers share the one configured engine file; UNKNOWN never expires. */
@@ -15522,6 +15504,7 @@ export class HostStateStore {
         this.#assertMaintenanceGeneration(expectedMaintenanceGeneration, this.#assertMaintenanceAvailable());
         const { ledger } = this.#readLedgerState();
         requireState(ledger !== null, 'research artifact requires a shared Ledger');
+        assertProjectionReserve(this.#database, ledger);
         assertLedgerRevisions(ledger, 1);
       })
       .deferred();

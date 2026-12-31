@@ -1286,6 +1286,15 @@ function matchesLedgerItem(item: MastraLedgerItem, state: MastraSessionLedgerSta
   );
 }
 
+function issuesProjection(before: MastraSessionLedgerState, after: MastraSessionLedgerState) {
+  if (!before.items.some((item) => !item.issue_id)) return false;
+
+  return (
+    after.research_wave_exposure === 'preparing' ||
+    after.items.some((item) => item.issue_id && item.request.stage_id === 'review_source_prewrite')
+  );
+}
+
 function researchStage(config: AgentRuntimeConfig, item: MastraLedgerItem) {
   const stage = config.workflows[item.request.workflow_id]?.stages.find(
     (candidate) => candidate.id === item.request.stage_id,
@@ -1652,11 +1661,7 @@ export class MastraSessionLedger {
         this.#assertFreshConfig();
         this.#writeJournal(workId, attempt, expected, state, 'Mastra session ledger compare-and-swap conflict');
 
-        if (
-          current.state.items.some((item) => !item.issue_id && item.request.stage_id === 'review_source_prewrite') &&
-          state.items.some((item) => item.issue_id && item.request.stage_id === 'review_source_prewrite')
-        )
-          this.hostState.assertIssuedPrewriterReserve();
+        if (issuesProjection(current.state, state)) this.hostState.assertIssuedProjectionReserve();
 
         return this.#read(workId, attempt)!;
       })

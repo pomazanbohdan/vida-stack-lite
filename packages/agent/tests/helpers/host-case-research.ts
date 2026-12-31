@@ -1,9 +1,13 @@
+import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { expect } from 'bun:test';
 import { expectRejection } from './expect-rejection.ts';
 import { prepareNativeUnnormalizedSynthesis } from './native-synthesis-correction-fixture.ts';
 import { continuationRequestFor } from './delivered-work-continuation-fixture.ts';
 import {
   createInitialSourceWorkFixture,
+  hostDatabase,
+  hostLedger,
+  currentJournal,
   withInitialSourceCleanup,
   hostStore as initialSourceHostStore,
 } from './initial-source-work-fixture.ts';
@@ -18,6 +22,7 @@ import { captureHistoricalTerminalSynthesisOwnerWork } from '../../src/orchestra
 import {
   firstOf,
   presentSnapshot,
+  next as nextHostWrite,
   readFixtureHostRows,
   recordAt,
   requiredValue,
@@ -25,6 +30,48 @@ import {
   withTemporaryFixtureReceipt,
 } from './host-state-test-shared.ts';
 import { sqliteCatalogRows } from './host-state-sql-readers.ts';
+
+async function prepareReservedResearch(f: Awaited<ReturnType<typeof createInitialSourceWorkFixture>>) {
+  const db = hostDatabase(f);
+  const host = initialSourceHostStore(f);
+  const snapshot = () => presentSnapshot(host.readHostStateSnapshot(f.identity));
+  const { ledger } = snapshot();
+  const version = currentJournal(f).version;
+  // Two independent results, one release, one rollover.
+  writeFixtureLedger(db, { ...ledger, revision: Number.MAX_SAFE_INTEGER - 3 });
+  const before = db.serialize();
+  expect(() => hostLedger(f).issueWave(f.identity.work_id, 1, version)).toThrow(/release revision capacity/);
+  expect(db.serialize()).toEqual(before);
+  writeFixtureLedger(db, { ...ledger, revision: Number.MAX_SAFE_INTEGER - 4 });
+
+  const compete = () => {
+    const current = snapshot();
+    expect(() => host.compareAndSwapHostState(nextHostWrite(current))).toThrow(/release revision capacity/);
+    expect(snapshot()).toEqual(current);
+  };
+
+  const prepared = await prepareNativeUnnormalizedSynthesis(f, {
+    stopBeforeSynthesisReport: true,
+    async inspectResearchWrite() {
+      compete();
+    },
+    async inspectResearchReplay(replay) {
+      const current = snapshot();
+      await replay();
+      expect(snapshot()).toEqual(current);
+
+      // Give the subsequent synthesis its own exact boundary after both results committed.
+      if (current.ledger.revision === Number.MAX_SAFE_INTEGER - 2)
+        writeFixtureLedger(db, { ...ledger, revision: Number.MAX_SAFE_INTEGER - 3 });
+    },
+  });
+
+  expect(snapshot().ledger.revision).toBe(Number.MAX_SAFE_INTEGER - 3);
+  compete();
+  writeFixtureLedger(db, { ...ledger, revision: ledger.revision + 2 });
+
+  return prepared;
+}
 
 const checkResearchPredecessors = async () => {
   let fixture: Awaited<ReturnType<typeof createInitialSourceWorkFixture>> | undefined;
@@ -38,7 +85,7 @@ const checkResearchPredecessors = async () => {
       });
 
       fixture = f;
-      const prepared = await prepareNativeUnnormalizedSynthesis(f, { stopBeforeSynthesisReport: true });
+      const prepared = await prepareReservedResearch(f);
       const host = initialSourceHostStore(f);
       const before = presentSnapshot(host.readHostStateSnapshot(f.identity));
       const admission = requiredValue(f.input, 'Captured research admission');
