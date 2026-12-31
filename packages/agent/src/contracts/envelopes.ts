@@ -601,12 +601,17 @@ export function ticketReleaseId(prefix: string, ticketId: string): string {
 // Budget the unshortened suffix. A shorter prefix may still fit when the longest would be hashed.
 const suspensionId = 'historical-terminal-synthesis-capture-' + '0'.repeat(40);
 
-const stoppedWriterId = 'stopped-source-release-' + '0'.repeat(64);
+// Recovery releases include the entire request digest. Interrupted Source
+// retirement requires an active file claim. Unprepared intake does not.
+const intakeReleaseId = 'unprepared-release-' + '0'.repeat(64);
+const retirementReleaseId = 'interrupted-source-release-' + '0'.repeat(64);
 
 function suspensionOperationId(ticket: CoordinationTicket) {
   if (ticket.status === 'queued') return suspensionId + '-' + ticket.ticket_id;
 
-  return ticket.exclusive_resources.some((resource) => resource.startsWith('file:')) ? stoppedWriterId : suspensionId;
+  return ticket.exclusive_resources.some((resource) => resource.startsWith('file:'))
+    ? retirementReleaseId
+    : intakeReleaseId;
 }
 
 function suspensionBytes(ticket: CoordinationTicket): number {

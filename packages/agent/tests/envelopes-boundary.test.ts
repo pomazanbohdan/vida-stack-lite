@@ -332,12 +332,26 @@ test('Ledger reserves heartbeat growth through a revision digit change and owner
     claims: [{ ...claim, lease_expires_at: expiry, renewed_at: '2026-09-18T00:00:00Z' }],
   });
 
-  // The stopped writer release carries the entire 64-character action ID.
+  // Retirement uses a full request digest. Keep the non-file resource the same byte length.
+  const intake = (tail: number) => {
+    const ledger = before(tail);
+    const resources = ['task:src/task.ts'];
+
+    return {
+      ...ledger,
+      tickets: [{ ...ledger.tickets[0]!, exclusive_resources: resources, active_resources: resources }],
+      claims: [{ ...ledger.claims[0]!, resources }],
+    };
+  };
+
+  expect(coordinationLedgerWrite(intake(420), null).exhausted).toBe(true);
+  expect(fitsLedgerHandoff(intake(421))).toBe(false);
+  expect(() => coordinationLedgerWrite(intake(421), null)).toThrow(/release byte capacity/);
   expect(() => coordinationLedgerWrite(before(446), null)).toThrow(/release byte capacity/);
-  expect(fitsLedgerHandoff(before(416))).toBe(true);
-  expect(fitsLedgerHandoff(before(417))).toBe(false);
+  expect(fitsLedgerHandoff(before(412))).toBe(true);
+  expect(fitsLedgerHandoff(before(413))).toBe(false);
   expect(fitsLedgerHandoff(before(30000))).toBe(false);
-  const start = before(416);
+  const start = before(412);
   const ticket = { ...owner, contour_keys: start.tickets[0]!.contour_keys };
   const renewed = { ...base, revision: 10, tickets: [ticket] };
   const first = coordinationLedgerWrite(start, null);
@@ -345,7 +359,7 @@ test('Ledger reserves heartbeat growth through a revision digit change and owner
   expect(first.exhausted).toBe(true);
   expect(next.exhausted).toBe(true);
   expect(Buffer.byteLength(next.payload) - Buffer.byteLength(first.payload)).toBe(13);
-  expect(() => coordinationLedgerWrite(before(417), null)).toThrow(/release byte capacity/);
+  expect(() => coordinationLedgerWrite(before(413), null)).toThrow(/release byte capacity/);
 
   const release = {
     schema: 'CoordinationOperation/v1' as const,
@@ -372,8 +386,31 @@ test('Ledger reserves heartbeat growth through a revision digit change and owner
   };
 
   expect(coordinationLedgerWrite(paused, renewed).exhausted).toBe(false);
+  const retirement = { ...release, operation_id: 'interrupted-source-release-' + '0'.repeat(64) };
+  expect(coordinationLedgerWrite({ ...paused, operations: [retirement] }, renewed).exhausted).toBe(false);
   const synthesis = { ...release, operation_id: 'historical-terminal-synthesis-capture-' + '0'.repeat(40) };
   expect(coordinationLedgerWrite({ ...paused, operations: [synthesis] }, renewed).exhausted).toBe(false);
+
+  const initial = intake(420);
+  const resources = initial.claims[0]!.resources;
+
+  const disposed = {
+    ...paused,
+    revision: 10,
+    tickets: [{ ...paused.tickets[0]!, exclusive_resources: resources }],
+    claims: [{ ...paused.claims[0]!, resources }],
+    operations: [
+      {
+        ...release,
+        from_ledger_revision: 9,
+        to_ledger_revision: 10,
+        resources,
+        operation_id: 'unprepared-release-' + '0'.repeat(64),
+      },
+    ],
+  };
+
+  expect(coordinationLedgerWrite(disposed, initial).exhausted).toBe(false);
 });
 
 test('Ledger reserves a revision per open ticket and the final rollover counters', () => {
