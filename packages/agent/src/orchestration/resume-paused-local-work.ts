@@ -1,3 +1,7 @@
+import { readHistoricalObservedActivationUse } from '../research-decision.js';
+import { runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
+import { configuredReadonlyAssignment } from './final-assurance.js';
+import { validateResearchJournalItem } from './mastra-session-ledger-codec.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { terminalReleaseId, type terminalRolloverRequests } from '../contracts/terminal-owner-release-request.js';
 import type { HostStateStore, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
@@ -486,8 +490,118 @@ export function selectLinkedPausedLocalOwner(
     : selectPausedLocalOwner(work, activeLedger, input.identity, input.nativeSessionHandle, input.sourceDigest);
 }
 
+export function hasPreparedActivations(state: MastraSessionLedgerState) {
+  return state.research_wave_exposure === 'preparing' && state.items.some((item) => item.research_activation);
+}
+
+type OwnerLease = NonNullable<WorkState['lease']>;
+
+function preparedItem(
+  work: WorkState,
+  state: MastraSessionLedgerState,
+  config: AgentRuntimeConfig,
+  item: MastraSessionLedgerState['items'][number],
+) {
+  const { request } = item;
+  const stage = config.workflows[work.binding.workflow_id]?.stages.find((entry) => entry.id === request.stage_id);
+  requireResume(
+    request.workflow_id === work.binding.workflow_id &&
+      request.run_id === state.run_id &&
+      request.config_digest === work.binding.config_digest &&
+      request.scope_digest === work.binding.work_source_revision &&
+      stage?.produces.includes('ResearchResult/v1') &&
+      configuredReadonlyAssignment(config, request),
+    'prepared research assignment differs',
+  );
+
+  return (
+    item.issue_id &&
+    !item.observation &&
+    !item.host_reservation &&
+    !item.research_normalization &&
+    validateResearchJournalItem(item, state)
+  );
+}
+
+function assertPreparedOwner(
+  work: WorkState,
+  lease: OwnerLease,
+  binding: NonNullable<MastraSessionLedgerState['items'][number]['research_activation']>['plan']['binding'],
+) {
+  requireResume(
+    binding.lease_ticket_id === lease.ticket_id &&
+      binding.lease_generation === lease.generation &&
+      binding.lease_thread_id === lease.thread_id &&
+      binding.scope_id === work.binding.scope_id &&
+      binding.source_revision === work.binding.work_source_revision &&
+      binding.source_scope_digest === work.binding.work_source_revision,
+    'prepared activation owner differs',
+  );
+}
+
+export function verifyPreparedActivations(
+  work: WorkState,
+  state: MastraSessionLedgerState,
+  lease: OwnerLease,
+  root: string,
+  config: AgentRuntimeConfig,
+) {
+  requireResume(
+    state.research_wave_exposure === 'preparing' &&
+      state.work_id === work.binding.lifecycle_work_id &&
+      state.run_id === work.execution.run_id &&
+      runtimeConfigDigest(config) === work.binding.config_digest &&
+      work.lifecycle.source_revision === work.binding.work_source_revision &&
+      !work.execution.assignment_attempts.length &&
+      state.source_scope?.digest === work.binding.work_source_revision,
+    'prepared research authority differs',
+  );
+
+  for (const item of state.items) {
+    requireResume(preparedItem(work, state, config, item), 'prepared research item differs');
+    const activation = item.research_activation;
+
+    if (!activation) continue;
+    const { binding } = activation.plan;
+    assertPreparedOwner(work, lease, binding);
+    readHistoricalObservedActivationUse({
+      root,
+      feature: config.research_decision,
+      plan: activation.plan,
+      use: activation.use,
+    });
+  }
+}
+
+export function rebindPreparedActivations(state: MastraSessionLedgerState, lease: OwnerLease, generation: number) {
+  const items = state.items.map((item) => {
+    const activation = item.research_activation;
+
+    if (!activation) return item;
+    const { digest: _previous, ...prior } = activation.plan;
+
+    const body = {
+      ...prior,
+      binding: {
+        ...prior.binding,
+        lease_ticket_id: lease.ticket_id,
+        lease_thread_id: lease.thread_id,
+        lease_generation: lease.generation,
+        maintenance_generation: generation,
+      },
+    };
+
+    return {
+      ...item,
+      research_activation: { use: activation.use, plan: { ...body, digest: canonicalJsonDigest(body) } },
+    };
+  });
+
+  return { ...state, items };
+}
+
 /** Archived rows prove only the release; rights and contenders stay with the active Ledger. */
-function selectArchivedPausedLocalOwner(
+export function selectArchivedPausedLocalOwner(
   work: WorkState,
   activeLedger: CoordinationLedger,
   input: { readonly identity: WorkIdentity; readonly nativeSessionHandle: string; readonly sourceDigest: string },
@@ -591,7 +705,13 @@ export function resumePausedLocalWork(input: ResumeInput) {
     journal_version: journal.version,
   });
 
-  const { prior, oldClaim } = selectLinkedPausedLocalOwner(work, host.ledger, input, archived, journal.state);
+  const prepared = hasPreparedActivations(journal.state);
+  requireResume(!prepared || archived, 'prepared activation requires an archived release');
+
+  const { prior, oldClaim } =
+    prepared && archived
+      ? selectArchivedPausedLocalOwner(work, host.ledger, input, archived)
+      : selectLinkedPausedLocalOwner(work, host.ledger, input, archived, journal.state);
 
   const now = input.now ?? new Date().toISOString();
   requireResume(Number.isFinite(Date.parse(now)), 'resume timestamp invalid');
@@ -660,22 +780,26 @@ export function resumePausedLocalWork(input: ResumeInput) {
     'native journal changed before exact lease resume',
   );
 
-  const saved = input.store.compareAndSwapHostState({
+  const change = {
     expectedWork: input.expectedWork,
     expectedLedger: input.expectedLedger,
     expectedMaintenanceGeneration: host.maintenanceGeneration,
     expectedSessionJournal: { attempt: input.attempt, version: input.expectedJournal },
     nextWork,
     nextLedger,
-  });
+  };
+
+  const { saved, version } = prepared
+    ? input.store.resumePreparedResearch(change)
+    : { saved: input.store.compareAndSwapHostState(change), version: input.expectedJournal };
 
   const after = input.ledger.resume(input.identity.work_id, input.attempt)?.version;
 
   return {
-    status: same(after, input.expectedJournal) ? 'resumed' : 'inspect_required',
+    status: same(after, version) ? 'resumed' : 'inspect_required',
     ticket_id: ticketId,
     work_version: saved.workVersion!,
     ledger_version: saved.ledgerVersion!,
-    journal_version: after ?? input.expectedJournal,
+    journal_version: after ?? version,
   };
 }

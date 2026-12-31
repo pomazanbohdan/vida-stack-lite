@@ -1,3 +1,4 @@
+import { verifyPreparedActivations } from './resume-paused-local-work.js';
 import {
   type CoordinationLedger,
   coordinationLedgerJson,
@@ -1926,32 +1927,16 @@ function permittedReadonlyItem(
   );
 }
 
-function unactivatedResearchPause(input: SuspensionInput, work: WorkState) {
+function preparedResearchPause(input: SuspensionInput, work: WorkState) {
   const { config, journal, store } = input;
   const { items, completed, research_wave_exposure } = journal.state;
 
   if (!config || research_wave_exposure !== 'preparing' || !items.length || !store.isLedgerDraining()) return false;
 
-  return (
-    runtimeConfigDigest(config) === work.binding.config_digest &&
-    journal.state.source_scope?.digest === work.binding.work_source_revision &&
-    work.lifecycle.source_revision === work.binding.work_source_revision &&
-    completed.every((wave) => wave.items.every((item) => item.observation !== null)) &&
-    items.every((item) => unactivatedResearchItem(config, work, item))
-  );
-}
+  if (!work.lease || !completed.every((wave) => wave.items.every((item) => item.observation !== null))) return false;
+  verifyPreparedActivations(work, journal.state, work.lease, input.documentationContext.repository_root, config);
 
-function unactivatedResearchItem(config: AgentRuntimeConfig, work: WorkState, item: SettledWorkflowItem) {
-  const { request } = item;
-  const stage = config.workflows[work.binding.workflow_id]?.stages.find((entry) => entry.id === request.stage_id);
-
-  return (
-    item.issue_id !== null &&
-    item.observation === null &&
-    matchesLocalRequest(work, item) &&
-    stage?.produces.includes('ResearchResult/v1') === true &&
-    configuredReadonlyAssignment(config, request)
-  );
+  return true;
 }
 
 function unknownReadonlyRelease(
@@ -1983,7 +1968,7 @@ function validateSuspensionActivity(input: SuspensionInput, options: SuspensionO
     'source observation is not an authoritative completed host result',
   );
   requireSuspensionIdentity(input, work, terminalOwner);
-  const unknownReadonly = unactivatedResearchPause(input, work) || unknownReadonlyRelease(input, work, issues, pending);
+  const unknownReadonly = preparedResearchPause(input, work) || unknownReadonlyRelease(input, work, issues, pending);
 
   if (unknownReadonly) {
     requireSuspension(

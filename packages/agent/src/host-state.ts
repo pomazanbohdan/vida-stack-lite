@@ -27,7 +27,14 @@ import {
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
 import { suspendedLedger } from './orchestration/suspend-local-work.js';
-import { drainedWriterReleaseId, rolloverReleaseSelector } from './orchestration/resume-paused-local-work.js';
+import {
+  drainedWriterReleaseId,
+  rolloverReleaseSelector,
+  hasPreparedActivations,
+  verifyPreparedActivations,
+  rebindPreparedActivations,
+  selectArchivedPausedLocalOwner,
+} from './orchestration/resume-paused-local-work.js';
 import {
   assertLedgerAdmissionOpen,
   assertLedgerRolloverSchema,
@@ -4791,6 +4798,7 @@ function pendingRolloverResearch(work: WorkState, journal: WorkSessionJournalSna
 }
 
 function rolloverResearchBinding(work: WorkState, journal: WorkSessionJournalSnapshot, captureCount: number) {
+  if (!captureCount && hasPreparedActivations(journal.state)) return undefined;
   const pending = pendingRolloverResearch(work, journal, captureCount);
 
   if (!pending) return undefined;
@@ -27376,6 +27384,65 @@ export class HostStateStore {
   }): HostStateSnapshot {
     return this.#commitHostState(input);
   }
+  resumePreparedResearch(input: Parameters<HostStateStore['compareAndSwapHostState']>[0]) {
+    const change = snapshot(input);
+    const { expectedSessionJournal: expected, nextWork } = change;
+    const lease = nextWork.lease;
+    const root = this.#repositoryRoot;
+    requireState(
+      !!expected && !!lease && !!root && !this.#database.inTransaction,
+      'prepared research resume needs a configured owner',
+    );
+    const identity = workIdentity(nextWork);
+
+    return this.#transactionWithProducerFence(() => {
+      const host = this.#read(identity);
+      const work = host.work;
+      requireState(
+        !!work && work.execution.status === 'suspended' && !work.lease && !!host.ledger && !!host.workVersion,
+        'prepared research pause missing',
+      );
+      const journal = this.#readWorkSessionJournal(identity, work, expected.attempt);
+      requireState(
+        !!journal &&
+          sameJson(journal.version, expected.version) &&
+          hasPreparedActivations(journal.state) &&
+          Number.isSafeInteger(journal.version.revision + 1),
+        'prepared research journal changed',
+      );
+
+      const archived = readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, {
+        identity: { ...identity, project_ids: [...identity.project_ids] },
+        attempt: expected.attempt,
+        run_id: journal.state.run_id,
+        work_version: host.workVersion,
+        journal_version: journal.version,
+      });
+
+      requireState(!!archived, 'prepared research archive missing');
+
+      const { prior } = selectArchivedPausedLocalOwner(
+        work,
+        host.ledger,
+        { identity, nativeSessionHandle: lease.thread_id, sourceDigest: work.binding.work_source_revision },
+        archived,
+      );
+
+      verifyPreparedActivations(
+        work,
+        journal.state,
+        { ticket_id: prior.ticket_id, generation: prior.generation, thread_id: prior.thread_id },
+        root,
+        loadRuntimeConfig(root),
+      );
+      const next = rebindPreparedActivations(journal.state, lease, host.maintenanceGeneration);
+      const saved = this.#commitHostState(change, undefined, 'producer-fenced');
+      this.#writeTerminalJournal(identity.work_id, expected, next);
+
+      return { saved, version: { revision: expected.version.revision + 1, digest: canonicalJsonDigest(next) } };
+    }).immediate();
+  }
+
   #verifiedSynthesisRetry(
     receipt: HistoricalTerminalSynthesisCaptureReceipt,
     { request, requestDigest }: ReturnType<typeof historicalTerminalSynthesisCaptureRequest>,

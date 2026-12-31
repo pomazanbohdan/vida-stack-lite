@@ -3505,15 +3505,23 @@ only the drain marker under the same writer lock. A rejected initial
 import cannot start a drain. This does not yet cover every
 action or reserve all in-flight outcomes.
 
-During a drain, local suspension can release a prepared read-only research
-wave before its first activation. All current items must be issued, unobserved,
-bound to the same source and configured to produce research results. No
-current item may hold an activation, normalization or Host reservation.
-Prior waves must have observations and no writer assignment history is
-allowed. The first activation checks admission in the Journal transaction.
-Suspension preserves the Journal and its issue IDs. After verified rollover,
-resume acquires a new lease before preparation binds the activations to it.
-This path cannot release a partially activated wave.
+During a drain, local suspension can release a read-only research wave
+only while its durable exposure barrier still says `preparing`. All current
+items must be issued, unobserved, bound to the same source and configured
+to produce research results. No item may hold a normalization or Host
+reservation. Prior waves must have observations and no writer assignment
+history is allowed. Every new activation checks admission in the Journal
+transaction. A verified prior activation remains readable.
+
+A prepared wave keeps its issue IDs and Journal through suspension and
+rollover. An existing activation requires its exact history prefix and
+original lease at suspension. On resume a verified ordinary pause locator
+and the archived owner release prove the previous ticket. Host checks
+the stored Journal version, configuration, scope and activation history,
+then commits the new lease and activation plan bindings together. Only
+the lease, maintenance generation and derived plan digests change. A
+missing history prefix blocks resume. Resume never appends a second use.
+After possible exposure the ordinary checkpoint route is closed.
 
 At an authorized maintenance boundary on an installed copy, `settleLedgerDrain`
 uses a supplied rollover fence receipt and expected head. Without the drain
@@ -3626,13 +3634,14 @@ or explicitly stale maintenance generation fails. This locator grants no
 resume or replacement rights.
 
 Missing or ambiguous releases and terminal synthesis captures refuse rollover.
-A single pending research activation on a suspended Work without a lease or
+Outside the verified pre-exposure checkpoint path, a single pending research
+activation on a suspended Work without a lease or
 writer history requires a dedicated `readonly_bookkeeping` locator. Its
 `ReadonlyBookkeepingArchiveLocator/v1` binds the pause, activation thread
 and generation, ticket, claim and exact Journal-derived release. Rebind
 checks the original activation and attributed release in that archive and
 includes the locator in UNKNOWN custody. Current versions, maintenance and
-competing rights still come from the active Host. Archived pending research
+competing rights still come from the active Host. Archived research with possible exposure
 cannot grant resume or replacement rights, even through a relabelled locator.
 
 An

@@ -480,26 +480,79 @@ export async function checkPreparedPause() {
       const resumed = presentSnapshot(ledger.hostState.readHostStateSnapshot(identity));
       const lease = requiredValue(resumed.work.lease, 'resumed lease');
       expect(lease.ticket_id).not.toBe(initial.work.lease?.ticket_id);
-      let ready = journal;
+      const [first, second] = journal.state.items;
+      const firstId = requiredValue(first, 'first researcher').request.action_id;
+      const secondId = requiredValue(second, 'second researcher').request.action_id;
+      const partial = await activate(ledger, journal, firstId);
+      const plan = requiredValue(partial.journal.state.items[0]?.research_activation, 'first activation').plan;
+      const history = path.join(root, plan.history_path);
+      const prefix = readFileSync(history);
+      fixtureDrain(db, initial.ledger.workspace_id);
+      const stopped = db.serialize();
+      expect((await activate(ledger, partial.journal, firstId)).use).toEqual(partial.use);
+      await expectRejection(activate(ledger, partial.journal, secondId), /admission stopped until rollover/);
+      expect(db.serialize()).toEqual(stopped);
+      expect(readFileSync(history)).toEqual(prefix);
+      const checkpoint = presentSnapshot(suspend(ledger.hostState, partial.journal, resumed));
+      expect(checkpoint.work.lease).toBeNull();
+      const nextBinding = { ...fence.fence.binding, operation_id: 'research-after-activation' };
+      const digest = maintenance.preflightLedgerRolloverFence(nextBinding, fence);
+      const nextFence = maintenance.acquireLedgerRolloverFence(nextBinding, crypto.randomUUID(), digest, fence);
+      await maintenance.settleLedgerDrain(nextFence, checkpoint.ledgerVersion);
+      const reopened = requiredValue(openConfiguredMastraSessionLedger(root), 'checkpoint ledger');
 
-      for (const item of journal.state.items) {
-        ready = (await activate(ledger, ready, item.request.action_id)).journal;
+      try {
+        const restored = presentSnapshot(reopened.hostState.readHostStateSnapshot(identity));
+
+        const resume = () =>
+          resumePausedLocalWork({
+            store: reopened.hostState,
+            ledger: reopened,
+            identity,
+            attempt: 1,
+            expectedWork: checkpoint.workVersion,
+            expectedLedger: restored.ledgerVersion,
+            expectedJournal: partial.journal.version,
+            nativeSessionHandle,
+            configDigest: initial.work.binding.config_digest,
+            sourceDigest: initial.work.binding.work_source_revision,
+          });
+
+        const imageBeforeResume = db.serialize();
+        writeFileSync(history, '');
+        expect(resume).toThrow(/activation/);
+        expect(db.serialize()).toEqual(imageBeforeResume);
+        writeFileSync(history, prefix);
+        const writer = reopened.sessionProducerBinding().database;
+        writer.exec(
+          "CREATE TEMP TRIGGER refuse_rebind BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT, 'blocked rebind'); END",
+        );
+        expect(resume).toThrow(/blocked rebind/);
+        expect(db.serialize()).toEqual(imageBeforeResume);
+        writer.exec('DROP TRIGGER refuse_rebind');
+        const result = resume();
+        expect(result.status).toBe('resumed');
+        expect(result.ticket_id).not.toBe(lease.ticket_id);
+        expect(resume).toThrow();
+        const rebound = requiredValue(reopened.resume(identity.work_id, 1), 'rebound');
+        expect(rebound.version).toEqual(result.journal_version);
+        expect((await activate(reopened, rebound, firstId)).use).toEqual(partial.use);
+        expect(readFileSync(history)).toEqual(prefix);
+        const ready = (await activate(reopened, rebound, secondId)).journal;
+        const exposed = reopened.markResearchWaveExposurePossible(identity.work_id, 1, ready.version);
+        fixtureDrain(db, initial.ledger.workspace_id);
+        const active = presentSnapshot(reopened.hostState.readHostStateSnapshot(identity));
+        expect(() => suspend(reopened.hostState, exposed, active)).toThrow(/still active or uncertain/);
+        expect(exposed.state.items.map((item) => item.issue_id)).toEqual(
+          journal.state.items.map((item) => item.issue_id),
+        );
+        expect(exposed.state.items.map((item) => item.research_activation?.plan.binding.lease_ticket_id)).toEqual([
+          result.ticket_id,
+          result.ticket_id,
+        ]);
+      } finally {
+        reopened.close();
       }
-
-      db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(initial.ledger.workspace_id);
-      const bound = db.serialize();
-      expect(() => suspend(ledger.hostState, ready, resumed)).toThrow(/still active or uncertain/);
-      expect(db.serialize()).toEqual(bound);
-      db.query('DELETE FROM agent_host_ledger_drain WHERE workspace_id=?').run(initial.ledger.workspace_id);
-
-      const exposed = ledger.markResearchWaveExposurePossible(identity.work_id, 1, ready.version);
-      expect(exposed.state.items.map((item) => item.issue_id)).toEqual(
-        journal.state.items.map((item) => item.issue_id),
-      );
-      expect(exposed.state.items.map((item) => item.research_activation?.plan.binding.lease_ticket_id)).toEqual([
-        lease.ticket_id,
-        lease.ticket_id,
-      ]);
     } finally {
       ledger.close();
     }
