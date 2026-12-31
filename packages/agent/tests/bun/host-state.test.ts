@@ -16,7 +16,7 @@ import {
 } from '../helpers/host-case-preparation.ts';
 import { unknownActions, historicalActions, policyDenials, promoteQueue } from '../helpers/host-case-policy.ts';
 import { retainContinuation } from '../helpers/host-case-continuation.ts';
-import { checkResearchPredecessors } from '../helpers/host-case-research.ts';
+import { checkPreparedPause, checkResearchPredecessors } from '../helpers/host-case-research.ts';
 import {
   detachedRefs,
   pendingSynthesis,
@@ -196,4 +196,10 @@ for (const [title, runCase, timeout] of recoveryChecks) test(title, runCase, tim
 test.skipIf(process.platform === 'win32')(
   'host database opener pins recoverable SQLite settings and preserves state across reopen',
   databaseSettings,
+);
+
+test(
+  'an unexposed research wave resumes with both original issues after drain and rollover',
+  checkPreparedPause,
+  20000,
 );

@@ -3505,6 +3505,16 @@ only the drain marker under the same writer lock. A rejected initial
 import cannot start a drain. This does not yet cover every
 action or reserve all in-flight outcomes.
 
+During a drain, local suspension can release a prepared read-only research
+wave before its first activation. All current items must be issued, unobserved,
+bound to the same source and configured to produce research results. No
+current item may hold an activation, normalization or Host reservation.
+Prior waves must have observations and no writer assignment history is
+allowed. The first activation checks admission in the Journal transaction.
+Suspension preserves the Journal and its issue IDs. After verified rollover,
+resume acquires a new lease before preparation binds the activations to it.
+This path cannot release a partially activated wave.
+
 At an authorized maintenance boundary on an installed copy, `settleLedgerDrain`
 uses a supplied rollover fence receipt and expected head. Without the drain
 marker it only checks for a matching prior publication. With the marker it

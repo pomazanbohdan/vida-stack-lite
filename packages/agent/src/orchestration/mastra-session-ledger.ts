@@ -2455,6 +2455,10 @@ export class MastraSessionLedger {
         'research activation plan differs from issued action',
       );
 
+      // The first activation binds the wave to the current lease. Keep an unbound wave pausable.
+      if (state.research_wave_exposure === 'preparing' && !state.items.some((entry) => entry.research_activation))
+        assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
+
       return {
         ...state,
         items: state.items.map((entry) =>

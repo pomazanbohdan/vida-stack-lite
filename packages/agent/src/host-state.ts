@@ -12503,6 +12503,10 @@ export class HostStateStore {
 
     requireState(pending.length === 0, 'delivered-work continuation repair is pending or unknown');
   }
+  isLedgerDraining(): boolean {
+    return ledgerDrainActive(this.#database, this.#workspaceId);
+  }
+
   assertIssuedProjectionReserve(): void {
     requireState(this.#database.inTransaction, 'projection reservation requires the issuing transaction');
     const { ledger } = this.#readLedgerState();

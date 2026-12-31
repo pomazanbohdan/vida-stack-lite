@@ -1,4 +1,8 @@
-import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
+import { issueObservedResearchActivation } from '../../src/orchestration/observed-research-activation.ts';
+import { suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
+import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
+import { openConfiguredMastraSessionLedger } from '../../src/orchestration/persistent-session-handoff.ts';
+import { acquireRolloverFence, fixtureDrain, rolloverStore, writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { expect } from 'bun:test';
 import { expectRejection } from './expect-rejection.ts';
 import { prepareNativeUnnormalizedSynthesis } from './native-synthesis-correction-fixture.ts';
@@ -397,3 +401,109 @@ const checkResearchPredecessors = async () => {
 };
 
 export { checkResearchPredecessors };
+
+export async function checkPreparedPause() {
+  const f = await createInitialSourceWorkFixture({
+    cooperativeSynthesis: true,
+    researchSynthesis: true,
+    researchAssignments: 2,
+  });
+
+  try {
+    const { identity, config, root } = f;
+    const store = initialSourceHostStore(f);
+    const db = hostDatabase(f);
+    const initial = presentSnapshot(store.readHostStateSnapshot(identity));
+    const nativeSessionHandle = requiredValue(f.input, 'admission').nativeSessionHandle;
+    const journal = hostLedger(f).issueWave(identity.work_id, 1, currentJournal(f).version);
+    expect(journal.state.items).toHaveLength(2);
+    expect(journal.state.research_wave_exposure).toBe('preparing');
+
+    const suspend = (owner: HostStateStore, current: typeof journal, host: typeof initial) =>
+      suspendLocalWork({
+        store: owner,
+        identity,
+        journal: current,
+        config,
+        nativeSessionHandle,
+        expectedWork: host.workVersion,
+        expectedLedger: host.ledgerVersion,
+        expectedMaintenanceGeneration: host.maintenanceGeneration,
+        userRequestPointer: 'fixture:pause-research',
+        requestIntent: 'linked_correction',
+        documentationContext: {
+          repository_root: root,
+          repository_id: identity.repository_id,
+          project_id: requiredValue(identity.project_ids[0], 'project'),
+          work_id: identity.work_id,
+        },
+      });
+
+    const pause = () => suspend(store, journal, initial);
+    expect(pause).toThrow(/still active or uncertain/);
+    fixtureDrain(db, initial.ledger.workspace_id);
+
+    const activate = (ledger: ReturnType<typeof hostLedger>, current: typeof journal, actionId: string) =>
+      issueObservedResearchActivation({ repositoryRoot: root, ledger, identity, config, journal: current, actionId });
+
+    const image = db.serialize();
+    await expectRejection(
+      activate(hostLedger(f), journal, journal.state.items[0]!.request.action_id),
+      /admission stopped until rollover/,
+    );
+    expect(db.serialize()).toEqual(image);
+    const paused = presentSnapshot(pause());
+    expect(paused.work.lease).toBeNull();
+    expect(currentJournal(f)).toEqual(journal);
+    const maintenance = rolloverStore(db, identity.project_ids, root);
+    const fence = acquireRolloverFence(maintenance, 'research-before-activation', identity.project_ids);
+    expect(await maintenance.settleLedgerDrain(fence, paused.ledgerVersion)).toMatchObject({
+      operation_id: 'research-before-activation',
+    });
+    const ledger = requiredValue(openConfiguredMastraSessionLedger(root), 'ledger');
+
+    try {
+      const next = presentSnapshot(ledger.hostState.readHostStateSnapshot(identity));
+      resumePausedLocalWork({
+        store: ledger.hostState,
+        ledger,
+        identity,
+        attempt: 1,
+        expectedWork: paused.workVersion,
+        expectedLedger: next.ledgerVersion,
+        expectedJournal: journal.version,
+        nativeSessionHandle,
+        configDigest: initial.work.binding.config_digest,
+        sourceDigest: initial.work.binding.work_source_revision,
+      });
+      expect(ledger.resume(identity.work_id, 1)).toEqual(journal);
+      const resumed = presentSnapshot(ledger.hostState.readHostStateSnapshot(identity));
+      const lease = requiredValue(resumed.work.lease, 'resumed lease');
+      expect(lease.ticket_id).not.toBe(initial.work.lease?.ticket_id);
+      let ready = journal;
+
+      for (const item of journal.state.items) {
+        ready = (await activate(ledger, ready, item.request.action_id)).journal;
+      }
+
+      db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(initial.ledger.workspace_id);
+      const bound = db.serialize();
+      expect(() => suspend(ledger.hostState, ready, resumed)).toThrow(/still active or uncertain/);
+      expect(db.serialize()).toEqual(bound);
+      db.query('DELETE FROM agent_host_ledger_drain WHERE workspace_id=?').run(initial.ledger.workspace_id);
+
+      const exposed = ledger.markResearchWaveExposurePossible(identity.work_id, 1, ready.version);
+      expect(exposed.state.items.map((item) => item.issue_id)).toEqual(
+        journal.state.items.map((item) => item.issue_id),
+      );
+      expect(exposed.state.items.map((item) => item.research_activation?.plan.binding.lease_ticket_id)).toEqual([
+        lease.ticket_id,
+        lease.ticket_id,
+      ]);
+    } finally {
+      ledger.close();
+    }
+  } finally {
+    await f.close();
+  }
+}
