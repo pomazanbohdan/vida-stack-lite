@@ -1,3 +1,5 @@
+import { writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
+import { existsSync, readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -96,6 +98,33 @@ async function withSynthesisStage(run: (stage: SynthesisStage) => Promise<void> 
 
       const prepared = await prepareNativeUnnormalizedSynthesis(current, {
         inspectSynthesisActivation,
+        async inspectResearchWrite(record, plan) {
+          const db = initialSourceHostDatabase(current);
+          const ledger = presentSnapshot(host.readHostStateSnapshot(current.identity)).ledger;
+
+          const files = () =>
+            [plan.record_path, plan.changelog_path].map((relative) => {
+              const file = path.join(current.root, relative);
+
+              return existsSync(file) ? readFileSync(file) : null;
+            });
+
+          const before = files();
+          writeFixtureLedger(db, { ...ledger, revision: Number.MAX_SAFE_INTEGER - 2 });
+
+          try {
+            await expectRejection(record(), /release revision capacity/);
+            expect(files()).toEqual(before);
+            writeFixtureLedger(db, { ...ledger, revision: Number.MAX_SAFE_INTEGER - 3 });
+            expect((await record()).replay).toBe(false);
+            const published = files();
+            writeFixtureLedger(db, { ...ledger, revision: Number.MAX_SAFE_INTEGER - 2 });
+            expect((await record()).replay).toBe(true);
+            expect(files()).toEqual(published);
+          } finally {
+            writeFixtureLedger(db, ledger);
+          }
+        },
         async inspectResearchReplay(replay) {
           const prior = host.readHostStateSnapshot(current.identity);
           await replay();

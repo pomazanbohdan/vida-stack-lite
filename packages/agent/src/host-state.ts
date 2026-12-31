@@ -15423,6 +15423,20 @@ export class HostStateStore {
 
     return this.#database.transaction(() => this.#read(identity)).deferred();
   }
+  /** Check the extra Work projection before publishing a research record and its changelog. */
+  assertResearchArtifactCapacity(expectedMaintenanceGeneration: number): void {
+    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
+
+    this.#database
+      .transaction(() => {
+        this.#assertMaintenanceGeneration(expectedMaintenanceGeneration, this.#assertMaintenanceAvailable());
+        const { ledger } = this.#readLedgerState();
+        requireState(ledger !== null, 'research artifact requires a shared Ledger');
+        assertLedgerRevisions(ledger, 1);
+      })
+      .deferred();
+  }
+
   readHistoricalCoordinationLedger(locator: LedgerArchiveKey): CoordinationLedger {
     requireState(!this.#database.inTransaction, 'nested historical Ledger transaction forbidden');
 

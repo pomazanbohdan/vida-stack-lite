@@ -2059,6 +2059,8 @@ export async function recordObservedResearchResultAsync(
           extension,
         );
 
+        input.host_state.assertResearchArtifactCapacity(input.binding.maintenance_generation);
+
         if (recordHash !== plan.record_sha256)
           await writeObservedText(access, relative, recordHash, recordAfter, 'research record');
 

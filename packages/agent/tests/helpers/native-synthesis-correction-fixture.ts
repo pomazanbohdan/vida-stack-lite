@@ -54,10 +54,15 @@ export async function prepareNativeUnnormalizedSynthesis(
   {
     stopBeforeSynthesisReport = false,
     normalizeResearch,
+    inspectResearchWrite,
     inspectResearchReplay,
     inspectSynthesisActivation,
   }: {
     readonly stopBeforeSynthesisReport?: boolean;
+    readonly inspectResearchWrite?: (
+      record: () => ReturnType<typeof recordObservedResearchResultAsync>,
+      plan: Awaited<ReturnType<typeof prepareObservedResearchRecord>>,
+    ) => Promise<void>;
     readonly inspectResearchReplay?: (replay: () => Promise<void>) => Promise<void>;
     readonly inspectSynthesisActivation?: (
       input: Parameters<typeof issueObservedResearchActivation>[0],
@@ -247,15 +252,21 @@ export async function prepareNativeUnnormalizedSynthesis(
     journal = normalizeResearch
       ? normalizeResearch({ journal, request: research.request, plan })
       : ledger.reserveResearchNormalization(f.identity.work_id, 1, journal.version, research.request.action_id, plan);
-    await recordObservedResearchResultAsync({
-      root: f.root,
-      result,
-      observation: report,
-      binding,
-      host_state: store,
-      readCurrent,
-      plan,
-    });
+
+    const record = () =>
+      recordObservedResearchResultAsync({
+        root: f.root,
+        result,
+        observation: report,
+        binding,
+        host_state: store,
+        readCurrent,
+        plan,
+      });
+
+    await inspectResearchWrite?.(record, plan);
+    await record();
+
     const commit = () => commitObservedResearchArtifact({ ...bindingInput, result });
     await commit();
     await inspectResearchReplay?.(commit);
