@@ -18,7 +18,6 @@ import {
   runCase,
   releaseFixtureMaintenance,
 } from './helpers/final-assurance-public-fixture.ts';
-import { prepareHistory } from './helpers/final-assurance-public-history.ts';
 import { verifyPublicAssurance } from './helpers/final-assurance-public-cli.ts';
 import { verifyCorrection } from './helpers/final-assurance-public-correction.ts';
 
@@ -27,7 +26,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
 
   const f = await createFailedFinalCorrectionFixture('passing', { beforeAdmission: releaseFixtureMaintenance });
   await runCase(
-    () => verifyPublicAssurance(prepareHistory(f)),
+    () => verifyPublicAssurance(f),
     (completed) => f.close(() => completed && performance.now() < deadline),
   );
 }, 90000);

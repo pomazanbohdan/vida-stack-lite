@@ -1,4 +1,5 @@
 import { expect, spyOn } from 'bun:test';
+import { main } from '../../bin/run.ts';
 import assert from 'node:assert/strict';
 import { sessionBridgeDatabaseRelativePath } from '../../src/config/project-paths.ts';
 import { readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -55,8 +56,32 @@ type PublicRunResult = z.infer<typeof publicRunResultSchema>;
 
 const deniedRunResultSchema = z.object({ status: z.literal('blocked') }).passthrough();
 
-export function verifyPublicAssurance(history: Awaited<ReturnType<typeof prepareHistory>>) {
-  const { f, id, identity, runId, args, originalVersion, preparationPath, preparation, clear } = history;
+// Keep fresh processes for preparation, denial, the first issue and final delivery.
+// Intermediate waves still cross the CLI parser, CAS checks and JSON output boundary.
+async function advanceAssurance(args: string[]): Promise<PublicRunResult> {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
+
+  await main({
+    isMain: true,
+    args,
+    exit,
+    io: { log: (line: string) => stdout.push(line), error: (line: string) => stderr.push(line) },
+  });
+  expect(stderr).toEqual([]);
+  expect(exit.exitCode).toBeUndefined();
+  expect(stdout).toHaveLength(1);
+  const line = listed(stdout, 0);
+  expect(line).toBeTypeOf('string');
+  const output: unknown = JSON.parse(line);
+
+  return publicRunResultSchema.parse(output);
+}
+
+export async function verifyPublicAssurance(fixture: Parameters<typeof prepareHistory>[0]) {
+  const { f, id, identity, runId, args, originalVersion, preparationPath, preparation, clear } =
+    prepareHistory(fixture);
 
   const invoke = (args: string[]) =>
     spawnSync(
@@ -260,10 +285,10 @@ export function verifyPublicAssurance(history: Awaited<ReturnType<typeof prepare
 
   const reportFile = path.join(f.root, '.agent/work/' + id + '/synthetic-assurance-report.json');
 
-  const report = (value: FinalAssuranceReport, version: StateVersion = response.state_version): PublicRunResult => {
+  const reportArgs = (value: FinalAssuranceReport, version: StateVersion = response.state_version) => {
     writeFileSync(reportFile, JSON.stringify(value));
 
-    return publicRun(withVersion(version, '--report', reportFile));
+    return withVersion(version, '--report', reportFile);
   };
 
   for (const [index, action] of (response.issued_actions ?? []).entries())
@@ -289,11 +314,11 @@ export function verifyPublicAssurance(history: Awaited<ReturnType<typeof prepare
   const firstReview = listed(reviews, 0);
   writeFileSync(reportFile, JSON.stringify({ ...firstReview, attempt: 2 }));
   denied(withVersion(response.state_version, '--report', reportFile));
-  response = report(firstReview);
+  response = await advanceAssurance(reportArgs(firstReview));
   expect(response.status).toBe('assurance_reported');
   expect(response.assurance_status).toBe('issued_outcome_uncertain');
   const beforeReplay = f.store.readHostStateSnapshot(identity);
-  const replayed = report(firstReview, initialAssuranceVersion);
+  const replayed = await advanceAssurance(reportArgs(firstReview, initialAssuranceVersion));
   const afterReplay = f.store.readHostStateSnapshot(identity);
   expect(replayed.status).toBe('assurance_report_retrieved');
   expect(replayed.assurance_status).toBe('issued_outcome_uncertain');
@@ -311,12 +336,12 @@ export function verifyPublicAssurance(history: Awaited<ReturnType<typeof prepare
   expect(afterStaleReportDenial.ledger).toEqual(beforeStaleReportDenial.ledger);
   expect(afterStaleReportDenial.workVersion).toEqual(beforeStaleReportDenial.workVersion);
   expect(afterStaleReportDenial.ledgerVersion).toEqual(beforeStaleReportDenial.ledgerVersion);
-  response = report(secondReview);
+  response = await advanceAssurance(reportArgs(secondReview));
   expect(response.status).toBe('assurance_reported');
   expect(currentWork(f.store.readHostStateSnapshot(identity)).lifecycle.phase).toBe('VERIFY');
-  response = report(listed(reviews, 2));
+  response = await advanceAssurance(reportArgs(listed(reviews, 2)));
   expect(response.status).toBe('assurance_reported');
-  response = publicRun(withVersion(response.state_version, '--issue-wave', 'true'));
+  response = await advanceAssurance(withVersion(response.state_version, '--issue-wave', 'true'));
   expect(response.status).toBe('assurance_wave_issued');
   expect(response.issued_actions).toHaveLength(3);
   const reverseActions = response.issued_actions;
@@ -342,7 +367,7 @@ export function verifyPublicAssurance(history: Awaited<ReturnType<typeof prepare
   });
 
   for (const reverse of reverses.slice(0, 2)) {
-    response = report(reverse);
+    response = await advanceAssurance(reportArgs(reverse));
     expect(response.status).toBe('assurance_reported');
     expect(currentWork(f.store.readHostStateSnapshot(identity)).lifecycle.phase).toBe('VERIFY');
   }
@@ -356,7 +381,7 @@ export function verifyPublicAssurance(history: Awaited<ReturnType<typeof prepare
   badClear.work_id = 'synthetic-foreign-work';
   writeFileSync(clearFile, JSON.stringify(badClear));
   const finalReverse = listed(reverses, 2);
-  response = report(finalReverse);
+  response = await advanceAssurance(reportArgs(finalReverse));
   expect(response.status).toBe('assurance_reported');
   expect(response.assurance_status).toBe('reviewed');
   expect(response.delivery_gap).toBeTruthy();
@@ -369,7 +394,7 @@ export function verifyPublicAssurance(history: Awaited<ReturnType<typeof prepare
     ),
   ).toHaveLength(0);
   writeFileSync(clearFile, clearBytes);
-  response = report(finalReverse);
+  response = publicRun(reportArgs(finalReverse));
   expect(response.status).toBe('delivery');
   expect(response.runtime_acceptance).toBe('pending_attributable_user_testing');
   expect(response.delivery_gap).toBeNull();
