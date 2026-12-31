@@ -18,7 +18,8 @@ import {
   type MaintenanceFenceReceipt,
 } from '../src/host-state.ts';
 
-const workspace = 'a'.repeat(64);
+import { fixture, workspace } from './helpers/host-state-test-shared.ts';
+import { insertSharedLedger } from './helpers/ledger-rollover-fixture.ts';
 
 const rolloverTableDefinitions: { name: string; sql: string }[] = [
   {
@@ -121,7 +122,10 @@ function prepareFence(database: Database) {
   installRolloverSchema(database);
   seedSentinel(database);
 
-  return { store: openStore(database), binding: maintenanceBinding() };
+  const { nextLedger } = fixture();
+  const head = insertSharedLedger(database, { ...nextLedger, tickets: [], claims: [] });
+
+  return { store: openStore(database), binding: maintenanceBinding(), head };
 }
 
 test('rollover schema copy install refuses a wrong beforeimage digest and preserves bytes', async () => {
@@ -375,7 +379,7 @@ test('rollover guard refuses nested transactions, temporary shadows and a missin
 
 test('rollover fence preflight is null and acquisition creates the first fence when no prior exists', async () => {
   await withHostDatabase((database) => {
-    const { store, binding } = prepareFence(database);
+    const { store, binding, head } = prepareFence(database);
     const token = randomUUID();
     const before = protectedRows(database);
     const query = spyOn(database, 'query');
@@ -394,7 +398,7 @@ test('rollover fence preflight is null and acquisition creates the first fence w
     expect(receipt.fence).toMatchObject({ schema: 'MaintenanceFence/v1', status: 'held', ...initial });
     expect(store.readMaintenanceFence()).toEqual(receipt.fence);
     const { token_digest, ...fields } = receipt.fence;
-    expect(token_digest).toBe(canonicalJsonDigest({ purpose: 'ledger-rollover', ...initial, token, head: null }));
+    expect(token_digest).toBe(canonicalJsonDigest({ purpose: 'ledger-rollover', ...initial, token, head }));
     expect(() => store.acquireMaintenanceFenceWithRecordedToken(binding, token)).toThrow(
       'maintenance fence receipt stale or forged',
     );

@@ -330,6 +330,16 @@ export function withReleasedTicketHistory(ledger: CoordinationLedger, count = 51
   };
 }
 
+export function insertSharedLedger(database: Database, nextLedger: CoordinationLedger) {
+  const payload = coordinationLedgerJson(nextLedger);
+  const head = { revision: nextLedger.revision, digest: sha256Hex(payload) };
+  database
+    .query("INSERT INTO agent_host_state VALUES(?,'ledger','shared',?,?,?)")
+    .run(nextLedger.workspace_id, head.revision, payload, head.digest);
+
+  return head;
+}
+
 export function writeFixtureLedger(database: Database, ledger: CoordinationLedger) {
   const payload = coordinationLedgerJson(ledger);
   const digest = sha256Hex(payload);

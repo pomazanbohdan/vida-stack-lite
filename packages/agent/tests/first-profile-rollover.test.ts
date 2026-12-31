@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { HostStateStore, type MaintenanceFenceReceipt, type MaintenanceReleaseVerifier } from '../src/host-state.ts';
 import { rolloverSuccessor } from '../src/config/host-ledger-archive.ts';
-import { writeFixtureLedger } from './helpers/ledger-rollover-fixture.ts';
+import { insertSharedLedger, writeFixtureLedger } from './helpers/ledger-rollover-fixture.ts';
 import { installLedgerRolloverSchemaOnCopy } from '../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../src/contracts/check-primitives.ts';
-import { coordinationLedgerJson, type CoordinationLedger } from '../src/contracts/envelopes.ts';
+import type { CoordinationLedger } from '../src/contracts/envelopes.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { fixture, maintenanceBinding, maintenanceVerifier, workspace } from './helpers/host-state-test-shared.ts';
 import { registerHostStateFixture } from './helpers/host-state-fixture.ts';
@@ -27,14 +27,7 @@ function ordinaryLedger() {
   const { nextLedger } = fixture();
   nextLedger.tickets = [];
   nextLedger.claims = [];
-  const payload = coordinationLedgerJson(nextLedger);
-  const head = { revision: nextLedger.revision, digest: sha256Hex(payload) };
-  db.query("INSERT INTO agent_host_state VALUES(?,'ledger','shared',?,?,?)").run(
-    workspace,
-    head.revision,
-    payload,
-    head.digest,
-  );
+  const head = insertSharedLedger(db, nextLedger);
   installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
 
   return { db, head, nextLedger };
@@ -80,13 +73,49 @@ async function assertReleaseRequiresSuccessor(receipt: MaintenanceFenceReceipt, 
 }
 
 test('first ordinary rollover cannot be abandoned or republished after losing its only archive', async () => {
-  const { db, head, nextLedger } = ordinaryLedger();
+  const { db, nextLedger } = ordinaryLedger();
   const store = host();
   const binding = maintenanceBinding();
   const token = randomUUID();
+  const observed = store.preflightLedgerRolloverFence(binding);
+  const owner = fixture().nextLedger.tickets[0]!;
+
+  const blocked = {
+    ...owner,
+    status: 'blocked' as const,
+    claim_ids: [],
+    active_resources: [],
+    blocked_resources: owner.exclusive_resources,
+    expires_at: null,
+  };
+
+  const refuse = (reason: RegExp) => {
+    const unchanged = sha256Hex(db.serialize());
+    expect(() => store.acquireLedgerRolloverFence(binding, token, observed)).toThrow(reason);
+    expect(() => store.preflightLedgerRolloverFence(binding)).toThrow(reason);
+    expect(store.readMaintenanceFence()).toBeNull();
+    expect(sha256Hex(db.serialize())).toBe(unchanged);
+  };
+
+  writeFixtureLedger(db, { ...nextLedger, tickets: [blocked] });
+  refuse(/open coordination tickets/);
+
+  for (const field of ['revision', 'open_generation'] as const) {
+    writeFixtureLedger(db, { ...nextLedger, [field]: Number.MAX_SAFE_INTEGER });
+    refuse(/rollover counter exhausted/);
+  }
+
+  db.exec("DELETE FROM main.agent_host_state WHERE kind='ledger'");
+  refuse(/requires a shared Ledger/);
+
+  nextLedger.revision = Number.MAX_SAFE_INTEGER - 1;
+  nextLedger.open_generation = Number.MAX_SAFE_INTEGER - 1;
+  const head = insertSharedLedger(db, nextLedger);
   const receipt = store.acquireLedgerRolloverFence(binding, token, null);
   const prior = store.preflightLedgerRolloverFence(binding);
   const published = store.commitLedgerRollover(receipt, head);
+  expect(published.new_head.revision).toBe(Number.MAX_SAFE_INTEGER);
+  expect(host().preflightLedgerRolloverFence(binding)).toBe(prior);
   expect(host().acquireLedgerRolloverFence(binding, token, prior)).toEqual(receipt);
   db.exec(
     'CREATE TEMP TABLE saved_first AS SELECT * FROM main.agent_host_ledger_archive; DELETE FROM main.agent_host_ledger_archive',

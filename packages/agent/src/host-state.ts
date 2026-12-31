@@ -4852,6 +4852,23 @@ function rolloverCaptureIds(
   return found;
 }
 
+function assertRolloverSegment(
+  ledger: CoordinationLedger | null,
+  predecessor?: CoordinationLedger,
+): asserts ledger is CoordinationLedger {
+  if (predecessor) assertLedgerFollowsArchive(predecessor, ledger);
+
+  requireState(ledger !== null, 'Ledger rollover requires a shared Ledger');
+  requireState(
+    ledger.tickets.every((ticket) => ticket.status === 'released' || ticket.status === 'read_only'),
+    'open coordination tickets block Ledger rollover',
+  );
+  requireState(
+    ledger.revision < Number.MAX_SAFE_INTEGER && ledger.open_generation < Number.MAX_SAFE_INTEGER,
+    'Ledger rollover counter exhausted',
+  );
+}
+
 function planLedgerRollover(fence: MaintenanceFence, ledger: CoordinationLedger, head: StateVersion) {
   const successorValues = ledgerValues(null, null, rolloverSuccessor(ledger));
 
@@ -14283,9 +14300,11 @@ export class HostStateStore {
 
     return this.#database
       .transaction(() => {
-        const { digest, predecessor } = this.#ledgerRolloverPrior(input, this.#readMaintenanceFence(), proof);
+        const prior = this.#readMaintenanceFence();
+        const { digest, predecessor } = this.#ledgerRolloverPrior(input, prior, proof);
 
-        if (predecessor) assertLedgerFollowsArchive(predecessor, this.#readLedgerState().ledger);
+        // A held operation may already have published the last representable successor.
+        if (prior?.status !== 'held') assertRolloverSegment(this.#readLedgerState().ledger, predecessor);
 
         return digest;
       })
@@ -14350,7 +14369,7 @@ export class HostStateStore {
       const works = this.#assertMaintenanceProjects(input);
       const { ledger, version } = this.#assertMaintenanceQuiescent(works);
 
-      if (rollover?.predecessor) assertLedgerFollowsArchive(rollover.predecessor, ledger);
+      if (rollover) assertRolloverSegment(ledger, rollover.predecessor);
 
       return this.#writeHeldMaintenanceFence(
         input,
@@ -15635,12 +15654,8 @@ export class HostStateStore {
       const state = this.#readLedgerState();
       const { fence, works } = this.#assertMaintenanceReceipt(input, undefined, 'rollover', versions, state.version);
       const { ledger, version } = this.#assertMaintenanceQuiescent(works, state);
-      requireState(ledger !== null, 'Ledger rollover requires a shared Ledger');
+      assertRolloverSegment(ledger);
       matchesExpected(version, expectedLedger);
-      requireState(
-        ledger.tickets.every((ticket) => ticket.status === 'released' || ticket.status === 'read_only'),
-        'open coordination tickets block Ledger rollover',
-      );
 
       const { successorValues, rollover } = planLedgerRollover(fence, ledger, version!);
       const successorVersion = rollover.new_head;
