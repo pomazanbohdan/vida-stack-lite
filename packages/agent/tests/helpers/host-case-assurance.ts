@@ -1,7 +1,8 @@
 import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
-import { expect } from 'bun:test';
+import { expect, spyOn } from 'bun:test';
+import * as nodeFs from 'node:fs';
 import {
   createFailedFinalCorrectionFixture,
   type FailedFinalCorrectionFixture,
@@ -336,6 +337,10 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
 
     const reports = references.slice(0, 6).map((ref) => path.join(f.root, ref.path));
 
+    const firstReport = requiredValue(reports[0], 'First review');
+    const retained = readFileSync(firstReport);
+    const lastReport = requiredValue(reports.at(-1), 'Last reverse');
+
     for (const file of reports) unlinkSync(file);
 
     const atRevision = (revision: number) => ({
@@ -353,6 +358,36 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
     expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
 
     const exact = atRevision(limit - 2);
+    writeFileSync(firstReport, retained, { flag: 'wx' });
+    writeFileSync(lastReport, 'conflicting report', { flag: 'wx' });
+    expect(() => f.store.commitFinalAssuranceDelivery(exact)).toThrow('artifact retry differs');
+    expect(reports.filter((file) => existsSync(file))).toEqual([firstReport, lastReport]);
+    expect(readFileSync(lastReport, 'utf8')).toBe('conflicting report');
+    unlinkSync(lastReport);
+
+    const sync = nodeFs.fsyncSync;
+    let injected = false;
+
+    const failure = spyOn(nodeFs, 'fsyncSync').mockImplementation((fd) => {
+      if (!injected && existsSync(lastReport)) {
+        injected = true;
+        throw new Error('last report sync failed');
+      }
+
+      return sync(fd);
+    });
+
+    try {
+      expect(() => f.store.commitFinalAssuranceDelivery(exact)).toThrow('last report sync failed');
+    } finally {
+      failure.mockRestore();
+    }
+
+    expect(reports.filter((file) => existsSync(file))).toEqual([firstReport]);
+    expect(readFileSync(firstReport)).toEqual(retained);
+    expect(f.store.readHostStateSnapshot(f.identity).workVersion).toEqual(before.workVersion);
+    expect(f.store.readHostStateSnapshot(f.identity).ledgerVersion).toEqual(exact.expectedLedger);
+
     const delivered = presentSnapshot(f.store.commitFinalAssuranceDelivery(exact));
     expect(delivered.ledgerVersion.revision).toBe(limit);
     expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);

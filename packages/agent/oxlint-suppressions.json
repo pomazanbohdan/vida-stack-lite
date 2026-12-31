@@ -622,7 +622,7 @@
       "count": 2
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 54
+      "count": 53
     },
     "anti-slop/no-unknown-returns": {
       "count": 4

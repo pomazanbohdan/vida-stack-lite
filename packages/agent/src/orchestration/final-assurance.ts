@@ -1,3 +1,5 @@
+import { isFunctionValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 import { assertLedgerRevisions } from '../contracts/envelopes.js';
 import {
   validStoppedDriftEvidence,
@@ -1350,6 +1352,90 @@ function reference(
   };
 }
 
+type AssuranceArtifact = { readonly file: string; readonly bytes: Buffer };
+
+export function publishOwnedArtifacts(
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+  artifacts: readonly AssuranceArtifact[],
+  label: 'corrective artifact' | 'assurance artifact',
+  check: (condition: boolean, message: string) => void,
+  validate?: () => void,
+) {
+  const writeExclusiveOwned = access.writeExclusiveOwned,
+    removeOwnedFile = access.removeOwnedFile;
+
+  check(
+    isFunctionValue(writeExclusiveOwned) && isFunctionValue(removeOwnedFile),
+    'owned ' + label + ' storage unavailable',
+  );
+
+  const writtenByInvocation: Array<{
+    readonly file: string;
+    readonly bytes: Buffer;
+    readonly identity: string;
+    complete: boolean;
+  }> = [];
+
+  const persist = (artifact: AssuranceArtifact) => {
+    // Bytes may have appeared after the describe check; an existing path
+    // must still be byte-identical to the projected artifact, otherwise
+    // deny before any DB record references the projected bytes.
+    if (access.fileExists(artifact.file, label))
+      check(access.readBytes(artifact.file, label).equals(artifact.bytes), label + ' retry differs');
+    else {
+      // Capture ownership before the first write, including partial files on sync failure.
+      const created = { file: artifact.file, bytes: artifact.bytes, identity: '', complete: false };
+      writeExclusiveOwned!(artifact.file, artifact.bytes.toString('utf8'), label, (identity) => {
+        created.identity = identity;
+        writtenByInvocation.push(created);
+      });
+      created.complete = true;
+    }
+  };
+
+  // Identity includes the creation parent. Preserve replacements even when their bytes match.
+  // A completed write must also match its digest before removal.
+  const restoreWrittenArtifacts = (failure: ErrorOptions) => {
+    const unresolved: string[] = [],
+      failures: string[] = [];
+
+    for (const artifact of writtenByInvocation.reverse()) {
+      try {
+        const outcome = removeOwnedFile!(
+          artifact.file,
+          artifact.identity,
+          artifact.complete ? sha256Hex(artifact.bytes) : null,
+          label,
+        );
+
+        if (outcome === 'foreign') unresolved.push(artifact.file);
+      } catch (error) {
+        unresolved.push(artifact.file);
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+
+    if (unresolved.length > 0)
+      throw new Error(
+        label +
+          ' cleanup incomplete; unresolved storage effect remains at: ' +
+          unresolved.join(', ') +
+          '; reconcile those invocation-created paths before retry' +
+          (failures.length > 0 ? `; cleanup failures: ${failures.join('; ')}` : ''),
+        failure,
+      );
+  };
+
+  try {
+    for (const artifact of artifacts) persist(artifact);
+
+    validate?.();
+  } catch (error) {
+    restoreWrittenArtifacts({ cause: error });
+    throw error;
+  }
+}
+
 function publish(root: string, file: string, value: unknown): Buffer {
   const access = requireSafeRepositoryAccess(root),
     bytes = Buffer.from(canonicalJson(value) + '\n');
@@ -2057,10 +2143,20 @@ export function finalAssuranceReceiptReferences(
   const manifestBytes = access.readBytes(preparation.delivery_manifest_path, 'delivery manifest');
   const manifestSchema = validateDeliveryManifest(manifestBytes, state.packet);
 
-  const refs = state.actions.map((action) => {
+  const artifacts = state.actions.map((action) => {
     const file = `.agent/work/${work.binding.lifecycle_work_id}/final-${action.action_id}.json`,
-      report = action.observation!,
-      bytes = publish(root, file, report);
+      bytes = Buffer.from(canonicalJson(action.observation!) + '\n');
+
+    if (access.fileExists(file, 'assurance artifact retry'))
+      requireAssurance(access.readBytes(file, 'assurance artifact').equals(bytes), 'artifact retry differs');
+
+    return { file, bytes, action };
+  });
+
+  publishOwnedArtifacts(access, artifacts, 'assurance artifact', requireAssurance);
+
+  const refs = artifacts.map(({ action, file, bytes }) => {
+    const report = action.observation!;
 
     return reference(
       work,

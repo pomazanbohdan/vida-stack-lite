@@ -158,6 +158,7 @@ import { invalidatedCorrectionStages } from './orchestration/corrective-authorit
 import {
   createFinalAssuranceState,
   finalAssuranceReceiptReferences,
+  publishOwnedArtifacts,
   validateDeliveryManifest,
   finalAssurancePreparationSchema,
   prepareBoundFinalAssurance,
@@ -22725,96 +22726,6 @@ export class HostStateStore {
         return { file, bytes };
       };
 
-      // Ownership-bound persistence: the exclusive writer reports each created
-      // object's identity inside the writer, at create time and before any
-      // write/sync, so even a mid-write failure leaves a tracked partial file.
-      // The recorded identity also binds the creation parent, so cleanup can
-      // never mistake a replaced parent directory for a restored generation:
-      // parent drift surfaces as an unresolved storage effect (below) rather
-      // than a clean absent. Cleanup removes by that recorded identity (plus
-      // the projected digest for completed writes), never by pathname
-      // re-resolution or byte equality alone: a same-bytes replacement is
-      // foreign and is preserved. On Windows these primitives are exposed
-      // only when the pinned native removal capability is qualified, and the
-      // writer re-verifies it before creation, so this preflight fails closed
-      // before any artifact is written when removal is unavailable.
-      const writeExclusiveOwned = access.writeExclusiveOwned,
-        removeOwnedFile = access.removeOwnedFile;
-
-      requireState(
-        isFunctionValue(writeExclusiveOwned) && isFunctionValue(removeOwnedFile),
-        'owned corrective artifact storage unavailable',
-      );
-
-      const writtenByInvocation: Array<{
-        readonly file: string;
-        readonly bytes: Buffer;
-        readonly identity: string;
-        complete: boolean;
-      }> = [];
-
-      const persist = (artifact: { readonly file: string; readonly bytes: Buffer }) => {
-        // Bytes may have appeared after the describe check; an existing path
-        // must still be byte-identical to the projected artifact, otherwise
-        // deny before any DB record references the projected bytes.
-        if (access.fileExists(artifact.file, 'corrective artifact'))
-          requireState(
-            access.readBytes(artifact.file, 'corrective artifact').equals(artifact.bytes),
-            'corrective artifact retry differs',
-          );
-        else {
-          type CreatedEntryHolder = { entry: (typeof writtenByInvocation)[number] | null };
-
-          const created: CreatedEntryHolder = { entry: null };
-
-          writeExclusiveOwned!(artifact.file, artifact.bytes.toString('utf8'), 'corrective artifact', (identity) => {
-            const entry = { file: artifact.file, bytes: artifact.bytes, identity, complete: false };
-
-            created.entry = entry;
-            writtenByInvocation.push(entry);
-          });
-
-          if (created.entry !== null) created.entry.complete = true;
-        }
-      };
-
-      // On a proven denial after this invocation wrote artifacts, restore the
-      // generation set: remove only the objects this invocation created, bound
-      // by the identity captured on the writer fd. Completed writes also match
-      // the projected digest; partial writes (writer threw after create) match
-      // identity alone. A foreign replacement is left untouched and reported
-      // as an unresolved storage effect chained to the original denial —
-      // never silently discarded.
-      const restoreWrittenArtifacts = (denial: unknown) => {
-        const unresolved: string[] = [],
-          failures: string[] = [];
-
-        for (const artifact of [...writtenByInvocation].reverse()) {
-          try {
-            const outcome = removeOwnedFile!(
-              artifact.file,
-              artifact.identity,
-              artifact.complete ? sha256Hex(artifact.bytes) : null,
-              'corrective artifact',
-            );
-
-            if (outcome === 'foreign') unresolved.push(artifact.file);
-          } catch (error) {
-            unresolved.push(artifact.file);
-            failures.push(error instanceof Error ? error.message : String(error));
-          }
-        }
-
-        if (unresolved.length > 0)
-          throw new Error(
-            'corrective artifact cleanup incomplete; unresolved storage effect remains at: ' +
-              unresolved.join(', ') +
-              '; reconcile those invocation-created paths before retry' +
-              (failures.length > 0 ? `; cleanup failures: ${failures.join('; ')}` : ''),
-            { cause: denial },
-          );
-      };
-
       const authorityFile = describe(base + '-authorization.json', authorization),
         recovery = buildCorrectiveRecoveryArchive(
           input.identity.work_id,
@@ -22902,31 +22813,29 @@ export class HostStateStore {
         ),
         nextLedger = { ...middleLedger, revision: middleLedger.revision + 1 };
 
-      try {
-        persist(authorityFile);
-        persist(recoveryFile);
-        persist(feedbackFile);
-
-        this.#validateProgress(
-          {
-            ...host,
-            work: middle,
-            ledger: middleLedger,
-            workVersion: version(middle),
-            ledgerVersion: version(middleLedger, 'ledger'),
-          },
-          next,
-          nextLedger,
-          undefined,
-          [],
-          undefined,
-          { allowWriterCorrection: writerCapture !== null },
-        );
-      } catch (error) {
-        // Persistence and transition failures both restore only this invocation's files.
-        restoreWrittenArtifacts(error);
-        throw error;
-      }
+      publishOwnedArtifacts(
+        access,
+        [authorityFile, recoveryFile, feedbackFile],
+        'corrective artifact',
+        requireState,
+        () => {
+          this.#validateProgress(
+            {
+              ...host,
+              work: middle,
+              ledger: middleLedger,
+              workVersion: version(middle),
+              ledgerVersion: version(middleLedger, 'ledger'),
+            },
+            next,
+            nextLedger,
+            undefined,
+            [],
+            undefined,
+            { allowWriterCorrection: writerCapture !== null },
+          );
+        },
+      );
 
       this.#database.exec(
         'CREATE TABLE IF NOT EXISTS agent_host_corrective_recovery (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,generation INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt,generation))',
