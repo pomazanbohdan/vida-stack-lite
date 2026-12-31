@@ -21,6 +21,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { mastraLedgerStatus } from '../../src/orchestration/persistent-session-handoff.ts';
 import {
+  next as nextHostWrite,
   nativeHostWorkflowCaseTimeoutMs,
   presentSnapshot,
   readPresentSnapshot,
@@ -182,14 +183,36 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
       evidence_invalidation_binding: 'pass',
     } as const;
 
+    // Every open ticket needs one release. The successor needs one rollover.
+    const open = before.ledger.tickets.filter((ticket) =>
+      ['active', 'queued', 'ready_for_handoff'].includes(ticket.status),
+    ).length;
+
+    const limit = Number.MAX_SAFE_INTEGER - open - 1;
+
+    const competeForDelivery = () => {
+      const current = readPresentSnapshot(f.store, f.identity);
+      expect(() => f.store.compareAndSwapHostState(nextHostWrite(current))).toThrow(/release revision capacity/);
+      expect(f.store.readHostStateSnapshot(f.identity)).toEqual(current);
+      expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
+      expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
+    };
+
     for (const kind of ['review', 'reverse'] as const) {
       if (kind === 'reverse') {
         const reverse = issueFinalAssuranceWave(assurance.state);
         expect(() => save(reverse)).toThrow(/admission stopped until rollover/);
         expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
         restoreFixture();
-        assurance = save(reverse);
-        stopAdmission();
+        const shortReverse = writeFixtureLedger(f.database, { ...before.ledger, revision: limit - 1 });
+        expect(() => save(reverse, assurance.version, shortReverse)).toThrow(/release revision capacity/);
+        expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);
+        expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
+        restoreFixture();
+        const exactReverse = writeFixtureLedger(f.database, { ...before.ledger, revision: limit - 2 });
+        assurance = save(reverse, assurance.version, exactReverse);
+        competeForDelivery();
+        writeFixtureLedger(f.database, before.ledger);
       }
 
       for (const action of assurance.state.actions.filter((entry) => entry.kind === kind)) {
@@ -328,13 +351,6 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
       },
     );
 
-    // Leave a revision for each open ticket and one for the empty successor.
-    const open = before.ledger.tickets.filter((ticket) =>
-      ['active', 'queued', 'ready_for_handoff'].includes(ticket.status),
-    ).length;
-
-    const limit = Number.MAX_SAFE_INTEGER - open - 1;
-
     const reports = references.slice(0, 6).map((ref) => path.join(f.root, ref.path));
 
     const firstReport = requiredValue(reports[0], 'First review');
@@ -358,6 +374,7 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
     expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
 
     const exact = atRevision(limit - 2);
+    competeForDelivery();
     writeFileSync(firstReport, retained, { flag: 'wx' });
     writeFileSync(lastReport, 'conflicting report', { flag: 'wx' });
     expect(() => f.store.commitFinalAssuranceDelivery(exact)).toThrow('artifact retry differs');

@@ -5058,17 +5058,70 @@ function runLedgerCandidate<T>(database: Database, workspaceId: string, operatio
   }
 }
 
+function checkedAssuranceRow(row: { revision: number; payload: string; digest: string }) {
+  const state = validateFinalAssuranceState(JSON.parse(row.payload));
+  requireState(
+    row.digest === canonicalJsonDigest(state) && Number.isSafeInteger(row.revision) && row.revision > 0,
+    'final assurance row binding invalid',
+  );
+
+  return state;
+}
+
+function hasReverseIssue(state: FinalAssuranceState) {
+  return state.actions.some((action) => action.kind === 'reverse' && action.issue_id);
+}
+
+function pendingDeliverySteps(database: Database, work: WorkState) {
+  if (work.lifecycle.phase !== 'VERIFY') return 0;
+
+  const ref = work.lifecycle.references.find(
+    (entry) => entry.kind === 'review_packet' && entry.disposition === 'current',
+  );
+
+  if (!ref) return 0;
+
+  const rows = database.query<
+    { attempt: number; revision: number; payload: string; digest: string },
+    [string, string, number]
+  >(
+    'SELECT attempt,revision,payload,digest FROM main.agent_host_final_assurance WHERE workspace_id=? AND work_id=? AND generation=?',
+  );
+
+  for (const row of rows.iterate(
+    work.workspace_id,
+    work.binding.lifecycle_work_id,
+    work.lifecycle.assurance.review_generation,
+  )) {
+    const state = checkedAssuranceRow(row);
+    const { packet } = state;
+    requireState(
+      packet.attempt === row.attempt &&
+        packet.work_id === work.binding.lifecycle_work_id &&
+        packet.generation === work.lifecycle.assurance.review_generation,
+      'final assurance reservation binding invalid',
+    );
+
+    if (
+      packet.packet_id !== ref.record_id ||
+      packet.implementation_fingerprint !== work.lifecycle.seal?.implementation_fingerprint
+    )
+      continue;
+
+    // Only the reverse wave can reach delivery without another issue. Reports do not spend Ledger revisions.
+    if (hasReverseIssue(state) && finalAssuranceStatus(state) !== 'blocked') return 2;
+  }
+
+  return 0;
+}
+
 function ticketProjectionSteps(
   database: Database,
   workspace: string,
   ticket: CoordinationTicket,
+  hasJournal: boolean,
   candidate?: WorkState,
 ) {
-  const row = readLatestWorkspaceMastraSqlRow(database, workspace, ticket.work_id);
-
-  if (!row) return 0;
-  const journal = parseMastraSessionLedgerState(row.value);
-
   const work =
     candidate?.lease?.ticket_id === ticket.ticket_id
       ? candidate
@@ -5077,25 +5130,33 @@ function ticketProjectionSteps(
   if (!work) return 0;
   requireState(validateWorkState(work), 'invalid Work during projection reservation');
 
-  if (work.lease?.ticket_id !== ticket.ticket_id || work.execution.run_id !== journal.run_id) return 0;
+  if (work.lease?.ticket_id !== ticket.ticket_id) return 0;
+  const delivery = pendingDeliverySteps(database, work);
 
-  return pendingProjectionSteps(work, journal);
+  if (!hasJournal) return delivery;
+  const row = readLatestWorkspaceMastraSqlRow(database, workspace, ticket.work_id);
+
+  if (!row) return delivery;
+  const journal = parseMastraSessionLedgerState(row.value);
+
+  return delivery + (work.execution.run_id === journal.run_id ? pendingProjectionSteps(work, journal) : 0);
 }
 
 function assertProjectionReserve(database: Database, ledger: CoordinationLedger, candidate?: WorkState) {
   // A full segment also needs one rollover.
   if (Number.MAX_SAFE_INTEGER - ledger.revision >= maxTicketProjectionSteps * ledger.tickets.length + 1) return;
 
-  if (
-    !database
+  const hasJournal = Boolean(
+    database
       .query("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='agent_host_mastra_session_ledger'")
-      .get()
-  )
-    return;
+      .get(),
+  );
+
   let steps = 0;
 
   for (const ticket of ledger.tickets) {
-    if (ticket.status === 'active') steps += ticketProjectionSteps(database, ledger.workspace_id, ticket, candidate);
+    if (ticket.status === 'active')
+      steps += ticketProjectionSteps(database, ledger.workspace_id, ticket, hasJournal, candidate);
   }
 
   if (steps) assertLedgerRevisions(ledger, steps);
@@ -27812,11 +27873,7 @@ export class HostStateStore {
       .get(this.#workspaceId, identity.work_id, attempt, work.lifecycle.assurance.review_generation);
 
     if (!row) return null;
-    const state = validateFinalAssuranceState(JSON.parse(row.payload));
-    requireState(
-      row.digest === canonicalJsonDigest(state) && Number.isSafeInteger(row.revision) && row.revision > 0,
-      'final assurance row binding invalid',
-    );
+    const state = checkedAssuranceRow(row);
     this.#assertAssuranceAttempt(state, attempt);
     this.#assertFinalAssuranceBinding(work, state, false);
 
@@ -27913,7 +27970,10 @@ export class HostStateStore {
     validateFinalAssuranceProgress(before?.state ?? null, state);
 
     // Only a ready wave issues new actions. Reports for existing issues remain admissible while draining.
-    if (before && finalAssuranceStatus(before.state) === 'ready') assertActionAdmission(this.#database, ledger);
+    if (!before || finalAssuranceStatus(before.state) !== 'ready') return false;
+    assertActionAdmission(this.#database, ledger);
+
+    return hasReverseIssue(state);
   }
 
   #writeFinalAssurance(
@@ -27946,7 +28006,7 @@ export class HostStateStore {
     requireState(host.work.lifecycle.phase === 'VERIFY', 'final assurance cannot progress after delivery');
     const before = this.readFinalAssurance(input.identity, input.attempt);
     matchesExpected(before?.version ?? null, input.expected);
-    this.#assertAssuranceProgress(before, state, host.ledger);
+    const issuingReverse = this.#assertAssuranceProgress(before, state, host.ledger);
 
     const revision = (before?.version.revision ?? 0) + 1,
       digest = canonicalJsonDigest(state);
@@ -27980,6 +28040,8 @@ export class HostStateStore {
           );
 
     requireState(saved.changes === 1, 'final assurance journal CAS conflict');
+
+    if (issuingReverse) assertProjectionReserve(this.#database, host.ledger);
 
     return snapshot({ version: { revision, digest }, state });
   }
@@ -28084,6 +28146,7 @@ export class HostStateStore {
 
       assertLedgerRevisions(ledger, 2);
 
+      assertProjectionReserve(this.#database, ledger);
       const references = this.#deliveryEvidence(work, assurance.state, input.references);
 
       const verified: WorkState = {

@@ -3,8 +3,8 @@ import type { WorkState } from '../host-state-types.js';
 import type { MastraLedgerItem, MastraSessionLedgerState } from './mastra-session-ledger.js';
 
 // Every issued research item occupies at least one node in the bounded Journal.
-// Include four prewriter transitions and one ticket release in the fast-path bound.
-export const maxTicketProjectionSteps = MAX_CANONICAL_NODES + 4 + 1;
+// Include four prewriter transitions, verification, delivery and one ticket release in the fast-path bound.
+export const maxTicketProjectionSteps = MAX_CANONICAL_NODES + 4 + 2 + 1;
 
 function pendingPrewriterSteps(work: WorkState, items: readonly MastraLedgerItem[]) {
   const { phase, references } = work.lifecycle;
