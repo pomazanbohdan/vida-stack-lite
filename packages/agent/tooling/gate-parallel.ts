@@ -84,12 +84,25 @@ export function shardPatterns(groups: readonly (readonly string[])[]): readonly 
   return [...groups.map((group) => `^${alternation(group)}$`), `^(?!${alternation(names)}$)`];
 }
 
+export const captureSuite = 'tests/stopped-source-capture.test.ts';
 export const mutationSuite = 'tests/run-entrypoint-mutation.test.ts';
 export const recoverySuite = 'tests/run-entrypoint-recovery.test.ts';
 export const retargetSuite = 'tests/release-retarget-state.test.ts';
 
+// Keep the two controller groups separate. Fold six measured groups evenly
+// on smaller hosts so each worker pays the suite hooks once.
+function capturePatterns(patterns: readonly string[], jobs: number) {
+  if (jobs > 3 || patterns.length !== 6) return patterns;
+
+  return Array.from({ length: jobs }, (_, index) =>
+    patterns.filter((_, position) => position % jobs === index).join('|'),
+  );
+}
+
 function suitePatterns(file: string, shards: string[][], jobs: number) {
   const patterns = shardPatterns(shards);
+
+  if (file === captureSuite) return capturePatterns(patterns, jobs);
 
   if (file === recoverySuite || file === mutationSuite) return workerPatterns(patterns, jobs);
 

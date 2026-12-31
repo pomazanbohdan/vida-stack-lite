@@ -240,13 +240,7 @@ test('each scheduled file needs JUnit registrations even when Bun exits successf
   });
 
   const report = (rows: string[]) =>
-    '<testsuites tests="' +
-    rows.length +
-    '" assertions="' +
-    rows.length +
-    '" failures="0" skipped="0">' +
-    rows.join('') +
-    '</testsuites>';
+    `<testsuites tests="${rows.length}" assertions="${rows.length}" failures="0" skipped="0">${rows.join('')}</testsuites>`;
 
   expect(gateReportCases(pair, report(suites))).toHaveLength(2);
   expect(() => gateReportCases(pair, report(suites.slice(1)))).toThrow();
@@ -409,6 +403,16 @@ test('staged capture counts each passed case once and requires the reused case a
   const suite = 'packages/agent/' + file;
   expect(taskShardJobs(suite, '1')).toBe(1);
   expect(taskShardJobs(suite, '2')).toBe(2);
+  const names = [...shardPlan.shards[file]!.flat(), 'future capture case'];
+
+  for (const jobs of [1, 2, 3, 4, 5, 6, 8]) {
+    const units = parallelPlan([file], shardPlan, jobs);
+    expect(units).toHaveLength(jobs <= 3 ? jobs : 6);
+    expect(taskUnits(path.resolve(import.meta.dirname, '..'), file, jobs)).toEqual(units);
+
+    for (const name of names) expect(units.filter((unit) => new RegExp(unit.pattern!).test(name))).toHaveLength(1);
+  }
+
   const recovery = 'packages/agent/tests/run-entrypoint-recovery.test.ts';
   expect(taskShardJobs(recovery, '2', undefined, {})).toBe(2);
   expect(taskShardJobs(recovery, '2', undefined, { AGENT_RUNTIME_MUTATION_PART: 'bun' })).toBe(1);
@@ -435,7 +439,11 @@ test('staged capture counts each passed case once and requires the reused case a
     expect(isolatedTaskSuite(path.resolve(selected))).toBe(selected);
     expect(taskShardJobs('packages/agent/' + selected, '1')).toBe(1);
     expect(taskShardJobs('packages/agent/' + selected, '8', undefined, {})).toBe(
-      [recovery, retarget, 'packages/agent/' + mutation].includes('packages/agent/' + selected) ? 4 : 3,
+      selected === file
+        ? 6
+        : [recovery, retarget, 'packages/agent/' + mutation].includes('packages/agent/' + selected)
+          ? 4
+          : 3,
     );
     const units = parallelPlan([selected], readShardPlan());
 
@@ -445,26 +453,15 @@ test('staged capture counts each passed case once and requires the reused case a
     expect(units.every((unit) => unit.pattern && unit.phase === 'pool')).toBe(true);
   }
 
-  const report = (run: string) =>
-    '<testsuite file="' +
-    file +
-    '" tests="2" assertions="' +
-    run.length +
-    '" failures="0" skipped="' +
-    (2 - run.length) +
-    '">' +
-    ['a', 'b']
-      .map(
-        (name) =>
-          '<testcase name="' +
-          name +
-          '" file="' +
-          file +
-          '" assertions="' +
-          (run.includes(name) ? '1"/>' : '0"><skipped/></testcase>'),
-      )
-      .join('') +
-    '</testsuite>';
+  const report = (run: string) => {
+    const cases = ['a', 'b'].map((name) => {
+      const result = run.includes(name) ? '1"/>' : '0"><skipped/></testcase>';
+
+      return `<testcase name="${name}" file="${file}" assertions="${result}`;
+    });
+
+    return `<testsuite file="${file}" tests="2" assertions="${run.length}" failures="0" skipped="${2 - run.length}">${cases.join('')}</testsuite>`;
+  };
 
   const reports = [report('a'), report('b')];
   const reused = new Set(['b']);

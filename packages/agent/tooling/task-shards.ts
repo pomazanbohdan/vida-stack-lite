@@ -4,6 +4,7 @@ import { availableParallelism, freemem, tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   type GateUnit,
+  captureSuite,
   gateReportCases,
   jobCount,
   mutationSuite,
@@ -28,7 +29,7 @@ const stagedSuites = [
   recoverySuite,
   retargetSuite,
   ...stagedPatterns.keys(),
-  'tests/stopped-source-capture.test.ts',
+  captureSuite,
   correctionSuite,
   'tests/bun/historical-corrective-rebind.test.ts',
   'tests/bun/persistent-session-handoff.test.ts',
@@ -61,6 +62,9 @@ export function taskShardJobs(
   if (retainedPair && retarget) return 1;
 
   if (!stagedSuites.some((suite) => file === 'packages/agent/' + suite)) return 1;
+
+  if (file === 'packages/agent/' + captureSuite)
+    return Math.min(6, jobCount(freemem(), availableParallelism(), requested));
 
   const limit =
     recovery || host || retarget || [rebindSuite, mutationSuite].some((suite) => file === 'packages/agent/' + suite)
@@ -143,7 +147,7 @@ export function taskUnits(root: string, file: string, jobs?: number): readonly G
   }
 
   const units = parallelPlan([file], plan, jobs);
-  const minimum = (file === recoverySuite || file === mutationSuite) && jobs === 1 ? 1 : 2;
+  const minimum = [recoverySuite, mutationSuite, captureSuite].includes(file) && jobs === 1 ? 1 : 2;
 
   if (
     !stagedSuites.includes(file) ||

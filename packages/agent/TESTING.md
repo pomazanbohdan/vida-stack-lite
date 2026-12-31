@@ -232,7 +232,11 @@ replace missing titles. Recognized platform and environment guards select
 the active branch. Unresolved conditions still require evidence. Focused
 runs check the selected cases separately.
 
-Complete staged runs of `stopped-source-capture`, `automatic-work-correction`,
+Complete staged runs of `stopped-source-capture` use up to six workers.
+Keep the four cases that prepare a contained controller in the first two
+groups. With one to three workers, the scheduler combines groups round-robin.
+With four or five workers, the remaining groups run as slots become free.
+Complete staged runs of `automatic-work-correction`,
 `bun/historical-corrective-rebind`, `bun/persistent-session-handoff` and `run-entrypoint-mutation` use
 the full gate's name groups and complement with at most three workers.
 Complete staged runs of `release-retarget-state` and `run-entrypoint-recovery` use up to four workers.
