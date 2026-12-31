@@ -36,6 +36,7 @@ const discovered = discoverTestFiles();
 const shardPlan = readShardPlan();
 const { excluded } = shardPlan;
 
+const handoff = 'tests/bun/persistent-session-handoff.test.ts';
 const historical = 'tests/bun/historical-corrective-rebind.test.ts';
 
 test('recovery shares one package per worker and covers each route and future cases once', () => {
@@ -45,7 +46,7 @@ test('recovery shares one package per worker and covers each route and future ca
     (route) => 'vida-agent run entrypoint copied bundle recovers interrupted ' + route + ' research preparation by CAS',
   );
 
-  for (const file of [recovery, 'tests/run-entrypoint-mutation.test.ts', historical]) {
+  for (const file of [recovery, 'tests/run-entrypoint-mutation.test.ts', handoff, historical]) {
     const names = file === recovery ? routes : [...shardPlan.shards[file]!.flat(), 'future case'];
 
     for (const jobs of [1, 2, 3, 4, 8]) {
@@ -432,7 +433,7 @@ test('staged capture counts each passed case once and requires the reused case a
     'tests/release-retarget-state.test.ts',
     'tests/automatic-work-correction.test.ts',
     historical,
-    'tests/bun/persistent-session-handoff.test.ts',
+    handoff,
     mutation,
     'tests/run-entrypoint-recovery.test.ts',
   ]) {
@@ -441,7 +442,9 @@ test('staged capture counts each passed case once and requires the reused case a
     expect(taskShardJobs('packages/agent/' + selected, '8', undefined, {})).toBe(
       selected === file
         ? 6
-        : [recovery, retarget, 'packages/agent/' + mutation].includes('packages/agent/' + selected)
+        : [recovery, retarget, 'packages/agent/' + mutation, 'packages/agent/' + handoff].includes(
+              'packages/agent/' + selected,
+            )
           ? 4
           : 3,
     );

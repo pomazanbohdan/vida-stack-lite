@@ -85,9 +85,15 @@ export function shardPatterns(groups: readonly (readonly string[])[]): readonly 
 }
 
 export const captureSuite = 'tests/stopped-source-capture.test.ts';
-export const mutationSuite = 'tests/run-entrypoint-mutation.test.ts';
+const mutationSuite = 'tests/run-entrypoint-mutation.test.ts';
 export const recoverySuite = 'tests/run-entrypoint-recovery.test.ts';
 export const retargetSuite = 'tests/release-retarget-state.test.ts';
+
+export const workerSuites: readonly string[] = [
+  recoverySuite,
+  mutationSuite,
+  'tests/bun/persistent-session-handoff.test.ts',
+];
 
 // Keep the two controller groups separate. Fold six measured groups evenly
 // on smaller hosts so each worker pays the suite hooks once.
@@ -104,7 +110,7 @@ function suitePatterns(file: string, shards: string[][], jobs: number) {
 
   if (file === captureSuite) return capturePatterns(patterns, jobs);
 
-  if (file === recoverySuite || file === mutationSuite) return workerPatterns(patterns, jobs);
+  if (workerSuites.includes(file)) return workerPatterns(patterns, jobs);
 
   // With two workers keep both packet joins and PLAN together (79s vs 80s for the complement).
   if (file === 'tests/bun/historical-corrective-rebind.test.ts' && jobs < 3 && shards.length === 2)

@@ -568,10 +568,20 @@
     "tests/bun/persistent-session-handoff.test.ts": [
       [
         "configured writer preflight refuses peer admission across snapshot and policy boundaries before fresh reservation",
-        "authorized corrective engine reaches configured writer policy after its native journal suspension",
-        "configured Source principal race retains native reserved no-effect retries and rejects fresh handle B before writes",
         "authorized corrective engine reaches configured task-source policy after its native journal suspension",
+        "configured Source principal race retains native reserved no-effect retries and rejects fresh handle B before writes"
+      ],
+      [
+        "authorized corrective engine reaches configured writer policy after its native journal suspension",
+        "configured TaskSource proposal binds real admitted policy evidence before issuing its inert argv",
         "configured writer preflight refuses disappeared Host or Journal and changed authorization before approval"
+      ],
+      [
+        "queued TaskSource history carries a native checkpoint through configured writer approval without replaying actions",
+        "configured native continuation reaches the retained TaskSource authorization refusal without writes",
+        "failed Host report preserves the uncertain source reservation and rejects a foreign attempt",
+        "readonly replacement preserves an already reported peer in the same native wave",
+        "readonly replacement rejects a completed-prefix tool reference and preserves the native history"
       ]
     ],
     "tests/run-entrypoint-mutation.test.ts": [
