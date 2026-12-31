@@ -22,7 +22,8 @@ import {
   type CanonicalJsonValue,
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
-import { rolloverReleaseSelector } from './orchestration/resume-paused-local-work.js';
+import { suspendedLedger } from './orchestration/suspend-local-work.js';
+import { drainedWriterReleaseId, rolloverReleaseSelector } from './orchestration/resume-paused-local-work.js';
 import {
   assertLedgerAdmissionOpen,
   assertLedgerRolloverSchema,
@@ -2110,6 +2111,78 @@ function completedSourceTicketEpochMatches(
   return origin.generation === openGeneration;
 }
 
+function matchesDrainedWriter(
+  request: ExpiredIssuedSourceReportRecoveryRequest,
+  ledger: CoordinationLedger | null,
+  item: MastraLedgerItem,
+  digest: string,
+) {
+  const lease = item.host_reservation?.receipt.attempt.lease;
+
+  if (
+    !lease ||
+    !ledger ||
+    lease.thread_id !== request.nativeSessionHandle ||
+    lease.generation !== request.leaseGeneration
+  )
+    return false;
+  const id = drainedWriterReleaseId(lease.ticket_id, request.actionId, digest, request.decisionPointer);
+
+  return ledger.operations.some(
+    (op) =>
+      op.ticket_id === lease.ticket_id &&
+      op.kind === 'release' &&
+      op.operation_id === id &&
+      op.decision_pointer === request.decisionPointer,
+  );
+}
+
+function expiredReportDestination(work: WorkState | null) {
+  if (!work) return null;
+
+  if (work.lease === null && work.execution.status === 'suspended') return { work, paused: true };
+
+  return work.lease?.ticket_id.startsWith('execution-ticket-') ? { work, paused: false } : null;
+}
+
+function ownedSourceWaiter(entry: CoordinationTicket, ticket: CoordinationTicket, identity: WorkIdentity) {
+  return (
+    entry.status === 'queued' &&
+    identityKey(ticketIdentity(entry)) === identityKey(identity) &&
+    entry.thread_id === ticket.thread_id &&
+    entry.generation === ticket.generation &&
+    !entry.claim_ids.length &&
+    !entry.active_resources.length
+  );
+}
+
+function expiredWriterHandoff(
+  request: ExpiredIssuedSourceReportRecoveryRequest,
+  stagedWork: WorkState,
+  ledger: CoordinationLedger,
+  ticket: CoordinationTicket,
+) {
+  const handoff = buildCompletedSourceReportExecutionOnlyHandoff(
+      ledger,
+      ticket,
+      request.identity,
+      request.actionId,
+      request.decisionPointer,
+    ),
+    nextWork: WorkState = {
+      ...stagedWork,
+      revision: stagedWork.revision + 1,
+      lifecycle: { ...stagedWork.lifecycle, revision: stagedWork.revision + 1 },
+      lease: {
+        ticket_id: handoff.executionTicket.ticket_id,
+        thread_id: ticket.thread_id,
+        generation: handoff.executionTicket.generation,
+      },
+    };
+
+  return { nextWork, nextLedger: handoff.nextLedger };
+}
+
 function buildCompletedSourceReportExecutionOnlyHandoff(
   ledger: CoordinationLedger,
   prior: CoordinationTicket,
@@ -2118,14 +2191,7 @@ function buildCompletedSourceReportExecutionOnlyHandoff(
   decisionPointer: string,
 ) {
   const releaseTickets = ledger.tickets.filter(
-      (ticket) =>
-        ticket.ticket_id === prior.ticket_id ||
-        (identityKey(ticketIdentity(ticket)) === identityKey(identity) &&
-          ticket.thread_id === prior.thread_id &&
-          ticket.generation === prior.generation &&
-          ticket.status === 'queued' &&
-          ticket.claim_ids.length === 0 &&
-          ticket.active_resources.length === 0),
+      (ticket) => ticket.ticket_id === prior.ticket_id || ownedSourceWaiter(ticket, prior, identity),
     ),
     releaseIds = new Set(releaseTickets.map((ticket) => ticket.ticket_id)),
     now = new Date().toISOString(),
@@ -26879,6 +26945,64 @@ export class HostStateStore {
     });
   }
 
+  #pauseExpiredWriter(
+    request: ExpiredIssuedSourceReportRecoveryRequest,
+    work: WorkState,
+    ledger: CoordinationLedger,
+    ticket: CoordinationTicket,
+    journal: MastraSessionLedgerState,
+  ) {
+    const revision = work.revision + 1;
+
+    const nextWork: WorkState = {
+      ...work,
+      revision,
+      lease: null,
+      execution: { ...work.execution, status: 'suspended' },
+      lifecycle: {
+        ...work.lifecycle,
+        revision,
+        next_action: 'Writer result retained. Resume only after Ledger rollover and fresh admission.',
+      },
+    };
+
+    const root = this.#repositoryRoot!;
+
+    const before = this.#readAdmissionSource(
+      work,
+      loadRuntimeConfig(root).control.work_root,
+      request.attempt,
+      requireSafeRepositoryAccess(root),
+    );
+
+    const writer = writerPostimageEvidence(nextWork, journal, before);
+    const journalDigest = canonicalJsonDigest(journal);
+    const id = drainedWriterReleaseId(ticket.ticket_id, request.actionId, journalDigest, request.decisionPointer);
+    const queued = ledger.tickets.filter((entry) => ownedSourceWaiter(entry, ticket, request.identity));
+
+    const nextLedger = suspendedLedger(
+      { nativeSessionHandle: ticket.thread_id, userRequestPointer: request.decisionPointer },
+      { ledger },
+      ticket,
+      ticket.exclusive_resources,
+      queued,
+      id,
+    );
+
+    rolloverReleaseSelector(nextLedger)(
+      work.binding.allowed_resources,
+      request.identity,
+      work.binding.work_source_revision,
+      {
+        journalDigest,
+        writer,
+        work: nextWork,
+      },
+    );
+
+    return { nextWork, nextLedger };
+  }
+
   /**
    * Record the exact retained Source report under its expired writer lease and
    * retire file ownership in one CAS commit. The accepted observation carries
@@ -26942,26 +27066,11 @@ export class HostStateStore {
         'expired issued Source report recovery Host attempt result differs from the retained report',
       );
 
-      const handoff = buildCompletedSourceReportExecutionOnlyHandoff(
-          basis.ledger,
-          basis.ticket,
-          request.identity,
-          request.actionId,
-          request.decisionPointer,
-        ),
-        stagedWork = staged.work!,
-        nextWork: WorkState = {
-          ...stagedWork,
-          revision: stagedWork.revision + 1,
-          lifecycle: { ...stagedWork.lifecycle, revision: stagedWork.revision + 1 },
-          lease: {
-            ticket_id: handoff.executionTicket.ticket_id,
-            thread_id: basis.ticket.thread_id,
-            generation: handoff.executionTicket.generation,
-          },
-        };
+      const { nextWork, nextLedger } = ledgerDrainActive(this.#database, this.#workspaceId)
+        ? this.#pauseExpiredWriter(request, staged.work!, basis.ledger, basis.ticket, basis.nextJournal)
+        : expiredWriterHandoff(request, staged.work!, basis.ledger, basis.ticket);
 
-      validatePair(nextWork, handoff.nextLedger);
+      validatePair(nextWork, nextLedger);
 
       const after = this.#commitHostState(
         {
@@ -26970,7 +27079,7 @@ export class HostStateStore {
           expectedMaintenanceGeneration: basis.before.maintenanceGeneration,
           expectedSessionJournal: { attempt: request.attempt, version: basis.journalVersion },
           nextWork,
-          nextLedger: handoff.nextLedger,
+          nextLedger,
         },
         {
           actionId: request.actionId,
@@ -26993,7 +27102,7 @@ export class HostStateStore {
 
       requireState(
         sameJson(after.work, nextWork) &&
-          sameJson(after.ledgerVersion, version(handoff.nextLedger, 'ledger')) &&
+          sameJson(after.ledgerVersion, version(nextLedger, 'ledger')) &&
           committedJournal !== null &&
           committedJournal.revision === successorJournalVersion.revision &&
           committedJournal.digest === successorJournalVersion.digest,
@@ -27009,9 +27118,10 @@ export class HostStateStore {
     request: ExpiredIssuedSourceReportRecoveryRequest,
     before: HostStateSnapshot,
   ): (HostStateSnapshot & { readonly journalVersion: StateVersion }) | null {
-    const work = before.work;
+    const destination = expiredReportDestination(before.work);
 
-    if (!work?.lease || !work.lease.ticket_id.startsWith('execution-ticket-')) return null;
+    if (!destination) return null;
+    const { work, paused } = destination;
 
     const journalRow = readWorkspaceMastraSqlRow(
       this.#database,
@@ -27028,6 +27138,12 @@ export class HostStateStore {
       );
 
     if (item?.observation?.recovery_reason !== expiredLeaseCompletedReportReason) return null;
+
+    if (paused)
+      requireState(
+        matchesDrainedWriter(request, before.ledger, item, journalRow.digest),
+        'expired issued Source report recovery paused release differs',
+      );
 
     const observation = parseSessionBridgeObservation(request.observation),
       marked = { ...observation, recovery_reason: expiredLeaseCompletedReportReason },

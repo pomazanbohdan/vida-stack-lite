@@ -183,6 +183,10 @@ type PauseProof =
   | { retainedReleaseId: string }
   | { terminal: ReturnType<typeof terminalRolloverRequests>[number]['proof']; attempt: number; journalDigest: string };
 
+export function drainedWriterReleaseId(ticket: string, action: string, journal: string, decision: string) {
+  return 'settled-writer-release-' + canonicalJsonDigest({ ticket, action, journal, decision }).slice(0, 40);
+}
+
 function matchesPauseRelease(op: ReleaseOperation, proof: Exclude<PauseProof, { terminal: unknown }>) {
   const id = op.operation_id;
 
@@ -196,6 +200,17 @@ function matchesPauseRelease(op: ReleaseOperation, proof: Exclude<PauseProof, { 
     return false;
 
   if ('retainedReleaseId' in proof) return id === proof.retainedReleaseId;
+
+  if ('writer' in proof && proof.writer.writer_ticket_id === op.ticket_id)
+    return (
+      id ===
+      drainedWriterReleaseId(
+        proof.writer.writer_ticket_id,
+        proof.writer.action_id,
+        proof.journalDigest,
+        op.decision_pointer,
+      )
+    );
 
   if ('writer' in proof && !/^(?:session|settled-writer)-release-/.test(id)) return false;
 
@@ -373,7 +388,15 @@ function checkWriterHandoff(
       attempt.lease.ticket_id === prior &&
       writer.generation === attempt.lease.generation &&
       writer.thread_id === attempt.lease.thread_id &&
-      ticket.ticket_id === target &&
+      writerResourcesMatch(writer, proof),
+    'writer postimage handoff differs',
+  );
+
+  // A drain closes the original ticket directly. matchesPauseRelease binds its exact report.
+  if (ticket.ticket_id === prior) return;
+
+  requireResume(
+    ticket.ticket_id === target &&
       sameCoordinationStrings(ticket.exclusive_resources, ['execution:' + identity.work_id]) &&
       operations
         .get(prior)
@@ -381,8 +404,7 @@ function checkWriterHandoff(
           (op) =>
             op.kind === 'release' &&
             op.operation_id === ticketReleaseId('source-terminal-release-' + target + '-', prior),
-        ) &&
-      writerResourcesMatch(writer, proof),
+        ),
     'writer postimage handoff differs',
   );
 }

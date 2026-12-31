@@ -945,6 +945,15 @@ function initialSourcePreparationInput(f: InitialWorkFixture) {
   };
 }
 
+export async function prepareOriginalWriter(f: InitialWorkFixture) {
+  await bindControlledRuntimeInitialization(f.root, f.config, hostStore(f));
+  await runPreparationFixtureInProcess(initialSourcePreparationInput(f), {
+    ledger: hostLedger(f),
+    bridge: hostBridge(f),
+    source: f.originalSource,
+  });
+}
+
 export async function advanceInitialSourcePrewriterFixture(f: InitialWorkFixture) {
   const source = currentJournal(f).state.source_scope;
 

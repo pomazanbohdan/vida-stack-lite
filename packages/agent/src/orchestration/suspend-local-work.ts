@@ -2292,9 +2292,9 @@ function suspendedWork(input: SuspensionInput, options: SuspensionOptions, work:
   };
 }
 
-function suspendedLedger(
-  input: SuspensionInput,
-  host: SuspensionHost,
+export function suspendedLedger(
+  input: Pick<SuspensionInput, 'nativeSessionHandle' | 'userRequestPointer'>,
+  host: Pick<SuspensionHost, 'ledger'>,
   ticket: CoordinationTicket,
   expectedResources: readonly string[],
   ownedQueued: readonly CoordinationTicket[],

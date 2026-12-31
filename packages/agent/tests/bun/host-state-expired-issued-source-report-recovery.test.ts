@@ -1,5 +1,3 @@
-import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
-import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { afterAll, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -9,7 +7,12 @@ import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-i
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
 import { parseSessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.ts';
 import { snapshotDeclaredSources } from '../../src/orchestration/scoped-source-snapshot.ts';
-import { foreignLedgers, retainedReport, withExpiredWriterCopy } from '../helpers/expired-source-foreign-ledgers.ts';
+import {
+  foreignLedgers,
+  retainedReport,
+  withExpiredWriterCopy,
+  checkDrainedReport,
+} from '../helpers/expired-source-foreign-ledgers.ts';
 import {
   createInitialSourceWorkFixture,
   type InitialWorkFixture,
@@ -20,6 +23,7 @@ import {
   continuationState as initialSourceState,
   issueInitialSourceFixtureWriter,
   prepareInitialSourceFrontier,
+  prepareOriginalWriter,
   withInitialSourceCleanup,
 } from '../helpers/initial-source-work-fixture.ts';
 import {
@@ -29,10 +33,12 @@ import {
   type RevisionPayloadDigestSqlRow as Row,
 } from '../helpers/host-state-test-shared.ts';
 
-async function seed(f: InitialWorkFixture) {
-  const issuedTime = initialSourceExpiredOwnerTime(f);
+async function seed(f: InitialWorkFixture, original = false) {
+  const issuedTime = original ? Date.now() : initialSourceExpiredOwnerTime(f);
   setSystemTime(new Date(issuedTime));
-  await prepareInitialSourceFrontier(f, 'writer');
+
+  if (original) await prepareOriginalWriter(f);
+  else await prepareInitialSourceFrontier(f, 'writer');
   const issued = await issueInitialSourceFixtureWriter(f);
   const host = initialSourceHostStore(f);
   const changedPath = f.documents[0];
@@ -450,49 +456,13 @@ test(
 
 test(
   'drain retains an expired writer result without granting an execution handoff',
-  async () =>
-    withWriter(({ db, host, f, observation, inspectionRequest, expire }) => {
-      expire();
-      const issued = requiredValue(host.readWorkSessionJournal(f.identity), 'issued Journal');
-      const reservation = requiredValue(issued.state.items[0]?.host_reservation, 'writer reservation');
-      const before = host.readHostStateSnapshot(f.identity);
-      installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
-      db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(host.workspaceId);
-      const approval = requiredValue(reservation.authorization, 'writer authorization');
-      host.completeWorkflowAttemptWithApproval(approval, observation);
-      const retained = host.readHostStateSnapshot(f.identity);
-      expect(retained.ledgerVersion).toEqual(before.ledgerVersion);
-
-      const attemptId = inspectionRequest.hostAttemptId;
-
-      const completed = requiredValue(
-        retained.work?.execution.assignment_attempts.find((attempt) => attempt.attempt_id === attemptId),
-        'retained writer attempt',
-      );
-
-      expect(completed).toMatchObject({
-        status: 'completed',
-        result: observation,
-        result_digest: canonicalJsonDigest(observation),
-      });
-
-      const recovered = host.inspectExpiredIssuedSourceReport(inspectionRequest);
-
-      const commit = () =>
-        host.commitExpiredIssuedSourceReport(
-          {
-            ...inspectionRequest,
-            expectedWork: recovered.expected_work,
-            expectedLedger: recovered.expected_ledger,
-            expectedJournal: recovered.expected_journal,
-            expectedMaintenanceGeneration: recovered.expected_maintenance_generation,
-          },
-          () => ({ fixture: 'expired-issued-report-proof' }),
-        );
-
-      expect(commit).toThrow(/admission stopped until rollover/);
-      expect(host.readHostStateSnapshot(f.identity)).toEqual(retained);
-      expect(host.readWorkSessionJournal(f.identity)).toEqual(issued);
-    }),
+  async () => {
+    await withWriter((value) => checkDrainedReport(value, false));
+    await withInitialSourceCleanup(
+      () => withFixture(async (f) => checkDrainedReport(await seed(f, true), true)),
+      () => setSystemTime(),
+      'Source report clock restoration',
+    );
+  },
   failedFinalHostCaseTimeoutMs,
 );

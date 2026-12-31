@@ -1,3 +1,9 @@
+import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
+import type { ExpiredIssuedSourceReportRecoveryInspectionRequest } from '../../src/orchestration/expired-issued-source-report-recovery.ts';
+import { acquireRolloverFence, rolloverStore } from './ledger-rollover-fixture.ts';
+import type { WorkIdentity } from '../../src/host-state.ts';
+import { readPausedLocator } from '../../src/config/host-ledger-archive.ts';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Database } from 'bun:sqlite';
@@ -119,4 +125,120 @@ export async function withExpiredWriterCopy(
   } finally {
     closeWorkspaceDatabaseWithAdmission(db);
   }
+}
+
+async function verifyDrainedWriter(
+  db: Database,
+  root: string,
+  identity: WorkIdentity,
+  host: HostStateStore,
+  commit: () => ReturnType<HostStateStore['commitExpiredIssuedSourceReport']>,
+  changed: () => ReturnType<HostStateStore['commitExpiredIssuedSourceReport']>,
+) {
+  const before = host.readHostStateSnapshot(identity);
+  const paused = commit();
+  expect(paused.work?.lease).toBeNull();
+  expect(paused.work?.execution.status).toBe('suspended');
+  expect(paused.ledger?.next_sequence).toBe(before.ledger?.next_sequence);
+  expect(paused.ledger?.tickets.map((t) => t.status)).toEqual(before.ledger?.tickets.map(() => 'released'));
+  expect(paused.ledger?.claims.map((c) => c.status)).toEqual(before.ledger?.claims.map(() => 'released'));
+  expect(changed).toThrow(/paused release differs/);
+  expect(commit()).toEqual(paused);
+  const journal = requiredValue(host.readWorkSessionJournal(identity), 'paused Journal');
+  expect(journal.version).toEqual(paused.journalVersion);
+  expect(journal.state.items[0]?.observation?.recovery_reason).toBe('expired_lease_completed_report');
+  const maintenance = rolloverStore(db, identity.project_ids, root);
+  const fence = acquireRolloverFence(maintenance, 'expired-writer-drain', identity.project_ids);
+  const head = requiredValue(paused.ledgerVersion, 'paused Ledger');
+  const receipt = await maintenance.settleLedgerDrain(fence, head);
+  expect(await maintenance.settleLedgerDrain(fence, head)).toEqual(receipt);
+
+  const locator = readPausedLocator(db, maintenance.workspaceId, {
+    identity: { ...identity, project_ids: [...identity.project_ids] },
+    attempt: journal.state.attempt,
+    run_id: journal.state.run_id,
+    work_version: requiredValue(paused.workVersion, 'paused Work'),
+    journal_version: journal.version,
+  });
+
+  if (locator?.schema !== 'WriterPostimageArchiveLocator/v1') throw Error('missing drained writer locator');
+  expect(locator.ticket_id).toBe(requiredValue(before.work?.lease, 'original writer lease').ticket_id);
+  expect(locator.writer.writer_ticket_id).toBe(locator.ticket_id);
+  expect(host.readHostStateSnapshot(identity).work).toEqual(paused.work);
+}
+
+export async function checkDrainedReport(
+  {
+    db,
+    host,
+    f,
+    observation,
+    inspectionRequest,
+    expire,
+  }: {
+    db: Database;
+    host: HostStateStore;
+    f: { identity: WorkIdentity; root: string };
+    observation: ReturnType<typeof retainedReport>;
+    inspectionRequest: ExpiredIssuedSourceReportRecoveryInspectionRequest;
+    expire: () => void;
+  },
+  original: boolean,
+) {
+  expire();
+  const issued = requiredValue(host.readWorkSessionJournal(f.identity), 'issued Journal');
+  const reservation = requiredValue(issued.state.items[0]?.host_reservation, 'writer reservation');
+  const before = host.readHostStateSnapshot(f.identity);
+  installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
+  db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(host.workspaceId);
+  const approval = requiredValue(reservation.authorization, 'writer authorization');
+  host.completeWorkflowAttemptWithApproval(approval, observation);
+  const retained = host.readHostStateSnapshot(f.identity);
+  expect(retained.ledgerVersion).toEqual(before.ledgerVersion);
+
+  const attemptId = inspectionRequest.hostAttemptId;
+
+  const completed = requiredValue(
+    retained.work?.execution.assignment_attempts.find((attempt) => attempt.attempt_id === attemptId),
+    'retained writer attempt',
+  );
+
+  expect(completed).toMatchObject({
+    status: 'completed',
+    result: observation,
+    result_digest: canonicalJsonDigest(observation),
+  });
+
+  const recovered = host.inspectExpiredIssuedSourceReport(inspectionRequest);
+
+  const commit = (
+    verify = () => ({ fixture: 'expired-issued-report-proof' }),
+    decisionPointer = inspectionRequest.decisionPointer,
+  ) =>
+    host.commitExpiredIssuedSourceReport(
+      {
+        ...inspectionRequest,
+        decisionPointer,
+        expectedWork: recovered.expected_work,
+        expectedLedger: recovered.expected_ledger,
+        expectedJournal: recovered.expected_journal,
+        expectedMaintenanceGeneration: recovered.expected_maintenance_generation,
+      },
+      verify,
+    );
+
+  let count = 0;
+  expect(() => commit(() => ({ fixture: String(++count) }))).toThrow(/proof changed/);
+  expect(host.readHostStateSnapshot(f.identity)).toEqual(retained);
+  expect(host.readWorkSessionJournal(f.identity)).toEqual(issued);
+
+  if (!original) {
+    expect(commit).toThrow(/admission source reference differs/);
+    expect(host.readHostStateSnapshot(f.identity)).toEqual(retained);
+    expect(host.readWorkSessionJournal(f.identity)).toEqual(issued);
+
+    return;
+  }
+
+  await verifyDrainedWriter(db, f.root, f.identity, host, commit, () => commit(undefined, 'fixture:changed-pointer'));
 }
