@@ -1,3 +1,4 @@
+import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -690,3 +691,73 @@ export {
   preparationRecord,
   acceptedPreparationObservation,
 };
+
+export function attachIssuedPrewriter(db: Database, ledger: NonNullable<HostStateSnapshot['ledger']>) {
+  const first = makePrewriterHostFixture();
+
+  try {
+    const workspace = ledger.workspace_id;
+    const active = first.store.readHostStateSnapshot(first.workIdentity);
+
+    // Co-locate an already issued sibling on a disjoint resource in this SQLite copy.
+    const journal = {
+      ...first.ledger.issueWave(first.workId, 1, first.ledger.resume(first.workId, 1)!.version).state,
+      workspace_id: workspace,
+    };
+
+    const ticket = active.ledger!.tickets[0]!;
+    const id = JSON.stringify([ticket.repository_id, ticket.project_ids, ticket.integrations_digest, ticket.work_id]);
+    const ticketId = 'sibling-ticket';
+    const work = { ...active.work!, workspace_id: workspace, lease: { ...active.work!.lease!, ticket_id: ticketId } };
+    db.query("INSERT INTO agent_host_state VALUES(?,'work',?,?,?,?)").run(
+      workspace,
+      id,
+      work.revision,
+      canonicalJson(work),
+      canonicalJsonDigest(work),
+    );
+    db.query('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)').run(
+      workspace,
+      first.workId,
+      1,
+      2,
+      canonicalJson(journal),
+      canonicalJsonDigest(journal),
+    );
+
+    const resources = ['file:src/sibling.ts'];
+    const claim = { ...active.ledger!.claims[0]!, claim_id: 'sibling-claim', ticket_id: ticketId, resources };
+
+    const sibling = {
+      ...ticket,
+      ticket_id: ticketId,
+      sequence: ledger.next_sequence,
+      contour_keys: resources,
+      exclusive_resources: resources,
+      active_resources: resources,
+      claim_ids: [claim.claim_id],
+    };
+
+    const stage = (remaining: number) =>
+      writeFixtureLedger(db, {
+        ...ledger,
+        tickets: [...ledger.tickets, sibling],
+        claims: [...ledger.claims, claim],
+        next_sequence: ledger.next_sequence + 1,
+        revision: Number.MAX_SAFE_INTEGER - remaining,
+      });
+
+    function detach() {
+      db.query("DELETE FROM agent_host_state WHERE workspace_id=? AND kind='work' AND id=?").run(workspace, id);
+      db.query('DELETE FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=?').run(
+        workspace,
+        first.workId,
+      );
+      writeFixtureLedger(db, ledger);
+    }
+
+    return { stage, detach };
+  } finally {
+    first.close();
+  }
+}

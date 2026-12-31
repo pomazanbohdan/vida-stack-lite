@@ -22990,6 +22990,7 @@ export class HostStateStore {
         ),
         nextLedger = { ...middleLedger, revision: middleLedger.revision + 1 };
 
+      assertProjectionReserve(this.#database, nextLedger, next);
       publishOwnedArtifacts(
         access,
         [authorityFile, recoveryFile, feedbackFile],

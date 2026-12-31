@@ -1,3 +1,4 @@
+import { attachIssuedPrewriter } from './binding-case-prewriter.ts';
 import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { writeFixtureLedger } from './ledger-rollover-fixture.ts';
@@ -224,6 +225,23 @@ const correctiveAuthorization = async () => {
       f.database.query('DELETE FROM agent_host_ledger_drain WHERE workspace_id=?').run(f.store.workspaceId);
 
     resumeFixture();
+
+    // One revision short across two releases, rollover, four preparation writes and the correction pair.
+    const sibling = attachIssuedPrewriter(f.database, ledger);
+
+    try {
+      const expectedLedger = sibling.stage(open + 7);
+      expect(() => f.store.authorizeCorrectiveExecution({ ...request, expectedLedger })).toThrow(
+        /release revision capacity/,
+      );
+      expect(files()).toEqual(originalFiles);
+      expect(ledgerDrainActive(f.database, f.store.workspaceId)).toBe(true);
+    } finally {
+      sibling.detach();
+      resumeFixture();
+    }
+
+    expect(readFixtureHostRows(f.database)).toEqual(persistedBefore);
 
     f.database.exec(
       "CREATE TEMP TRIGGER deny_corrective_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT, 'controlled corrective Journal failure'); END",
