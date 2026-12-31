@@ -381,10 +381,12 @@ export async function verifyPublicAssurance(fixture: Parameters<typeof prepareHi
   badClear.work_id = 'synthetic-foreign-work';
   writeFileSync(clearFile, JSON.stringify(badClear));
   const finalReverse = listed(reverses, 2);
+  const beforeRefusal = workFiles();
   response = await advanceAssurance(reportArgs(finalReverse));
   expect(response.status).toBe('assurance_reported');
   expect(response.assurance_status).toBe('reviewed');
   expect(response.delivery_gap).toBeTruthy();
+  expect(workFiles()).toEqual(beforeRefusal);
   expect(currentWork(f.store.readHostStateSnapshot(identity)).lifecycle.phase).toBe('VERIFY');
   expect(
     currentWork(f.store.readHostStateSnapshot(identity)).lifecycle.references.filter(

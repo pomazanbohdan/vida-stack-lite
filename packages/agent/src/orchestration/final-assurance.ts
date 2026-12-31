@@ -2038,6 +2038,25 @@ export function finalAssuranceReceiptReferences(
     JSON.parse(requireSafeRepositoryAccess(root).readText(state.packet.preparation_path, 'assurance preparation')),
   );
 
+  const access = requireSafeRepositoryAccess(root),
+    clearBytes = access.readBytes(preparation.clear_path, 'current CLEAR'),
+    clearId = parseClearIdReference(clearBytes);
+
+  verifyDocumentationClearReference({
+    repository_root: root,
+    repository_id: work.binding.repository_id,
+    project_id: work.binding.project_ids[0]!,
+    work_id: work.binding.lifecycle_work_id,
+    source_revision: work.binding.work_source_revision,
+    scope_paths: [...work.lifecycle.scope.allowed_paths],
+    reference_path: preparation.clear_path,
+    reference_sha256: sha256(clearBytes),
+    reference_id: clearId,
+    expected_cycle: state.packet.generation,
+  });
+  const manifestBytes = access.readBytes(preparation.delivery_manifest_path, 'delivery manifest');
+  const manifestSchema = validateDeliveryManifest(manifestBytes, state.packet);
+
   const refs = state.actions.map((action) => {
     const file = `.agent/work/${work.binding.lifecycle_work_id}/final-${action.action_id}.json`,
       report = action.observation!,
@@ -2055,22 +2074,6 @@ export function finalAssuranceReceiptReferences(
     );
   });
 
-  const access = requireSafeRepositoryAccess(root),
-    clearBytes = access.readBytes(preparation.clear_path, 'current CLEAR'),
-    clearId = parseClearIdReference(clearBytes);
-
-  verifyDocumentationClearReference({
-    repository_root: root,
-    repository_id: work.binding.repository_id,
-    project_id: work.binding.project_ids[0]!,
-    work_id: work.binding.lifecycle_work_id,
-    source_revision: work.binding.work_source_revision,
-    scope_paths: [...work.lifecycle.scope.allowed_paths],
-    reference_path: preparation.clear_path,
-    reference_sha256: sha256(clearBytes),
-    reference_id: clearId,
-    expected_cycle: state.packet.generation,
-  });
   refs.push(
     reference(
       work,
@@ -2083,8 +2086,6 @@ export function finalAssuranceReceiptReferences(
     ),
   );
 
-  const manifestBytes = access.readBytes(preparation.delivery_manifest_path, 'delivery manifest');
-  const manifestSchema = validateDeliveryManifest(manifestBytes, state.packet);
   refs.push(
     reference(
       work,

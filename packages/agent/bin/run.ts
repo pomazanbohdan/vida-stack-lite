@@ -7817,13 +7817,8 @@ async function runFinalAssurance(
   let assuranceCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
 
   try {
-    const {
-      prepareFinalAssurance,
-      issueFinalAssuranceWave,
-      reportFinalAssurance,
-      finalAssuranceStatus,
-      finalAssuranceReceiptReferences,
-    } = await import('../src/orchestration/final-assurance.ts');
+    const { prepareFinalAssurance, issueFinalAssuranceWave, reportFinalAssurance, finalAssuranceStatus } =
+      await import('../src/orchestration/final-assurance.ts');
 
     const expected = readExpectedStateVersion(values.expected_revision, values.expected_digest);
 
@@ -7928,14 +7923,13 @@ async function runFinalAssurance(
           const expectedLedger = host.ledgerVersion;
           requireRunValue(expectedWork, 'Final assurance delivery has no current Host CAS versions.');
           requireRunValue(expectedLedger, 'Final assurance delivery has no current Host CAS versions.');
-          const references = finalAssuranceReceiptReferences(values.project_root, assuranceWork, assurance.state);
           host = ledger.hostState.commitFinalAssuranceDelivery({
             identity: admissionIdentity,
             attempt: context.attempt,
             expected: assurance.version,
             expectedWork,
             expectedLedger,
-            references,
+            references: 'publish',
             documentationContext: {
               repository_root: values.project_root,
               repository_id: admissionIdentity.repository_id,

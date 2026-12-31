@@ -16,7 +16,7 @@ import {
   type FinalAssuranceReport,
 } from '../../src/orchestration/final-assurance.ts';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { mastraLedgerStatus } from '../../src/orchestration/persistent-session-handoff.ts';
 import {
@@ -334,13 +334,19 @@ export async function checkFinalAssurance(mode: 'host' | 'split', create: () => 
 
     const limit = Number.MAX_SAFE_INTEGER - open - 1;
 
+    const reports = references.slice(0, 6).map((ref) => path.join(f.root, ref.path));
+
+    for (const file of reports) unlinkSync(file);
+
     const atRevision = (revision: number) => ({
       ...request,
+      references: 'publish' as const,
       expectedLedger: writeFixtureLedger(f.database, { ...before.ledger, revision }),
     });
 
     const short = atRevision(limit - 1);
     expect(() => f.store.commitFinalAssuranceDelivery(short)).toThrow(/release revision capacity/);
+    expect(reports.some((file) => existsSync(file))).toBe(false);
     expect(f.store.readHostStateSnapshot(f.identity).workVersion).toEqual(before.workVersion);
     expect(f.store.readHostStateSnapshot(f.identity).ledgerVersion).toEqual(short.expectedLedger);
     expect(f.store.readFinalAssurance(f.identity, 1)).toEqual(assurance);

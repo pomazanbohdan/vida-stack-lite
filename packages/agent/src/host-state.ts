@@ -157,6 +157,7 @@ import {
 import { invalidatedCorrectionStages } from './orchestration/corrective-authority.js';
 import {
   createFinalAssuranceState,
+  finalAssuranceReceiptReferences,
   validateDeliveryManifest,
   finalAssurancePreparationSchema,
   prepareBoundFinalAssurance,
@@ -27958,8 +27959,16 @@ export class HostStateStore {
     return snapshot({ version: { revision, digest }, state });
   }
 
-  #assertDeliveryEvidence(state: FinalAssuranceState, references: readonly LifecycleArtifactReference[]) {
+  #deliveryEvidence(
+    work: WorkState,
+    state: FinalAssuranceState,
+    requested: readonly LifecycleArtifactReference[] | 'publish',
+  ) {
     if (!this.#repositoryRoot) throw new HostStateError('assurance delivery repository missing');
+
+    const references =
+      requested === 'publish' ? finalAssuranceReceiptReferences(this.#repositoryRoot, work, state) : requested;
+
     const access = requireSafeRepositoryAccess(this.#repositoryRoot);
     requireState(references.length === 8, 'six reports, CLEAR and delivery manifest required');
 
@@ -28009,6 +28018,8 @@ export class HostStateStore {
           'delivery manifest schema differs',
         );
     }
+
+    return references;
   }
 
   /** Validate the append and phase transition separately, publish both in one Host transaction. */
@@ -28018,7 +28029,7 @@ export class HostStateStore {
     expected: StateVersion;
     expectedWork: StateVersion;
     expectedLedger: StateVersion;
-    references: readonly LifecycleArtifactReference[];
+    references: readonly LifecycleArtifactReference[] | 'publish';
     documentationContext: DocumentationVerificationContext;
   }): HostStateSnapshot {
     requireState(!this.#database.inTransaction, 'nested assurance delivery transaction forbidden');
@@ -28046,8 +28057,9 @@ export class HostStateStore {
       if (!(ticket?.expires_at && timestamp(ticket.expires_at) > Date.now()))
         throw new HostStateError('assurance delivery lease expired');
 
-      this.#assertDeliveryEvidence(assurance.state, input.references);
       assertLedgerRevisions(ledger, 2);
+
+      const references = this.#deliveryEvidence(work, assurance.state, input.references);
 
       const verified: WorkState = {
         ...work,
@@ -28055,7 +28067,7 @@ export class HostStateStore {
         lifecycle: {
           ...work.lifecycle,
           revision: work.revision + 1,
-          references: [...work.lifecycle.references, ...input.references],
+          references: [...work.lifecycle.references, ...references],
         },
       };
 
