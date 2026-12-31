@@ -1,3 +1,4 @@
+import { beginFixtureRollover } from '../helpers/ledger-rollover-fixture.ts';
 import { describe, expect, test } from 'bun:test';
 import { suspendCompletedReadOnlyWork, suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
 import { suspendPresent } from '../helpers/continuation-fixture.ts';
@@ -203,6 +204,18 @@ test('completed readonly owner release closes an expired exact lease without pha
     );
     expect(suspendCompletedReadOnlyWork(request).workVersion).toEqual(released.workVersion);
   });
+
+  const paused = readPresentSnapshot(suite.store, identity);
+  const { maintenance, receipt } = beginFixtureRollover(suite.database, identity.project_ids, 'completed-readonly');
+  maintenance.commitLedgerRollover(receipt, paused.ledgerVersion);
+  await maintenance.releaseMaintenanceFence(receipt);
+  const image = suite.database.serialize();
+  expect(suspendCompletedReadOnlyWork(request).workVersion).toEqual(paused.workVersion);
+  expect(() => suspendCompletedReadOnlyWork({ ...request, userRequestPointer: 'different' })).toThrow(
+    /not the same attributed request/,
+  );
+  expect(() => suspendLocalWork(request)).toThrow(/not the same attributed request/);
+  expect(suite.database.serialize()).toEqual(image);
 });
 
 test('completed readonly owner release denies missing, reserved, failed and foreign completion', async () => {

@@ -2002,6 +2002,45 @@ function suspensionOperationId(input: SuspensionInput, options: SuspensionOption
       });
 }
 
+function matchesSuspensionRelease(
+  input: SuspensionInput,
+  options: SuspensionOptions,
+  host: SuspensionHost,
+  operationId: string,
+) {
+  const { store, identity, journal, nativeSessionHandle, userRequestPointer } = input;
+  const history = options.bookkeepingHistory ?? host.ledger;
+
+  const recorded = history.operations.some(
+    (operation) =>
+      operation.kind === 'release' &&
+      operation.operation_id === operationId &&
+      operation.decision_pointer === userRequestPointer,
+  );
+
+  const session = operationId.startsWith('session-release-');
+
+  if (!session && !options.completedReadonly) return recorded;
+  const source = journal.state.source_scope;
+
+  if (recorded && !(session && source && source.digest !== host.work.binding.work_source_revision)) return true;
+
+  return (
+    store.matchesArchivedSuspension(
+      {
+        identity: { ...identity, project_ids: [...identity.project_ids] },
+        attempt: journal.state.attempt,
+        run_id: journal.state.run_id,
+        work_version: host.workVersion,
+        journal_version: journal.version,
+      },
+      host.ledgerVersion,
+      host.maintenanceGeneration,
+      { operationId, nativeSessionHandle, userRequestPointer },
+    ) ?? recorded
+  );
+}
+
 function replaySuspension(
   input: SuspensionInput,
   options: SuspensionOptions,
@@ -2009,7 +2048,6 @@ function replaySuspension(
   operationId: string,
 ) {
   const { work } = host;
-  const { store, identity, journal, nativeSessionHandle, userRequestPointer } = input;
   const { terminalOwner } = options;
 
   if (terminalOwner) {
@@ -2018,33 +2056,8 @@ function replaySuspension(
 
     requireTerminalReplay(input, work, history, terminalOwner, operationId);
   } else {
-    const replay =
-      operationId.startsWith('session-release-') &&
-      ((journal.state.source_scope && journal.state.source_scope.digest !== work.binding.work_source_revision) ||
-        !host.ledger.operations.some((op) => op.operation_id === operationId))
-        ? store.matchesArchivedSuspension(
-            {
-              identity: { ...identity, project_ids: [...identity.project_ids] },
-              attempt: journal.state.attempt,
-              run_id: journal.state.run_id,
-              work_version: host.workVersion,
-              journal_version: journal.version,
-            },
-            host.ledgerVersion,
-            host.maintenanceGeneration,
-            { operationId, nativeSessionHandle, userRequestPointer },
-          )
-        : undefined;
-
     requireSuspension(
-      work.execution.status === 'suspended' &&
-        (replay ??
-          (options.bookkeepingHistory ?? host.ledger).operations.some(
-            (operation) =>
-              operation.kind === 'release' &&
-              operation.operation_id === operationId &&
-              operation.decision_pointer === userRequestPointer,
-          )),
+      work.execution.status === 'suspended' && matchesSuspensionRelease(input, options, host, operationId),
       'prior suspension is not the same attributed request',
     );
   }
