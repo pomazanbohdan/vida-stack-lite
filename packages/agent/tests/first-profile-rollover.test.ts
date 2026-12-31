@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { HostStateStore, type MaintenanceFenceReceipt, type MaintenanceReleaseVerifier } from '../src/host-state.ts';
 import { rolloverSuccessor } from '../src/config/host-ledger-archive.ts';
 import { insertSharedLedger, writeFixtureLedger } from './helpers/ledger-rollover-fixture.ts';
-import { installLedgerRolloverSchemaOnCopy } from '../src/config/host-ledger-rollover-schema.ts';
+import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../src/contracts/check-primitives.ts';
 import type { CoordinationLedger } from '../src/contracts/envelopes.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
@@ -321,4 +321,35 @@ test('an interrupted first archive resumes only the held operation without consu
   expect(completed.receipt.fence).toEqual(fence);
   expect(completed.rollover.archived_head).toEqual(head);
   await store.releaseMaintenanceFence(completed.receipt);
+});
+
+test('rollover installation reserves release and archive revisions separately for each existing workspace', () => {
+  const db = suite.database;
+  const { nextLedger } = fixture();
+
+  for (const remaining of [1, 2, 3]) {
+    insertSharedLedger(db, {
+      ...nextLedger,
+      workspace_id: String(remaining).repeat(64),
+      revision: Number.MAX_SAFE_INTEGER - remaining,
+    });
+  }
+
+  const install = () => installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
+  install();
+  expect(ledgerDrainActive(db, '1'.repeat(64))).toBe(true);
+  expect(ledgerDrainActive(db, '2'.repeat(64))).toBe(true);
+  expect(ledgerDrainActive(db, '3'.repeat(64))).toBe(false);
+  const installed = db.serialize();
+  install();
+  expect(db.serialize()).toEqual(installed);
+});
+
+test('an inconsistent shared head rolls back rollover installation', () => {
+  const db = suite.database;
+  insertSharedLedger(db, fixture().nextLedger);
+  db.exec("UPDATE agent_host_state SET revision=revision+1 WHERE kind='ledger'");
+  const before = db.serialize();
+  expect(() => installLedgerRolloverSchemaOnCopy(db, sha256Hex(before))).toThrow(/revision/);
+  expect(db.serialize()).toEqual(before);
 });

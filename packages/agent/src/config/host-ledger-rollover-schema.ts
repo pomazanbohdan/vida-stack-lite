@@ -1,5 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { sha256Hex } from '../contracts/check-primitives.js';
+import { coordinationLedgerWrite, LedgerCapacityError, validateCoordinationLedgerV1 } from '../contracts/envelopes.js';
+import { readWorkspaceStateSqlRow } from './host-persisted-row.js';
 
 const tables = [
   {
@@ -93,6 +95,35 @@ export function assertLedgerRolloverSchema(database: Database): void {
   if (!hasLedgerRolloverSchema(database)) throw new Error('Ledger rollover schema is unavailable');
 }
 
+function requiresInitialDrain(database: Database, workspaceId: string): boolean {
+  const row = readWorkspaceStateSqlRow(database, workspaceId, 'ledger', 'shared');
+
+  if (!row) throw new Error('Missing shared Ledger during rollover installation');
+  const result = validateCoordinationLedgerV1(row.value);
+
+  if (!result.ok || result.ledger.workspace_id !== workspaceId || result.ledger.revision !== row.revision)
+    throw new Error('Ledger content, workspace or revision differs during rollover installation');
+
+  try {
+    return coordinationLedgerWrite(result.ledger, null).exhausted;
+  } catch (error) {
+    if (error instanceof LedgerCapacityError) return true;
+    throw error;
+  }
+}
+
+function initializeDrainMarkers(database: Database) {
+  const heads = database.query<{ workspace_id: string }, []>(
+    "SELECT workspace_id FROM main.agent_host_state WHERE kind='ledger' AND id='shared'",
+  );
+
+  const stop = database.query('INSERT INTO main.agent_host_ledger_drain (workspace_id) VALUES (?)');
+
+  for (const { workspace_id } of heads.iterate()) {
+    if (requiresInitialDrain(database, workspace_id)) stop.run(workspace_id);
+  }
+}
+
 export function installLedgerRolloverSchemaOnCopy(database: Database, beforeimageDigest: string): void {
   if (database.inTransaction)
     throw new Error('Ledger rollover schema installation requires an independent transaction');
@@ -109,6 +140,7 @@ export function installLedgerRolloverSchemaOnCopy(database: Database, beforeimag
 
       for (const table of tables) database.exec(table.sql);
       assertLedgerRolloverSchema(database);
+      initializeDrainMarkers(database);
     })
     .immediate();
 }
