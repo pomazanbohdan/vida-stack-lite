@@ -4965,12 +4965,13 @@ function runLedgerCandidate<T>(database: Database, workspaceId: string, operatio
 }
 
 function ledgerValues(database: Database | null, prior: CoordinationLedger | null, next: CoordinationLedger) {
+  const stopped = database && ledgerDrainActive(database, next.workspace_id);
+
+  if (stopped && admitsLedgerRights(prior, next)) throw new Error('Ledger admission stopped until rollover');
   const { payload, exhausted } = checkLedgerCandidate(next, prior);
 
   // The marker and the candidate share one transaction. Rollover publication keeps it until fence release.
-  if (database && ledgerDrainActive(database, next.workspace_id)) {
-    if (admitsLedgerRights(prior, next)) throw new Error('Ledger admission stopped until rollover');
-  } else if (database && exhausted && hasLedgerRolloverSchema(database)) {
+  if (database && !stopped && exhausted && hasLedgerRolloverSchema(database)) {
     stopLedgerAdmission(database, next.workspace_id);
   }
 

@@ -395,3 +395,52 @@ export function publishFixtureRollover(database: Database, projectIds: readonly 
 
   return { maintenance, receipt, rollover, locator };
 }
+
+// Fill the record budget without thousands of unrelated ticket ownership checks.
+export function withDispositionHistory(ledger: CoordinationLedger, count: number): CoordinationLedger {
+  const claim = ledger.claims[0];
+
+  if (!claim) throw new Error('Disposition history requires a claim');
+
+  return {
+    ...ledger,
+    dispositions: [
+      ...ledger.dispositions,
+      ...Array.from({ length: count }, (_, i) => ({
+        schema: 'ConflictDisposition/v1' as const,
+        disposition_id: 'd' + i,
+        subject_kind: 'claim' as const,
+        subject_id: claim.claim_id,
+        kind: 'recover_expired' as const,
+        decided_by: 'root',
+        decision_pointer: 'd' + i,
+        created_at: '2000-01-01T00:00:00.000Z',
+      })),
+    ],
+  };
+}
+
+export function withCompetingLedgerWriter<T>(database: Database, compete: () => T, commit: () => T): T {
+  const nativeQuery = database.query.bind(database);
+  let contests = 0;
+
+  const observed: typeof database.query = (sql) => {
+    if (sql.startsWith('INSERT INTO main.agent_host_ledger_drain')) {
+      contests++;
+      expect(compete).toThrow(/locked|busy/i);
+    }
+
+    return nativeQuery(sql);
+  };
+
+  const query = spyOn(database, 'query').mockImplementation(observed);
+
+  try {
+    const winner = commit();
+    expect(contests).toBe(1);
+
+    return winner;
+  } finally {
+    query.mockRestore();
+  }
+}

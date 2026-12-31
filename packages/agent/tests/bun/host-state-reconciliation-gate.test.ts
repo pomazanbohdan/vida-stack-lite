@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import type { SQLQueryBindings } from 'bun:sqlite';
+import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
@@ -10,6 +10,8 @@ import {
   attemptRequest,
   clone,
   commitHostState,
+  commitHostStateOn,
+  databasePath,
   fixture,
   firstOf,
   firstTicket,
@@ -28,7 +30,12 @@ import {
   workspace,
 } from '../helpers/host-state-test-shared.ts';
 import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
-import { withReleasedTicketHistory, writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
+import {
+  withCompetingLedgerWriter,
+  withDispositionHistory,
+  withReleasedTicketHistory,
+  writeFixtureLedger,
+} from '../helpers/ledger-rollover-fixture.ts';
 import { hostStateRowsByWorkspace } from '../helpers/session-ledger-readers.ts';
 
 const suite = registerHostStateFixture();
@@ -447,10 +454,34 @@ test('Ledger drain permits workflow completion and receipt replay but no new ass
 test('workflow admission checks pause capacity even without a Ledger write', () => {
   installLedgerRolloverSchemaOnCopy(suite.database, sha256Hex(suite.database.serialize()));
   const saved = commitHostState(fixture());
-  writeFixtureLedger(suite.database, withReleasedTicketHistory(saved.ledger, 4094));
+  writeFixtureLedger(suite.database, withDispositionHistory(saved.ledger, 4094));
   const state = readPresentSnapshot(suite.store, identity);
   const claim = () => suite.store.claimWorkflowAttempt(attemptRequest(state));
   expect(claim).toThrow(/release record capacity/);
   expect(claim).toThrow(/admission stopped until rollover/);
   expect(suite.store.readHostStateSnapshot(identity)).toEqual(state);
 });
+
+test('only one connection takes the last Ledger admission before drain', () => {
+  installLedgerRolloverSchemaOnCopy(suite.database, sha256Hex(suite.database.serialize()));
+  const seed = fixture();
+  const initial = commitHostState(seed);
+  const ledger = withDispositionHistory(initial.ledger, 4090);
+  const saved = { ...initial, ledger, ledgerVersion: writeFixtureLedger(suite.database, ledger) };
+
+  const candidate = (id: string, state = saved) => ({
+    ...includeExistingLedger(fixture(id, 'file:src/' + id + '.ts'), state.ledger),
+    expectedLedger: state.ledgerVersion,
+  });
+
+  using other = new Database(databasePath, { strict: true });
+  const rival = maintenanceStore(other);
+  other.exec('PRAGMA busy_timeout=0');
+  const second = candidate('second');
+  const compete = () => commitHostStateOn(rival, second);
+  const winner = withCompetingLedgerWriter(suite.database, compete, () => commitHostState(candidate('first')));
+  expect(compete).toThrow(/compare-and-swap/);
+  expect(() => commitHostStateOn(rival, candidate('second', winner))).toThrow(/admission stopped until rollover/);
+  expect(rival.readHostStateSnapshot({ ...identity, work_id: 'second' }).work).toBeNull();
+  expect(rival.readHostStateSnapshot({ ...identity, work_id: 'first' })).toEqual(winner);
+}, 30000);

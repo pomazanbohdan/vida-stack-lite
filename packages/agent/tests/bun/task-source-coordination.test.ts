@@ -12,7 +12,7 @@ import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 import { expectRejection } from '../helpers/expect-rejection.ts';
-import { withReleasedTicketHistory, writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
+import { withDispositionHistory, writeFixtureLedger } from '../helpers/ledger-rollover-fixture.ts';
 import { preparedRow } from '../helpers/task-source-resource-transition-fixture.ts';
 
 type Fixture = ReturnType<typeof createFixture>;
@@ -222,7 +222,7 @@ function prepareInspection(f: Fixture, ledger = f.request.expected_host.ledger) 
 function exhaustReleaseRecords(f: Fixture) {
   requireHostState(f.initial);
 
-  return writeFixtureLedger(f.database, withReleasedTicketHistory(f.initial.ledger, 4094));
+  return writeFixtureLedger(f.database, withDispositionHistory(f.initial.ledger, 4094));
 }
 
 test('TaskSource inspection requires space to suspend the current owner before issuing', async () => {
