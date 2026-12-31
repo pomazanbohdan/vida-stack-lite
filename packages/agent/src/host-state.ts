@@ -14316,6 +14316,7 @@ export class HostStateStore {
     token: string,
     expectedPriorDigest: string | null,
     previous?: MaintenanceFenceReceipt,
+    terminalRequests: readonly Uint8Array[] = [],
   ): MaintenanceFenceReceipt {
     requireState(expectedPriorDigest !== undefined, 'Ledger rollover needs its exact preflight observation');
 
@@ -14324,6 +14325,7 @@ export class HostStateStore {
       token,
       expectedPriorDigest,
       previous === undefined ? undefined : snapshot(previous),
+      terminalRolloverRequests(terminalRequests),
     );
   }
 
@@ -14332,6 +14334,7 @@ export class HostStateStore {
     token: string,
     expectedRolloverPriorDigest?: string | null,
     previous?: MaintenanceFenceReceipt,
+    terminals: ReturnType<typeof terminalRolloverRequests> = [],
   ): MaintenanceFenceReceipt {
     const input = checkedMaintenanceBinding(snapshot(binding));
 
@@ -14366,10 +14369,20 @@ export class HostStateStore {
         return snapshot(receipt);
       }
 
-      const works = this.#assertMaintenanceProjects(input);
+      const versions = new Map<WorkState, StateVersion>();
+      const works = this.#assertMaintenanceProjects(input, rollover ? versions : undefined);
       const { ledger, version } = this.#assertMaintenanceQuiescent(works);
 
-      if (rollover) assertRolloverSegment(ledger, rollover.predecessor);
+      if (rollover) {
+        assertRolloverSegment(ledger, rollover.predecessor);
+        // A new fence cannot be abandoned if a paused Work lacks a verifiable release.
+        this.#linkPausedWorksForRollover(
+          versions,
+          ledger,
+          { operation_id: input.operation_id, archive: { workspace_id: this.#workspaceId, ...version! } },
+          terminals,
+        );
+      }
 
       return this.#writeHeldMaintenanceFence(
         input,

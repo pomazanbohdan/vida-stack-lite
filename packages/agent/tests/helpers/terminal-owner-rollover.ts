@@ -41,9 +41,19 @@ export async function archiveTerminalOwner(root: string, identity: WorkIdentity,
     installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
     const store = rolloverStore(db, identity.project_ids);
     const { host, journal } = store.readWorkSessionSnapshot(identity, 1);
-    const fence = acquireRolloverFence(store, 'terminal-owner', identity.project_ids);
     const head = host.ledgerVersion!;
     const altered = Buffer.concat([bytes, Buffer.from(' ')]);
+
+    const acquire = (requests: Uint8Array[]) =>
+      acquireRolloverFence(store, 'terminal-owner', identity.project_ids, requests);
+
+    const unheld = db.serialize();
+    expect(() => acquire([])).toThrow();
+    expect(() => acquire([altered])).toThrow(/terminal owner release proof differs/);
+    expect(() => acquire([bytes, bytes])).toThrow(/duplicate terminal release proof/);
+    expect(db.serialize()).toEqual(unheld);
+
+    const fence = acquire([bytes]);
     const before = db.serialize();
 
     expect(() => store.commitLedgerRollover(fence, head, [altered])).toThrow(/terminal owner release proof differs/);

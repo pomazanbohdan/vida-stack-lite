@@ -1,8 +1,12 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
-import { coordinationLedgerJson } from '../../src/contracts/envelopes.ts';
-import { acquireRolloverFence, rolloverStore, withRolloverReadBudget } from '../helpers/ledger-rollover-fixture.ts';
+import {
+  insertSharedLedger,
+  acquireRolloverFence,
+  rolloverStore,
+  withRolloverReadBudget,
+} from '../helpers/ledger-rollover-fixture.ts';
 import { canonicalJson, canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../../src/contracts/public-ingress.ts';
 import { fixture, maintenanceBinding, maintenanceStore, workspace } from '../helpers/host-state-test-shared.ts';
 import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
@@ -83,17 +87,19 @@ describe('maintenance fence Work read', () => {
       }
     });
 
-  function prepareRollover() {
+  function prepareSegment() {
     const { nextLedger } = fixture();
     nextLedger.tickets = [];
     nextLedger.claims = [];
-    const payload = coordinationLedgerJson(nextLedger);
-    const head = { revision: nextLedger.revision, digest: sha256Hex(payload) };
-    suite.database
-      .query("INSERT INTO agent_host_state VALUES(?,'ledger','shared',?,?,?)")
-      .run(workspace, head.revision, payload, head.digest);
+    const head = insertSharedLedger(suite.database, nextLedger);
     installLedgerRolloverSchemaOnCopy(suite.database, sha256Hex(suite.database.serialize()));
     suite.store = rolloverStore(suite.database, ['project']);
+
+    return head;
+  }
+
+  function prepareRollover() {
+    const head = prepareSegment();
     const fence = acquireRolloverFence(suite.store, 'catalog-read', ['project']);
     const commit = () => suite.store.commitLedgerRollover(fence, head);
 
@@ -112,7 +118,12 @@ describe('maintenance fence Work read', () => {
 
   test('duplicate stopped captures refuse a suspended Work before resolving its Journal', () => {
     persistWorks(1);
-    const { commit } = prepareRollover();
+    prepareSegment();
+
+    const acquire = () => acquireRolloverFence(suite.store, 'catalog-read', ['project']);
+
+    expect(acquire).toThrow(/no Journal/);
+    expect(suite.store.readMaintenanceFence()).toBeNull();
     suite.database.exec(
       'CREATE TABLE IF NOT EXISTS agent_host_stopped_source_capture(workspace_id TEXT,work_id TEXT,attempt INTEGER,action_id TEXT)',
     );
@@ -121,7 +132,8 @@ describe('maintenance fence Work read', () => {
         "INSERT INTO agent_host_stopped_source_capture(workspace_id,work_id,attempt,action_id) VALUES(?,?,1,'a'),(?,?,1,'b')",
       )
       .run(workspace, workId(0), workspace, workId(0));
-    expect(commit).toThrow(/no archive locator/);
+    expect(acquire).toThrow(/no archive locator/);
+    expect(suite.store.readMaintenanceFence()).toBeNull();
   });
 
   test('rollover checks capture tables once per phase for 100 unleased Works and observes schema changes', () => {

@@ -285,6 +285,13 @@ test('rollover rolls every row back when a write inside the commit fails', async
   }
 });
 
+function refuseUnlinkedPause() {
+  expect(() => beginRollover('refused')).toThrow(/exactly one released ticket/u);
+  expect(suite.database.query('SELECT * FROM agent_host_maintenance').all()).toEqual([]);
+  expect(suite.database.query('SELECT * FROM agent_host_ledger_rollover_pending').all()).toEqual([]);
+  expect(rolloverRows().archive).toEqual([]);
+}
+
 test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinked pause', async () => {
   const paused = await pausedWork();
   const closed = paused.paused.ledger;
@@ -292,19 +299,14 @@ test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinke
   const claim = firstOf(closed.claims, 'paused claim');
   const release = firstOf(closed.operations, 'pause release');
 
-  const refuse = (message: RegExp, version: { revision: number; digest: string }) => {
-    const { maintenance, receipt } = beginRollover('refused');
-    const before = rolloverRows();
+  const { maintenance, receipt } = beginRollover('stale-head');
+  const before = rolloverRows();
+  const wrong = { ...paused.paused.ledgerVersion, digest: 'd'.repeat(64) };
+  expect(() => maintenance.commitLedgerRollover(receipt, wrong)).toThrow(/compare-and-swap/u);
+  expect(rolloverRows()).toEqual(before);
+  suite.database.exec('DELETE FROM main.agent_host_maintenance');
 
-    expect(() => maintenance.commitLedgerRollover(receipt, version)).toThrow(message);
-    expect(rolloverRows()).toEqual(before);
-    expect(suite.database.query('SELECT * FROM agent_host_ledger_rollover_pending').all()).toEqual([]);
-    suite.database.exec('DELETE FROM main.agent_host_maintenance');
-  };
-
-  refuse(/compare-and-swap/u, { ...paused.paused.ledgerVersion, digest: 'd'.repeat(64) });
-
-  const ambiguous = writeActiveLedger({
+  writeActiveLedger({
     ...closed,
     next_sequence: closed.next_sequence + 1,
     tickets: [
@@ -315,10 +317,13 @@ test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinke
     operations: [release, { ...release, operation_id: 'second-release-op', ticket_id: 'second-release' }],
   });
 
-  refuse(/exactly one released ticket/u, ambiguous);
+  refuseUnlinkedPause();
   const stale = { ...release, operation_id: 'session-release-' + '0'.repeat(40) };
-  refuse(/exactly one released ticket/u, writeActiveLedger({ ...closed, operations: [stale] }));
-  refuse(/exactly one released ticket/u, writeActiveLedger({ ...closed, operations: [] }));
+
+  for (const operations of [[stale], []]) {
+    writeActiveLedger({ ...closed, operations });
+    refuseUnlinkedPause();
+  }
 });
 
 test('rollover follows writer handoffs only to the Journal-bound pause', async () => {
@@ -330,13 +335,8 @@ test('rollover follows writer handoffs only to the Journal-bound pause', async (
       i === index ? { ...operation, operation_id: operation.operation_id + '-drift' } : operation,
     );
 
-    const version = writeActiveLedger({ ...chain, operations });
-    const { maintenance, receipt } = beginRollover('writer-chain');
-    const before = rolloverRows();
-
-    expect(() => maintenance.commitLedgerRollover(receipt, version)).toThrow(/exactly one released ticket/);
-    expect(rolloverRows()).toEqual(before);
-    suite.database.exec('DELETE FROM main.agent_host_maintenance');
+    writeActiveLedger({ ...chain, operations });
+    refuseUnlinkedPause();
   }
 
   const head = writeActiveLedger(chain);

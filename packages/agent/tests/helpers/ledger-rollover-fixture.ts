@@ -292,6 +292,7 @@ export function acquireRolloverFence(
   store: HostStateStore,
   operationId: string,
   projectIds: readonly string[],
+  terminalRequests: readonly Uint8Array[] = [],
 ): MaintenanceFenceReceipt {
   const binding = {
     schema: 'MaintenanceFenceBinding/v1' as const,
@@ -304,7 +305,7 @@ export function acquireRolloverFence(
     bundle_digest: 'f'.repeat(64),
   };
 
-  return store.acquireLedgerRolloverFence(binding, randomUUID(), null);
+  return store.acquireLedgerRolloverFence(binding, randomUUID(), null, undefined, terminalRequests);
 }
 
 export function withReleasedTicketHistory(ledger: CoordinationLedger, count = 512): CoordinationLedger {
