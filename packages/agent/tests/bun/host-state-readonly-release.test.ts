@@ -1,3 +1,11 @@
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
+import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../../src/config/host-ledger-rollover-schema.ts';
+import {
+  acquireRolloverFence,
+  rolloverStore,
+  withDispositionHistory,
+  writeFixtureLedger,
+} from '../helpers/ledger-rollover-fixture.ts';
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -25,7 +33,11 @@ import {
   type TestJournal,
 } from '../helpers/host-state-test-shared.ts';
 import { ownerRecoveryPreviewExpired } from '../helpers/owner-recovery-fixture.ts';
-import { readonlyReleaseContext, unknownReadonlyFixture } from '../helpers/readonly-release-fixture.ts';
+import {
+  archiveReadonlyFixture,
+  readonlyReleaseContext,
+  unknownReadonlyFixture,
+} from '../helpers/readonly-release-fixture.ts';
 import { registerHostStateFixture } from '../helpers/host-state-fixture.ts';
 import { sessionLedgerRow } from '../helpers/session-ledger-readers.ts';
 
@@ -112,11 +124,49 @@ test('issued readonly release: expired exact owner retires claims and preserves 
 test('issued readonly release: execution-only owner releases without file ownership', async () => {
   const ctx = readonlyReleaseContext(suite);
 
-  const { request } = await unknownReadonlyFixture(ctx, true);
-  const released = suspendPresent(request);
+  const { initial, request } = await archiveReadonlyFixture(ctx);
+  const { database } = suite;
+  const workspace = initial.ledger.workspace_id;
+  installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
+  const full = withDispositionHistory(initial.ledger, 4093);
+  const expectedLedger = writeFixtureLedger(database, full);
+  const row = sessionLedgerRow(database);
+  expect(ledgerDrainActive(database, workspace)).toBe(false);
+  const released = suspendPresent({ ...request, expectedLedger });
+  expect(released.ledger.revision).toBe(full.revision + 1);
+  expect(released.ledger.next_sequence).toBe(full.next_sequence);
+  expect(ledgerDrainActive(database, workspace)).toBe(true);
   expect(released.ledger.claims.every((claim) => claim.status === 'released')).toBe(true);
   expect(released.work.lease).toBeNull();
   expect(firstOf(released.ledger.operations, 'release operation').resources).toEqual(['execution:work']);
+  const maintenance = rolloverStore(database, identity.project_ids);
+  const receipt = acquireRolloverFence(maintenance, 'readonly-last-record', identity.project_ids);
+  const settle = () => maintenance.settleLedgerDrain(receipt, released.ledgerVersion);
+  const published = await settle();
+  expect(published?.operation_id).toBe('readonly-last-record');
+  expect(await settle()).toEqual(published);
+  expect(ledgerDrainActive(database, workspace)).toBe(false);
+  const image = sha256Hex(database.serialize());
+  const replay = () => suspendPresent({ ...request, expectedLedger });
+  expect(replay().workVersion).toEqual(released.workVersion);
+  expect(() => suspendPresent({ ...request, expectedLedger, userRequestPointer: 'changed' })).toThrow(
+    /not the same attributed request/,
+  );
+  expect(sha256Hex(database.serialize())).toBe(image);
+  expect(sessionLedgerRow(database)).toEqual(row);
+
+  const locator = database
+    .query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_archive_locator')
+    .get()!;
+
+  const record: unknown = JSON.parse(locator.payload);
+
+  if (!isPlainRecord(record)) throw new Error('Missing pause locator');
+  const changed = canonicalJson({ ...record, release_operation_id: 'session-release-' + '0'.repeat(40) });
+  database.query('UPDATE agent_host_ledger_archive_locator SET payload=?,digest=?').run(changed, sha256Hex(changed));
+  const corrupted = sha256Hex(database.serialize());
+  expect(replay).toThrow(/session release differs from archived locator/);
+  expect(sha256Hex(database.serialize())).toBe(corrupted);
 });
 
 test('issued readonly release: stale journal CAS, reservation, second unknown and foreign thread deny without writes', async () => {

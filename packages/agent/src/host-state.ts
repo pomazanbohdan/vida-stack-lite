@@ -15398,7 +15398,7 @@ export class HostStateStore {
   }
 
   /** Read-only attribution for an already suspended writer. Never return archived rights. */
-  #readSuspendedWriter(point: PausedReleasePoint, ledgerVersion: StateVersion, generation: number) {
+  #readSuspendedSession(point: PausedReleasePoint, ledgerVersion: StateVersion, generation: number) {
     const host = this.#read(point.identity);
     const work = host.work;
 
@@ -15424,7 +15424,55 @@ export class HostStateStore {
     return { work, journal };
   }
 
-  matchesWriterSuspension(
+  #archivedSessionRelease(point: PausedReleasePoint, ledgerVersion: StateVersion, generation: number) {
+    const { work, journal } = this.#readSuspendedSession(point, ledgerVersion, generation);
+    const scope = journal.state.source_scope;
+    const postimage = scope && scope.digest !== work.binding.work_source_revision;
+
+    const archive = postimage
+      ? readWriterPostimageArchive(this.#database, this.#workspaceId, point)
+      : readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point);
+
+    if (!archive) return undefined;
+    const { locator, ledger } = archive;
+
+    const proof = () => {
+      const journalDigest = journal.version.digest;
+
+      if (locator.schema !== 'WriterPostimageArchiveLocator/v1') return { journalDigest };
+      const root = this.#repositoryRoot;
+
+      if (!root) throw new HostStateError('writer postimage requires a bound repository');
+
+      const before = this.#readWriterSource(
+        work,
+        loadRuntimeConfig(root).control.work_root,
+        journal.attempt,
+        requireSafeRepositoryAccess(root),
+      );
+
+      const writer = writerPostimageEvidence(work, journal.state, before);
+      requireState(sameJson(writer, locator.writer), 'writer postimage locator differs');
+
+      return { journalDigest, writer, work };
+    };
+
+    const release = rolloverReleaseSelector(ledger)(
+      work.binding.allowed_resources,
+      point.identity,
+      work.binding.work_source_revision,
+      proof(),
+    );
+
+    requireState(
+      ledgerVersion.revision > ledger.revision && matchesArchivedRelease(release, locator),
+      postimage ? 'writer postimage release differs' : 'session release differs from archived locator',
+    );
+
+    return { release, ledger };
+  }
+
+  matchesArchivedSuspension(
     point: PausedReleasePoint,
     ledgerVersion: StateVersion,
     generation: number,
@@ -15434,33 +15482,10 @@ export class HostStateStore {
 
     return this.#database
       .transaction(() => {
-        const { work, journal } = this.#readSuspendedWriter(point, ledgerVersion, generation);
-        const archive = readWriterPostimageArchive(this.#database, this.#workspaceId, point);
+        const archived = this.#archivedSessionRelease(point, ledgerVersion, generation);
 
-        if (!archive) return undefined;
-        const { locator, ledger } = archive;
-        const root = this.#repositoryRoot;
-
-        if (!root) throw new HostStateError('writer postimage requires a bound repository');
-
-        const before = this.#readWriterSource(
-          work,
-          loadRuntimeConfig(root).control.work_root,
-          journal.attempt,
-          requireSafeRepositoryAccess(root),
-        );
-
-        const writer = writerPostimageEvidence(work, journal.state, before);
-        requireState(sameJson(writer, locator.writer), 'writer postimage locator differs');
-
-        const release = rolloverReleaseSelector(ledger)(
-          work.binding.allowed_resources,
-          point.identity,
-          work.binding.work_source_revision,
-          { journalDigest: journal.version.digest, writer, work },
-        );
-
-        requireState(matchesArchivedRelease(release, locator), 'writer postimage release differs');
+        if (!archived) return undefined;
+        const { ledger, release } = archived;
 
         return (
           request.operationId === release.release_operation_id &&

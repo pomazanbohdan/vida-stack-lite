@@ -2020,9 +2020,9 @@ function replaySuspension(
   } else {
     const replay =
       operationId.startsWith('session-release-') &&
-      journal.state.source_scope &&
-      journal.state.source_scope.digest !== work.binding.work_source_revision
-        ? store.matchesWriterSuspension(
+      ((journal.state.source_scope && journal.state.source_scope.digest !== work.binding.work_source_revision) ||
+        !host.ledger.operations.some((op) => op.operation_id === operationId))
+        ? store.matchesArchivedSuspension(
             {
               identity: { ...identity, project_ids: [...identity.project_ids] },
               attempt: journal.state.attempt,
