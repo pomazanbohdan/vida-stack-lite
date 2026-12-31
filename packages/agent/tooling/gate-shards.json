@@ -577,8 +577,12 @@
     "tests/bun/historical-corrective-rebind.test.ts": [
       [
         "A2 packet join: A planning items pass CLI packet check (differing stale inventory); writer issues",
-        "A2 packet join: A planning items pass CLI packet check (equal inventory); writer issues",
         "A2 PLAN supersede: successor-joined prepare retires A-derived implementation_policy ref"
+      ],
+      [
+        "A2 packet join: A planning items pass CLI packet check (equal inventory); writer issues",
+        "A2 stale-inventory CLI: guard joins via successor receipt; re-entry with pre-successor journal version authorizes",
+        "A2 rebind branch: successor moves config+code+schema under closed_config_rebind_proven"
       ]
     ]
   },

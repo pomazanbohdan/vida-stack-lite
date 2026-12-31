@@ -33,7 +33,10 @@ const manifest = readFileSync(path.resolve(import.meta.dirname, '../package.json
 
 const discovered = discoverTestFiles();
 
-const { excluded } = readShardPlan();
+const shardPlan = readShardPlan();
+const { excluded } = shardPlan;
+
+const historical = 'tests/bun/historical-corrective-rebind.test.ts';
 
 test('recovery shares one package per worker and covers each route and future cases once', () => {
   const recovery = 'tests/run-entrypoint-recovery.test.ts';
@@ -42,14 +45,12 @@ test('recovery shares one package per worker and covers each route and future ca
     (route) => 'vida-agent run entrypoint copied bundle recovers interrupted ' + route + ' research preparation by CAS',
   );
 
-  const plan = readShardPlan();
-
-  for (const file of [recovery, 'tests/run-entrypoint-mutation.test.ts']) {
-    const names = file === recovery ? routes : [...plan.shards[file]!.flat(), 'future mutation case'];
+  for (const file of [recovery, 'tests/run-entrypoint-mutation.test.ts', historical]) {
+    const names = file === recovery ? routes : [...shardPlan.shards[file]!.flat(), 'future case'];
 
     for (const jobs of [1, 2, 3, 4, 8]) {
-      const units = parallelPlan([file], plan, jobs);
-      expect(units).toHaveLength(Math.min(jobs, 4));
+      const units = parallelPlan([file], shardPlan, jobs);
+      expect(units).toHaveLength(file === historical ? Math.max(2, Math.min(jobs, 3)) : Math.min(jobs, 4));
       const patterns = units.map((unit) => new RegExp(unit.pattern!));
 
       for (const name of names) expect(patterns.filter((pattern) => pattern.test(name))).toHaveLength(1);
@@ -426,7 +427,7 @@ test('staged capture counts each passed case once and requires the reused case a
     file,
     'tests/release-retarget-state.test.ts',
     'tests/automatic-work-correction.test.ts',
-    'tests/bun/historical-corrective-rebind.test.ts',
+    historical,
     'tests/bun/persistent-session-handoff.test.ts',
     mutation,
     'tests/run-entrypoint-recovery.test.ts',

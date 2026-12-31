@@ -93,6 +93,10 @@ function suitePatterns(file: string, shards: string[][], jobs: number) {
 
   if (file === recoverySuite || file === mutationSuite) return workerPatterns(patterns, jobs);
 
+  // With two workers keep both packet joins and PLAN together (79s vs 80s for the complement).
+  if (file === 'tests/bun/historical-corrective-rebind.test.ts' && jobs < 3 && shards.length === 2)
+    return shardPatterns([[...shards[0]!, shards[1]![0]!]]);
+
   if (file !== retargetSuite || jobs !== 3 || shards.length !== 3) return patterns;
 
   // The third group is ordered by cost. Its first case, next four and remainder
