@@ -1,3 +1,8 @@
+import { ledgerDrainActive } from '../src/config/host-ledger-rollover-schema.ts';
+import {
+  parseSessionBridgeObservation,
+  type SessionBridgeObservation,
+} from '../src/orchestration/mastra-session-bridge-contract.ts';
 import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
@@ -60,7 +65,9 @@ function requireRecovery(condition: boolean, message: string): asserts condition
   if (!condition) throw Error(`issued Source report recovery: ${message}`);
 }
 
-function same(left: unknown, right: unknown): boolean {
+type Comparable = WorkIdentity | ApplyRecoveryRequest['expectedWork'] | SessionBridgeObservation | string | null;
+
+function same(left: Comparable, right: Comparable): boolean {
   return canonicalJsonDigest(left) === canonicalJsonDigest(right);
 }
 
@@ -89,7 +96,9 @@ function hasRecoveryBaseFields(value: CanonicalJsonObject): value is CanonicalJs
   );
 }
 
-function parseRecoveryRequest(value: unknown, mode: 'inspect' | 'apply'): RecoveryRequest {
+function parseRecoveryRequest(text: string, mode: 'inspect' | 'apply'): RecoveryRequest {
+  const value: unknown = JSON.parse(text);
+
   const expectedKeys =
     mode === 'inspect'
       ? 'actionId,attempt,decisionPointer,hostAttemptId,identity,issueId,leaseGeneration,nativeSessionHandle,reportPath,schema'
@@ -134,15 +143,74 @@ function recoverySnapshot(store: ReturnType<typeof createCliHostStateStore>, req
   const host = captured.host;
   const journal = captured.journal;
   requireRecovery(
-    host.work !== null &&
-      host.work.lease !== null &&
-      host.ledger !== null &&
-      journal !== null &&
-      journal.state.source_scope != null,
+    host.work !== null && host.ledger !== null && journal !== null && journal.state.source_scope != null,
     'original work or journal Source scope unavailable',
   );
 
-  return { host, journal };
+  return { host, journal, paused: host.work.lease === null };
+}
+
+function recoveryInput(
+  request: RecoveryBase,
+  report: SessionBridgeObservation,
+  sourceScope: ReturnType<typeof parseScopedSourceSnapshot>,
+  draining: boolean,
+) {
+  return {
+    schema: 'ExpiredIssuedSourceReportRecoveryRequest/v1' as const,
+    identity: request.identity,
+    attempt: request.attempt,
+    actionId: request.actionId,
+    issueId: request.issueId,
+    hostAttemptId: request.hostAttemptId,
+    nativeSessionHandle: request.nativeSessionHandle,
+    leaseGeneration: request.leaseGeneration,
+    observation: report,
+    sourceScope,
+    // Commit the entire CLI envelope, including report path and preimage digests, in the bounded release pointer.
+    decisionPointer: draining
+      ? 'issued-source-apply:sha256:' + canonicalJsonDigest({ request, report })
+      : request.decisionPointer,
+  };
+}
+
+function recoveredResult(
+  result: ReturnType<ReturnType<typeof createCliHostStateStore>['commitExpiredIssuedSourceReport']>,
+  changedPaths: string[],
+) {
+  return {
+    status: 'issued_source_report_recovered',
+    work_version: result.workVersion,
+    ledger_version: result.ledgerVersion,
+    journal_version: result.journalVersion,
+    changed_paths: changedPaths.sort(),
+    rights_granted: false,
+    runtime_accepted: false,
+  };
+}
+
+function replayPausedReport(
+  store: ReturnType<typeof createCliHostStateStore>,
+  request: RecoveryRequest,
+  report: SessionBridgeObservation,
+  scope: ReturnType<typeof parseScopedSourceSnapshot>,
+  configDigest: string,
+) {
+  requireRecovery(isApplyRecoveryRequest(request), 'original work or journal Source scope unavailable');
+
+  const result = store.readPausedIssuedSourceReport({
+    ...recoveryInput(request, report, scope, true),
+    expectedWork: request.expectedWork,
+    expectedLedger: request.expectedLedger,
+    expectedJournal: request.expectedJournal,
+    expectedMaintenanceGeneration: request.expectedMaintenanceGeneration,
+  });
+
+  requireRecovery(result.work?.binding.config_digest === configDigest, 'paused report configuration differs');
+
+  requireRecovery(report.changed_paths !== undefined, 'paused report paths unavailable');
+
+  return recoveredResult(result, [...report.changed_paths]);
 }
 
 export function recoverIssuedSourceReport(args: readonly string[]) {
@@ -150,8 +218,7 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
   const access = requireSafeRepositoryAccess(root);
   const bytes = access.readBytes(requestPath, 'issued Source report recovery request');
   requireRecovery(bytes.length > 0 && bytes.length <= 32768, 'request exceeds bound');
-  const parsed: unknown = JSON.parse(bytes.toString('utf8'));
-  const request = parseRecoveryRequest(parsed, mode);
+  const request = parseRecoveryRequest(bytes.toString('utf8'), mode);
   const config = loadRuntimeConfig(root);
   const project = loadProjectSetContext(root, config, request.identity.repository_id, request.identity.project_ids);
   requireRecovery(
@@ -172,12 +239,23 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
   );
   const reportBytes = access.readBytes(request.reportPath, 'issued Source report artifact');
   requireRecovery(reportBytes.length > 0 && reportBytes.length <= 65536, 'report artifact exceeds bound');
-  const report: unknown = JSON.parse(reportBytes.toString('utf8'));
+  const report = parseSessionBridgeObservation(JSON.parse(reportBytes.toString('utf8')));
   const database = openCliWorkspaceDatabase(root, file, workspaceId, mode === 'inspect');
 
   try {
     const store = createCliHostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, root);
-    const { host, journal } = recoverySnapshot(store, request);
+    const { host, journal, paused } = recoverySnapshot(store, request);
+
+    if (paused)
+      return replayPausedReport(
+        store,
+        request,
+        report,
+        parseScopedSourceSnapshot(journal.state.source_scope),
+        runtimeConfigDigest(config),
+      );
+
+    const draining = ledgerDrainActive(database, workspaceId);
 
     const sourceRoot = resolveCurrentTaskSourceFileRoot({
       store,
@@ -206,7 +284,8 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
       requireRecovery(scope != null, mismatch);
       const currentScope = parseScopedSourceSnapshot(scope);
       requireRecovery(
-        same(currentScope.digest, priorScope.digest) &&
+        draining === ledgerDrainActive(database, workspaceId) &&
+          same(currentScope.digest, priorScope.digest) &&
           same(
             snapshotDeclaredSources(
               sourceAccess,
@@ -214,7 +293,12 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
             ).digest,
             sourceScope.digest,
           ) &&
-          same(JSON.parse(access.readBytes(request.reportPath, 'report stability').toString('utf8')), report),
+          same(
+            parseSessionBridgeObservation(
+              JSON.parse(access.readBytes(request.reportPath, 'report stability').toString('utf8')),
+            ),
+            report,
+          ),
         mismatch,
       );
 
@@ -226,19 +310,7 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
       };
     };
 
-    const base = {
-      schema: 'ExpiredIssuedSourceReportRecoveryRequest/v1' as const,
-      identity: request.identity,
-      attempt: request.attempt,
-      actionId: request.actionId,
-      issueId: request.issueId,
-      hostAttemptId: request.hostAttemptId,
-      nativeSessionHandle: request.nativeSessionHandle,
-      leaseGeneration: request.leaseGeneration,
-      observation: report,
-      sourceScope,
-      decisionPointer: request.decisionPointer,
-    };
+    const base = recoveryInput(request, report, sourceScope, draining && isApplyRecoveryRequest(request));
 
     if (mode === 'inspect') {
       const inspection = store.inspectExpiredIssuedSourceReport(base);
@@ -258,9 +330,7 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
       };
     }
 
-    if (mode === 'apply') {
-      if (!isApplyRecoveryRequest(request))
-        throw Error('issued Source report recovery: expected Host and Journal versions invalid');
+    if (isApplyRecoveryRequest(request)) {
       const applyRequest = request;
       requireRecovery(
         same(applyRequest.expectedWork, host.workVersion) &&
@@ -283,17 +353,10 @@ export function recoverIssuedSourceReport(args: readonly string[]) {
         verifyCurrent,
       );
 
-      return {
-        status: 'issued_source_report_recovered',
-        work_version: result.workVersion,
-        ledger_version: result.ledgerVersion,
-        journal_version: result.journalVersion,
-        changed_paths: compareScopedSourceSnapshots(priorScope, sourceScope)
-          .map((change) => change.path)
-          .sort(),
-        rights_granted: false,
-        runtime_accepted: false,
-      };
+      return recoveredResult(
+        result,
+        compareScopedSourceSnapshots(priorScope, sourceScope).map((change) => change.path),
+      );
     }
 
     throw Error('issued Source report recovery: mode invalid');

@@ -12,6 +12,7 @@ import {
   retainedReport,
   withExpiredWriterCopy,
   checkDrainedReport,
+  verifyDrainCli,
 } from '../helpers/expired-source-foreign-ledgers.ts';
 import {
   createInitialSourceWorkFixture,
@@ -469,5 +470,16 @@ test(
       'Source report clock restoration',
     );
   },
+  failedFinalHostCaseTimeoutMs,
+);
+
+test(
+  'CLI replays an exact paused writer apply without a second effect',
+  async () =>
+    withInitialSourceCleanup(
+      () => withFixture(async (f) => verifyDrainCli(await seed(f, true))),
+      () => setSystemTime(),
+      'CLI report clock restoration',
+    ),
   failedFinalHostCaseTimeoutMs,
 );

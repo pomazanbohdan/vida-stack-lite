@@ -1,3 +1,5 @@
+import type { ExpiredIssuedSourceReportRecoveryRequest } from '../../src/orchestration/expired-issued-source-report-recovery.ts';
+import { recoverIssuedSourceReport } from '../../bin/recover-issued-source-report.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
@@ -190,22 +192,17 @@ async function verifyDrainedWriter(
   expect(host.readHostStateSnapshot(identity).work).toEqual(paused.work);
 }
 
+type DrainCase = {
+  db: Database;
+  host: HostStateStore;
+  f: { identity: WorkIdentity; root: string };
+  observation: ReturnType<typeof retainedReport>;
+  inspectionRequest: ExpiredIssuedSourceReportRecoveryInspectionRequest;
+  expire: () => void;
+};
+
 export async function checkDrainedReport(
-  {
-    db,
-    host,
-    f,
-    observation,
-    inspectionRequest,
-    expire,
-  }: {
-    db: Database;
-    host: HostStateStore;
-    f: { identity: WorkIdentity; root: string };
-    observation: ReturnType<typeof retainedReport>;
-    inspectionRequest: ExpiredIssuedSourceReportRecoveryInspectionRequest;
-    expire: () => void;
-  },
+  { db, host, f, observation, inspectionRequest, expire }: DrainCase,
   original: boolean,
 ) {
   expire();
@@ -276,4 +273,61 @@ export async function checkDrainedReport(
   }
 
   await verifyDrainedWriter(db, f.root, f.identity, host, commit, () => commit(undefined, 'fixture:changed-pointer'));
+}
+
+export function verifyDrainCli({ db, host, f, observation, inspectionRequest, expire }: DrainCase) {
+  expire();
+  const issued = requiredValue(host.readWorkSessionJournal(f.identity), 'issued Journal');
+  const reservation = requiredValue(issued.state.items[0]?.host_reservation, 'writer reservation');
+  installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
+  db.query('INSERT INTO agent_host_ledger_drain VALUES (?)').run(host.workspaceId);
+  host.completeWorkflowAttemptWithApproval(requiredValue(reservation.authorization, 'writer approval'), observation);
+  const reportPath = 'issued-report.json';
+  const requestPath = 'recover-request.json';
+
+  const run = (
+    mode: string,
+    body: typeof base & Partial<Pick<ExpiredIssuedSourceReportRecoveryRequest, 'expectedLedger'>>,
+  ) => {
+    writeFileSync(path.join(f.root, requestPath), JSON.stringify(body));
+
+    return recoverIssuedSourceReport(['--mode', mode, '--project-root', f.root, '--request', requestPath]);
+  };
+
+  const { actionId, issueId, hostAttemptId, nativeSessionHandle, leaseGeneration, decisionPointer } = inspectionRequest;
+
+  const base = {
+    schema: 'IssuedSourceReportRecoveryRequest/v1',
+    identity: f.identity,
+    attempt: 1,
+    actionId,
+    issueId,
+    hostAttemptId,
+    nativeSessionHandle,
+    leaseGeneration,
+    decisionPointer,
+    reportPath,
+  };
+
+  writeFileSync(path.join(f.root, reportPath), JSON.stringify(observation));
+  const ready = run('inspect', base);
+
+  if (!('request' in ready)) throw Error('missing CLI apply request');
+  const request = ready.request;
+  const applied = run('apply', request);
+
+  if (!('changed_paths' in applied)) throw Error('missing apply result');
+  expect(applied.changed_paths).toEqual(requiredValue(observation.changed_paths, 'writer changed paths'));
+  expect(host.readHostStateSnapshot(f.identity).work?.execution.status).toBe('suspended');
+  const image = db.serialize();
+  expect(run('apply', request)).toEqual(applied);
+  expect(() => run('apply', { ...request, decisionPointer: 'other' })).toThrow(/paused release differs/);
+  writeFileSync(path.join(f.root, 'other.json'), JSON.stringify(observation));
+  expect(() => run('apply', { ...request, reportPath: 'other.json' })).toThrow(/paused release differs/);
+  expect(() =>
+    run('apply', { ...request, expectedLedger: { ...request.expectedLedger, digest: '0'.repeat(64) } }),
+  ).toThrow(/paused release differs/);
+  writeFileSync(path.join(f.root, reportPath), JSON.stringify({ ...observation, agent_id: 'changed' }));
+  expect(() => run('apply', request)).toThrow(/paused release differs/);
+  expect(db.serialize()).toEqual(image);
 }

@@ -27149,6 +27149,38 @@ export class HostStateStore {
     }).immediate();
   }
 
+  /** Read only the immediate successor of a paused recovery, before the drain is settled. */
+  readPausedIssuedSourceReport(input: ExpiredIssuedSourceReportRecoveryRequest) {
+    const request = validateExpiredIssuedSourceReportRecoveryRequest(input);
+    requireState(!this.#database.inTransaction, 'nested paused report read forbidden');
+
+    return this.#database
+      .transaction(() => {
+        this.#assertReconciliationWritesAllowed();
+        this.#assertMaintenanceGeneration(request.expectedMaintenanceGeneration);
+        const before = this.#read(request.identity);
+
+        requireState(
+          ledgerDrainActive(this.#database, this.#workspaceId) &&
+            before.work?.execution.status === 'suspended' &&
+            before.work.lease === null &&
+            before.workVersion?.revision === request.expectedWork.revision + 1 &&
+            before.ledgerVersion?.revision === request.expectedLedger.revision + 1,
+          'paused report successor differs',
+        );
+
+        const retained = this.#expiredIssuedSourceReportCommitted(request, before);
+
+        requireState(
+          retained !== null && retained.journalVersion.revision === request.expectedJournal.revision + 1,
+          'paused report Journal differs',
+        );
+
+        return retained;
+      })
+      .deferred();
+  }
+
   /** Exact-retry read: the Journal already carries this marked report. */
   #expiredIssuedSourceReportCommitted(
     request: ExpiredIssuedSourceReportRecoveryRequest,
