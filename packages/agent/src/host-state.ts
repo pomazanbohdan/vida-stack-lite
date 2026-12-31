@@ -4695,6 +4695,13 @@ function profileRolloverRequestDigest(
   return canonicalJsonDigest({ head, terminal_requests: terminals.map(({ proof }) => proof.requestDigest) });
 }
 
+function heldMaintenanceRevision(prior: MaintenanceFence | null) {
+  const revision = (prior?.revision ?? 0) + 1;
+  requireState(revision < Number.MAX_SAFE_INTEGER, 'maintenance release revision unavailable');
+
+  return revision;
+}
+
 // A proposed digest carries no authority until the trusted verifier independently approves it.
 export function firstProfileRolloverGrantDigest(
   released: MaintenanceFence,
@@ -4731,7 +4738,7 @@ function profileRolloverReceipt(
 
   const draft: MaintenanceFence = {
     ...released,
-    revision: released.revision + 1,
+    revision: heldMaintenanceRevision(released),
     generation: released.generation + 1,
     status: 'held',
     binding,
@@ -14252,7 +14259,7 @@ export class HostStateStore {
     const draft: MaintenanceFence = {
       schema: 'MaintenanceFence/v1',
       workspace_id: this.#workspaceId,
-      revision: (prior?.revision ?? 0) + 1,
+      revision: heldMaintenanceRevision(prior),
       generation: maintenanceGenerationOf(prior) + 1,
       status: 'held',
       binding,

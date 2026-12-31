@@ -1,12 +1,17 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { HostStateStore, type MaintenanceFenceReceipt, type MaintenanceReleaseVerifier } from '../src/host-state.ts';
+import {
+  HostStateStore,
+  firstProfileRolloverGrantDigest,
+  type MaintenanceFenceReceipt,
+  type MaintenanceReleaseVerifier,
+} from '../src/host-state.ts';
 import { rolloverSuccessor } from '../src/config/host-ledger-archive.ts';
 import { insertSharedLedger, writeFixtureLedger } from './helpers/ledger-rollover-fixture.ts';
 import { installLedgerRolloverSchemaOnCopy, ledgerDrainActive } from '../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../src/contracts/check-primitives.ts';
 import type { CoordinationLedger } from '../src/contracts/envelopes.ts';
-import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { fixture, maintenanceBinding, maintenanceVerifier, workspace } from './helpers/host-state-test-shared.ts';
 import { registerHostStateFixture } from './helpers/host-state-fixture.ts';
 
@@ -285,6 +290,43 @@ test('first archive refuses a general token, missing authority, verifier drift a
   expect(sha256Hex(db.serialize())).toBe(orphan);
   db.query('DELETE FROM main.agent_host_ledger_archive_locator WHERE workspace_id=?').run(workspace);
   expect(store.commitFirstProfileRollover(released, binding, token, head).rollover.archived_head).toEqual(head);
+});
+
+test('maintenance admission leaves a revision to release the first archive fence', async () => {
+  const { db, head, released, binding, token } = await afterProfile();
+  const store = host((_, held) => canonicalJsonDigest(held));
+
+  function atRevision(revision: number) {
+    const prior = { ...released, revision };
+    const bindings_digest = canonicalJsonDigest(prior);
+    const next = { ...binding, bindings_digest };
+    expect(
+      db
+        .query('UPDATE agent_host_maintenance SET revision=?,payload=?,digest=? WHERE workspace_id=?')
+        .run(revision, canonicalJson(prior), bindings_digest, workspace).changes,
+    ).toBe(1);
+
+    return {
+      grant: () => firstProfileRolloverGrantDigest(prior, next, token),
+      commit: () => store.commitFirstProfileRollover(prior, next, token, head),
+    };
+  }
+
+  const short = atRevision(Number.MAX_SAFE_INTEGER - 1);
+  const before = sha256Hex(db.serialize());
+  expect(short.grant).toThrow(/maintenance release revision/);
+  expect(short.commit).toThrow(/maintenance release revision/);
+  expect(() => store.acquireMaintenanceFence(maintenanceBinding())).toThrow(/maintenance release revision/);
+  expect(sha256Hex(db.serialize())).toBe(before);
+
+  const exact = atRevision(Number.MAX_SAFE_INTEGER - 2);
+  const approved = exact.grant();
+  const first = exact.commit();
+  expect(canonicalJsonDigest(first.receipt.fence)).toBe(approved);
+  expect((await store.releaseMaintenanceFence(first.receipt)).revision).toBe(Number.MAX_SAFE_INTEGER);
+  const final = sha256Hex(db.serialize());
+  expect(exact.commit()).toEqual(first);
+  expect(sha256Hex(db.serialize())).toBe(final);
 });
 
 test('an interrupted first archive resumes only the held operation without consuming a second grant', async () => {
