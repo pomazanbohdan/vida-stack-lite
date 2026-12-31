@@ -3493,12 +3493,14 @@ attempt. An unknown outcome retains ownership pending reconciliation.
 On copies with the rollover schema, a successful Ledger write that exhausts
 the record, reference or byte reserve records the workspace in
 `agent_host_ledger_drain` in the same transaction. While that row exists,
-Host refuses new tickets, promotions and new TaskSource inspections.
+Host refuses new tickets, promotions, TaskSource inspections and workflow
+assignment attempts, including retries. Check action capacity before reserving
+approval or writing an attempt. Already started attempts can record outcomes.
 An exact issued receipt remains readable. Regaining capacity, reopening
 the database or abandoning a fence does not remove the row. Only release
 of a committed rollover fence clears it, after receipt and successor checks.
 On installed copies, a reserve refusal for new rights against an existing
-Ledger or for TaskSource inspection rolls back the candidate and commits
+Ledger or for inspection or workflow admission rolls back the candidate and commits
 only the drain marker under the same writer lock. A rejected initial
 import cannot start a drain. This does not yet cover every
 action or reserve all in-flight outcomes. Automatic triggering remains unimplemented.

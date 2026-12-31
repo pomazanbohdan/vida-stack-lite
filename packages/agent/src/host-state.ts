@@ -4892,15 +4892,22 @@ function admitsLedgerRights(prior: CoordinationLedger | null, next: Coordination
 
 class AdmissionRefusal extends Error {}
 
-function checkLedgerCandidate(next: CoordinationLedger, prior: CoordinationLedger | null, inspection = false) {
+function checkLedgerCandidate(next: CoordinationLedger, prior: CoordinationLedger | null, issuingAction = false) {
   try {
     return coordinationLedgerWrite(next, prior);
   } catch (error) {
-    if (error instanceof LedgerCapacityError && (inspection || (prior && admitsLedgerRights(prior, next))))
+    if (error instanceof LedgerCapacityError && (issuingAction || (prior && admitsLedgerRights(prior, next))))
       throw new AdmissionRefusal(error.message, { cause: error });
 
     throw error;
   }
+}
+
+function assertActionAdmission(database: Database, ledger: CoordinationLedger) {
+  assertLedgerAdmissionOpen(database, ledger.workspace_id);
+
+  if (checkLedgerCandidate(ledger, null, true).exhausted)
+    throw new AdmissionRefusal('Ledger admission stopped until rollover');
 }
 
 function stopLedgerAdmission(database: Database, workspaceId: string) {
@@ -17874,8 +17881,7 @@ export class HostStateStore {
 
       // Inspection issues a new action without the reservation write that normally checks release capacity.
       if (request.operation === 'inspect') {
-        assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
-        checkLedgerCandidate(current.ledger!, null, true);
+        assertActionAdmission(this.#database, current.ledger!);
       } else {
         checkPreviousActions();
         const resources = resolveReservation(current.ledger!, current.work);
@@ -23501,6 +23507,7 @@ export class HostStateStore {
       reconciliation: null,
     };
 
+    assertActionAdmission(this.#database, before.ledger!);
     const approval = reserve?.(before, attempt) ?? null;
     const saved = this.#writeAttempts(before, [...work.execution.assignment_attempts, attempt]);
 

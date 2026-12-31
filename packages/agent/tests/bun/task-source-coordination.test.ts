@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { suspendLocalWork } from '../../src/orchestration/suspend-local-work.ts';
@@ -159,7 +159,7 @@ test('TaskSource rejects a foreign thread or config before calling the authority
 });
 
 test('issue rechecks canonical owner expiry after async policy before writing action or exposing argv', async () => {
-  const expiresAt = new Date(Date.now() + 500).toISOString();
+  const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
   const policyEntered = Promise.withResolvers<void>();
   const resumePolicy = Promise.withResolvers<void>();
 
@@ -185,9 +185,7 @@ test('issue rechecks canonical owner expiry after async policy before writing ac
         ]);
 
         expect(policyWait).toBe('entered');
-        const remaining = Date.parse(expiresAt) - Date.now();
-
-        if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining + 10));
+        setSystemTime(new Date(expiresAt));
         expect(Date.now()).toBeGreaterThanOrEqual(Date.parse(expiresAt));
         resumePolicy.resolve(undefined);
 
@@ -201,6 +199,7 @@ test('issue rechecks canonical owner expiry after async policy before writing ac
         );
         expectNoBindingTables(fixture);
       } finally {
+        setSystemTime();
         resumePolicy.resolve(undefined);
         await issue.catch(() => {
           // The assertion or race already reports rejection. Drain before closing the database.

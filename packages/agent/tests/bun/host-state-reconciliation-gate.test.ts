@@ -431,3 +431,26 @@ test('a refused admission persists only the drain marker and blocks a smaller ri
   expect(suite.store.readHostStateSnapshot({ ...identity, work_id: 'second' }).work).toBeNull();
   expect(() => commitHostState(input)).toThrow(/admission stopped until rollover/);
 }, 15000);
+
+test('Ledger drain permits workflow completion and receipt replay but no new assignment', () => {
+  installLedgerRolloverSchemaOnCopy(suite.database, sha256Hex(suite.database.serialize()));
+  const started = suite.store.claimWorkflowAttempt(attemptRequest(commitHostState(fixture())));
+  suite.database.query('INSERT INTO agent_host_ledger_drain (workspace_id) VALUES (?)').run(workspace);
+  const completed = suite.store.completeWorkflowAttempt(started, { answer: 'persisted' });
+  reopenStore();
+  const state = readPresentSnapshot(suite.store, identity);
+  expect(suite.store.claimWorkflowAttempt(attemptRequest(state))).toEqual(completed);
+  expect(() => suite.store.claimWorkflowAttempt(attemptRequest(state, 1))).toThrow(/admission stopped until rollover/);
+  expect(suite.store.readHostStateSnapshot(identity)).toEqual(state);
+});
+
+test('workflow admission checks pause capacity even without a Ledger write', () => {
+  installLedgerRolloverSchemaOnCopy(suite.database, sha256Hex(suite.database.serialize()));
+  const saved = commitHostState(fixture());
+  writeFixtureLedger(suite.database, withReleasedTicketHistory(saved.ledger, 4094));
+  const state = readPresentSnapshot(suite.store, identity);
+  const claim = () => suite.store.claimWorkflowAttempt(attemptRequest(state));
+  expect(claim).toThrow(/release record capacity/);
+  expect(claim).toThrow(/admission stopped until rollover/);
+  expect(suite.store.readHostStateSnapshot(identity)).toEqual(state);
+});
