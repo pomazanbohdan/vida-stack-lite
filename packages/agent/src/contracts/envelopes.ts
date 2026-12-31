@@ -604,25 +604,39 @@ function suspensionBytes(ticket: CoordinationTicket): number {
     created_at: '2000-01-01T00:00:00.000Z',
   };
 
-  // Up to six JSON bytes per UTF-16 unit, one separator, one revision digit,
-  // and two bytes for active/queued to released. Do not credit array removal.
+  // Six JSON bytes per pointer unit, a separator and two bytes for active/queued to released.
+  // Do not credit array removal. The shared revision is budgeted once for all owners.
   return (
     Buffer.byteLength(coordinationComponentJson(operation)) +
     6 * coordinationLedgerSchemaSnapshot.$defs.text.maxLength +
-    4
+    3
   );
+}
+
+// A heartbeat normalizes wire timestamps to UTC milliseconds. Reserve only growth
+// still possible, so repeated renewals spend no additional headroom.
+function heartbeatGrowth(timestamp: string): number {
+  return Math.max(0, 24 - timestamp.length);
 }
 
 function suspensionHeadroom(ledger: CoordinationLedger, bytes: number): number {
   let remaining = MAX_CANONICAL_BYTES - bytes;
+  let open = false;
 
   for (const ticket of ledger.tickets) {
-    if (participatesInFifo(ticket)) remaining -= suspensionBytes(ticket);
+    if (!participatesInFifo(ticket)) continue;
+    open = true;
+    remaining -= suspensionBytes(ticket);
+
+    if (ticket.expires_at !== null) remaining -= heartbeatGrowth(ticket.expires_at);
   }
 
-  // Claim status grows by two bytes and a seconds-only timestamp gains milliseconds.
+  if (open) remaining -= String(Number.MAX_SAFE_INTEGER).length - String(ledger.revision).length;
+
   for (const claim of ledger.claims) {
-    if (claim.status === 'active') remaining -= 6;
+    if (claim.status !== 'active') continue;
+    // Active to released adds two bytes, even after the final heartbeat.
+    remaining -= 2 + heartbeatGrowth(claim.lease_expires_at) + heartbeatGrowth(claim.renewed_at);
   }
 
   return remaining;

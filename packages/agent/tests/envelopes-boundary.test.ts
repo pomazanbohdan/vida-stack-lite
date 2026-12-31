@@ -315,3 +315,57 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
   expect(benignConsumed.payload).toEqual({ value: true });
   expect(getCount()).toBe(0);
 });
+
+test('Ledger reserves heartbeat growth through a revision digit change and owner release', () => {
+  const { coordinationLedgerWrite } = loadFreshEnvelopes();
+  const base = coordinationLedgerFixture();
+  const owner = base.tickets[0]!;
+  const claim = base.claims[0]!;
+  const padding = Array.from({ length: 4083 }, (_, i) => String(i).padStart(2048, 'x'));
+  const expiry = '2099-09-18T00:00:00Z';
+
+  const before = (tail: number) => ({
+    ...base,
+    revision: 9,
+    tickets: [{ ...owner, expires_at: expiry, contour_keys: [...padding, 'y'.repeat(tail)] }],
+    claims: [{ ...claim, lease_expires_at: expiry, renewed_at: '2026-09-18T00:00:00Z' }],
+  });
+
+  // This fixture formerly left one byte free. A heartbeat needs thirteen.
+  expect(() => coordinationLedgerWrite(before(446), null)).toThrow(/release byte capacity/);
+  const start = before(425);
+  const ticket = { ...owner, contour_keys: start.tickets[0]!.contour_keys };
+  const renewed = { ...base, revision: 10, tickets: [ticket] };
+  const first = coordinationLedgerWrite(start, null);
+  const next = coordinationLedgerWrite(renewed, start);
+  expect(first.exhausted).toBe(true);
+  expect(next.exhausted).toBe(true);
+  expect(Buffer.byteLength(next.payload) - Buffer.byteLength(first.payload)).toBe(13);
+  expect(() => coordinationLedgerWrite(before(426), null)).toThrow(/release byte capacity/);
+
+  const release = {
+    schema: 'CoordinationOperation/v1' as const,
+    operation_id: 'historical-terminal-synthesis-capture-' + '0'.repeat(40),
+    kind: 'release' as const,
+    ticket_id: ticket.ticket_id,
+    work_id: ticket.work_id,
+    thread_id: ticket.thread_id,
+    source_revision: ticket.source_revision,
+    resources: ticket.exclusive_resources,
+    from_ledger_revision: 10,
+    to_ledger_revision: 11,
+    decided_by: ticket.thread_id,
+    decision_pointer: '\u0001'.repeat(2048),
+    created_at: '2026-09-19T00:00:00.000Z',
+  };
+
+  const paused = {
+    ...renewed,
+    revision: 11,
+    tickets: [{ ...ticket, status: 'released' as const, active_resources: [], expires_at: null }],
+    claims: [{ ...claim, status: 'released' as const, renewed_at: release.created_at }],
+    operations: [release],
+  };
+
+  expect(coordinationLedgerWrite(paused, renewed).exhausted).toBe(false);
+});

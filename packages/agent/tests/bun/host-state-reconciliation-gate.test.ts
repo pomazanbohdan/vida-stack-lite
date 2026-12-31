@@ -291,6 +291,7 @@ describe('host-owned reconciliation rollback gate', () => {
     );
     suite.store.markWorkflowAttemptUncertain(attempt);
     const current = readPresentSnapshot(suite.store, identity);
+    expect(current.ledgerVersion).toEqual(saved.ledgerVersion);
     expect(() => suite.store.openReconciliationGate(reconciliationBinding(current))).toThrow(
       /workflow attempt is not quiescent/,
     );
@@ -441,11 +442,13 @@ test('a refused admission persists only the drain marker and blocks a smaller ri
 
 test('Ledger drain permits workflow completion and receipt replay but no new assignment', () => {
   installLedgerRolloverSchemaOnCopy(suite.database, sha256Hex(suite.database.serialize()));
-  const started = suite.store.claimWorkflowAttempt(attemptRequest(commitHostState(fixture())));
+  const saved = commitHostState(fixture());
+  const started = suite.store.claimWorkflowAttempt(attemptRequest(saved));
   suite.database.query('INSERT INTO agent_host_ledger_drain (workspace_id) VALUES (?)').run(workspace);
   const completed = suite.store.completeWorkflowAttempt(started, { answer: 'persisted' });
   reopenStore();
   const state = readPresentSnapshot(suite.store, identity);
+  expect(state.ledgerVersion).toEqual(saved.ledgerVersion);
   expect(suite.store.claimWorkflowAttempt(attemptRequest(state))).toEqual(completed);
   expect(() => suite.store.claimWorkflowAttempt(attemptRequest(state, 1))).toThrow(/admission stopped until rollover/);
   expect(suite.store.readHostStateSnapshot(identity)).toEqual(state);
