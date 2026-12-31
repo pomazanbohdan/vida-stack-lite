@@ -1201,10 +1201,50 @@ const recoverWave = async () => {
     expect(readSnapshot()).toEqual(beforeRecovery);
     expect(readFileSync(historyFile)).toEqual(beforeHistory);
 
-    const recoveredRaw = requireRecord(
-      await run([...args, ...expectedVersionArgs(beforeJournal.version), '--issue-wave', 'true']),
-      'Recovered public research wave result',
+    const interrupted = new Error('interrupted after both durable activations');
+    const secondId = beforeJournal.state.items[1]!.request.action_id;
+    activationSpy = spyOn(observedResearchActivation, 'issueObservedResearchActivation').mockImplementation(
+      async (input) => {
+        const result = await activate(input);
+
+        if (input.actionId === secondId) throw interrupted;
+
+        return result;
+      },
     );
+
+    try {
+      await assert.rejects(
+        run([...args, ...expectedVersionArgs(beforeJournal.version), '--issue-wave', 'true']),
+        (error) => error === interrupted,
+      );
+    } finally {
+      activationSpy.mockRestore();
+      activationSpy = undefined;
+    }
+
+    const checkpoint = readSnapshot().journals.find(
+      (entry) => entry.work_id === sourceFixture.identity.work_id && entry.attempt === 1,
+    );
+
+    assert.ok(checkpoint);
+    expect(checkpoint.state.research_wave_exposure).toBe('preparing');
+    expect(checkpoint.state.items.map((item) => item.issue_id)).toEqual(originalIssueIds);
+    expect(checkpoint.state.items.every((item) => item.research_activation)).toBe(true);
+    const committedHistory = readFileSync(historyFile);
+    const resumeArgs = [...args, ...expectedVersionArgs(checkpoint.version), '--issue-wave', 'true'];
+    const { digest: _firstDigest, ...extra } = { ...firstActivation.use, use_id: 'use-' + '8'.repeat(40) };
+    const suffix = canonicalJson({ ...extra, digest: canonicalJsonDigest(extra) }) + '\n';
+    const unexpectedSuffix = Buffer.concat([committedHistory, Buffer.from(suffix)]);
+    writeFileSync(historyFile, unexpectedSuffix);
+    await assert.rejects(run(resumeArgs), /activation history changed after reservation/);
+    expect(readFileSync(historyFile)).toEqual(unexpectedSuffix);
+    expect(
+      readSnapshot().journals.find((entry) => entry.work_id === sourceFixture.identity.work_id && entry.attempt === 1),
+    ).toEqual(checkpoint);
+    writeFileSync(historyFile, committedHistory);
+
+    const recoveredRaw = requireRecord(await run(resumeArgs), 'Recovered public research wave result');
 
     const recovered = parseTestRunPayload(recoveredRaw);
     expect(recovered.status).toBe('wave_recovered');
@@ -1231,6 +1271,7 @@ const recoverWave = async () => {
     expect(recoveredJournal.state.items[0]?.research_activation).toEqual(firstActivation);
     assert.ok(recoveredJournal.state.items[1]?.research_activation);
     const recoveredHistory = readFileSync(historyFile);
+    expect(recoveredHistory).toEqual(committedHistory);
     expect(recoveredHistory.subarray(0, beforeHistory.length).equals(beforeHistory)).toBe(true);
     expect(recoveredHistory.toString('utf8').endsWith('\n')).toBe(true);
 

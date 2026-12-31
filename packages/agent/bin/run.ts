@@ -9597,8 +9597,12 @@ async function activateResearchWave(
       : wave.stages.some((stage) => isResearchOutputForStage(stage, request.stage_id)),
   );
 
+  // Preparation reserves and persists one use at a time. Only the last reservation
+  // can be incomplete. Earlier uses are verified as immutable prefixes by issueObservedResearchActivation.
+  const lastReserved = selected.findLast((item) => item.research_activation);
+
   for (const item of selected) {
-    if (recovery && item.research_activation) {
+    if (recovery && item === lastReserved && item.research_activation) {
       const { currentObservedResearchBinding, applyInstructionActivationUseWriteAsync } = recovery;
 
       const bindingInput = {

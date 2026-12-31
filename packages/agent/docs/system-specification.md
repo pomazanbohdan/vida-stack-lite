@@ -4496,7 +4496,11 @@ effects. Pending-to-bound receipt identity and source CAS checks remain required
 Research-wave local preparation and possible external exposure are distinct.
 Durable issue identities precede preparation; recovery retains the same issue,
 work and journal identities. A durable exposure barrier must precede returning
-any issued action. Once output may have escaped, null observations do not prove
+any issued action. Within a preparing wave, the CLI persists each activation
+before reserving the next. Recovery verifies earlier uses against their
+committed history prefixes. Only the last reservation can need a write,
+and it still requires the exact preimage or exact completed file.
+Once output may have escaped, null observations do not prove
 no external effect and never authorize redispatch. Legacy incomplete preparation
 is recoverable only through an explicit operation proving the whole original
 wave could not have been exposed; otherwise it remains uncertain.
