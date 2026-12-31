@@ -193,8 +193,19 @@ const checkResearchExposure = async () => {
     history_sha256: '3'.repeat(64),
   };
 
-  const plan: ObservedActivationUseWritePlan = { ...planBody, digest: canonicalJsonDigest(planBody) };
-  const reserved = instance.reserveResearchActivation(workId, 1, issued.version, actionId, use, plan);
+  const reserve = (maintenanceGeneration: number) => {
+    const body = { ...planBody, binding: { ...binding, maintenance_generation: maintenanceGeneration } };
+
+    return instance.reserveResearchActivation(workId, 1, issued.version, actionId, use, {
+      ...body,
+      digest: canonicalJsonDigest(body),
+    });
+  };
+
+  const beforeReservation = database.serialize();
+  expect(() => reserve(binding.maintenance_generation + 1)).toThrow(/maintenance generation/);
+  expect(database.serialize()).toEqual(beforeReservation);
+  const reserved = reserve(binding.maintenance_generation);
   const expose = () => instance.markResearchWaveExposurePossible(workId, 1, reserved.version);
   const clearDrain = fixtureDrain(database, workspaceId);
   const stopped = database.serialize();

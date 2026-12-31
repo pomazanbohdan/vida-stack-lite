@@ -3523,7 +3523,9 @@ the lease, maintenance generation and derived plan digests change. A
 missing history prefix blocks resume. Resume never appends a second use.
 Even a fully prepared wave cannot cross the exposure barrier after rollover
 until every activation is bound to the current maintenance generation.
-The Journal transaction checks this before committing possible exposure.
+The Journal transaction checks the maintenance generation on each new
+activation reservation and again before committing possible exposure.
+A stale or future plan leaves the issued action available for a valid retry.
 After possible exposure the ordinary checkpoint route is closed.
 
 At an authorized maintenance boundary on an installed copy, `settleLedgerDrain`

@@ -2428,15 +2428,17 @@ export class MastraSessionLedger {
 
       assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
 
-      requireState(
-        researchItems.every(
-          (item) => item.research_activation?.plan.binding.maintenance_generation === this.#openedMaintenanceGeneration,
-        ),
-        'research exposure requires an activation lease from the current maintenance generation',
-      );
+      for (const item of researchItems) this.#assertActivationGeneration(item.research_activation?.plan);
 
       return { ...state, research_wave_exposure: 'possible' };
     });
+  }
+
+  #assertActivationGeneration(plan: ObservedActivationUseWritePlan | undefined): void {
+    requireState(
+      plan?.binding.maintenance_generation === this.#openedMaintenanceGeneration,
+      'research activation lease requires the current maintenance generation',
+    );
   }
 
   /** Persist the exact issued instruction set before exposing a native research action. */
@@ -2463,6 +2465,7 @@ export class MastraSessionLedger {
       );
 
       assertLedgerAdmissionOpen(this.#database, this.#workspaceId);
+      this.#assertActivationGeneration(plan);
 
       return {
         ...state,

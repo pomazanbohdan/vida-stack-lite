@@ -509,17 +509,41 @@ export async function checkPreparedPause() {
         const restored = presentSnapshot(reopened.hostState.readHostStateSnapshot(identity));
 
         const resume = () => resumeWave(reopened, checkpoint, restored, partial.journal);
-        const imageBeforeResume = db.serialize();
+        const { digest: _digest, ...previous } = plan;
+
+        const stale = {
+          ...previous,
+          binding: {
+            ...plan.binding,
+            action_id: secondId,
+            issue_id: requiredValue(second?.issue_id, 'second issue'),
+            scope_digest: requiredValue(second, 'second researcher').request.scope_digest,
+          },
+        };
+
+        const stalePlan = { ...stale, digest: canonicalJsonDigest(stale) };
+        const beforeStale = db.serialize();
+        expect(() =>
+          reopened.reserveResearchActivation(
+            identity.work_id,
+            1,
+            partial.journal.version,
+            secondId,
+            partial.use,
+            stalePlan,
+          ),
+        ).toThrow(/maintenance generation/);
+        expect(db.serialize()).toEqual(beforeStale);
         writeFileSync(history, '');
         expect(resume).toThrow(/activation/);
-        expect(db.serialize()).toEqual(imageBeforeResume);
+        expect(db.serialize()).toEqual(beforeStale);
         writeFileSync(history, prefix);
         const writer = reopened.sessionProducerBinding().database;
         writer.exec(
           "CREATE TEMP TRIGGER refuse_rebind BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT, 'blocked rebind'); END",
         );
         expect(resume).toThrow(/blocked rebind/);
-        expect(db.serialize()).toEqual(imageBeforeResume);
+        expect(db.serialize()).toEqual(beforeStale);
         writer.exec('DROP TRIGGER refuse_rebind');
         const result = resume();
         expect(result.status).toBe('resumed');
